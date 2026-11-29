@@ -127,7 +127,7 @@ type Policy interface {
 **Публичные методы и события.**
 ```go
 type Xray interface {
-    Build(ctx, Selection) (Artifact, error)   // конфиг в /tmp, хэш
+    Build(ctx, Selection) (Artifact, error)   // конфиг в /etc/vpnmanager/xray/, хэш
     Validate(ctx, Artifact) error             // xray -test
     Preflight(ctx, Artifact) (Probe, error)   // проверка outbound без политики
     Start(ctx, Artifact) (Instance, error)
@@ -142,7 +142,7 @@ type Xray interface {
 
 **Взаимодействие.** Transaction Manager — этапы; Policy Manager — порт/перехват; Subscription/Profile — данные. Наблюдение за outbound и выбор кандидата — штатные `observatory` и `routing.balancers` самого Xray; собственного Failover-компонента, собственных проб и собственного переключения у приложения нет (U9).
 
-**Владение.** `/etc/xray/config.json` (единственный писатель), процесс Xray (запуск — только через единственный launcher с `flock`, §5 ниже), временные артефакты в `/tmp/vpnmanager`. Слушатели: TPROXY на `br-lan`; gRPC `api.listen` — только `127.0.0.1` (S1-09); собственных проб и собственного health-listener приложение не создаёт (U9).
+**Владение.** `/etc/vpnmanager/xray/config.json` — постоянная сгенерированная конфигурация, единственный писатель; `root:root`, `0600`, явный `-config`; запись — временный файл в том же каталоге → валидация той же версией Xray → атомарная замена, без перезаписи при неизменившемся содержимом. Процесс Xray — запуск только через единственный launcher с `flock` (§5 ниже), временные артефакты — `/tmp/vpnmanager`. Отдельной procd-службы Xray и отдельного UCI-файла нет. Слушатели: TPROXY на `br-lan`; gRPC `api.listen` — только `127.0.0.1` (S1-09); собственных проб и собственного health-listener приложение не создаёт (U9).
 
 **Безопасность.** Секреты (UUID/ключи) не попадают в логи и API; файл 0600; конфиг не содержит лишних inbound на `0.0.0.0`; проверка, что сгенерированный конфиг соответствует версии генератора (хэш).
 

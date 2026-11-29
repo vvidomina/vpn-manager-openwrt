@@ -47,14 +47,18 @@
   audit.jsonl            # аудит изменений настроек (ротация, без секретов)
   last-good/             # последняя рабочая конфигурация + правила
   backup/                # архивы (0600)
+  xray/config.json       # постоянная сгенерированная конфигурация Xray (0600, root:root)
+/usr/share/vpnmanager/defaults/
+  settings.json          # встроенные defaults пакета (без секретов)
 /etc/logrotate.d/
-  vpnmanager              # конфигурация ротации двух Xray-логов (файл проекта)
+  vpnmanager             # ротация журнала демона и двух Xray-логов (файл проекта)
+/var/log/vpnmanager/
+  vpnmanager.log         # журнал демона
+  xray/access.log        # Xray access log
+  xray/error.log         # Xray error log
 /tmp/vpnmanager/
   runtime.json           # снимок признаков (не переживает ребут)
-  logs/access.log        # Xray access log (путь задаёт конфигурация Xray)
-  logs/error.log         # Xray error log
   tx/<tx_id>.json        # журнал фаз
-  xray/config.json       # сгенерированный конфиг
 ```
 
 **Удалено (superseded U9):** `dns.json`, `dnsmasq.d/`, `blocklists/`, `stats/`, `journal/events.log`.
@@ -102,12 +106,11 @@
   "direct_on_failure": true,
   "subscription": {"autoupdate": {"enabled": false, "interval_hours": 24}},
   "udp": {"allowlist": []},
-  "logs": {"rotate_size_mb": 5},
   "ui": {"show_advanced": false}
 }
 ```
 
-`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` имеет смысл только при `manual` и ссылается на `srv_id` текущего набора. `direct_on_failure` — глобальная настройка, по умолчанию `true`. `udp.allowlist` — единственный параметр UDP. Интервалы Observatory и пороги отказов в настройках приложения отсутствуют: они принадлежат Xray (`probeInterval`, `enableConcurrency`).
+`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` имеет смысл только при `manual` и ссылается на `srv_id` текущего набора. `direct_on_failure` — глобальная настройка, по умолчанию `true`. `udp.allowlist` — единственный параметр UDP. Интервалы Observatory и пороги отказов в настройках приложения отсутствуют: они принадлежат Xray (`probeInterval`, `enableConcurrency`). Порог ротации логов в настройках также отсутствует: он фиксирован (1 MB на каждый из трёх файлов, O-2), `get_rotation` только читает значение, `set_rotation` удалён.
 
 ### 4.2 `servers.json` (фрагмент)
 
@@ -252,13 +255,13 @@ stateDiagram-v2
 | Offline-устройства | 90 дней | удобство | [П] |
 | Tombstone сервера | 30 дней | целостность назначений | [П] |
 | UDP allowlist: записей | 256 | размер правила | [П] |
-| `/tmp` Xray-логи | 2 файла × порог ротации | RAM | [П], W-15 |
-| Порог ротации | 1…50 MB, по умолчанию 5 | временное место для копии и сжатия | [П], W-15 |
+| Журналы | 3 файла × 1 MB + сжатый архив на файл | RAM (`/var` → `/tmp`) | [У] O-2; расход RAM — W-15 |
+| Порог ротации | 1 MB, фиксирован | временное место для копии и сжатия | [У] O-2; не настраивается |
 | Архивных копий на файл | 1 | место на flash | [У] |
 | Аудит: записей | 20 000 + ротация | Flash | [П] |
 | Backup | ≤ 1 МБ | состав D-10 | [П], W-08 |
 
-При переполнении — отказ с понятной ошибкой, без молчаливого удаления пользовательских данных. Диапазон порога ротации фиксируется как проектное предложение [П]; окончательные min/max и место на flash подтверждаются W-15, произвольное значение не подставляется.
+При переполнении — отказ с понятной ошибкой, без молчаливого удаления пользовательских данных. Порог ротации утверждён (O-2) и не является пользовательской настройкой: диапазона значений нет, произвольное значение не подставляется; фактическое потребление места и RAM остаётся проверкой W-15.
 
 ---
 
@@ -363,9 +366,9 @@ JSONL, append-only: `seq`, `ts`, `actor` (проверенный субъект)
 | `subscription.autoupdate.enabled` | `settings.json` | bool | `false` | — |
 | `subscription.autoupdate.interval_hours` | `settings.json` | enum | `24` | 6 / 12 / 24 |
 | `logs.level` | `settings.json` | enum | штатное значение Xray | `debug`, `info`, `warning`, `error`, `none` |
-| `logs.rotate_size_mb` | `settings.json` | int | `5` | 1…50 [П], W-15; общий порог для двух файлов |
+| ~~`logs.rotate_size_mb`~~ | — | — | — | **удалено** (O-2): порог фиксирован 1 MB для всех трёх файлов и не настраивается |
 | `udp.allowlist` | `settings.json` | array | пусто | порты и диапазоны; UDP вне списка — DIRECT |
 
-**Удалённые поля (superseded):** `monitor`, `recovery`, `udp.mode`, `blocklist_set`, `temp_blocklist_off`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`, настройки DNS (`dns.*`), `logs.manual_clear_keep_lines`, `server_priority`.
+**Удалённые поля (superseded):** `monitor`, `recovery`, `udp.mode`, `blocklist_set`, `temp_blocklist_off`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`, настройки DNS (`dns.*`), `logs.manual_clear_keep_lines`, `logs.rotate_size_mb`, `server_priority`.
 
 **Проверки при миграции:** неизвестные поля прежних версий не переносятся; ссылка `manual_server_id` на отсутствующий сервер сбрасывается в `auto`; значение `strategy` вне перечня заменяется на `random` с записью в аудит.

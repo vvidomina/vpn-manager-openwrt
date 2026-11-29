@@ -100,7 +100,7 @@ graph TD
 | Core | жизненный цикл, очередь, lock, события | нет (координирует) | порядок операций, runtime-состояние |
 | Transaction Manager | staged apply, rollback, recovery | через модули | журнал транзакций, last-good |
 | Policy Manager | nft, fwmark, ip rule, route | **да** | `inet vpnmanager`, таблица 1000, mark |
-| Xray Manager | генерация конфига, процесс, валидация, проверки | **да** | `/etc/xray/config.json`, процесс Xray |
+| Xray Manager | генерация конфига, процесс, валидация, проверки | **да** | `/etc/vpnmanager/xray/config.json`, процесс Xray |
 | ~~DNS Manager~~ | **superseded U9** — DNS штатный | — | — |
 | ~~Blocklists Manager~~ | **superseded U9** — подсистема исключена | — | — |
 | ~~IPv6 Guard~~ | ~~детект глобального IPv6, ограничение forward~~ | — | **вне v1** (ТЗ §5); компонент не создаётся |
@@ -433,7 +433,7 @@ sequenceDiagram
 | `ip rule` (fwmark) | Policy Manager | Diagnostics | снимок prev, восстановление |
 | Таблица маршрутизации 1000 | Policy Manager | Diagnostics | снимок prev |
 | Процесс Xray | Xray Manager | Supervisor, Diagnostics | stop/start, last-good конфиг |
-| `/etc/xray/config.json` | Xray Manager | Xray | prev-копия, атомарная замена |
+| `/etc/vpnmanager/xray/config.json` | Xray Manager | Xray | временный файл, prev-копия, атомарная замена |
 | `/etc/config/dhcp` (секция dnsmasq) | **никто** — DNS штатный (U9); прежний владелец DNS Manager упразднён | dnsmasq, LuCI | не меняется |
 | ~~Include DNS-политики `/etc/vpnmanager/dnsmasq.d/*.conf`~~ | **не создаётся** (U9) | — | — |
 | `/etc/config/network` | **никто** (только чтение) | Diagnostics | не меняется |
