@@ -343,7 +343,11 @@
 | `vpnmanager.operation` | `status` | да | да | да |
 | `vpnmanager.operation` | `cancel` | — | да | — |
 
-Файл `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` (имя — [П]):
+Файл `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` (имя — [П]).
+
+Пример ниже соответствует матрице §6: read-группа содержит все методы чтения, а группы `control` и `admin` повторяют тот же ubus-read-блок, иначе сессия с правом управления не сможет прочитать состояние (решение задания №60, расхождение I-5). `vpnmanager` и `vpnmanager.operation` — разные ubus-объекты, поэтому `operation.status` и `operation.cancel` не входят в ACL-объект `vpnmanager`. UCI-разрешений нет ни в одной группе: ни read, ни write.
+
+**Архитектурный контракт (решение №62).** ACL приложения VPN Manager предоставляет доступ только к утверждённым ubus API-методам самого приложения. Прямые UCI-разрешения в ACL VPN Manager не выдаются: ни read, ни write. Системные UCI-разрешения штатных приложений OpenWrt/LuCI регулируются отдельными ACL и не являются частью матрицы прав VPN Manager. Необходимые сведения о состоянии сети интерфейс получает через собственные авторизованные read-only ubus-методы VPN Manager. Добавление любого UCI-пакета в ACL приложения требует отдельного архитектурного решения владельца.
 
 ```json
 {
@@ -353,6 +357,7 @@
       "ubus": {
         "vpnmanager": ["status"],
         "vpnmanager.operation": ["status"],
+        "vpnmanager.config": ["get"],
         "vpnmanager.servers": ["list", "get", "get_strategy"],
         "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
         "vpnmanager.profiles": ["list", "get"],
@@ -363,12 +368,28 @@
         "vpnmanager.logs": ["list", "tail", "get_rotation"],
         "vpnmanager.diagnostics": ["report", "listeners"],
         "vpnmanager.backup": ["list"]
-      },
-      "uci": ["dhcp", "network", "firewall"]
+      }
     }
   },
   "luci-app-vpnmanager-control": {
     "description": "VPN Manager: управление VPN и данными",
+    "read": {
+      "ubus": {
+        "vpnmanager": ["status"],
+        "vpnmanager.operation": ["status"],
+        "vpnmanager.config": ["get"],
+        "vpnmanager.servers": ["list", "get", "get_strategy"],
+        "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
+        "vpnmanager.profiles": ["list", "get"],
+        "vpnmanager.devices": ["list"],
+        "vpnmanager.policy": ["status"],
+        "vpnmanager.maintenance": ["status"],
+        "vpnmanager.audit": ["list"],
+        "vpnmanager.logs": ["list", "tail", "get_rotation"],
+        "vpnmanager.diagnostics": ["report", "listeners"],
+        "vpnmanager.backup": ["list"]
+      }
+    },
     "write": {
       "ubus": {
         "vpnmanager": ["enable", "disable", "reload"],
@@ -386,6 +407,23 @@
   },
   "luci-app-vpnmanager-admin": {
     "description": "VPN Manager: backup, restore, удаление записей",
+    "read": {
+      "ubus": {
+        "vpnmanager": ["status"],
+        "vpnmanager.operation": ["status"],
+        "vpnmanager.config": ["get"],
+        "vpnmanager.servers": ["list", "get", "get_strategy"],
+        "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
+        "vpnmanager.profiles": ["list", "get"],
+        "vpnmanager.devices": ["list"],
+        "vpnmanager.policy": ["status"],
+        "vpnmanager.maintenance": ["status"],
+        "vpnmanager.audit": ["list"],
+        "vpnmanager.logs": ["list", "tail", "get_rotation"],
+        "vpnmanager.diagnostics": ["report", "listeners"],
+        "vpnmanager.backup": ["list"]
+      }
+    },
     "write": {
       "ubus": {
         "vpnmanager.backup": ["create", "restore"],
@@ -400,10 +438,12 @@
 1. Чтение статуса не даёт права менять. Права read-группы на `logs` включают `list`/`tail`/`get_rotation`; `set_rotation` не существует (O-2), поэтому прав на него нет ни у одной группы.
 2. Backup/restore и `devices.forget` — отдельная группа (секреты в архиве; удаление записи).
 3. Демон повторно проверяет право на метод по `ubus`-сессии; при отсутствии — `VM_ERR_FORBIDDEN`.
-4. UI не получает `uci`-права на запись: конфигурацию меняет только демон.
+4. В ACL нет UCI-разрешений ни на чтение, ни на запись: конфигурацию меняет только демон, а сведения о сети UI получает через собственные read-only ubus-методы (`vpnmanager.diagnostics.*`) — см. архитектурный контракт выше.
 5. `diagnostics` доступна read-группе, но не содержит секретов.
 6. В JSON ACL нет повторяющихся ключей объектов; каждая группа объявляет объект один раз.
 7. `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6` в ACL отсутствуют.
+8. Read-блоки `control` и `admin` повторяют ubus-часть read-группы: право на изменение не заменяет право на чтение. Структура примера совпадает с ACL из задания №60 после корректировки №62 (коммит `f9d0fac`), где UCI-разрешений нет ни в одной группе.
+9. Прямой UCI-доступ в ACL приложения запрещён архитектурным контрактом (решение №62): ни read, ни write, ни в одной группе. Добавление UCI-пакета требует отдельного решения владельца.
 
 ---
 
