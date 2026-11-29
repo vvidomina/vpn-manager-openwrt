@@ -1,14 +1,82 @@
 {
 	"luci-app-vpnmanager": {
-		"description": "VPN Manager",
+		"description": "VPN Manager: просмотр состояния и диагностика",
 		"read": {
 			"ubus": {
-				"vpnmanager": ["status", "operation"]
+				"vpnmanager": ["status"],
+				"vpnmanager.operation": ["status"],
+				"vpnmanager.config": ["get"],
+				"vpnmanager.servers": ["list", "get", "get_strategy"],
+				"vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
+				"vpnmanager.profiles": ["list", "get"],
+				"vpnmanager.devices": ["list"],
+				"vpnmanager.policy": ["status"],
+				"vpnmanager.maintenance": ["status"],
+				"vpnmanager.audit": ["list"],
+				"vpnmanager.logs": ["list", "tail", "get_rotation"],
+				"vpnmanager.diagnostics": ["report", "listeners"],
+				"vpnmanager.backup": ["list"]
+			},
+			"uci": ["dhcp", "network", "firewall"]
+		}
+	},
+	"luci-app-vpnmanager-control": {
+		"description": "VPN Manager: управление VPN и данными",
+		"read": {
+			"ubus": {
+				"vpnmanager": ["status"],
+				"vpnmanager.operation": ["status"],
+				"vpnmanager.config": ["get"],
+				"vpnmanager.servers": ["list", "get", "get_strategy"],
+				"vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
+				"vpnmanager.profiles": ["list", "get"],
+				"vpnmanager.devices": ["list"],
+				"vpnmanager.policy": ["status"],
+				"vpnmanager.maintenance": ["status"],
+				"vpnmanager.audit": ["list"],
+				"vpnmanager.logs": ["list", "tail", "get_rotation"],
+				"vpnmanager.diagnostics": ["report", "listeners"],
+				"vpnmanager.backup": ["list"]
 			}
 		},
 		"write": {
 			"ubus": {
-				"vpnmanager": ["operation"]
+				"vpnmanager": ["enable", "disable", "reload"],
+				"vpnmanager.config": ["set", "apply", "discard", "validate"],
+				"vpnmanager.servers": ["set_strategy", "set_override"],
+				"vpnmanager.subscriptions": ["add", "update", "remove", "reorder", "set_autoupdate"],
+				"vpnmanager.profiles": ["save", "remove", "assign"],
+				"vpnmanager.devices": ["set_mode", "merge"],
+				"vpnmanager.policy": ["set_udp"],
+				"vpnmanager.maintenance": ["enter", "exit"],
+				"vpnmanager.audit": ["undo"],
+				"vpnmanager.operation": ["cancel"]
+			}
+		}
+	},
+	"luci-app-vpnmanager-admin": {
+		"description": "VPN Manager: backup, restore, удаление записей",
+		"read": {
+			"ubus": {
+				"vpnmanager": ["status"],
+				"vpnmanager.operation": ["status"],
+				"vpnmanager.config": ["get"],
+				"vpnmanager.servers": ["list", "get", "get_strategy"],
+				"vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
+				"vpnmanager.profiles": ["list", "get"],
+				"vpnmanager.devices": ["list"],
+				"vpnmanager.policy": ["status"],
+				"vpnmanager.maintenance": ["status"],
+				"vpnmanager.audit": ["list"],
+				"vpnmanager.logs": ["list", "tail", "get_rotation"],
+				"vpnmanager.diagnostics": ["report", "listeners"],
+				"vpnmanager.backup": ["list"]
+			}
+		},
+		"write": {
+			"ubus": {
+				"vpnmanager.backup": ["create", "restore"],
+				"vpnmanager.devices": ["forget"]
 			}
 		}
 	}
