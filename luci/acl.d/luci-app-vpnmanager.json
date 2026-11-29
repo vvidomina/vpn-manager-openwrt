@@ -16,8 +16,7 @@
 				"vpnmanager.logs": ["list", "tail", "get_rotation"],
 				"vpnmanager.diagnostics": ["report", "listeners"],
 				"vpnmanager.backup": ["list"]
-			},
-			"uci": ["dhcp", "network", "firewall"]
+			}
 		}
 	},
 	"luci-app-vpnmanager-control": {

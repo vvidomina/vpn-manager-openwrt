@@ -164,6 +164,8 @@ git switch -c task-60-w11-acl
 
 ## 6. Изменённый ACL-файл
 
+> Подразделы 6.1–6.3 описывают состояние ACL на момент задания №60. Действующее состояние — после корректировки №62 (§6.4): прямых UCI-разрешений нет.
+
 Файл: `luci/acl.d/luci-app-vpnmanager.json` (отслеживается Git; при установке пакета попадает в `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`, см. `AGENTS.md` §9 и §13.6).
 
 ### 6.1. Что было
@@ -191,7 +193,7 @@ git switch -c task-60-w11-acl
 
 | Группа | Назначение | Секции |
 |---|---|---|
-| `luci-app-vpnmanager` | просмотр состояния и диагностика | `read.ubus`, `read.uci` |
+| `luci-app-vpnmanager` | просмотр состояния и диагностика | `read.ubus` (до корректировки №62 — также `read.uci`, см. §6.4) |
 | `luci-app-vpnmanager-control` | управление VPN и данными | `read.ubus`, `write.ubus` |
 | `luci-app-vpnmanager-admin` | backup/restore и удаление записей | `read.ubus`, `write.ubus` |
 
@@ -199,13 +201,30 @@ git switch -c task-60-w11-acl
 
 - `vpnmanager.operation` — **отдельный объект**; `status` в read-правах, `cancel` — только в `write` группы control.
 - `backup.create`, `backup.restore`, `devices.forget` — только группа admin.
-- Ни одна группа не получила UCI write: единственная UCI-запись — `read: uci: ["dhcp","network","firewall"]` в read-группе.
+- UCI write не выдавался ни одной группе. Первоначально read-группа получила `read: uci: ["dhcp","network","firewall"]`; в корректировке №62 это право удалено целиком (§6.4).
 - Ни одного метода вне реестра №12 §6; исключённые подсистемы (`dns`, `blocklists`, `ipv6`, `set_rotation`) отсутствуют.
 - `set_rotation` отсутствует; `logs.get_rotation` присутствует только как read-метод.
 
 ### 6.3. Отличие от иллюстративного JSON в №12 §6 (осознанное)
 
 В ACL группы `control` и `admin` дополнительно объявляют read-права (read-методы всех объектов), которых нет в примере JSON №12 §6. Причина: матрица того же §6 и пункт 4 чек-листа W-11 требуют, чтобы `operation.status` был доступен всем трём уровням. При буквальном примере JSON control/admin-сессия не смогла бы его вызвать. Read-права не дают права изменения, поэтому принцип минимальных прав не нарушен. Это расхождение зафиксировано как I-5 и требует последующей синхронизации документа №12 отдельной задачей.
+
+### 6.4. Корректировка №62: прямой UCI-доступ удалён
+
+Решение владельца (задание №62): **VPN Manager не получает прямых UCI-разрешений.** Из ACL приложения удалён UCI read-блок `["dhcp", "network", "firewall"]`, объявленный в read-группе на этапе №60. Теперь ключ `uci` отсутствует во всех трёх группах — ни read, ни write.
+
+Обоснование (минимальные привилегии):
+
+1. rpcd проверяет UCI-права на уровне конфигурационного пакета: в `uci.c` (`uci_get`/`uci_set`) право `access`/`write` сравнивается с именем пакета, поэтому `uci read: dhcp` открывает чтение всего пакета, а не отдельных безопасных полей.
+2. Права ACL не изолированы кодом конкретного приложения: разрешение, выданное ACL приложения, действует для любого кода в рамках той же сессии LuCI (официальное предупреждение в разделе ACL README `luci-app-example`).
+3. Штатные LuCI ACL разделяют базовый доступ и сетевое состояние (`luci-base`, `luci-base-network-status`); эти файлы не изменялись.
+4. Собственное состояние VPN Manager хранится в `/etc/vpnmanager/` и доступно через собственные ubus-методы; сведения о сети интерфейс получает через авторизованные read-only методы диагностики (`vpnmanager.diagnostics.*`).
+
+Что не изменилось: ubus-объекты и методы, `vpnmanager.operation` как отдельный объект, `operation.status` для трёх ролей, `operation.cancel` только для control, admin-only `backup.create`/`backup.restore`/`devices.forget`, отсутствие UCI write и legacy-методов. Привязка `luci/menu.d/luci-app-vpnmanager.json` → `depends.acl: ["luci-app-vpnmanager"]` сохранена (имя read-группы не менялось).
+
+Поиск прямых UCI-вызовов в `luci/` (№62 §3). Просмотрены `luci/ucode/controller.uc`, `luci/htdocs/luci-static/resources/view/vpnmanager/overview.js`, `luci/menu.d/luci-app-vpnmanager.json`, `luci/acl.d/luci-app-vpnmanager.json`; искались `uci.get`, `uci.load`, `uci.cursor`, `uci.changes`, `form.Map`, `rpc.declare` с объектом `uci` и слово `uci` целиком. Результат: **прямых UCI-вызовов нет**. Единственные совпадения — два `rpc.declare` (`controller.uc` строка 8, `overview.js` строка 14), оба объявляют только `object: 'vpnmanager'`, `method: 'status'`; `form.Map` не используется; обращений к ubus-объекту `uci` нет; строка 5 `controller.uc` — комментарий, не код. Удаление UCI-права не затрагивает ни одного исполняемого пути и не требует правок LuCI-кода.
+
+Статическая перепроверка после удаления (№62 §4.3): JSON валиден; ровно три группы; ключ `uci` отсутствует; имён `dhcp`, `network`, `firewall` в файле нет; UCI write нет; ubus-объекты и методы не изменены и совпадают с матрицей №12 §6 в обе стороны; `vpnmanager.operation` — отдельный объект; `operation.status` — read/control/admin; `operation.cancel` — только control; `backup.create`, `backup.restore`, `devices.forget` — только admin; legacy-методов нет; дублирующихся ключей объектов нет.
 
 ---
 
@@ -241,7 +260,7 @@ git switch -c task-60-w11-acl
 | `vpnmanager.operation` | `status` | да | да | да |
 | `vpnmanager.operation` | `cancel` | — | да | — |
 
-UCI: чтение `dhcp`, `network`, `firewall` — только read-группа; запись UCI отсутствует во всех группах.
+UCI: прямых UCI-разрешений нет ни в одной группе — ни read, ни write (состояние после корректировки №62, §6.4). До №62 read-группа имела `read: uci: ["dhcp", "network", "firewall"]`.
 
 Важное ограничение: эта таблица описывает **декларацию прав в ACL**. Она не доказывает, что rpcd фактически применяет права именно так на целевой прошивке, и не заменяет W-11.
 
@@ -259,7 +278,7 @@ UCI: чтение `dhcp`, `network`, `firewall` — только read-групп
 | 4 | Нет ошибочной вложенности `operation.*` в `vpnmanager` | проверка массивов `"vpnmanager": [...]` на вхождение `operation.` | **ok**: таких элементов нет; `vpnmanager.operation` — отдельный ключ объекта |
 | 5 | Соответствие ролей матрице | сверка уровня группы с колонкой матрицы для каждого метода | **ok**; найдено и исправлено одно расхождение: `config.get` отсутствовал в read-группе |
 | 6 | Отсутствие legacy-методов | `grep -niE "dns\|blocklist\|ipv6\|set_rotation\|quick"` | **none** |
-| 7 | Никакая группа не получила UCI write | поиск `uci` внутри `write` | **ok**: единственный `uci` — `read` в read-группе |
+| 7 | Никакая группа не получила UCI write | поиск `uci` внутри `write` | **ok** (№60): единственная UCI-запись была `read` в read-группе; после корректировки №62 ключ `uci` отсутствует во всех группах |
 | 8 | Нет дублирующихся ключей объектов в группе | подсчёт вхождений ключей | **ok**: `luci-app-vpnmanager` — 1, `...-control` — 1, `...-admin` — 1, `description` — 3, `read` — 3, `write` — 2, `ubus` — 5; каждый объект объявлен в группе один раз |
 | 9 | `git diff --check` | `git diff --check` | **exit 0** |
 | 10 | Изменён только необходимый ACL-файл | `git diff --stat` | **1 file changed, 71 insertions(+), 3 deletions(-)** — только `luci/acl.d/luci-app-vpnmanager.json` |
@@ -338,6 +357,8 @@ UCI: чтение `dhcp`, `network`, `firewall` — только read-групп
 
 Полный SHA коммита не записывается в этот файл (SHA нельзя зафиксировать в содержимом собственного коммита) и приводится в итоговом сообщении задачи.
 
+Дополнительно в ветке `task-60-w11-acl` (корректировка №62): из `luci/acl.d/luci-app-vpnmanager.json` удалён UCI read-блок (3 строки), раздел §6.4 добавлен в этот отчёт. Сообщение коммита: `fix(rpcd): remove unnecessary UCI read ACL`; полный SHA — в итоговом сообщении задачи.
+
 ---
 
 ## 12. Результат push
@@ -364,6 +385,8 @@ UCI: чтение `dhcp`, `network`, `firewall` — только read-групп
 **Проверено локально:** JSON, структура ACL, полнота и точность методов относительно реестра, роли групп, отсутствие legacy и UCI write, отсутствие дублирующихся ключей, `git diff --check`, состав diff.
 
 **Повторная проверка навыка 29.11.2026:** файл переименован в `SKILL.md`, содержимое прежнее (md5 `c89a6c900d381c6e7733f35859997655`); Freebuff явно указывает на `.freebuff/skills/openwrt-development-workflow/SKILL.md` в папке проекта — обнаружение и источник подтверждены, расхождение I-1 закрыто.
+
+**Корректировка №62 (29.11.2026):** прямой UCI-доступ удалён из ACL по решению владельца (§6.4); UCI read и UCI write отсутствуют во всех группах; иллюстративный JSON №12 §6 приведён к тому же правилу в ветке `task-61-instructions-spec-sync`.
 
 **Не подтверждено:** автоматическая загрузка `AGENTS.md` средой Freebuff; отображение навыка в UI `/skills` и вызов `/skill:openwrt-development-workflow` как пользовательской команды; принятие ACL rpcd на целевой прошивке; фактическое разделение прав в живой сессии LuCI.
 
