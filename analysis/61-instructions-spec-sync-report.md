@@ -114,7 +114,7 @@ Base directory for this skill:
 
 Изменения в §6:
 
-- Перед примером добавлено пояснение: пример соответствует матрице; `control` и `admin` повторяют ubus-read-блок; `vpnmanager` и `vpnmanager.operation` — разные объекты; UCI write нет ни у одной группы, `uci` read — только у read-группы.
+- Перед примером добавлено пояснение: пример соответствует матрице; `control` и `admin` повторяют ubus-read-блок; `vpnmanager` и `vpnmanager.operation` — разные объекты; UCI-разрешений нет ни у одной группы: первоначально `uci` read был только у read-группы, в корректировке №62 удалён (§16).
 - Read-группа: добавлен объект `vpnmanager.config` с методом `get` (в прежнем примере отсутствовал при наличии в матрице).
 - Control и admin: добавлены read-блоки с тем же набором из 13 объектов.
 - `vpnmanager.operation` остаётся отдельным объектом: `status` в read у всех трёх групп, `cancel` — только в write у control.
@@ -134,6 +134,7 @@ Base directory for this skill:
 | `backup.create` / `backup.restore` | только `luci-app-vpnmanager-admin` |
 | `devices.forget` | только `luci-app-vpnmanager-admin` |
 | UCI write у любой группы | нет |
+| UCI read у любой группы | нет (после корректировки №62, §16) |
 | Legacy-объекты в ACL | нет |
 | `operation.*` внутри ACL-объекта `vpnmanager` | нет (объекты раздельные) |
 | JSON валиден | да (`JSON.parse` без ошибок) |
@@ -146,7 +147,7 @@ luci-app-vpnmanager-control  read_equal=true  write_equal=true
 luci-app-vpnmanager-admin    read_equal=true  write_equal=true
 ```
 
-Расхождений нет, ACL-файл не изменялся.
+Расхождений нет, ACL-файл не изменялся. Повторная сверка после корректировки №62 — с ACL коммита `f9d0fac` — выполнена в §16.
 
 ## 11. Проверки согласованности трёх документов
 
@@ -168,7 +169,7 @@ luci-app-vpnmanager-admin    read_equal=true  write_equal=true
 ## 12. Оставшиеся противоречия и ограничения
 
 1. **`.freebuff/` вне Git.** `AGENTS.md` теперь ссылается на файл, которого нет в репозитории: в Git-клоне (включая WSL) навык отсутствует. Это осознанное решение владельца; поведение при отсутствии описано. Требует внимания при работе из клона.
-2. **Матрица §6 не описывает `uci`.** В таблице прав строк `uci` нет; пример выдаёт `uci` read только read-группе (как в ACL №60). Не исправлялось — вне объёма задания, матрица не менялась.
+2. **`uci` в матрице §6 и в ACL — закрыто корректировкой №62.** В таблице прав строк `uci` нет; до №62 пример выдавал `uci` read только read-группе. В №62 UCI-блок удалён и из ACL ветки №60, и из иллюстративного JSON §6; добавлен архитектурный контракт о запрете прямого UCI-доступа (§16).
 3. **Read-блоки в control/admin** — отклонение от первоначального иллюстративного примера, но соответствует матрице и ACL №60; зафиксировано правилом 8.
 4. **Xray:** tag утверждён, полный commit SHA и SHA256 исходников не зафиксированы, сборка не выполнялась.
 5. **Пакетного `Makefile` OpenWrt нет** — применимость `CGO_ENABLED=0` к будущей APK-сборке не проверена.
@@ -202,8 +203,36 @@ Push:   git push -u origin task-61-instructions-spec-sync
 ## 15. Подтверждение границ
 
 - `main` не изменён: остаётся `e8f8952b4dc0225a9bd0f51ddc5374bac5a56695`.
-- Ветка `task-60-w11-acl` не изменена, merge не выполнялся.
+- Ветка `task-60-w11-acl` в рамках №61 не изменялась (её корректировка №62 — коммит `f9d0fac` — выполнена в самой ветке №60); merge не выполнялся.
 - WSL не запускался, SDK и feeds не затрагивались.
 - Роутер не затрагивался: SSH, ubus, UCI, firewall, сеть, procd, init, перезапуски — не выполнялись.
 - Сборок Xray и APK не было, пакеты не устанавливались.
 - `W-11` остаётся непройденным; runtime-авторизация и ubus transport не реализовывались.
+
+## 16. Корректировка №62: удаление UCI из спецификации
+
+Решение владельца (задание №62): **VPN Manager не получает прямых UCI-разрешений** — ни read, ни write, ни в одной группе. ACL приложения содержит только утверждённые ubus-методы самого приложения.
+
+Изменения в этом файле и в спецификации:
+
+- `analysis/12-stage2-ubus-api.md` §6: из иллюстративного JSON удалена строка `"uci": ["dhcp", "network", "firewall"]`; других UCI-пакетов не добавлено.
+- §6: добавлен нормативный абзац «Архитектурный контракт (решение №62)» — ACL приложения даёт доступ только к утверждённым ubus-методам; прямых UCI-разрешений нет; системные UCI-права штатных приложений OpenWrt/LuCI — отдельные ACL и не часть матрицы VPN Manager; сведения о сети интерфейс получает через собственные read-only ubus-методы.
+- §6 правило 4 переформулировано: UCI-разрешений нет ни на чтение, ни на запись; правило 8 уточнено ссылкой на ACL после №62.
+- Матрица ubus-методов §6 не изменялась; новых разрешений не добавлено.
+
+Сверка с ACL ветки №60 после корректировки (коммит `f9d0fac023f37a3a9a3afde3e3b2f7f99d08dcf9`, читалось через `git show`, без переключения ветки с изменениями):
+
+```text
+luci-app-vpnmanager          read_equal=true  write_equal=true
+luci-app-vpnmanager-control  read_equal=true  write_equal=true
+luci-app-vpnmanager-admin    read_equal=true  write_equal=true
+uci read = отсутствует
+uci write = отсутствует
+ubus ACL = соответствует матрице §6
+```
+
+Дополнительно проверено программно: JSON §6 валиден; в нём нет ключа `uci` и имён `dhcp`/`network`/`firewall`; `vpnmanager.operation` — отдельный объект; `operation.status` — read/control/admin; `operation.cancel` — только control; `backup.create`/`backup.restore`/`devices.forget` — только admin; legacy-методов нет.
+
+Ветка №60: `luci/acl.d/luci-app-vpnmanager.json` — удалён UCI read-блок (коммит `fix(rpcd): remove unnecessary UCI read ACL`, `f9d0fac`); `analysis/60-w11-acl-preparation-report.md` дополнен подразделом §6.4. В ветке №61 ACL-файл не изменялся.
+
+Границы: штатные ACL OpenWrt/LuCI не изменялись; `luci/menu.d` не изменялся; функциональный код LuCI не изменялся; `AGENTS.md`, `SKILL.md`, `Makefile`, `.gitignore` не изменялись; `main`, WSL, SDK, feeds и роутер не затрагивались; сборок и установок пакетов не было.
