@@ -437,7 +437,7 @@ diff w11-baseline-ubus.txt w11-after-ubus.txt
 | Проверок выполнено на устройстве | 0 из 12 |
 | PASS | 0 |
 | FAIL | 0 |
-| BLOCKED | 12 |
+| BLOCKED | 12 (этап 1; итог этапа 2 — §15.13) |
 | Полный последовательный прогон | не начинался |
 | **Статус W-11** | **NOT PASSED** |
 
@@ -459,3 +459,223 @@ diff w11-baseline-ubus.txt w11-after-ubus.txt
 8. Решение по подслучаю «некорректный ответ» критерия 12: принять как недоказуемый на штатном rpcd (D-4) либо разрешить fault injection через прокси-сокет.
 
 До получения этих разрешений никакие действия на роутере не выполняются, W-11 остаётся **NOT PASSED**.
+---
+
+## 15. Этап 2 — ограниченная проверка на целевом устройстве
+
+**Дата и время прогона:** 30.11.2026, 08:35–08:52 UTC (11:35–11:52 MSK); одно непрерывное подключение к устройству.
+**Ветка:** `task-69-w11-device-validation`, коммит `3706fb19ea88f6310282e15f17841bffa3c6ebfc` (код E2/E3 идентичен базовому `c5f1355`; отличие ветки — только документы).
+**Объём:** этап 2 задания — READ-ONLY инвентаризация, временный запуск бинарника из `/tmp`, временные сессии `session.create/grant/destroy`, HTTP к `127.0.0.1/ubus`.
+
+Раздел §13 описывает состояние на этапе 1; фактические статусы после прогона — в §15.13.
+
+### 15.1. Границы выполненных действий
+
+| Операция | Выполнена | Примечание |
+|---|---|---|
+| SSH-подключение, READ-ONLY инвентаризация | да | `ssh ax3000t`, алиас из E1 |
+| Сборка `vpnmand` из коммита #68 | да | `go build`, параметры §3.2 задания |
+| Копирование бинарника в `/tmp/w11`, запуск, остановка | да | `scp -O` (на устройстве нет `sftp-server`), `setsid` (нет `nohup`) |
+| `session.create` / `grant` / `destroy` | да | 4 временные сессии, TTL 300 с, все уничтожены |
+| HTTP к `127.0.0.1/ubus` | да | только loopback |
+| `SIGSTOP`/`SIGCONT`, остановка/перезапуск rpcd | **нет** | запрещено §4 задания |
+| Изменение UCI, ACL-файлов, `/etc`, установка пакетов | **нет** | |
+| Перезагрузка | **нет** | |
+
+### 15.2. Сборка, доставка и целостность бинарника
+
+| Параметр | Значение |
+|---|---|
+| Коммит сборки | `3706fb19ea88f6310282e15f17841bffa3c6ebfc` (код = `c5f1355`) |
+| Команда | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -buildvcs=false -o build/vpnmand-linux-arm64 ./cmd/vpnmand` |
+| Компилятор | `go1.27.4`, `CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, `GOARM64=v8.0` (из `go version -m`) |
+| Размер | 4 863 812 байт (совпадает с артефактом #68) |
+| SHA256 (локально) | `8fa544814e444e1d0c2c6c0e9f32a326aee47a3fa167909c02d3e78d10283dd1` |
+| SHA256 на устройстве | тот же (`sha256sum /tmp/w11/bin/vpnmand`) |
+| Формат | ELF64, `e_machine = 0xb7` (AArch64), статическая линковка |
+
+`make cross` не использовался: в Git Bash на рабочей машине нет GNU `make`; команда цели `cross` воспроизведена дословно вручную.
+
+### 15.3. Инвентаризация устройства (R-00)
+
+| Параметр | Факт 30.11.2026 08:35 UTC |
+|---|---|
+| OpenWrt | 25.12.6 `r33311-981c978eff`, `mediatek/filogic`, `aarch64_cortex-a53` |
+| Ядро | `6.12.112 #0 SMP Sat Oct 17 21:45:38 2026 aarch64` |
+| rpcd | `2026.10.04~d99f703e-r1` (+ `-mod-file`, `-iwinfo`, `-rpcsys`, `-ucode`, `-luci`, `-rrdns`) |
+| ubus / ubusd / libubus20251202 | `2026.06.28~24864e78-r2` |
+| uhttpd / uhttpd-mod-ubus | `2026.11.05~93b05e0b-r1` |
+| libubox20260213 | `2026.11.02~ff13b89e-r1` |
+| ubus-сокет | `/var/run/ubus/ubus.sock`, `srw-rw-rw- ubus:ubus` |
+| uhttpd | PID 2046, `-u /ubus -t 60`; `ubus_prefix=/ubus`, `script_timeout=60`, `no_ubusauth` не задан (rc=1), `ubus_socket` не задан (rc=1), флага `-a` нет |
+| rpcd | PID 1353, `/sbin/rpcd -s /var/run/ubus/ubus.sock -t 30`; `rpcd.@login[0]`: `username='root'`, `read='*'`, `write='*'` |
+| ACL-файлы | 9 файлов, `luci-app-vpnmanager.json` отсутствует (`grep -l vpnmanager` → rc=1) |
+| Объекты `vpnmanager.*` до запуска | 0 |
+| `/tmp` | tmpfs 116.7M, свободно 116.4M, посторонних каталогов теста нет |
+
+Расхождения с пинами подтверждены: `uhttpd` `93b05e0b` ≠ пин `373145f7`, `libubox` `ff13b89e` ≠ пин `7dd12784` (B-7 остаётся открытым как расхождение документации, на поведение не повлияло). `rpcd d99f703e` и `ubus 24864e78` совпадают с пинами.
+
+### 15.4. Запуск E2/E3 на реальном ubusd
+
+Запуск: `setsid ./bin/vpnmand -config /tmp/w11/config.json -state-dir /tmp/w11/state -log-level debug -ubus-socket /var/run/ubus/ubus.sock` (файла конфигурации нет → предупреждение и значения по умолчанию; `/etc/vpnmanager` не читался).
+
+| Свойство | Результат |
+|---|---|
+| Подключение к ubusd | установлено, `client_id=4022278124` |
+| Зарегистрировано объектов | **13** (`ubus list \| grep -c '^vpnmanager'`) |
+| Состояние ядра | `DISABLED_BY_USER`, `ready=true`, 5 компонентов |
+| Ошибки в журнале | нет |
+
+Реальные OBJID от ubusd (первый запуск): `vpnmanager` 237369542, `.config` 3975272999, `.servers` 3669668192, `.subscriptions` 4247458130, `.profiles` 2228524649, `.devices` 4227375761, `.policy` 467158881, `.maintenance` 2121457687, `.audit` 317306980, `.logs` 2360770097, `.diagnostics` 254860842, `.backup` 703019264, `.operation` 3689729483. Идентификаторы не совпадают ни с одним значением mock-стенда #68 — регистрация шла через настоящий ubusd.
+
+### 15.5. Тестовые сессии и проверка матрицы ACL реальным rpcd
+
+Сессии созданы `session.create` (без `session.login`, без пользовательских учётных данных), TTL 300 с, права выданы точечными `session.grant` со `scope="ubus"`.
+
+| Роль | SID (сокращённо) | Выдано |
+|---|---|---|
+| read | `sid:2b31d304` | 21 read-метод |
+| control | `sid:260e990b` | read + 24 control-метода |
+| admin | `sid:b25f670f` | read + 3 admin-метода (`backup.create/restore`, `devices.forget`) |
+| временная (для п. 12) | `sid:a97ca157` | `vpnmanager.status`, затем уничтожена |
+
+Наборы совпадают с `luci/acl.d/luci-app-vpnmanager.json` (три группы) и с матрицей №12/№60.
+
+Полная сверка через **реальный** `session.access` по всем 48 методам реестра:
+
+| Сессия | Проверено | Разрешено | Запрещено | Расхождений с матрицей |
+|---|---|---|---|---|
+| read | 48 | 21 | 27 | 0 |
+| control | 48 | 45 | 3 | 0 |
+| admin | 48 | 24 | 24 | 0 |
+
+**Отклонение от плана §8.4 (документационное, не дефект кода):** `session.grant` принимает объекты в формате пар `["object","method"]`, а не `["object","method1","method2"]`. При передаче списка методов применяется только первый элемент строки (наблюдалось: из `["vpnmanager.backup","list","create","restore"]` применён только `list`). Гранты выдаются последовательно и **сливаются**, поэтому наборы собраны из пар. Это следует учесть в run book для полного прогона W-11.
+
+**Ограничение метода (важно):** проверены решения rpcd для конкретных сессий, а не загрузка устройством ACL-файла приложения и связывание групп `read`/`control`/`admin` с пользователями. Файл ACL на устройстве отсутствует, единственная учётная запись — root с `'*'`; проверка групп через login по-прежнему невозможна без изменения UCI (B-2/B-3 остаются).
+
+### 15.6. Проверки по критериям (локальный CLI)
+
+Все вызовы — через реальные ubusd и rpcd; SID в журналах только `sid:<8>`.
+
+| № | Вызов | Ответ | Журнал демона | Статус |
+|---|---|---|---|---|
+| 1 | `vpnmanager.status` (read) | `VM_ERR_UNSUPPORTED` | — (allow) | PASS |
+| 1 | `vpnmanager.logs.tail` (read) | `VM_ERR_UNSUPPORTED` | — (allow) | PASS |
+| 2 | `vpnmanager.enable` (read) | `VM_ERR_FORBIDDEN` | `session_access_denied`, `sid:2b31d304` | PASS |
+| 3 | `vpnmanager.enable` (control) | `VM_ERR_UNSUPPORTED` | — | PASS |
+| 3 | `vpnmanager.operation.cancel` (control) | `VM_ERR_UNSUPPORTED` | — | PASS |
+| 4 | `vpnmanager.operation.status` (read/control/admin) | `VM_ERR_UNSUPPORTED` ×3 | — | PASS |
+| 5 | `backup.create`, `backup.restore`, `devices.forget` (read) | 3 × `VM_ERR_FORBIDDEN` | `session_access_denied` | PASS |
+| 5 | те же (control) | 3 × `VM_ERR_FORBIDDEN` | `session_access_denied` | PASS |
+| 5 | те же (admin) | 3 × `VM_ERR_UNSUPPORTED` | — | PASS |
+| 6 | `vpnmanager.status` без SID (local CLI) | `VM_ERR_FORBIDDEN` | `missing_sid`, `source=local`, `sid:<none>` | PASS |
+| 8 | `status` (read) + `user/username/actor/uid` | `VM_ERR_UNSUPPORTED` (права не изменились) | — | PASS |
+| 8 | `enable` (read) + те же поля | `VM_ERR_FORBIDDEN` | `session_access_denied` | PASS |
+| 9 | `enable` (read) из локального CLI, peer — root | `VM_ERR_FORBIDDEN` | `session_access_denied` | PASS |
+| 9 | код: `grep -rn "AttrUser\|AttrGroup\|SO_PEERCRED"` | только объявления `const.go:50-51`, чтений нет | — | PASS |
+| 10 | `session.access` read→`enable` = `false`, затем вызов | `false` + `VM_ERR_FORBIDDEN` | `session_access_denied` | PASS |
+
+`VM_ERR_UNSUPPORTED` после успешной авторизации трактован как «авторизация пройдена, обработчика нет», а не как отказ (соответствует §3.1 отчёта).
+
+### 15.7. Критерий 7 и HTTP-путь uhttpd
+
+Проверено на фактически установленном `uhttpd 2026.11.05~93b05e0b-r1` через `http://127.0.0.1/ubus`.
+
+| Запрос | Ответ | Статус |
+|---|---|---|
+| `params[0]` = нулевой SID | `-32002 Access denied` | PASS |
+| `params[0]` = `""` (нет SID) | `-32002 Access denied` | PASS |
+| `params[0]` = недействительный SID `deadbeef…` | `-32002 Access denied` | PASS |
+| `params[0]` = read-SID, запрещённый `vpnmanager.enable` | `-32002 Access denied` | PASS |
+| `params[0]` = read-SID, `vpnmanager.status` | `result:[0,{VM_ERR_UNSUPPORTED}]` | PASS |
+| `params[0]` = read-SID, `status` + `user/username/actor/uid` | `VM_ERR_UNSUPPORTED`, права не повышены | PASS |
+| `params[0]` = admin-SID, `backup.create` | `VM_ERR_UNSUPPORTED` | PASS |
+| `Authorization: Bearer <read-SID>` при нулевом `params[0]` | `-32002 Access denied` | наблюдение |
+
+Фактический механизм установленной ревизии: **SID берётся из `params[0]` JSON-RPC**, заголовок `Authorization: Bearer` на авторизацию вызова не влияет. uhttpd сам проверяет `session.access` для запрошенного object/function и отклоняет вызов `-32002` до обращения к демону; при разрешённом вызове он передаёт SID демону в аргументах (`ubus_rpc_session`), поэтому авторизация демона отрабатывает и по HTTP (`source=http` в журнале отказов).
+
+Ограничение: вызовы объекта `session` через `/ubus` нашими сессиями запрещены (нет прав на `session.*`) и также дают `-32002` — это ожидаемо и не является дефектом.
+
+### 15.8. Критерий 11 — audit actor и fallback SID
+
+| Подпроверка | Факт | Статус |
+|---|---|---|
+| Сессия без `username`: `session get` | `{"values":{}}` для read и admin — имени пользователя нет | подтверждено |
+| Демон не строит личность из `user`/`username`/`actor`/`uid` | ни одно из полей не читается (`§3.2`, §15.6 п. 8) | подтверждено |
+| Audit-запись операции с actor `sid:<8>` при отсутствии `username` | audit-подсистемы в коде нет: `vpnmanager.audit.*` — заглушки, `session.get` не вызывается, `RedactSID` используется только в журнале отказов | **не подтверждено** |
+
+**Статус критерия 11 — BLOCKED.** Требуется реализация (отдельным заданием, не в этом проверочном коммите): вызов `session.get` (или чтение `username` из ответа `session.access`-контекста), поле `actor` в audit-записи со значением `username` либо `sid:<8>` при его отсутствии, плюс регрессионные тесты: сессия с `username` → actor = username; сессия без `username` → actor = `sid:<8>`; полный SID не попадает в журнал и в audit-запись.
+
+### 15.9. Критерий 12 — отказы, таймаут, некорректный ответ
+
+| Подслучай | Факт | Статус |
+|---|---|---|
+| Невалидный SID (верхний регистр) | `VM_ERR_FORBIDDEN`, `malformed_sid`, `sid:<invalid>` | PASS |
+| SID неверной длины (10 символов) | `VM_ERR_FORBIDDEN`, `malformed_sid` (запись подавлена лимитером как дубль ключа `sid:<invalid>`) | PASS |
+| SID не строка (`12345`) | `VM_ERR_FORBIDDEN`, `malformed_sid`, `sid:<none>` | PASS |
+| Неизвестный SID (32 hex, сессии нет) | `VM_ERR_FORBIDDEN`, `unknown_session` (rpcd вернул статус 4), `sid:11112222` | PASS |
+| Уничтоженная сессия | до `destroy` — `VM_ERR_UNSUPPORTED`, после — `VM_ERR_FORBIDDEN`, `unknown_session` | PASS |
+| Повторы проверки прав | одна попытка `LOOKUP` + одна `INVOKE` на вызов (журнал: по одной записи на ключ) | PASS |
+| Дедлайн 2 с при недоступном/замороженном rpcd | **не проверялся**: `SIGSTOP`/остановка rpcd запрещены §4 | BLOCKED |
+| Некорректный ответ `session.access` | **не проверялся**: нужен test double, штатный rpcd такого не отдаёт | BLOCKED |
+| Ошибка связи с ubusd | **не проверялся**: требует остановки службы | BLOCKED |
+
+**Статус критерия 12 — PARTIAL**: подтверждены fail-closed при невалидном/неизвестном/уничтоженном SID и отсутствие повторов; таймаут и искажённый ответ не проверены.
+
+### 15.10. Штатное завершение и повторная регистрация
+
+| Действие | Результат |
+|---|---|
+| `kill -TERM` (PID 12684, cmdline проверен по `/proc/PID/cmdline`) | процесс завершился; журнал: «объекты сняты при остановке objects=13», «ubus-транспорт остановлен», «демон остановлен» |
+| `ubus list` после остановки | 0 объектов `vpnmanager.*` |
+| Повторный запуск | 13 объектов, **новые** OBJID (например `vpnmanager` 603198752 вместо 237369542) — кэша идентификаторов нет |
+| Вызов read-сессией после переподключения | `VM_ERR_UNSUPPORTED` — авторизация работает на новом соединении |
+
+### 15.11. Очистка и состояние устройства после прогона
+
+| Проверка | Результат |
+|---|---|
+| `session destroy` ×3 | rc=0; повторный `session access` → `Not found` у всех трёх SID |
+| Тестовый процесс | `pidof vpnmand` пусто, `ubus list` без `vpnmanager.*` |
+| `/tmp/w11` | удалён (`/tmp` снова 116.4M свободно) |
+| Системные службы | те же PID: ubusd 884, rpcd 1353, uhttpd 2046; не перезапускались |
+| `uci show rpcd` | без изменений: `username='root'`, `read='*'`, `write='*'` |
+| ACL-каталог | 9 файлов, `vpnmanager` отсутствует |
+| `uhttpd` | `ubus_prefix=/ubus`, `no_ubusauth` не задан — без изменений |
+| `/etc`, пакеты, firewall, сеть | не затрагивались |
+
+Полный SID не попал ни в отчёт, ни в журналы: в выводе и в отчёте только `sid:<8>`, временный файл `/tmp/w11/sids` (mode 600) удалён вместе с каталогом.
+
+### 15.12. Выявленные особенности и рекомендации
+
+| ID | Наблюдение | Доказательство | Действие |
+|---|---|---|---|
+| **D-8** | `session.grant` принимает пары `["object","method"]`; списки методов внутри строки усекаются до первого | §15.5: ACL admin-сессии сначала получил только `list` | исправить примеры в run book (§8.4) при полном прогоне; код не затрагивается |
+| **D-9** | uhttpd установленной ревизии берёт SID из `params[0]` JSON-RPC; `Authorization: Bearer` не участвует в авторизации; ACL проверяет сам uhttpd (`-32002`) | §15.7 | учесть в документации HTTP-интеграции (LuCI): SID передаётся в `params[0]` |
+| **D-10** | Лимитер журнала отказов (1 запись/ключ/с в `dispatch.go`) подавляет различные невалидные SID, у которых `RedactSID` совпадает (`sid:<invalid>`) | пропуск записи для SID неверной длины в §15.9 | приемлемо для защиты от флуда; при необходимости различать причину в агрегированной записи |
+| **D-11** | Критерий 11 не закрывается текущим кодом (нет `session.get` и audit actor) | §15.8 | отдельная реализация + тесты |
+| **D-12** | Критерий 12: таймаут и искажённый ответ не проверены из-за запрета на остановку rpcd | §15.9 | нужен отдельный этап с утверждённой процедурой восстановления или fault-injection через прокси-сокет |
+
+Дефектов в поведении E2/E3 в границах разрешённых проверок не обнаружено: ни один вызов не получил разрешение при отсутствии `access:true`, ни одна подмена полей в теле не повысила полномочия, объекты корректно снимаются и регистрируются заново.
+
+### 15.13. Итоговые статусы 12 критериев W-11
+
+| № | Критерий | Статус | Основание |
+|---|---|---|---|
+| 1 | read-сессия вызывает разрешённый read-метод | **PASS** | §15.6, два вызова, `session.access=true` |
+| 2 | read-сессия не выполняет control-операцию | **PASS** | `VM_ERR_FORBIDDEN` + `session_access_denied` |
+| 3 | control-сессия выполняет control-операцию (включая `operation.cancel`) | **PASS** | 2 × `VM_ERR_UNSUPPORTED` |
+| 4 | `operation.status` доступен read/control/admin | **PASS** | 3 × `VM_ERR_UNSUPPORTED` |
+| 5 | `backup.create`, `backup.restore`, `devices.forget` — только admin | **PASS** | 6 отказов + 3 разрешения |
+| 6 | вызов без SID из локального CLI отклонён | **PASS** | `missing_sid`, `source=local` |
+| 7 | вызов без SID через HTTP/uhttpd отклонён | **PASS** | 4 варианта `-32002` на реальном uhttpd |
+| 8 | подмена `user`/`username`/`actor`/`uid` не повышает полномочия | **PASS** | CLI и HTTP: права не изменились |
+| 9 | `req.acl.user`/`req.acl.group`/`SO_PEERCRED` не идентификатор | **PASS** | полей нет в коде; локальный root не даёт прав |
+| 10 | отрицательный `session.access` → отказ | **PASS** | `false` → `VM_ERR_FORBIDDEN` |
+| 11 | нет username → fallback `sid:<8>` в audit | **BLOCKED** | audit actor отсутствует в коде (§15.8) |
+| 12 | отказ/таймаут/некорректный ответ rpcd → fail-closed, 2 с, без повторов | **PARTIAL** | проверены SID-отказы и отсутствие повторов; таймаут и искажённый ответ — BLOCKED |
+
+**Итог:** 10 PASS, 1 PARTIAL, 1 BLOCKED, 0 FAIL.
+**Статус W-11: NOT PASSED** — критерии 11 и 12 не закрыты; PASS возможен только после реализации audit actor и отдельного разрешённого этапа для таймаута/искажённого ответа с полным последовательным прогоном всех 12 проверок.
+
+Дополнительно остаётся в силе ограничение метода проверки: разделение групп `read`/`control`/`admin` подтверждено через `session.grant` для конкретных сессий, а не через загрузку ACL-файла приложения при login (B-2/B-3).
