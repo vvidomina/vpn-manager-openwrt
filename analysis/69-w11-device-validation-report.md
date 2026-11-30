@@ -848,7 +848,7 @@ Watchdog пишет журнал в `/tmp/w11/watchdog.log`; при штатно
 | Коммит | `e033311` |
 | SHA256 `vpnmand` | `d87bf3b4ceec94978a10f666b0fa3ef91935f3bbdf5bd3900bc6fa98b7b9e890` |
 | SHA256 тестового бинарника `internal/ubus` | `875a0793ba9a25e222d65ccb10fe29dff4a9dcab5fa151eaff881c10f67c3d9c` |
-| Сборка | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0`, `-trimpath -buildvcs=false` |
+| Сборка | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0`; `vpnmand` — с `-trimpath -buildvcs=false`, тестовый бинарник — `go test -c` без `-trimpath` (поэтому его SHA отличается от trimpath-сборки) |
 | Формат | ELF64 AArch64, статически слинкован, без `INTERP` и `NEEDED` |
 | Устройство | AX3000T, OpenWrt 25.12.6 r33311-981c978eff, kernel 6.12.112 aarch64 |
 | Исходное состояние | объектов `vpnmanager.*` — 0; `ubusd` 884, `uhttpd` 2046, `rpcd` 15474 |
