@@ -8,6 +8,8 @@ BIN ?= vpnmand
 OUTDIR ?= build
 OUT ?= $(OUTDIR)/$(BIN)
 PKG ?= ./cmd/vpnmand
+# Целевая платформа: arm64 v8.0 (AX3000T, OpenWrt 25.12.6).
+GOARM64 ?= v8.0
 
 .PHONY: all build test vet fmt fmt-check cross clean
 
@@ -34,7 +36,8 @@ fmt-check:
 # Кросс-компиляция под целевую платформу без cgo (вне сборочного SDK OpenWrt).
 cross:
 	@mkdir -p $(OUTDIR)
-	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 $(GO) build -o $(OUTDIR)/$(BIN)-linux-arm64 $(PKG)
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=$(GOARM64) \
+		$(GO) build -trimpath -buildvcs=false -o $(OUTDIR)/$(BIN)-linux-arm64 $(PKG)
 
 clean:
 	rm -rf $(OUTDIR)

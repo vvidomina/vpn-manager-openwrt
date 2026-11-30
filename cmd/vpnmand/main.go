@@ -25,6 +25,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/ubus"
 )
 
 // Version — версия каркаса.
@@ -47,6 +48,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 	cfgPath := fs.String("config", "/etc/vpnmanager/config.json", "путь к файлу конфигурации")
 	stateDir := fs.String("state-dir", "/var/lib/vpnmanager", "каталог данных демона")
 	logLevel := fs.String("log-level", "info", "уровень логирования: debug|info|warn|error")
+	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "путь к Unix-сокету ubusd; пустое значение отключает регистрацию объектов")
 	showVersion := fs.Bool("version", false, "показать версию и выйти")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -122,6 +124,29 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 		log.Debug("внутренний health-ping", "ok", health.OK, "state", health.State, "ready", health.Ready)
 	}
 
+	// ubus-транспорт регистрирует 13 объектов реестра и обслуживает вызовы.
+	// В E2 авторизация всегда отказывает (DenyAuthorizer), бизнес-логики нет.
+	ubusCtx, stopUbus := context.WithCancel(ctx)
+	defer stopUbus()
+	ubusDone := make(chan struct{})
+	if *ubusSocket != "" {
+		srv, sErr := ubus.NewServer(ubus.Config{SocketPath: *ubusSocket, Logger: log})
+		if sErr != nil {
+			log.Error("ubus-сервер не создан", "error", sErr)
+			return 1
+		}
+		go func() {
+			defer close(ubusDone)
+			if runErr := srv.Run(ubusCtx); runErr != nil {
+				log.Error("ubus-транспорт завершился с ошибкой", "error", runErr)
+			}
+		}()
+		log.Info("ubus-транспорт запущен", "socket", *ubusSocket)
+	} else {
+		log.Info("ubus-транспорт отключён параметром -ubus-socket")
+		close(ubusDone)
+	}
+
 	waitForSignals(ctx, log, hupChannel(done))
 	log.Info("получен сигнал завершения")
 
@@ -130,6 +155,15 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 	if err := c.Stop(stopCtx); err != nil {
 		log.Error("завершение с ошибкой", "error", err)
 		return 1
+	}
+
+	// Объекты снимаются в ubus-транспорте; ожидание ограничено, чтобы
+	// недоступный ubusd не задерживал завершение демона.
+	stopUbus()
+	select {
+	case <-ubusDone:
+	case <-time.After(5 * time.Second):
+		log.Warn("ubus-транспорт не завершился за 5 с")
 	}
 	log.Info("демон остановлен")
 	return 0
