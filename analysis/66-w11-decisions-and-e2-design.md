@@ -304,11 +304,12 @@ UBUS_ATTR_SIGNATURE = {
 
 Входящий `INVOKE`: `OBJID`, `METHOD`, `USER`, `GROUP`, `DATA` (таблица аргументов + `ubus_rpc_session`), при необходимости `NO_REPLY`.
 
-Ответ на `INVOKE` — ровно одно сообщение:
+Ответ на `INVOKE` — два сообщения: `DATA` с таблицей ответа, затем `STATUS` с кодом 0. Так поступает libubus (`ubus_process_invoke` → `ubus_complete_deferred_request`); без завершающего `STATUS` вызывающий ждёт ответа до таймаута. Прежняя формулировка «ровно одно сообщение» была ошибочной — расхождение выявлено при реализации E2 (`analysis/67-e2-implementation-report.md` §5) и подтверждено исходниками закреплённого ubus.
 
 | Случай | Сообщение | Содержимое |
 |---|---|---|
 | Успех или прикладная ошибка | `DATA` (2) | `UBUS_ATTR_OBJID` = id нашего объекта; `UBUS_ATTR_DATA` = таблица ответа |
+| Завершение любого `DATA`-ответа | `STATUS` (1) | `UBUS_ATTR_OBJID` = id нашего объекта; `UBUS_ATTR_STATUS` = 0 |
 
 `seq` ответа = `seq` вызова; `peer` = `peer` вызова (id вызывающего). Это соответствует `ubus_send_reply` (`OBJID` + `DATA`, `seq`, `peer`) и требованию `ubusd_handle_response` (обязательны `OBJID` и `DATA` для `DATA`-сообщения).
 

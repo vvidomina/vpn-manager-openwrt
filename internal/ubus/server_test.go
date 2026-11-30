@@ -35,6 +35,19 @@ type mockUbusd struct {
 	adds    chan addSeen
 	removes chan uint32
 	replies chan *Message
+
+	// invokeFn позволяет тестам E3 подменить ответ rpcd; nil — access:true.
+	invokeFn    func(mockInvoke) ([]*msgTable, int32)
+	invokeAsync bool
+	calls       chan mockInvoke
+}
+
+// mockInvoke — разобранный исходящий INVOKE демона.
+type mockInvoke struct {
+	Object string
+	Method string
+	ObjID  uint32
+	Data   map[string]msgValue
 }
 
 type addSeen struct {
@@ -59,6 +72,7 @@ func newMockUbusd(t *testing.T) *mockUbusd {
 		adds:    make(chan addSeen, 128),
 		removes: make(chan uint32, 128),
 		replies: make(chan *Message, 256),
+		calls:   make(chan mockInvoke, 512),
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go m.acceptLoop()
@@ -133,16 +147,25 @@ func (m *mockUbusd) serveClient(c net.Conn, peer uint32) {
 				encodeBlobAttr(AttrObjID, encodeUint32(id)),
 				encodeBlobAttr(AttrStatus, encodeUint32(uint32(StatusOK))))
 		case MsgInvoke:
-			// Ответ на исходящий вызов демона (проверка Call).
 			id, _ := messageAttrUint32(msg, AttrObjID)
-			tbl := &msgTable{}
-			tbl.SetBool("access", true)
-			m.write(c, MsgData, msg.Seq, msg.Peer,
-				encodeBlobAttr(AttrObjID, encodeUint32(id)),
-				encodeBlobAttr(AttrData, tbl.marshal()))
-			m.write(c, MsgStatus, msg.Seq, msg.Peer,
-				encodeBlobAttr(AttrObjID, encodeUint32(id)),
-				encodeBlobAttr(AttrStatus, encodeUint32(uint32(StatusOK))))
+			method, _ := messageAttrString(msg, AttrMethod)
+			call := mockInvoke{Object: m.objectName(id), Method: method, ObjID: id}
+			if payload, ok := msg.attr(AttrData); ok {
+				call.Data, _ = parseMsgTable(payload)
+			}
+			select {
+			case m.calls <- call:
+			default:
+			}
+			m.mu.Lock()
+			fn := m.invokeFn
+			async := m.invokeAsync
+			m.mu.Unlock()
+			if async {
+				go m.replyInvoke(c, msg, call, fn)
+			} else {
+				m.replyInvoke(c, msg, call, fn)
+			}
 		case MsgData, MsgStatus:
 			select {
 			case m.replies <- msg:
@@ -150,6 +173,49 @@ func (m *mockUbusd) serveClient(c net.Conn, peer uint32) {
 			}
 		}
 	}
+}
+
+// replyInvoke формирует ответ на INVOKE так, как это делает libubus: DATA с
+// таблицей, затем STATUS. Оба сообщения несут OBJID объекта.
+func (m *mockUbusd) replyInvoke(c net.Conn, msg *Message, call mockInvoke, fn func(mockInvoke) ([]*msgTable, int32)) {
+	tables := []*msgTable{}
+	status := int32(StatusOK)
+	if fn != nil {
+		tables, status = fn(call)
+	} else {
+		t := &msgTable{}
+		t.SetBool("access", true)
+		tables = append(tables, t)
+	}
+	for _, t := range tables {
+		m.write(c, MsgData, msg.Seq, msg.Peer,
+			encodeBlobAttr(AttrObjID, encodeUint32(call.ObjID)),
+			encodeBlobAttr(AttrData, t.marshal()))
+	}
+	m.write(c, MsgStatus, msg.Seq, msg.Peer,
+		encodeBlobAttr(AttrObjID, encodeUint32(call.ObjID)),
+		encodeBlobAttr(AttrStatus, encodeUint32(uint32(status))))
+}
+
+func (m *mockUbusd) setInvoke(fn func(mockInvoke) ([]*msgTable, int32), async bool) {
+	m.mu.Lock()
+	m.invokeFn = fn
+	m.invokeAsync = async
+	m.mu.Unlock()
+}
+
+func (m *mockUbusd) objectName(id uint32) string {
+	if id == 5000 {
+		return "session"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for name, oid := range m.objIDs {
+		if oid == id {
+			return name
+		}
+	}
+	return ""
 }
 
 func (m *mockUbusd) write(c net.Conn, typ uint8, seq uint16, peer uint32, attrs ...[]byte) {
@@ -192,6 +258,8 @@ func (m *mockUbusd) activeConn() net.Conn {
 	}
 	return m.conns[len(m.conns)-1]
 }
+
+func (m *mockUbusd) closeListener() { _ = m.ln.Close() }
 
 func (m *mockUbusd) closeActiveConn() {
 	if c := m.activeConn(); c != nil {
