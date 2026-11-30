@@ -65,6 +65,9 @@ type Server struct {
 
 	ready     chan struct{}
 	readyOnce sync.Once
+
+	connMu sync.Mutex
+	cur    *conn
 }
 
 // NewServer проверяет реестр и заполняет значения по умолчанию.
@@ -117,6 +120,28 @@ func (s *Server) Ready() <-chan struct{} { return s.ready }
 
 // Dispatcher возвращает точку обработки вызовов (для тестов и диагностики).
 func (s *Server) Dispatcher() *Dispatcher { return s.dispatcher }
+
+// SetAuthorizer заменяет реализацию проверки прав до или во время работы.
+// nil возвращает безопасный режим DenyAuthorizer.
+func (s *Server) SetAuthorizer(a Authorizer) { s.dispatcher.SetAuthorizer(a) }
+
+// Caller реализует CallerProvider: отдаёт текущее соединение или nil, если
+// соединения с ubusd нет. После переподключения возвращается новое соединение,
+// поэтому закэшированный id объекта не используется.
+func (s *Server) Caller() Caller {
+	s.connMu.Lock()
+	defer s.connMu.Unlock()
+	if s.cur == nil {
+		return nil
+	}
+	return s.cur
+}
+
+func (s *Server) setCaller(c *conn) {
+	s.connMu.Lock()
+	s.cur = c
+	s.connMu.Unlock()
+}
 
 // Run подключается к ubusd и работает до отмены контекста. Потеря соединения
 // не завершает процесс: выполняется переподключение с ростом паузы
@@ -195,6 +220,7 @@ func (s *Server) connect(ctx context.Context) (*conn, error) {
 		return nil, err
 	}
 	s.log.Info("объекты зарегистрированы", "objects", len(s.objects))
+	s.setCaller(c)
 	s.readyOnce.Do(func() { close(s.ready) })
 	return c, nil
 }
@@ -203,6 +229,9 @@ func (s *Server) connect(ctx context.Context) (*conn, error) {
 // снимаются, активные обработчики получают ShutdownGrace, затем сокет
 // закрывается.
 func (s *Server) serve(ctx context.Context, c *conn) {
+	// Пока соединение не восстановлено, авторизация обязана отказывать.
+	defer s.setCaller(nil)
+
 	stop := make(chan struct{})
 	shutdownDone := make(chan struct{})
 
@@ -640,7 +669,14 @@ func (c *conn) request(ctx context.Context, typ uint8, peer uint32, attrs ...[]b
 		return nil, 0, err
 	}
 
-	actx, cancel := context.WithTimeout(ctx, c.cfg.RequestTimeout)
+	// Если у вызывающего есть свой дедлайн (авторизация: 2 с), он и является
+	// границей запроса. RequestTimeout применяется только к запросам без
+	// дедлайна — регистрации и снятию объектов при старте и остановке.
+	actx := ctx
+	cancel := func() {}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		actx, cancel = context.WithTimeout(ctx, c.cfg.RequestTimeout)
+	}
 	defer cancel()
 
 	var data []*Message

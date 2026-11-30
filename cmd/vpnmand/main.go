@@ -125,7 +125,8 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 	}
 
 	// ubus-транспорт регистрирует 13 объектов реестра и обслуживает вызовы.
-	// В E2 авторизация всегда отказывает (DenyAuthorizer), бизнес-логики нет.
+	// E3: право на объект и метод проверяется через rpcd session.access;
+	// бизнес-обработчиков по-прежнему нет.
 	ubusCtx, stopUbus := context.WithCancel(ctx)
 	defer stopUbus()
 	ubusDone := make(chan struct{})
@@ -135,6 +136,9 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 			log.Error("ubus-сервер не создан", "error", sErr)
 			return 1
 		}
+		// Единственная точка авторизации: реальный вызов rpcd session.access
+		// с дедлайном 2 с. Без соединения авторизатор отказывает.
+		srv.SetAuthorizer(ubus.NewSessionAuthorizer(srv))
 		go func() {
 			defer close(ubusDone)
 			if runErr := srv.Run(ubusCtx); runErr != nil {

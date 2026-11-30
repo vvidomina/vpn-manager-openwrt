@@ -41,6 +41,7 @@ func statusReply(code int32) *Reply {
 // Обработчики методов в E2 отсутствуют: после разрешения (которого в E2 не
 // бывает) вызывается заглушка, не выполняющая побочных действий.
 type Dispatcher struct {
+	mu         sync.RWMutex
 	authorizer Authorizer
 	log        logging.Logger
 	limiter    *denyLimiter
@@ -61,6 +62,24 @@ func newDispatcher(a Authorizer, log logging.Logger) *Dispatcher {
 		limiter:    newDenyLimiter(time.Second, time.Now),
 		timeout:    AuthorizeTimeout,
 	}
+}
+
+// SetAuthorizer заменяет реализацию проверки прав. Вызывается при старте
+// демона (E3 подключает SessionAuthorizer) и из тестов; nil означает
+// безопасный режим DenyAuthorizer. Метод безопасен для конкурентных вызовов.
+func (d *Dispatcher) SetAuthorizer(a Authorizer) {
+	if a == nil {
+		a = DenyAuthorizer{}
+	}
+	d.mu.Lock()
+	d.authorizer = a
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) authorizerFor() Authorizer {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.authorizer
 }
 
 // Handle выполняет разбор и проверку вызова в фиксированном порядке:
@@ -100,7 +119,7 @@ func (d *Dispatcher) Handle(ctx context.Context, obj Object, inv Invoke) *Reply 
 	}
 
 	actx, cancel := context.WithTimeout(ctx, d.timeout)
-	decision := d.authorizer.Authorize(actx, sid, obj.Name, method.Name)
+	decision := d.authorizerFor().Authorize(actx, sid, obj.Name, method.Name)
 	cancel()
 
 	if decision.Kind != DecisionAllow {
