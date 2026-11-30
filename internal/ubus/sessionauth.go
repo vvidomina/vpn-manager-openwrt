@@ -9,6 +9,9 @@ import (
 const (
 	sessionObject = "session"
 	sessionMethod = "access"
+	// sessionGetMethod — метод rpcd session.get, возвращающий данные сессии,
+	// включая username при наличии (№12 §6.4, W-11 критерий 11).
+	sessionGetMethod = "get"
 	// authScope — scope ACL, который проверяет uhttpd и rpcd
 	// (rpc_session_access(sid, "ubus", object, function)). Передаётся явно,
 	// хотя rpcd подставляет "ubus" по умолчанию.
@@ -157,4 +160,122 @@ func parseAccessReply(msgs []*Message) (bool, bool) {
 		return false, false
 	}
 	return access, true
+}
+
+// Audit actor (W-11 критерий 11): доверенная личность текущей сессии,
+// полученная через rpcd session.get. При отсутствии username применяется
+// безопасный fallback sid:<первые 8 символов SID>. Полный SID никогда не
+// возвращается и не журналируется.
+
+// Actor возвращает audit actor для заданного SID. Любая неопределённость
+// (ошибка, таймаут, некорректный ответ, отсутствие username) приводит к
+// fallback sid:<8>, а не к пустому значению и не к повышению прав.
+func (a *SessionAuthorizer) Actor(ctx context.Context, sid string) string {
+	return a.resolveActor(ctx, sid)
+}
+
+// resolveActor — внутренняя реализация: обращается к rpcd session.get и
+// извлекает username из поля values.username. При любой ошибке возвращает
+// fallback, не раскрывая SID.
+func (a *SessionAuthorizer) resolveActor(ctx context.Context, sid string) string {
+	fallback := RedactSID(sid)
+	if !ValidSID(sid) {
+		return fallback
+	}
+
+	var provider CallerProvider
+	if a != nil {
+		provider = a.provider
+	}
+	if provider == nil {
+		return fallback
+	}
+	caller := provider.Caller()
+	if caller == nil {
+		return fallback
+	}
+
+	// Дедлайн взаимодействия с rpcd — не более 2 с. Внешний контекст может
+	// задать только более короткий срок: WithTimeout выбирает ранний дедлайн.
+	actx, cancel := context.WithTimeout(ctx, AuthorizeTimeout)
+	defer cancel()
+
+	objID, err := caller.Lookup(actx, sessionObject)
+	if err != nil {
+		return fallback
+	}
+
+	req := &msgTable{}
+	req.SetString(sidField, sid)
+	// keys не передаём: session.get без keys возвращает все data, включая
+	// username. Это совместимо с rpcd get_policy (keys опционален).
+
+	msgs, status, err := caller.Call(actx, objID, sessionGetMethod, req.marshal())
+	if err != nil || status != StatusOK {
+		return fallback
+	}
+
+	username, ok := parseSessionUsername(msgs)
+	if !ok || username == "" {
+		return fallback
+	}
+	return username
+}
+
+// parseSessionUsername извлекает username из ответа session.get.
+// Ожидается ровно одно DATA-сообщение с таблицей values, внутри которой
+// может быть поле username строкового типа. Любая неоднозначность, неверный
+// тип, пустой или противоречивый ответ считаются некорректными.
+func parseSessionUsername(msgs []*Message) (string, bool) {
+	var (
+		dataNum       int
+		username      string
+		usernameFound bool
+		valuesFound   bool
+	)
+	for _, m := range msgs {
+		if m == nil || m.Type != MsgData {
+			continue
+		}
+		payload, ok := m.attr(AttrData)
+		if !ok {
+			continue
+		}
+		dataNum++
+		table, err := parseMsgTable(payload)
+		if err != nil {
+			return "", false
+		}
+
+		v, hasValues := table["values"]
+		if !hasValues {
+			continue
+		}
+		if v.typ != TypeTable {
+			return "", false
+		}
+		valuesFound = true
+		if u, ok := v.table["username"]; ok {
+			s, ok := u.string()
+			if !ok {
+				return "", false
+			}
+			if usernameFound && s != username {
+				return "", false
+			}
+			username, usernameFound = s, true
+		}
+	}
+	if dataNum != 1 {
+		return "", false
+	}
+	if !valuesFound {
+		// session.get всегда возвращает values; отсутствие — некорректный ответ.
+		// username вне values не принимается: контракт rpcd — values.username.
+		return "", false
+	}
+	if !usernameFound || username == "" {
+		return "", true
+	}
+	return username, true
 }
