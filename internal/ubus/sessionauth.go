@@ -195,14 +195,9 @@ func (a *SessionAuthorizer) resolveActor(ctx context.Context, sid string) string
 		return fallback
 	}
 
-	// Дедлайн взаимодействия с rpcd: 2 с, если вызывающий не задал свой.
-	actx := ctx
-	cancel := func() {}
-	if _, ok := ctx.Deadline(); !ok {
-		var c context.CancelFunc
-		actx, c = context.WithTimeout(ctx, AuthorizeTimeout)
-		cancel = c
-	}
+	// Дедлайн взаимодействия с rpcd — не более 2 с. Внешний контекст может
+	// задать только более короткий срок: WithTimeout выбирает ранний дедлайн.
+	actx, cancel := context.WithTimeout(ctx, AuthorizeTimeout)
 	defer cancel()
 
 	objID, err := caller.Lookup(actx, sessionObject)
@@ -252,18 +247,6 @@ func parseSessionUsername(msgs []*Message) (string, bool) {
 			return "", false
 		}
 
-		// Прямое поле username на верхнем уровне (на случай совместимости).
-		if v, ok := table["username"]; ok {
-			s, ok := v.string()
-			if !ok {
-				return "", false
-			}
-			if usernameFound && s != username {
-				return "", false
-			}
-			username, usernameFound = s, true
-		}
-
 		v, hasValues := table["values"]
 		if !hasValues {
 			continue
@@ -286,14 +269,12 @@ func parseSessionUsername(msgs []*Message) (string, bool) {
 	if dataNum != 1 {
 		return "", false
 	}
-	if !valuesFound && !usernameFound {
+	if !valuesFound {
 		// session.get всегда возвращает values; отсутствие — некорректный ответ.
+		// username вне values не принимается: контракт rpcd — values.username.
 		return "", false
 	}
-	if !usernameFound {
-		return "", true
-	}
-	if username == "" {
+	if !usernameFound || username == "" {
 		return "", true
 	}
 	return username, true

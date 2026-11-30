@@ -218,6 +218,28 @@ func TestTask69C11ActorTimeoutHonoured(t *testing.T) {
 	}
 }
 
+func TestTask69C11ActorCapsLongerParentDeadline(t *testing.T) {
+	f := newActorCaller()
+	f.delay = 3 * time.Second
+	f.msgs[validTestSID] = []*Message{valuesReply(t, func(v *msgTable) {
+		v.SetString("username", "alice")
+	})}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	got := NewSessionAuthorizer(f).Actor(ctx, validTestSID)
+	elapsed := time.Since(start)
+
+	if got != "sid:01234567" {
+		t.Fatalf("actor = %q, want fallback", got)
+	}
+	if elapsed > 2500*time.Millisecond {
+		t.Fatalf("2 s cap not honoured for longer parent deadline: %v", elapsed)
+	}
+}
+
 func TestTask69C11ActorInvalidSIDNoCall(t *testing.T) {
 	f := newActorCaller()
 	got := NewSessionAuthorizer(f).Actor(context.Background(), "NOT-A-SID")
@@ -268,13 +290,13 @@ func TestTask69C11ActorConcurrentSIDsDoNotMix(t *testing.T) {
 	}
 }
 
-func TestTask69C11ActorReplyUsernameAtTopLevel(t *testing.T) {
+func TestTask69C11ActorRejectsUsernameOutsideValues(t *testing.T) {
 	f := newActorCaller()
 	outer := &msgTable{}
 	outer.SetString("username", "bob")
 	f.msgs[validTestSID] = []*Message{dataMessage(t, outer)}
 
-	if got := NewSessionAuthorizer(f).Actor(context.Background(), validTestSID); got != "bob" {
-		t.Fatalf("actor = %q, want bob", got)
+	if got := NewSessionAuthorizer(f).Actor(context.Background(), validTestSID); got != "sid:01234567" {
+		t.Fatalf("actor = %q, want fallback for username outside values", got)
 	}
 }
