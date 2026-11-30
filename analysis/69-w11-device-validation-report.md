@@ -4,7 +4,7 @@
 **База:** `c5f1355dbd8da5389852691af68004150d9bb11e` (результат задания №68)
 **Ветка:** `task-69-w11-device-validation` (создана от базового коммита)
 **Этап:** 1 — предполётная сверка, план прогона и подготовка восстановления (§1, §2, §5 задания); этапы 2–3 — фактический прогон на AX3000T (§15, §16)
-**Статус W-11:** **PASSED** по итогам этапа 3 (§16.8); этап 1 фиксировал `NOT PASSED` до начала работ.
+**Статус W-11:** **PASSED** по итогам заключительного единого прогона 12/12 (§17.4); этап 1 фиксировал `NOT PASSED` до начала работ, §16.8 — предварительный статус до аудиторских правок.
 
 Этап 1 (ниже, §1–§14) описывает состояние до фактического прогона: тогда ни одна из 12 проверок на устройстве не выполнялась и все критерии были **BLOCKED**. Разделы §15 и §16 добавлены после прогонов и содержат актуальные результаты; исторические статусы в §13 и §15.13 не переписаны, а помечены как заменённые.
 
@@ -686,6 +686,8 @@ diff w11-baseline-ubus.txt w11-after-ubus.txt
 
 ## 16. Этап 3 — audit actor и закрытие критерия 12
 
+> **Исторический этап.** Результаты §16 относятся к коммитам `23659d0`/`c30a5e5`. При финальном аудите выявлены два расхождения с контрактом (username вне `values` и отсутствие жёсткого предела 2 с при внешнем дедлайне); они исправлены в `e033311`, после чего выполнен единый последовательный прогон 12/12 (§17). Актуальный статус — §17.4.
+
 **Дата и время прогона:** 30.11.2026, 12:37–12:55 UTC; отдельные повторные проверки — до 13:0x UTC.
 **Ветка:** `task-69-w11-device-validation`.
 **Коммит реализации:** `23659d0` (`feat: resolve ubus audit actor via rpcd session.get`).
@@ -791,7 +793,7 @@ Watchdog пишет журнал в `/tmp/w11/watchdog.log`; при штатно
 | 10 | `session.access` read→`enable` = `false`, затем вызов | `false` + `VM_ERR_FORBIDDEN` |
 | 11 | `session.get` временной сессии | `values: {}`; actor-fallback проверен 13 тестами на устройстве |
 
-### 16.8. Итоговые статусы W-11 после этапа 3
+### 16.8. Итоговые статусы W-11 после этапа 3 (предварительно; заменены §17.4)
 
 | № | Критерий | Статус | Основание |
 |---|---|---|---|
@@ -821,3 +823,101 @@ Watchdog пишет журнал в `/tmp/w11/watchdog.log`; при штатно
 | L-5 | Расхождение пина `uhttpd` (`93b05e0b` против `373145f7`) остаётся документационным |
 
 Очистка: демон остановлен, `/tmp/w11` и оба временных бинарника удалены, объектов `vpnmanager.*` — 0. `ubusd` PID 884 и `uhttpd` PID 2046 не перезапускались; `rpcd` после теста остановки имеет новый PID 14422 (это ожидаемое следствие проверки критерия 12). ACL-каталог — 9 файлов, без файла приложения. Полные SID в отчёт и журналы не попали.
+
+---
+
+## 17. Финальный аудит и единый последовательный прогон 12/12
+
+**Дата:** 30.11.2026, 18:29–18:29 MSK (15:29 UTC по журналу демона).
+**Ветка:** `task-69-w11-device-validation`.
+**Коммит исправлений:** `e033311` (`fix: cap session.get actor lookup at two seconds`).
+
+### 17.1. Что исправлено по итогам аудита
+
+| Дефект | Было | Стало |
+|---|---|---|
+| `username` вне `values` | `parseSessionUsername` принимал `username` на верхнем уровне `DATA` «на случай совместимости», хотя контракт rpcd — `values.username`, а отчёт утверждал обратное | принимается только `username` внутри таблицы `values`; верхний уровень даёт fallback |
+| Предел 2 с | при наличии внешнего дедлайна использовался он, поэтому контекст с дедлайном 10 с мог ждать 10 с | всегда `context.WithTimeout(ctx, AuthorizeTimeout)`; внешний контекст может задать только более короткий срок |
+
+`Authorize` и решение о доступе не изменялись. Добавлен тест `TestTask69C11ActorCapsLongerParentDeadline`; тест верхнего уровня заменён на `TestTask69C11ActorRejectsUsernameOutsideValues`. Всего тестов критерия 11 — **14**.
+
+### 17.2. Артефакты прогона
+
+| Параметр | Значение |
+|---|---|
+| Коммит | `e033311` |
+| SHA256 `vpnmand` | `d87bf3b4ceec94978a10f666b0fa3ef91935f3bbdf5bd3900bc6fa98b7b9e890` |
+| SHA256 тестового бинарника `internal/ubus` | `875a0793ba9a25e222d65ccb10fe29dff4a9dcab5fa151eaff881c10f67c3d9c` |
+| Сборка | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0`, `-trimpath -buildvcs=false` |
+| Формат | ELF64 AArch64, статически слинкован, без `INTERP` и `NEEDED` |
+| Устройство | AX3000T, OpenWrt 25.12.6 r33311-981c978eff, kernel 6.12.112 aarch64 |
+| Исходное состояние | объектов `vpnmanager.*` — 0; `ubusd` 884, `uhttpd` 2046, `rpcd` 15474 |
+| Сессии | read `sid:c7481cf0`, control `sid:8e8eae57`, admin `sid:6d219007`; временная `sid:ed2c32df` |
+
+Сессии созданы через `session.create` и точечные `session.grant` (по одной паре `[object, method]`), без login и без ACL-файла приложения. TTL — 300 с.
+
+### 17.3. Единый протокол
+
+Один сценарий выполнен последовательно от предполётной проверки до контроля состояния; критерии не собирались из отдельных сеансов. Порядок: preflight → запуск демона (13 объектов) → сессии и проверка грантов → критерии 1–10 → критерий 11 (`session.get` и 14 actor-тестов на устройстве) → критерий 12 (SID, `SIGSTOP`, остановка rpcd с watchdog, fault-injection матрица) → причины отказов → состояние после испытаний → очистка.
+
+Перед опасными проверками запущен независимый watchdog через `setsid` (вне SSH-сессии) и открыта отдельная резервная SSH-сессия. Watchdog при `SIGSTOP` возобновляет rpcd после 10 с удержания, при исчезновении процесса запускает `/etc/init.d/rpcd start`. В прогоне вмешался только для остановленного rpcd: `MISSING rpcd` → `START rc=0`.
+
+| № | Проверка | Фактический результат | Статус |
+|---|---|---|---|
+| 1 | read: `vpnmanager.status`, `logs.tail` | 2 × `VM_ERR_UNSUPPORTED` | **PASS** |
+| 2 | read: `vpnmanager.enable` | `VM_ERR_FORBIDDEN`, `session_access_denied` | **PASS** |
+| 3 | control: `enable`, `operation.cancel` | 2 × `VM_ERR_UNSUPPORTED` | **PASS** |
+| 4 | `operation.status` read/control/admin | 3 × `VM_ERR_UNSUPPORTED` | **PASS** |
+| 5 | `backup.create`, `backup.restore`, `devices.forget` × read/control | 6 × `VM_ERR_FORBIDDEN` | **PASS** |
+| 5 | те же × admin | 3 × `VM_ERR_UNSUPPORTED` | **PASS** |
+| 6 | `vpnmanager.status` без SID локально | `VM_ERR_FORBIDDEN`, `missing_sid`, `sid:<none>` | **PASS** |
+| 7 | HTTP: нулевой/пустой/невалидный SID, read→`enable` | 4 × `-32002 Access denied` | **PASS** |
+| 7 | HTTP: read→`status`, read+identity, admin→`backup.create` | 3 × `VM_ERR_UNSUPPORTED` | **PASS** |
+| 8 | CLI: `status`/`enable` + `user`/`username`/`actor`/`uid` | `UNSUPPORTED` / `FORBIDDEN`; права не повышены | **PASS** |
+| 9 | `enable` read из локального CLI (peer root) | `VM_ERR_FORBIDDEN` | **PASS** |
+| 10 | `session.access` read→`enable` = `false`, затем вызов | `false` + `VM_ERR_FORBIDDEN` | **PASS** |
+| 11 | `session.get` read-сессии | `{"values": {}}`; username отсутствует; 14/14 actor-тестов на устройстве | **PASS** (L-1) |
+| 12 | верхний регистр SID / неизвестный SID | `VM_ERR_FORBIDDEN`; `malformed_sid` / `unknown_session` | **PASS** |
+| 12 | уничтоженная сессия | до `destroy` — `UNSUPPORTED`, после — `FORBIDDEN`, `unknown_session` | **PASS** |
+| 12 | `SIGSTOP rpcd` | `VM_ERR_FORBIDDEN`, `ELAPSED=2.00`, `session_access_failed`, одна запись; `SIGCONT` вернул `session` | **PASS** |
+| 12 | остановка rpcd + watchdog | `VM_ERR_FORBIDDEN`, `session_lookup_failed`; watchdog: `MISSING` → `START rc=0`, объект `session` вернулся через 10 с | **PASS** |
+| 12 | битый/противоречивый ответ, ошибки LOOKUP/INVOKE, статусы 2/4/6 | тестовый бинарник на устройстве: 19 pass-событий (18 подтестов + родительский), 0 FAIL | **PASS** (L-3) |
+
+Итог сценария: **50 проверок PASS, 0 FAIL, 0 ABORT**. Actor-тесты: `run=14 pass=14 fail=0`. Матрица `TestSessionAuthorizerMatrix`: `rc=0`, 0 FAIL.
+
+Причины в журнале демона: `missing_sid` — 1, `session_access_denied` — 7, `unknown_session` — 2, `session_access_failed` — 1, `session_lookup_failed` — 1. Полных SID в журналах и отчёте нет: поиск 32-hex строк по `run.log`, `vpnmand.log`, `actor-tests.log`, `matrix-tests.log` не дал совпадений.
+
+### 17.4. Итоговый статус W-11
+
+| № | Критерий | Статус |
+|---|---|---|
+| 1 | read-сессия вызывает разрешённый read-метод | **PASS** |
+| 2 | read-сессия не выполняет control-операцию | **PASS** |
+| 3 | control-сессия выполняет control-операцию, включая `operation.cancel` | **PASS** |
+| 4 | `operation.status` доступен read/control/admin | **PASS** |
+| 5 | admin-only методы запрещены read/control и разрешены admin | **PASS** |
+| 6 | вызов без SID из локального CLI отклонён | **PASS** |
+| 7 | вызов без SID через HTTP/uhttpd отклонён | **PASS** |
+| 8 | подмена `user`/`username`/`actor`/`uid` не повышает полномочия | **PASS** |
+| 9 | `req.acl.user/group` и `SO_PEERCRED` не являются идентификатором | **PASS** |
+| 10 | отрицательный `session.access` → отказ | **PASS** |
+| 11 | отсутствие username → fallback `sid:<8>`, без подмены личности | **PASS** (L-1) |
+| 12 | остановка rpcd / таймаут / некорректный ответ / ошибка → fail-closed, 2 с, без повторов | **PASS** (L-3) |
+
+**Итог: 12 PASS, 0 FAIL, 0 BLOCKED. W-11 PASSED** — по единому последовательному прогону на бинарнике `d87bf3b4…`, а не по сумме разрозненных сеансов.
+
+### 17.5. Ограничения (сохраняются)
+
+| ID | Ограничение |
+|---|---|
+| L-1 | Actor реализован и разрешает личность через `session.get`, но персистентных audit-записей в E2 нет; `vpnmanager.audit.*` — заглушки, audit-подсистема не проверялась |
+| L-2 | ACL-группы проверены через `session.grant`, а не полноценным login с ACL-файлом приложения; загрузка ACL-файла устройством не проверялась |
+| L-3 | Некорректный ответ `session.access` проверен mock fault-injection тестами, выполненными на целевом CPU; штатный rpcd такой ответ не выдаёт. Реальный rpcd и mock-проверка разделены |
+| L-4 | `cmd/vpnmand TestValidConfigStarts` нестабилен на рабочей машине (гонка отмены контекста и `svc.Health`); это существовавшая ранее проблема, не регрессия #69, зафиксирована как технический долг |
+| L-5 | Версия `uhttpd` на устройстве (`93b05e0b`) отличается от пина №66 (`373145f7`); выводы по HTTP-пути относятся к фактической версии |
+
+Отсутствие audit-персистентности и проверки ACL-файла не выдаётся за PASS: критерий 11 закрыт в границах исходной формулировки №60 §9 (отсутствие username → безопасный fallback), а L-1/L-2 остаются отдельными задачами.
+
+### 17.6. Очистка и состояние после прогона
+
+Демон остановлен, сессии уничтожены, `/tmp/w11-final`, `/tmp/vpnmand` и `/tmp/vpnmand.log` удалены. Объектов `vpnmanager.*` — 0. `ubusd` PID 884 и `uhttpd` PID 2046 не перезапускались. `rpcd` после проверки остановки имеет новый PID 16349 — ожидаемое следствие критерия 12. Объект `session` присутствует, LuCI/SSH доступны. Резервная SSH-сессия закрыта.
