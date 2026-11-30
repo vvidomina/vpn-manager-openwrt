@@ -48,6 +48,12 @@ func writeConfig(t *testing.T, dir, body string) string {
 	return path
 }
 
+// Тесты не подключаются к реальному ubusd: транспорт отключается явно.
+func ubusOffArgs(extra ...string) []string {
+	args := []string{"-ubus-socket", ""}
+	return append(args, extra...)
+}
+
 func TestVersionFlag(t *testing.T) {
 	var buf bytes.Buffer
 	if code := run([]string{"-version"}, &buf); code != 0 {
@@ -79,7 +85,7 @@ func TestInvalidConfigKeepsDaemonRunning(t *testing.T) {
 	path := writeConfig(t, dir, `{"schema_version":9}`)
 
 	var buf syncBuffer
-	code := runWith([]string{"-config", path, "-state-dir", dir}, &buf, closedChannel())
+	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0 (демон не должен падать): %s", code, buf.String())
 	}
@@ -99,7 +105,7 @@ func TestMissingConfigUsesDefaults(t *testing.T) {
 	dir := t.TempDir()
 
 	var buf syncBuffer
-	code := runWith([]string{"-config", filepath.Join(dir, "нет.json"), "-state-dir", dir}, &buf, closedChannel())
+	code := runWith(ubusOffArgs("-config", filepath.Join(dir, "нет.json"), "-state-dir", dir), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}
@@ -117,7 +123,7 @@ func TestValidConfigStarts(t *testing.T) {
 	path := writeConfig(t, dir, `{"schema_version":1,"intent":"enabled"}`)
 
 	var buf syncBuffer
-	code := runWith([]string{"-config", path, "-state-dir", dir, "-log-level", "debug"}, &buf, closedChannel())
+	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir, "-log-level", "debug"), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}
@@ -173,11 +179,14 @@ func TestSIGTERMStopsDaemon(t *testing.T) {
 	path := writeConfig(t, dir, `{"schema_version":1,"intent":"disabled"}`)
 
 	var buf syncBuffer
-	code := runWith([]string{"-config", path, "-state-dir", dir}, &buf, closedChannel())
+	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}
 	out := buf.String()
+	if !strings.Contains(out, "ubus-транспорт отключён") {
+		t.Fatalf("отключение ubus не зарегистрировано: %q", out)
+	}
 	if !strings.Contains(out, "получен сигнал завершения") {
 		t.Fatalf("завершение не зарегистрировано: %q", out)
 	}
