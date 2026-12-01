@@ -117,9 +117,11 @@ apk_owner() {
 		is_test_root && return 1
 		return 2
 	fi
-	out="$(apk info -W "$path" 2>/dev/null)" || return 2
-	[ -n "$out" ] && return 0
-	return 1
+	out="$(apk info -W "$path" 2>/dev/null)"
+	rc=$?
+	[ "$rc" -eq 0 ] && [ -n "$out" ] && return 0
+	[ "$rc" -eq 1 ] && return 1
+	return 2
 }
 
 require_no_apk_package() {

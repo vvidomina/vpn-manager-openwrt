@@ -93,7 +93,7 @@ for root in $ROOTS; do
 	printf 'ordinary-%s\n' "$i" > "$R$root/newdir-$i/ordinary-$i.bin"
 	printf 'unknown-%s\n' "$i" > "$R$root/unknown-$i.name"
 	printf 'deep-%s\n' "$i" > "$R$root/newdir-$i/deep-$i/deep-$i.bin"
-	if grep -Fq "ordinary-$i.bin" "$R/etc/vpnmanager-test/manifest.json" || grep -Fq "unknown-$i.name" "$R/etc/vpnmanager-test/manifest.json"; then
+	if grep -Fq "ordinary-$i.bin" "$R/etc/vpnmanager-test/manifest.json" || grep -Fq "unknown-$i.name" "$R/etc/vpnmanager-test/manifest.json" || grep -Fq "deep-$i.bin" "$R/etc/vpnmanager-test/manifest.json"; then
 		bad "тестовые объекты $root попали в старый manifest"
 	else
 		ok "объекты $root отсутствуют в старом manifest"
