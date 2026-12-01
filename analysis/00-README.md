@@ -149,7 +149,7 @@
 | [`69-main-integration-report.md`](69-main-integration-report.md) | Задание №69: интеграция в `main`, merge `16c34aa`, проверки и очистка веток |
 | [`71-lifecycle-scripts-spec.md`](71-lifecycle-scripts-spec.md) | **Новый.** Задание №71: спецификация lifecycle — init.d/procd, Test Build `test-install.sh`, manifest, `test-remove.sh` (обычный режим и `--all`), APK install/upgrade/remove/reinstall, `sysupgrade`; статусы, ошибки, exit codes и матрица 30 сценариев |
 | [`71-lifecycle-scripts-spec-report.md`](71-lifecycle-scripts-spec-report.md) | **Новый.** Отчёт №71: исходный SHA, ветка, файлы, противоречия, проверки, открытые вопросы и SHA коммитов |
-| [`73-xray-build-comparison.md`](73-xray-build-comparison.md) | **Новый.** Задание №73: сравнение Full и Minimal Xray — commit/tag, локальный patch, размеры бинарника/APK/установленного payload, функциональные проверки, риски и влияние на D-04 |
+| [`73-xray-build-comparison.md`](73-xray-build-comparison.md) | **Новый.** Задание №73: сравнение вариантов сборки Xray — commit/tag, локальный patch, размеры бинарника/APK/установленного payload, функциональные проверки, риски и влияние на D-04. Исследование завершено; решением владельца зафиксирован единственный вариант — полная штатная upstream-сборка Xray (D-15, №14 §12), Minimal отвергнут |
 
 Исторические документы сохраняют прежние формулировки (Blocklists, P0/P4, DNS Manager, `server_health` и т. п.) и приводятся только как история; действующими требованиями они не являются.
 
