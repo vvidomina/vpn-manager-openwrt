@@ -5,21 +5,36 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/sbin/vpnmand
-CONFIG=/etc/vpnmanager/config.json
-STATE_DIR=/var/lib/vpnmanager
+CONFIG=/etc/vpnmanager/settings.json
+RUNTIME_DIR=/tmp/vpnmanager
+LOCK_DIR=/var/run/vpn-manager
+LOG_DIR=/var/log/vpnmanager
+
+# Runtime, lock and log directories are created here so the daemon starts with
+# the approved modes. The persistent /etc/vpnmanager tree and settings.json are
+# created by the daemon's Storage layer, not by this script.
+prepare_runtime_dirs() {
+	mkdir -p "$RUNTIME_DIR" "$RUNTIME_DIR/tx" "$LOCK_DIR" "$LOG_DIR" || return 1
+	chmod 0700 "$RUNTIME_DIR" "$RUNTIME_DIR/tx" "$LOCK_DIR" || return 1
+	chmod 0755 "$LOG_DIR" || return 1
+}
 
 start_service() {
+	prepare_runtime_dirs || {
+		echo "vpnmanager: cannot prepare runtime directories" >&2
+		return 1
+	}
 	procd_open_instance
-	# Демон работает в foreground; фоновый режим не используется.
-	procd_set_param command "$PROG" -config "$CONFIG" -state-dir "$STATE_DIR" -log-level info
-	# Утверждённая политика перезапуска (№07 §7).
+	# The daemon runs in the foreground; procd owns the process lifecycle.
+	procd_set_param command "$PROG" -config "$CONFIG" -runtime-dir "$RUNTIME_DIR" -log-level info
+	# Approved restart policy (document 07 section 7).
 	procd_set_param respawn 3600 5 5
 	procd_set_param stdout 1
 	procd_set_param stderr 1
+	# reload restarts the instance only when the settings hash changed.
 	procd_set_param file "$CONFIG"
 	procd_close_instance
 }
 
-service_triggers() {
-	procd_add_reload_trigger "vpnmanager"
-}
+# No UCI configuration: /etc/config/vpnmanager is neither read nor created, and
+# no reload trigger for it is registered. VPN intent lives only in settings.json.
