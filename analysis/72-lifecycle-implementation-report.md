@@ -89,7 +89,7 @@
 - `c0e2062` — staging payload вне package metadata.
 - `f061589` — отклонённая попытка `DEPENDS:=!xray-core`; заменена в `a545f6b`.
 - `a545f6b` — fail-closed xray-core check и исключение `vpmtestctl` из APK.
-- Отчёт №72 — следующий commit этой ветки.
+- Отчёт №72 — `80a1ce7`.
 
 Ветка запушена: `origin/task-72-lifecycle-implementation`. `main` не изменялся после `e65f29c`. Merge №72 не выполнялся.
 
