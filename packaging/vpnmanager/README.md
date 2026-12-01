@@ -15,6 +15,12 @@ cp -a build/test/root packaging/vpnmanager/root
 ship `/etc/vpnmanager/`, `settings.json`, Xray runtime config, logs or locks.
 `logrotate` is not a dependency because W-15 is still open.
 
+OpenWrt 25.12.6's SDK does not yet translate `CONFLICTS` into apk metadata
+(the upstream backport landed after this SDK). `postinst` therefore fails closed
+when `apk info -e xray-core` succeeds. A target image built from an SDK with the
+backport gets the native conflict dependency as well. The test helper
+`vpmtestctl` is removed from the APK payload.
+
 The actual APK metadata, resolver conflict with `xray-core`, hook order and
 upgrade behavior were not verified in №72 unless the report records a successful
 SDK build. Do not treat this skeleton as a tested package.

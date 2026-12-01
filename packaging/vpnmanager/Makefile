@@ -12,10 +12,6 @@ define Package/vpnmanager
   CATEGORY:=Network
   TITLE:=VPN Manager for OpenWrt
   CONFLICTS:=xray-core
-  # OpenWrt 25.12 SDKs before the CONFLICTS→apk backport pass only DEPENDS to
-  # apk mkpkg. "!xray-core" is apk's conflict dependency and is harmless on
-  # SDKs that already translate CONFLICTS themselves.
-  DEPENDS:=!xray-core
 endef
 
 define Package/vpnmanager/description
@@ -34,12 +30,20 @@ endef
 
 define Package/vpnmanager/install
 	$(CP) $(PKG_BUILD_DIR)/payload/. $(1)/
+	rm -f $(1)/usr/libexec/vpnmanager/vpmtestctl
+	rmdir $(1)/usr/libexec/vpnmanager 2>/dev/null || true
 endef
 
 define Package/vpnmanager/postinst
 #!/bin/sh
 # default_postinst уже выполнил enable/start. Не создаём данные и не
 # перезаписываем settings. На upgrade гарантируем новый бинарник.
+# OpenWrt 25.12.6 SDK не передаёт CONFLICTS в apk metadata; fail-closed
+# проверка не даёт считать установку успешной при внешнем xray-core.
+if command -v apk >/dev/null 2>&1 && apk info -e xray-core >/dev/null 2>&1; then
+	echo "vpnmanager: пакет xray-core установлен; используйте только встроенный Xray" >&2
+	exit 1
+fi
 if [ -n "$${PKG_UPGRADE:-}" ]; then
 	/etc/init.d/vpnmanager restart >/dev/null 2>&1 || {
 		echo "vpnmanager: сервис не перезапущен после upgrade" >&2
