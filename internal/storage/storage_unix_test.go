@@ -31,6 +31,43 @@ func TestEnsureRootAndDirModes(t *testing.T) {
 	}
 }
 
+// Existing managed directories are brought to the documented mode.
+func TestExistingDirectoryModeIsTightened(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "vpnmanager")
+	if err := os.Mkdir(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, "last-good"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(root, "last-good"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	st, err := New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRoot(DirMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureDir("last-good", DirMode); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, filepath.Join(root, "last-good")} {
+		info, statErr := os.Stat(dir)
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Mode().Perm() != 0o700 {
+			t.Fatalf("%s mode = %v, expected 0700", dir, info.Mode().Perm())
+		}
+	}
+}
+
 func TestRootSymlinkRefused(t *testing.T) {
 	target := t.TempDir()
 	link := filepath.Join(t.TempDir(), "link")

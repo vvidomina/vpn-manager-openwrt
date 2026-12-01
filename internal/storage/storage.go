@@ -88,9 +88,11 @@ func (s *Store) Path(name string) (string, error) {
 		return "", vmerrors.New(vmerrors.CodeInvalidArgument, "storage.path", "empty file name")
 	}
 	// filepath.IsAbs does not treat "/etc/passwd" as absolute on Windows, so
-	// leading separators and volume names are checked explicitly.
+	// leading separators and volume names are checked explicitly. A drive
+	// prefix is rejected on every platform so the same names are refused
+	// regardless of the host filesystem.
 	if filepath.IsAbs(name) || filepath.VolumeName(name) != "" ||
-		strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) {
+		strings.HasPrefix(name, "/") || strings.HasPrefix(name, `\`) || isDrivePrefix(name) {
 		return "", vmerrors.New(vmerrors.CodeInvalidArgument, "storage.path", "invalid file name: "+name)
 	}
 	for _, part := range strings.Split(filepath.ToSlash(name), "/") {
@@ -124,6 +126,13 @@ func (s *Store) ensureRoot(perm os.FileMode) error {
 		if !info.IsDir() {
 			return vmerrors.New(vmerrors.CodeStorage, "storage.root", "root is not a directory: "+s.root)
 		}
+		// The store owns its layout: an existing root is brought to the
+		// documented mode instead of keeping a weaker one.
+		if info.Mode().Perm() != perm {
+			if err := s.ops.chmod(s.root, perm); err != nil {
+				return mapError("storage.root.chmod", err)
+			}
+		}
 		return nil
 	}
 	if !os.IsNotExist(err) {
@@ -145,8 +154,9 @@ func (s *Store) ensureRoot(perm os.FileMode) error {
 	return nil
 }
 
-// EnsureDir creates the directory name inside the root with perm. Existing
-// directories keep their mode; symbolic links and non-directories are refused.
+// EnsureDir creates the directory name inside the root with perm. An existing
+// managed directory is brought to perm; symbolic links and non-directories are
+// refused.
 func (s *Store) EnsureDir(name string, perm os.FileMode) error {
 	path, err := s.Path(name)
 	if err != nil {
@@ -169,6 +179,12 @@ func (s *Store) EnsureDir(name string, perm os.FileMode) error {
 		}
 		if !info.IsDir() {
 			return vmerrors.New(vmerrors.CodeStorage, "storage.mkdir", "path exists and is not a directory: "+name)
+		}
+		// Managed directories are kept at their documented mode.
+		if info.Mode().Perm() != perm {
+			if err := s.ops.chmod(path, perm); err != nil {
+				return mapError("storage.mkdir.chmod", err)
+			}
 		}
 		return nil
 	case os.IsNotExist(err):
@@ -378,6 +394,16 @@ func (s *Store) writeAtomic(name string, data []byte, perm os.FileMode, exclusiv
 
 // String implements fmt.Stringer for diagnostics.
 func (s *Store) String() string { return fmt.Sprintf("storage{root=%s}", s.root) }
+
+// isDrivePrefix reports a Windows drive prefix such as "C:" or "c:/" in a
+// name. It is checked on every platform so path validation is consistent.
+func isDrivePrefix(name string) bool {
+	if len(name) < 2 || name[1] != ':' {
+		return false
+	}
+	c := name[0]
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
 
 // mapError converts a filesystem error into the project error codes.
 func mapError(op string, err error) error {
