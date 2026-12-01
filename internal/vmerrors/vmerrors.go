@@ -19,6 +19,7 @@ const (
 	CodeTimeout         Code = "VM_ERR_TIMEOUT"
 	CodeInternal        Code = "VM_ERR_INTERNAL"
 	CodeStorage         Code = "VM_ERR_STORAGE"
+	CodeNoSpace         Code = "VM_ERR_NO_SPACE"
 	CodeValidation      Code = "VM_ERR_VALIDATION"
 	CodeInvalidState    Code = "VM_ERR_INVALID_STATE"
 	CodeRolledBack      Code = "VM_ERR_ROLLED_BACK"

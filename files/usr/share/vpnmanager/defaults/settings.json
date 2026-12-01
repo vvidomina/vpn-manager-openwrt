@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "intent": "disabled",
+  "strategy": "random",
+  "selection_mode": "auto",
+  "manual_server_id": null,
+  "direct_on_failure": true,
+  "subscription": {
+    "autoupdate": {
+      "enabled": false,
+      "interval_hours": 24
+    }
+  },
+  "udp": {
+    "allowlist": []
+  },
+  "ui": {
+    "show_advanced": false
+  }
+}

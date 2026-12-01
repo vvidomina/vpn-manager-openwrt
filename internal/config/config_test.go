@@ -1,6 +1,7 @@
 package config
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -8,119 +9,179 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-// memReader — минимальная реализация Reader для тестов.
+// memReader is a minimal Reader for tests.
 type memReader map[string][]byte
 
 func (m memReader) Read(name string) ([]byte, error) {
 	if data, ok := m[name]; ok {
 		return data, nil
 	}
-	return nil, vmerrors.New(vmerrors.CodeNotFound, "mem.read", "нет файла: "+name)
+	return nil, vmerrors.New(vmerrors.CodeNotFound, "mem.read", "no file: "+name)
 }
 
-// failReader имитирует ошибку хранилища, отличную от отсутствия файла.
+// failReader simulates a storage failure that is not a missing file.
 type failReader struct{}
 
-func (failReader) Read(name string) ([]byte, error) {
-	return nil, vmerrors.New(vmerrors.CodeStorage, "mem.read", "ввод-вывод недоступен")
+func (failReader) Read(string) ([]byte, error) {
+	return nil, vmerrors.New(vmerrors.CodeStorage, "mem.read", "io unavailable")
 }
 
 func TestDefault(t *testing.T) {
 	cfg := Default()
-	if cfg.Intent != IntentDisabled {
-		t.Fatalf("intent по умолчанию = %q, ожидался disabled", cfg.Intent)
+	if cfg.SchemaVersion != SchemaVersion || cfg.Intent != IntentDisabled ||
+		cfg.Strategy != StrategyRandom || cfg.SelectionMode != SelectionAuto {
+		t.Fatalf("unexpected defaults: %+v", cfg)
 	}
-	if cfg.Strategy != StrategyRandom {
-		t.Fatalf("стратегия по умолчанию = %q, ожидалась random", cfg.Strategy)
+	if cfg.ManualServerID != nil || !cfg.DirectOnFail {
+		t.Fatalf("unexpected override/failure defaults: %+v", cfg)
 	}
-	if !cfg.DirectOnFail {
-		t.Fatal("direct_on_failure по умолчанию должен быть включён")
+	if cfg.Subscription.Autoupdate.Enabled || cfg.Subscription.Autoupdate.IntervalHours != 24 {
+		t.Fatalf("unexpected autoupdate defaults: %+v", cfg.Subscription)
+	}
+	if cfg.UDP.Allowlist == nil || len(cfg.UDP.Allowlist) != 0 || cfg.UI.ShowAdvanced {
+		t.Fatalf("unexpected udp/ui defaults: %+v", cfg)
 	}
 	if err := cfg.Validate(); err != nil {
-		t.Fatalf("значения по умолчанию не проходят валидацию: %v", err)
+		t.Fatalf("defaults do not validate: %v", err)
 	}
 }
 
 func TestParseMinimal(t *testing.T) {
 	cfg, err := Parse(strings.NewReader(`{"schema_version":1,"intent":"enabled"}`))
 	if err != nil {
-		t.Fatalf("неожиданная ошибка: %v", err)
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if cfg.Intent != IntentEnabled || cfg.Strategy != StrategyRandom || !cfg.DirectOnFail {
-		t.Fatalf("не применены значения по умолчанию: %+v", cfg)
+		t.Fatalf("defaults not applied: %+v", cfg)
+	}
+	if cfg.UDP.Allowlist == nil {
+		t.Fatal("allowlist must be normalized to an empty array")
 	}
 }
 
 func TestParseErrors(t *testing.T) {
-	cases := []struct {
-		name string
-		in   string
-	}{
-		{"пустой файл", "   "},
-		{"нет schema_version", `{"intent":"enabled"}`},
-		{"версия схемы", `{"schema_version":2}`},
-		{"неизвестное поле", `{"schema_version":1,"nftables":true}`},
-		{"недопустимый intent", `{"schema_version":1,"intent":"maybe"}`},
-		{"недопустимая стратегия", `{"schema_version":1,"strategy":"fastest"}`},
-		{"порты", `{"schema_version":1,"udp_allowlist":[{"from":0,"to":53}]}`},
-		{"обратный диапазон", `{"schema_version":1,"udp_allowlist":[{"from":53,"to":10}]}`},
-		{"битый json", `{"schema_version":`},
+	cases := map[string]string{
+		"empty":                 "   ",
+		"no schema_version":     `{"intent":"enabled"}`,
+		"schema version":        `{"schema_version":2}`,
+		"unknown field":         `{"schema_version":1,"nftables":true}`,
+		"superseded field":      `{"schema_version":1,"monitor":{}}`,
+		"legacy flat allowlist": `{"schema_version":1,"udp_allowlist":[{"from":53,"to":53}]}`,
+		"invalid intent":        `{"schema_version":1,"intent":"maybe"}`,
+		"invalid strategy":      `{"schema_version":1,"strategy":"fastest"}`,
+		"invalid selection":     `{"schema_version":1,"selection_mode":"pinned"}`,
+		"override with auto":    `{"schema_version":1,"manual_server_id":"srv_1"}`,
+		"manual without id":     `{"schema_version":1,"selection_mode":"manual"}`,
+		"port zero":             `{"schema_version":1,"udp":{"allowlist":[{"from":0,"to":53}]}}`,
+		"reverse range":         `{"schema_version":1,"udp":{"allowlist":[{"from":53,"to":10}]}}`,
+		"interval":              `{"schema_version":1,"subscription":{"autoupdate":{"interval_hours":5}}}`,
+		"log level":             `{"schema_version":1,"logs":{"level":"trace"}}`,
+		"broken json":           `{"schema_version":`,
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := Parse(strings.NewReader(tc.in))
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse(strings.NewReader(in))
 			if err == nil {
-				t.Fatal("ожидалась ошибка, получено nil")
+				t.Fatal("expected an error")
 			}
 			if got := vmerrors.CodeOf(err); got != vmerrors.CodeValidation {
-				t.Fatalf("код ошибки = %q, ожидался VM_ERR_VALIDATION (%v)", got, err)
+				t.Fatalf("code = %q, expected VM_ERR_VALIDATION (%v)", got, err)
 			}
 		})
 	}
 }
 
-func TestLoadMissingFile(t *testing.T) {
-	cfg, found, err := Load(memReader{}, "config.json")
+// A read/write cycle must not drop a supported field.
+func TestMarshalPreservesSupportedFields(t *testing.T) {
+	in := `{
+	  "schema_version": 1,
+	  "intent": "enabled",
+	  "strategy": "leastPing",
+	  "selection_mode": "manual",
+	  "manual_server_id": "srv_abc",
+	  "direct_on_failure": false,
+	  "subscription": {"autoupdate": {"enabled": true, "interval_hours": 6}},
+	  "udp": {"allowlist": [{"from": 443, "to": 443}]},
+	  "ui": {"show_advanced": true},
+	  "logs": {"level": "warning"}
+	}`
+	cfg, err := ParseBytes([]byte(in))
 	if err != nil {
-		t.Fatalf("отсутствие файла не должно быть ошибкой: %v", err)
+		t.Fatalf("parse: %v", err)
+	}
+	body, err := Marshal(cfg)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	back, err := ParseBytes(body)
+	if err != nil {
+		t.Fatalf("re-parse: %v\n%s", err, body)
+	}
+	if !reflect.DeepEqual(cfg, back) {
+		t.Fatalf("round trip changed the document:\nbefore %+v\nafter  %+v", cfg, back)
+	}
+	for _, want := range []string{`"manual_server_id": "srv_abc"`, `"level": "warning"`, `"interval_hours": 6`} {
+		if !strings.Contains(string(body), want) {
+			t.Fatalf("field %s missing from %s", want, body)
+		}
+	}
+}
+
+func TestMarshalWritesNullOverride(t *testing.T) {
+	body, err := Marshal(Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), `"manual_server_id": null`) {
+		t.Fatalf("null override missing: %s", body)
+	}
+	if !strings.Contains(string(body), `"allowlist": []`) {
+		t.Fatalf("empty allowlist missing: %s", body)
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	cfg, found, err := Load(memReader{}, SettingsFileName)
+	if err != nil {
+		t.Fatalf("a missing file is not an error: %v", err)
 	}
 	if found {
-		t.Fatal("found должен быть false")
+		t.Fatal("found must be false")
 	}
 	if cfg.Intent != IntentDisabled {
-		t.Fatalf("ожидались значения по умолчанию, получено %+v", cfg)
+		t.Fatalf("defaults expected, got %+v", cfg)
 	}
 }
 
 func TestLoadInvalidFileIsReported(t *testing.T) {
-	r := memReader{"config.json": []byte(`{"schema_version":9}`)}
-	cfg, found, err := Load(r, "config.json")
+	r := memReader{SettingsFileName: []byte(`{"schema_version":9}`)}
+	cfg, found, err := Load(r, SettingsFileName)
 	if err == nil {
-		t.Fatal("ожидалась ошибка валидации")
+		t.Fatal("expected a validation error")
 	}
 	if !vmerrors.Is(err, vmerrors.CodeValidation) {
-		t.Fatalf("ожидался VM_ERR_VALIDATION, получено %v", err)
+		t.Fatalf("expected VM_ERR_VALIDATION, got %v", err)
 	}
 	if !found {
-		t.Fatal("файл существует: found должен быть true")
+		t.Fatal("file exists: found must be true")
 	}
-	if cfg.SchemaVersion != 0 || cfg.Intent != "" || cfg.Strategy != "" || len(cfg.UDPAllowlist) != 0 {
-		t.Fatalf("при ошибке валидации конфигурация не должна подменяться: %+v", cfg)
+	if cfg.SchemaVersion != 0 || cfg.Intent != "" {
+		t.Fatalf("invalid configuration must not be substituted: %+v", cfg)
 	}
 }
 
 func TestLoadStorageFailureIsNotMissingFile(t *testing.T) {
-	if _, _, err := Load(failReader{}, "config.json"); !vmerrors.Is(err, vmerrors.CodeStorage) {
-		t.Fatalf("ожидался VM_ERR_STORAGE, получено %v", err)
+	if _, _, err := Load(failReader{}, SettingsFileName); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("expected VM_ERR_STORAGE, got %v", err)
 	}
 }
 
 func TestLoadRejectsEmptyArguments(t *testing.T) {
-	if _, _, err := Load(nil, "config.json"); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
-		t.Fatalf("ожидался VM_ERR_INVALID_ARGUMENT для nil-хранилища, получено %v", err)
+	if _, _, err := Load(nil, SettingsFileName); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
+		t.Fatalf("expected VM_ERR_INVALID_ARGUMENT for nil storage, got %v", err)
 	}
 	if _, _, err := Load(memReader{}, "  "); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
-		t.Fatalf("ожидался VM_ERR_INVALID_ARGUMENT для пустого имени, получено %v", err)
+		t.Fatalf("expected VM_ERR_INVALID_ARGUMENT for an empty name, got %v", err)
 	}
 }
 
@@ -129,19 +190,70 @@ func TestLoadThroughStorage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := `{"schema_version":1,"intent":"enabled","strategy":"leastPing","udp_allowlist":[{"from":53,"to":53}]}`
-	if err := store.WriteAtomic("config.json", []byte(body), 0o600); err != nil {
-		t.Fatalf("запись через Storage: %v", err)
+	body := `{"schema_version":1,"intent":"enabled","strategy":"leastPing","udp":{"allowlist":[{"from":53,"to":53}]}}`
+	if err := store.WriteAtomic(SettingsFileName, []byte(body), 0o600); err != nil {
+		t.Fatalf("storage write: %v", err)
 	}
 
-	cfg, found, err := Load(store, "config.json")
+	cfg, found, err := Load(store, SettingsFileName)
 	if err != nil {
-		t.Fatalf("неожиданная ошибка: %v", err)
+		t.Fatalf("unexpected error: %v", err)
 	}
 	if !found || cfg.Intent != IntentEnabled || cfg.Strategy != StrategyLeastPing {
-		t.Fatalf("конфигурация прочитана неверно: found=%v cfg=%+v", found, cfg)
+		t.Fatalf("settings read incorrectly: found=%v cfg=%+v", found, cfg)
 	}
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("валидация прочитанной конфигурации: %v", err)
+	if len(cfg.UDP.Allowlist) != 1 || cfg.UDP.Allowlist[0].From != 53 {
+		t.Fatalf("allowlist not mapped: %+v", cfg.UDP.Allowlist)
+	}
+}
+
+func TestParseLegacyMapsFields(t *testing.T) {
+	in := `{"schema_version":1,"intent":"enabled","strategy":"roundRobin","direct_on_failure":false,"udp_allowlist":[{"from":443,"to":443}]}`
+	cfg, err := ParseLegacy([]byte(in))
+	if err != nil {
+		t.Fatalf("legacy parse: %v", err)
+	}
+	if cfg.Intent != IntentEnabled || cfg.Strategy != StrategyRoundRobin || cfg.DirectOnFail {
+		t.Fatalf("fields not mapped: %+v", cfg)
+	}
+	if len(cfg.UDP.Allowlist) != 1 || cfg.UDP.Allowlist[0].To != 443 {
+		t.Fatalf("allowlist not mapped: %+v", cfg.UDP.Allowlist)
+	}
+	if cfg.SelectionMode != SelectionAuto || cfg.Subscription.Autoupdate.IntervalHours != 24 {
+		t.Fatalf("canonical defaults not applied: %+v", cfg)
+	}
+}
+
+// Unknown and superseded legacy fields are ignored, never carried over.
+func TestParseLegacyIgnoresUnknownAndSupersededFields(t *testing.T) {
+	in := `{"schema_version":1,"intent":"enabled","monitor":{"x":1},"recovery":true,
+	  "server_health":{},"last_working_server":"srv_1","proxy_fallback":true,
+	  "udp":{"mode":"proxy"},"dns":{"mode":"doh"},"logs":{"rotate_size_mb":5},"unknown":"x"}`
+	cfg, err := ParseLegacy([]byte(in))
+	if err != nil {
+		t.Fatalf("legacy parse: %v", err)
+	}
+	if cfg.Intent != IntentEnabled {
+		t.Fatalf("intent not mapped: %+v", cfg)
+	}
+	if len(cfg.UDP.Allowlist) != 0 || cfg.Logs != nil {
+		t.Fatalf("superseded fields leaked: %+v", cfg)
+	}
+}
+
+func TestParseLegacyRejectsInvalidDocuments(t *testing.T) {
+	cases := map[string]string{
+		"empty":      " ",
+		"broken":     `{"intent":`,
+		"schema 2":   `{"schema_version":2}`,
+		"bad intent": `{"intent":"maybe"}`,
+		"bad ports":  `{"udp_allowlist":[{"from":0,"to":1}]}`,
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			if _, err := ParseLegacy([]byte(in)); !vmerrors.Is(err, vmerrors.CodeValidation) {
+				t.Fatalf("expected VM_ERR_VALIDATION, got %v", err)
+			}
+		})
 	}
 }
