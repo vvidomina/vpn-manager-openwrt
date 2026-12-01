@@ -1,7 +1,6 @@
 # Task 75 report — R3: Storage, persistent data and procd integration
 
-Status: **implemented and host/Linux-verified; procd lifecycle verification BLOCKED; one owner
-decision open (`term_timeout`)**. This is R3 only, not release readiness.
+Status: **implemented and host/Linux-verified; procd lifecycle verification BLOCKED; owner decision applied (`term_timeout 20`)**. This is R3 only, not release readiness.
 
 ## 1. Base state and branch
 
@@ -204,24 +203,17 @@ behaviour on OpenWrt 25.12.6.
 | Item | Status | Detail |
 |---|---|---|
 | E-05 procd lifecycle | **BLOCKED** | no procd/OpenWrt runtime available; needs an OpenWrt container or the AX3000T window |
-| `term_timeout` | **NEEDS OWNER DECISION** | see below |
-| graceful stop under procd | **BLOCKED** | depends on `term_timeout` |
+| `term_timeout` | **DECIDED: 20 seconds** | `procd_set_param term_timeout 20` is now in the init script; target behaviour remains unverified |
+| graceful stop under procd | **BLOCKED** | configuration is set; E-05 must verify actual shutdown behaviour on target procd |
 | `/etc/vpnmanager` creation on the router, `sysupgrade` keep | `[Т]` | device/SDK only |
 | APK packaging, install hooks, conflict with `xray-core` | out of scope (R8) | not touched |
 | Xray, launcher, `flock`, gRPC, policy, DNS | out of scope (R4–R7) | not implemented |
 | `fsync`/`rename` behaviour on the overlay filesystem | `[Т]` | host filesystem only |
 
-### 5.1 Stop timeout recommendation
+### 5.1 Owner decision applied
 
-Measured from the current code: `Core.Stop` runs under a 10-second context, and after it the daemon waits up
-to 5 seconds for the ubus transport, so the worst-case graceful shutdown is about 15 seconds. OpenWrt procd
-uses a default `term_timeout` of 5 seconds before it sends `SIGKILL`, so with the current configuration procd
-can kill the daemon before its own graceful sequence finishes; a graceful stop therefore is **not** proven.
+The owner approved `procd_set_param term_timeout 20`. The init script now allows 20 seconds for termination: up to 15 seconds for the current graceful shutdown sequence plus a 5-second margin. This resolves the configuration decision, but it does **not** prove graceful shutdown under procd. E-05 remains BLOCKED until the actual OpenWrt 25.12.6 procd lifecycle test is run.
 
-The previous proposal `term_timeout 20` is a `[П]` item and was not copied. This task did not add
-`term_timeout`. Recommendation for the owner: set `procd_set_param term_timeout 20` (15 s worst case plus
-5 s margin). This is a separate decision because it changes the process lifecycle contract; the value was not
-added to the init script.
 
 ## 6. Files changed
 
