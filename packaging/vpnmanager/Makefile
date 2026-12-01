@@ -20,16 +20,16 @@ define Package/vpnmanager/description
 endef
 
 define Build/Prepare
-	mkdir -p $(PKG_BUILD_DIR)
+	mkdir -p $(PKG_BUILD_DIR)/payload
 	@test -d $(CURDIR)/root || (echo "packaging/vpnmanager/root отсутствует; заполните из build/test/root" >&2; false)
-	$(CP) $(CURDIR)/root/. $(PKG_BUILD_DIR)/
+	$(CP) $(CURDIR)/root/. $(PKG_BUILD_DIR)/payload/
 endef
 
 define Build/Compile
 endef
 
 define Package/vpnmanager/install
-	$(CP) $(PKG_BUILD_DIR)/. $(1)/
+	$(CP) $(PKG_BUILD_DIR)/payload/. $(1)/
 endef
 
 define Package/vpnmanager/postinst
