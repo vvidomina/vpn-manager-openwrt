@@ -12,6 +12,10 @@ define Package/vpnmanager
   CATEGORY:=Network
   TITLE:=VPN Manager for OpenWrt
   CONFLICTS:=xray-core
+  # OpenWrt 25.12 SDKs before the CONFLICTS→apk backport pass only DEPENDS to
+  # apk mkpkg. "!xray-core" is apk's conflict dependency and is harmless on
+  # SDKs that already translate CONFLICTS themselves.
+  DEPENDS:=!xray-core
 endef
 
 define Package/vpnmanager/description
