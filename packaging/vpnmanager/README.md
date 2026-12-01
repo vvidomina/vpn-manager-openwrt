@@ -21,6 +21,9 @@ when `apk info -e xray-core` succeeds. A target image built from an SDK with the
 backport gets the native conflict dependency as well. The test helper
 `vpmtestctl` is removed from the APK payload.
 
-The actual APK metadata, resolver conflict with `xray-core`, hook order and
-upgrade behavior were not verified in №72 unless the report records a successful
-SDK build. Do not treat this skeleton as a tested package.
+The package was built with the OpenWrt 25.12.6 mediatek/filogic SDK as
+`vpnmanager-0.2.0-r1.apk`; payload contents were extracted and checked. The
+25.12.6 SDK still lacks the upstream `CONFLICTS`→apk backport, so the APK metadata
+does not contain a native conflict; `postinst` performs a fail-closed
+`apk info -e xray-core` check instead. Do not claim a native resolver conflict on
+this SDK. Hook order and upgrade behavior on a router were not exercised.
