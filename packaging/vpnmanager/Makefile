@@ -56,17 +56,6 @@ fi
 exit 0
 endef
 
-define Package/vpnmanager/preinst
-#!/bin/sh
-# Fail before extraction when an external xray-core is already installed.
-# This is required because this 25.12.6 SDK does not emit native apk conflicts.
-if command -v apk >/dev/null 2>&1 && apk info -e xray-core >/dev/null 2>&1; then
-	echo "vpnmanager: пакет xray-core уже установлен; установка отклонена" >&2
-	exit 1
-fi
-exit 0
-endef
-
 define Package/vpnmanager/prerm
 #!/bin/sh
 # default_prerm уже выполнил disable/stop. Проверяем фактическое завершение;
