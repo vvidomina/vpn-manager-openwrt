@@ -125,3 +125,9 @@
 ## 10. Уточнение №72
 
 После реализации №72: `settings.json` создаёт Storage (OQ-71-13), init создаёт только runtime/log/lock-каталоги; прежняя формулировка №71 о создании settings в init заменена в спецификации. Реализованы Test Build install/remove, manifest v1, минимальный Xray process manager и рекурсивная очистка шести корней. APK/SDK, hooks, `sysupgrade`, W-15/logrotate и реальный Xray не проверены; см. отчёт №72.
+
+**Дополнение №72-A.** OQ-71-01…13 в отчёте №72 приведены к исходной нумерации
+этого документа; добавлены тесты всех шести корней и symlink-сценариев, mock
+APK ownership и BusyBox-проверка. Native conflict `vpnmanager`/`xray-core` в
+SDK 25.12.6 остаётся BLOCKED; `postinst` не откатывает установку. Подробно —
+№72 §8.

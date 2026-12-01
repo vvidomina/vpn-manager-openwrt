@@ -16,10 +16,13 @@ ship `/etc/vpnmanager/`, `settings.json`, Xray runtime config, logs or locks.
 `logrotate` is not a dependency because W-15 is still open.
 
 OpenWrt 25.12.6's SDK does not yet translate `CONFLICTS` into apk metadata
-(the upstream backport landed after this SDK). `postinst` therefore fails closed
-when `apk info -e xray-core` succeeds. A target image built from an SDK with the
-backport gets the native conflict dependency as well. The test helper
-`vpmtestctl` is removed from the APK payload.
+(the upstream backport landed after this SDK). `postinst` reports an error when
+`apk info -e xray-core` succeeds, but apk 3.0.5 still leaves the package and its
+payload installed after that error. A `pre-install` guard was tested and did not
+prevent extraction; it was removed. Native conflict is therefore **BLOCKED** on
+this SDK, not provided by `postinst`. Build with an SDK containing the backport
+to obtain the real apk dependency. The test helper `vpmtestctl` is removed from
+the APK payload.
 
 The package was built with the OpenWrt 25.12.6 mediatek/filogic SDK as
 `vpnmanager-0.2.0-r1.apk`; payload contents were extracted and checked. The
