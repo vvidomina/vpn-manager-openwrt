@@ -413,7 +413,7 @@ stateDiagram-v2
 | Загрузка | `rc.d` запускает `vpnmand`; конфигурация читается один раз; невалидная конфигурация **не** завершает процесс (`config=Invalid`, `DEGRADED`) |
 | Ручной запуск | `/etc/init.d/vpnmanager start`; повторный запуск при работающем экземпляре — no-op procd |
 | Старт при занятой блокировке Xray | `vpnmand` остаётся работающим в диагностическом `DEGRADED` с причиной в Report; второй экземпляр не стартует, чужой процесс не завершается; бесконечного respawn-цикла нет (§8.2.1) |
-| `stop` | `SIGTERM` → Core останавливает движок и дочерний Xray → выход ≤10 с; затем procd добивает по `term_timeout` `[Т]` |
+| `stop` | `SIGTERM` → Core выполняет graceful shutdown (до 10 с) и ожидает остановки ubus (до 5 с); init задаёт `term_timeout 20` (5 с запаса). Фактическое поведение под procd остаётся `[Т]` до E-05. |
 | `reload` | перезапуск только при изменении наблюдаемого файла; иначе no-op |
 | `restart` | stop + start, безусловно |
 | Ошибка конфигурации | процесс жив, `ConfigInvalid`, API доступен, сеть не меняется |
@@ -901,7 +901,7 @@ W-11 выполнен на устройстве (PASSED, №69); остаточ�
 
 Зависимости: R1 (W-11) выполнен, R2 — транспорт реализован, остаточная работа по событиям и бизнес-логике; R7 не начинается без R5; R9 — только после R1–R8; любой пункт, требующий сети, — только в окне с откатом.
 
-**Статус R3 после задания №75.** Реализованы Storage (`internal/storage`), канонические настройки и defaults (`internal/config`, `internal/bootstrap`), миграция `config.json` → `settings.json`, CLI и runtime-пути (`cmd/vpnmand`), procd init-скрипт без UCI. H-08 и H-09 — PASS на host и в Linux WSL2 (POSIX-права, symlink, read-only, ENOSPC, конкурентная инициализация); миграционные сценарии 1–12 — PASS. **E-05 — BLOCKED**: в окружении нет procd/OpenWrt, поэтому start/stop/restart/reload/respawn/stdout/stderr и поведение под procd не проверены, `sh -n` их не заменяет. `term_timeout` не добавлен и требует отдельного решения владельца (рекомендация — 20 с при расчётных ≤15 с graceful stop). Проверки на роутере, SDK/APK, `sysupgrade`, Xray, launcher, gRPC и сетевой политике остаются `[Т]`. R3 не означает готовности к Release Candidate. Отчёт — №75.
+**Статус R3 после задания №75.** Реализованы Storage (`internal/storage`), канонические настройки и defaults (`internal/config`, `internal/bootstrap`), миграция `config.json` → `settings.json`, CLI и runtime-пути (`cmd/vpnmand`), procd init-скрипт без UCI. H-08 и H-09 — PASS на host и в Linux WSL2 (POSIX-права, symlink, read-only, ENOSPC, конкурентная инициализация); миграционные сценарии 1–12 — PASS. **E-05 — BLOCKED**: в окружении нет procd/OpenWrt, поэтому start/stop/restart/reload/respawn/stdout/stderr и поведение под procd не проверены, `sh -n` их не заменяет. `term_timeout 20` добавлен в init-скрипт по решению владельца; E-05 остаётся BLOCKED, поэтому фактическая остановка под целевым procd не подтверждена. Проверки на роутере, SDK/APK, `sysupgrade`, Xray, launcher, gRPC и сетевой политике остаются `[Т]`. R3 не означает готовности к Release Candidate. Отчёт — №75.
 
 ---
 
