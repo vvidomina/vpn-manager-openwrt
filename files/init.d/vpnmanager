@@ -29,6 +29,8 @@ start_service() {
 	procd_set_param command "$PROG" -config "$CONFIG" -runtime-dir "$RUNTIME_DIR" -log-level info
 	# Approved restart policy (document 07 section 7).
 	procd_set_param respawn 3600 5 5
+	# Core.Stop may take up to 15 seconds; allow a 5-second shutdown margin.
+	procd_set_param term_timeout 20
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	# reload restarts the instance only when the settings hash changed.
