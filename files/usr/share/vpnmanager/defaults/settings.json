@@ -1,0 +1,6 @@
+{
+  "schema_version": 1,
+  "intent": "disabled",
+  "strategy": "random",
+  "direct_on_failure": true
+}

@@ -149,6 +149,7 @@
 | [`69-main-integration-report.md`](69-main-integration-report.md) | Задание №69: интеграция в `main`, merge `16c34aa`, проверки и очистка веток |
 | [`71-lifecycle-scripts-spec.md`](71-lifecycle-scripts-spec.md) | **Новый.** Задание №71: спецификация lifecycle — init.d/procd, Test Build `test-install.sh`, manifest, `test-remove.sh` (обычный режим и `--all`), APK install/upgrade/remove/reinstall, `sysupgrade`; статусы, ошибки, exit codes и матрица 30 сценариев |
 | [`71-lifecycle-scripts-spec-report.md`](71-lifecycle-scripts-spec-report.md) | **Новый.** Отчёт №71: исходный SHA, ветка, файлы, противоречия, проверки, открытые вопросы и SHA коммитов |
+| [`72-lifecycle-implementation-report.md`](72-lifecycle-implementation-report.md) | **Новый.** Задание №72: реализация lifecycle, Test Build install/remove, manifest, Xray process manager, тесты и ограничения |
 
 Исторические документы сохраняют прежние формулировки (Blocklists, P0/P4, DNS Manager, `server_health` и т. п.) и приводятся только как история; действующими требованиями они не являются.
 

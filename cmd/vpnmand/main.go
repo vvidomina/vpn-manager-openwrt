@@ -26,10 +26,11 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/ubus"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
 )
 
 // Version — версия каркаса.
-const Version = "0.1.1-stage1"
+const Version = "0.2.0-lifecycle"
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stderr))
@@ -45,17 +46,30 @@ func run(args []string, stderr io.Writer) int {
 func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 	fs := flag.NewFlagSet("vpnmand", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cfgPath := fs.String("config", "/etc/vpnmanager/config.json", "путь к файлу конфигурации")
-	stateDir := fs.String("state-dir", "/var/lib/vpnmanager", "каталог данных демона")
+	cfgPath := fs.String("config", "/etc/vpnmanager/settings.json", "путь к файлу настроек")
+	stateDir := fs.String("state-dir", "/etc/vpnmanager", "каталог постоянных данных")
+	runtimeDir := fs.String("runtime-dir", "/tmp/vpnmanager", "каталог временного runtime-состояния")
+	logDir := fs.String("log-dir", "/var/log/vpnmanager", "каталог журналов")
+	lockDir := fs.String("lock-dir", "/var/run/vpn-manager", "каталог блокировок")
+	defaultsPath := fs.String("defaults", "/usr/share/vpnmanager/defaults/settings.json", "путь к defaults")
+	xrayBinary := fs.String("xray-bin", "/usr/bin/xray", "путь к исполняемому Xray")
+	xrayConfig := fs.String("xray-config", "/etc/vpnmanager/xray/config.json", "путь к конфигурации Xray")
 	logLevel := fs.String("log-level", "info", "уровень логирования: debug|info|warn|error")
 	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "путь к Unix-сокету ubusd; пустое значение отключает регистрацию объектов")
 	showVersion := fs.Bool("version", false, "показать версию и выйти")
 	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
 		return 2
 	}
 	if *showVersion {
 		fmt.Fprintf(stderr, "vpnmand %s\n", Version)
 		return 0
+	}
+	if filepath.Dir(*cfgPath) != filepath.Clean(*stateDir) {
+		fmt.Fprintf(stderr, "vpnmand: -config должен находиться в -state-dir: %s\n", *cfgPath)
+		return 2
 	}
 
 	level, err := logging.ParseLevel(*logLevel)
@@ -63,14 +77,41 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 		fmt.Fprintf(stderr, "vpnmand: %v\n", err)
 		return 2
 	}
-	log := logging.New(stderr, level).With("daemon", "vpnmand", "version", Version)
+	logWriter := io.Writer(stderr)
+	logFile, logErr := openLogFile(*logDir)
+	if logErr != nil {
+		fmt.Fprintf(stderr, "vpnmand: журнал недоступен: %v\n", logErr)
+		return 1
+	}
+	if logFile != nil {
+		defer logFile.Close()
+		logWriter = io.MultiWriter(stderr, logFile)
+	}
+	log := logging.New(logWriter, level).With("daemon", "vpnmand", "version", Version)
+	for _, dir := range []struct {
+		path string
+		perm os.FileMode
+	}{{*runtimeDir, 0o700}, {*logDir, 0o755}, {*lockDir, 0o700}} {
+		if err := ensureDirectory(dir.path, dir.perm); err != nil {
+			log.Error("каталог lifecycle недоступен", "path", dir.path, "error", err)
+			return 1
+		}
+	}
 
 	// Конфигурация читается через границу Storage: каталог файла — корень
 	// хранилища, имя файла — его относительное имя.
-	cfgStore, err := storage.New(filepath.Dir(*cfgPath))
+	cfgStore, err := storage.New(*stateDir)
 	if err != nil {
 		log.Error("каталог конфигурации недоступен", "dir", filepath.Dir(*cfgPath), "error", err)
 		return 1
+	}
+	created, err := cfgStore.EnsureSettings(filepath.Base(*cfgPath), *defaultsPath)
+	if err != nil {
+		log.Error("настройки не подготовлены", "path", *cfgPath, "defaults", *defaultsPath, "error", err)
+		return 1
+	}
+	if created {
+		log.Info("созданы настройки из defaults", "path", *cfgPath)
 	}
 	cfg, found, cfgErr := config.Load(cfgStore, filepath.Base(*cfgPath))
 	cfgState := state.ConfigSaved
@@ -84,12 +125,6 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 			"path", *cfgPath, "error", cfgErr)
 	} else if !found {
 		log.Warn("файл конфигурации не найден, используются значения по умолчанию", "path", *cfgPath)
-	}
-
-	store, err := storage.New(*stateDir)
-	if err != nil {
-		log.Error("каталог данных недоступен", "error", err)
-		return 1
 	}
 
 	st := state.NewStore()
@@ -106,6 +141,22 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 			return 1
 		}
 	}
+	if *xrayBinary != "" {
+		xrayManager, err := xray.NewProcessManager(xray.ProcessConfig{
+			Binary: *xrayBinary, ConfigPath: *xrayConfig, LockPath: filepath.Join(*lockDir, "xray.lock"),
+			LogDir: *logDir, StopTimeout: 10 * time.Second,
+		}, nil, logWriter)
+		if err != nil {
+			log.Error("Xray Manager не создан", "error", err)
+			return 1
+		}
+		if err := c.Register(&xray.Component{Manager: xrayManager, Enabled: cfg.Intent == config.IntentEnabled, Log: logWriter}); err != nil {
+			log.Error("Xray lifecycle не зарегистрирован", "error", err)
+			return 1
+		}
+	} else {
+		log.Warn("Xray lifecycle отключён пустым -xray-bin", "reason", "тестовый режим")
+	}
 
 	ctx, stop := daemonContext(done)
 	defer stop()
@@ -117,7 +168,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}) int {
 			"error", err, "state", string(c.Status().State))
 	}
 	log.Info("демон запущен в foreground",
-		"state_dir", store.Root(), "state", string(c.Status().State), "ready", c.Ready())
+		"state_dir", cfgStore.Root(), "runtime_dir", *runtimeDir, "state", string(c.Status().State), "ready", c.Ready())
 
 	svc := api.New(c)
 	if health, hErr := svc.Health(ctx); hErr == nil {
@@ -214,4 +265,31 @@ func waitForSignals(ctx context.Context, log logging.Logger, hup <-chan os.Signa
 				"action", "ignored", "hint", "используйте procd reload")
 		}
 	}
+}
+
+func ensureDirectory(path string, perm os.FileMode) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return err
+		}
+		if err := os.MkdirAll(path, perm); err != nil {
+			return err
+		}
+		return os.Chmod(path, perm)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("путь является символической ссылкой: %s", path)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("путь не является каталогом: %s", path)
+	}
+	return nil
+}
+
+func openLogFile(dir string) (*os.File, error) {
+	if err := ensureDirectory(dir, 0o755); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(dir, "vpnmanager.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 }

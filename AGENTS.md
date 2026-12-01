@@ -33,6 +33,8 @@ Happ — ориентир простоты и пользовательского
 >
 > Наличие этого файла само по себе не означает, что документы U9, код, сборка или целевой роутер проверены.
 
+> **Статус lifecycle №72 (01.12.2026).** Реализованы утверждённые пути, Storage-создание `settings.json`, init.d/procd с одним `vpnmand`, минимальный Xray process manager с `flock`, Test Build install/remove, строгий manifest helper и `--all` с рекурсивной очисткой шести корней. `go test ./...`, `go vet ./...` и изолированные lifecycle-тесты Test Build проходят в Windows/Linux-совместимой среде. APK-сборка, metadata/conflict `xray-core`, hooks на целевом APK, W-15/logrotate, реальный Xray, `sysupgrade` и испытания на AX3000T не выполнены и не объявляются проверенными; см. отчёт №72.
+
 ## Project Skill
 
 Для задач разработки и сопровождения в Freebuff Desktop используй проектный навык:

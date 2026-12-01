@@ -121,3 +121,7 @@
 | Отчёт | HEAD после создания этого файла; SHA фиксируется в финальном сообщении | `71-lifecycle-scripts-spec-report.md` |
 
 Ветка `task-71-lifecycle-scripts-spec` запушена в `origin`. `main` не получал рабочих изменений №71. После приёмки №71 работа останавливается; №72 не начинается.
+
+## 10. Уточнение №72
+
+После реализации №72: `settings.json` создаёт Storage (OQ-71-13), init создаёт только runtime/log/lock-каталоги; прежняя формулировка №71 о создании settings в init заменена в спецификации. Реализованы Test Build install/remove, manifest v1, минимальный Xray process manager и рекурсивная очистка шести корней. APK/SDK, hooks, `sysupgrade`, W-15/logrotate и реальный Xray не проверены; см. отчёт №72.

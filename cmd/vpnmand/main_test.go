@@ -39,13 +39,45 @@ func closedChannel() <-chan struct{} {
 	return done
 }
 
+func delayedChannel(d time.Duration) <-chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		time.Sleep(d)
+		close(done)
+	}()
+	return done
+}
+
 func writeConfig(t *testing.T, dir, body string) string {
 	t.Helper()
-	path := filepath.Join(dir, "config.json")
+	path := filepath.Join(dir, "settings.json")
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return path
+}
+
+func writeDefaults(t *testing.T, dir string) string {
+	t.Helper()
+	path := filepath.Join(dir, "defaults.json")
+	if err := os.WriteFile(path, []byte(`{"schema_version":1,"intent":"disabled","strategy":"random","direct_on_failure":true}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func lifecycleArgs(dir string, extra ...string) []string {
+	args := []string{
+		"-ubus-socket", "",
+		"-state-dir", dir,
+		"-config", filepath.Join(dir, "settings.json"),
+		"-defaults", filepath.Join(dir, "defaults.json"),
+		"-runtime-dir", filepath.Join(dir, "run"),
+		"-log-dir", filepath.Join(dir, "log"),
+		"-lock-dir", filepath.Join(dir, "lock"),
+		"-xray-bin", "",
+	}
+	return append(args, extra...)
 }
 
 // Тесты не подключаются к реальному ubusd: транспорт отключается явно.
@@ -71,6 +103,13 @@ func TestUnknownFlag(t *testing.T) {
 	}
 }
 
+func TestHelpFlag(t *testing.T) {
+	var buf bytes.Buffer
+	if code := run([]string{"-help"}, &buf); code != 0 {
+		t.Fatalf("код выхода = %d, ожидался 0", code)
+	}
+}
+
 func TestBadLogLevel(t *testing.T) {
 	var buf bytes.Buffer
 	if code := run([]string{"-log-level", "trace"}, &buf); code != 2 {
@@ -83,9 +122,10 @@ func TestBadLogLevel(t *testing.T) {
 func TestInvalidConfigKeepsDaemonRunning(t *testing.T) {
 	dir := t.TempDir()
 	path := writeConfig(t, dir, `{"schema_version":9}`)
+	writeDefaults(t, dir)
 
 	var buf syncBuffer
-	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir), &buf, closedChannel())
+	code := runWith(lifecycleArgs(dir, "-config", path), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0 (демон не должен падать): %s", code, buf.String())
 	}
@@ -103,15 +143,16 @@ func TestInvalidConfigKeepsDaemonRunning(t *testing.T) {
 
 func TestMissingConfigUsesDefaults(t *testing.T) {
 	dir := t.TempDir()
+	writeDefaults(t, dir)
 
 	var buf syncBuffer
-	code := runWith(ubusOffArgs("-config", filepath.Join(dir, "нет.json"), "-state-dir", dir), &buf, closedChannel())
+	code := runWith(lifecycleArgs(dir), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}
 	out := buf.String()
-	if !strings.Contains(out, "значения по умолчанию") {
-		t.Fatalf("первый запуск не отражён в журнале: %q", out)
+	if !strings.Contains(out, "созданы настройки из defaults") {
+		t.Fatalf("создание settings из defaults не отражено в журнале: %q", out)
 	}
 	if !strings.Contains(out, "DISABLED_BY_USER") {
 		t.Fatalf("состояние по умолчанию не опубликовано: %q", out)
@@ -121,9 +162,10 @@ func TestMissingConfigUsesDefaults(t *testing.T) {
 func TestValidConfigStarts(t *testing.T) {
 	dir := t.TempDir()
 	path := writeConfig(t, dir, `{"schema_version":1,"intent":"enabled"}`)
+	writeDefaults(t, dir)
 
 	var buf syncBuffer
-	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir, "-log-level", "debug"), &buf, closedChannel())
+	code := runWith(lifecycleArgs(dir, "-config", path, "-log-level", "debug"), &buf, delayedChannel(20*time.Millisecond))
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}
@@ -177,9 +219,10 @@ func TestSIGHUPIsLoggedAndDoesNotStopDaemon(t *testing.T) {
 func TestSIGTERMStopsDaemon(t *testing.T) {
 	dir := t.TempDir()
 	path := writeConfig(t, dir, `{"schema_version":1,"intent":"disabled"}`)
+	writeDefaults(t, dir)
 
 	var buf syncBuffer
-	code := runWith(ubusOffArgs("-config", path, "-state-dir", dir), &buf, closedChannel())
+	code := runWith(lifecycleArgs(dir, "-config", path), &buf, closedChannel())
 	if code != 0 {
 		t.Fatalf("код выхода = %d, ожидался 0: %s", code, buf.String())
 	}

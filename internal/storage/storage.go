@@ -4,6 +4,7 @@
 package storage
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,6 +28,79 @@ func New(root string) (*Store, error) {
 
 // Root возвращает корневой каталог.
 func (s *Store) Root() string { return s.root }
+
+// EnsureRoot создаёт корневой каталог с правами 0700, если его нет.
+// Символическая ссылка, не-каталог или чужой владелец — отказ.
+func (s *Store) EnsureRoot() error {
+	info, err := os.Lstat(s.root)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "storage.root.stat", err)
+		}
+		if err := os.Mkdir(s.root, 0o700); err != nil {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "storage.root.create", err)
+		}
+		if err := os.Chmod(s.root, 0o700); err != nil {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "storage.root.chmod", err)
+		}
+		return nil
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return vmerrors.New(vmerrors.CodeStorage, "storage.root", "корневой каталог является символической ссылкой: "+s.root)
+	}
+	if !info.IsDir() {
+		return vmerrors.New(vmerrors.CodeStorage, "storage.root", "корневой путь не является каталогом: "+s.root)
+	}
+	if !ownedByRoot(info) {
+		return vmerrors.New(vmerrors.CodeStorage, "storage.root", "корневой каталог принадлежит не root: "+s.root)
+	}
+	return nil
+}
+
+// EnsureSettings атомарно создаёт settings из defaults, если файла ещё нет.
+// Существующий файл не перезаписывается и не заменяется при повреждении.
+// Возвращает true, если файл был создан этой операцией.
+func (s *Store) EnsureSettings(name, defaultsPath string) (bool, error) {
+	if strings.TrimSpace(defaultsPath) == "" {
+		return false, vmerrors.New(vmerrors.CodeInvalidArgument, "storage.settings", "пустой путь defaults")
+	}
+	if err := s.EnsureRoot(); err != nil {
+		return false, err
+	}
+	path, err := s.Path(name)
+	if err != nil {
+		return false, err
+	}
+	if info, statErr := os.Lstat(path); statErr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return false, vmerrors.New(vmerrors.CodeStorage, "storage.settings", "settings.json является символической ссылкой")
+		}
+		if !info.Mode().IsRegular() {
+			return false, vmerrors.New(vmerrors.CodeStorage, "storage.settings", "settings.json не является обычным файлом")
+		}
+		if !ownedByRoot(info) {
+			return false, vmerrors.New(vmerrors.CodeStorage, "storage.settings", "settings.json принадлежит не root")
+		}
+		return false, nil
+	} else if !os.IsNotExist(statErr) {
+		return false, vmerrors.Wrap(vmerrors.CodeStorage, "storage.settings.stat", statErr)
+	}
+
+	defaults, err := os.ReadFile(defaultsPath)
+	if err != nil {
+		return false, vmerrors.Wrap(vmerrors.CodeStorage, "storage.defaults.read", err)
+	}
+	if len(strings.TrimSpace(string(defaults))) == 0 {
+		return false, vmerrors.New(vmerrors.CodeStorage, "storage.defaults", "defaults пуст")
+	}
+	if !json.Valid(defaults) {
+		return false, vmerrors.New(vmerrors.CodeStorage, "storage.defaults", "defaults не является корректным JSON")
+	}
+	if err := s.WriteAtomic(name, defaults, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
+}
 
 // Path возвращает путь внутри корня; выход за пределы корня запрещён.
 func (s *Store) Path(name string) (string, error) {

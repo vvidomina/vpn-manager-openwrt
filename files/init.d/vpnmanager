@@ -5,21 +5,81 @@ STOP=10
 USE_PROCD=1
 
 PROG=/usr/sbin/vpnmand
-CONFIG=/etc/vpnmanager/config.json
-STATE_DIR=/var/lib/vpnmanager
+CONFIG=/etc/vpnmanager/settings.json
+DATA_DIR=/etc/vpnmanager
+RUNTIME_DIR=/tmp/vpnmanager
+LOG_DIR=/var/log/vpnmanager
+LOCK_DIR=/var/run/vpn-manager
+XRAY_BIN=/usr/bin/xray
+XRAY_CONFIG=/etc/vpnmanager/xray/config.json
+DEFAULTS=/usr/share/vpnmanager/defaults/settings.json
+
+ensure_dir() {
+	local path="$1" mode="$2"
+	if [ -L "$path" ]; then
+		echo "vpnmanager: путь является символической ссылкой: $path" >&2
+		return 1
+	fi
+	if [ ! -e "$path" ]; then
+		mkdir -p "$path" || return 1
+		chmod "$mode" "$path" || return 1
+		return 0
+	fi
+	[ -d "$path" ] || {
+		echo "vpnmanager: путь не является каталогом: $path" >&2
+		return 1
+	}
+	return 0
+}
 
 start_service() {
+	[ "$(id -u)" = "0" ] || {
+		echo "vpnmanager: запуск требует root" >&2
+		return 1
+	}
+	[ -x "$PROG" ] || {
+		echo "vpnmanager: не найден $PROG" >&2
+		return 1
+	}
+	[ -L "$DATA_DIR" ] && {
+		echo "vpnmanager: $DATA_DIR не должен быть символической ссылкой" >&2
+		return 1
+	}
+	ensure_dir "$RUNTIME_DIR" 0700 || return 1
+	ensure_dir "$LOCK_DIR" 0700 || return 1
+	ensure_dir "$LOG_DIR" 0755 || return 1
+
+	# settings.json создаёт Storage приложения, не init.
 	procd_open_instance
-	# Демон работает в foreground; фоновый режим не используется.
-	procd_set_param command "$PROG" -config "$CONFIG" -state-dir "$STATE_DIR" -log-level info
-	# Утверждённая политика перезапуска (№07 §7).
+	procd_set_param command "$PROG" \
+		-config "$CONFIG" \
+		-state-dir "$DATA_DIR" \
+		-runtime-dir "$RUNTIME_DIR" \
+		-log-dir "$LOG_DIR" \
+		-lock-dir "$LOCK_DIR" \
+		-defaults "$DEFAULTS" \
+		-xray-bin "$XRAY_BIN" \
+		-xray-config "$XRAY_CONFIG" \
+		-log-level info
 	procd_set_param respawn 3600 5 5
+	procd_set_param term_timeout 20
 	procd_set_param stdout 1
 	procd_set_param stderr 1
 	procd_set_param file "$CONFIG"
 	procd_close_instance
 }
 
-service_triggers() {
-	procd_add_reload_trigger "vpnmanager"
+reload_service() {
+	# reload — контролируемый перезапуск только при изменении settings.json.
+	[ -f "$CONFIG" ] || {
+		echo "vpnmanager: $CONFIG отсутствует; reload не создаёт defaults" >&2
+		return 1
+	}
+	local hash old
+	hash="$(sha256sum "$CONFIG" | awk '{print $1}')" || return 1
+	old=""
+	[ -f "$RUNTIME_DIR/settings.sha256" ] && old="$(cat "$RUNTIME_DIR/settings.sha256")"
+	[ "$hash" = "$old" ] && return 0
+	echo "$hash" > "$RUNTIME_DIR/settings.sha256" || return 1
+	restart
 }

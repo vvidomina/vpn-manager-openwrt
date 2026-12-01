@@ -55,3 +55,44 @@ func TestNewEmptyRoot(t *testing.T) {
 		t.Fatalf("ожидался VM_ERR_INVALID_ARGUMENT, получено %v", err)
 	}
 }
+
+func TestEnsureSettingsCreatesOnce(t *testing.T) {
+	root := t.TempDir()
+	defaults := filepath.Join(root, "defaults.json")
+	if err := os.WriteFile(defaults, []byte(`{"schema_version":1,"intent":"disabled"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := New(filepath.Join(root, "data"))
+	created, err := st.EnsureSettings("settings.json", defaults)
+	if err != nil || !created {
+		t.Fatalf("создание settings: created=%v err=%v", created, err)
+	}
+	created, err = st.EnsureSettings("settings.json", defaults)
+	if err != nil || created {
+		t.Fatalf("повторное создание: created=%v err=%v", created, err)
+	}
+	data, err := st.Read("settings.json")
+	if err != nil || string(data) != `{"schema_version":1,"intent":"disabled"}` {
+		t.Fatalf("settings=%q err=%v", data, err)
+	}
+}
+
+func TestEnsureSettingsKeepsExistingAndRejectsSymlink(t *testing.T) {
+	root := t.TempDir()
+	defaults := filepath.Join(root, "defaults.json")
+	if err := os.WriteFile(defaults, []byte(`{"schema_version":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st, _ := New(filepath.Join(root, "data"))
+	if err := st.WriteAtomic("settings.json", []byte(`broken`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created, err := st.EnsureSettings("settings.json", defaults)
+	if err != nil || created {
+		t.Fatalf("существующий файл не должен перезаписываться: created=%v err=%v", created, err)
+	}
+	data, _ := st.Read("settings.json")
+	if string(data) != `broken` {
+		t.Fatalf("содержимое изменено: %q", data)
+	}
+}
