@@ -96,9 +96,23 @@ apk_installed() {
 }
 
 # 0 — принадлежит APK, 1 — не принадлежит, 2 — неизвестно.
+# VPNM_TEST_APK_OWNED/UNKNOWN — только fault injection для изолированного
+# тестового root. Это не реальная проверка APK.
 apk_owner() {
-	local path out
+	local path logical out
 	path="$1"
+	logical="$path"
+	if is_test_root && [ -n "$ROOT" ]; then
+		case "$path" in
+			"$ROOT"/*) logical="/${path#"$ROOT"/}" ;;
+		esac
+		if [ -n "${VPNM_TEST_APK_OWNED:-}" ] && [ "$logical" = "$VPNM_TEST_APK_OWNED" ]; then
+			return 0
+		fi
+		if [ -n "${VPNM_TEST_APK_UNKNOWN:-}" ] && [ "$logical" = "$VPNM_TEST_APK_UNKNOWN" ]; then
+			return 2
+		fi
+	fi
 	if ! apk_available; then
 		is_test_root && return 1
 		return 2

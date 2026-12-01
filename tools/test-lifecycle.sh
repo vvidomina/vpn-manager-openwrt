@@ -1,5 +1,7 @@
 #!/bin/sh
 # Автотест Test Build на изолированном root. Не трогает реальные /etc и /var.
+# VPNM_TEST_SHELL=/path/to/ash-wrapper позволяет прогнать вложенные скрипты
+# под BusyBox ash; по умолчанию используется sh.
 set -eu
 
 ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -8,13 +10,22 @@ T=$(mktemp -d "${TMPDIR:-/tmp}/vpm-lifecycle.XXXXXX")
 R="$T/root"
 SRC="$T/src"
 HELPER="$T/vpmtestctl"
+SHELL_BIN=${VPNM_TEST_SHELL:-sh}
 PASS=0
 FAIL=0
+BLOCKED=0
 trap 'rm -rf "$T"' EXIT HUP INT TERM
 
 ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
 bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+blocked() { BLOCKED=$((BLOCKED + 1)); printf 'BLOCKED %s\n' "$1"; }
 expect() { name="$1"; want="$2"; shift 2; set +e; "$@" >/dev/null 2>&1; got=$?; set -e; [ "$got" -eq "$want" ] && ok "$name" || bad "$name (ожидался $want, получен $got)"; }
+assert_absent() { if [ ! -e "$R$1" ] && [ ! -L "$R$1" ]; then ok "$2"; else bad "$2 (остался $1)"; fi; }
+assert_present() { if [ -e "$R$1" ] || [ -L "$R$1" ]; then ok "$2"; else bad "$2 (отсутствует $1)"; fi; }
+assert_content() { if [ -f "$1" ] && [ "$(cat "$1")" = "$2" ]; then ok "$3"; else bad "$3 (содержимое $1)"; fi; }
+assert_roots_absent() { for root in $ROOTS; do assert_absent "$root" "$1: $root"; done; }
+
+ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
 
 go build -o "$HELPER" ./cmd/vpmtestctl
 mkdir -p "$R" "$SRC/root/usr/sbin" "$SRC/root/usr/libexec/vpnmanager" "$SRC/root/etc/init.d" "$SRC/root/usr/share/vpnmanager/defaults" "$SRC/root/lib/upgrade/keep.d"
@@ -32,46 +43,183 @@ done
 LC_ALL=C sort -t'|' -k1,1 "$SRC/install-manifest.txt" -o "$SRC/install-manifest.txt"
 printf 'BUILD_ID=20261130T210000Z-test001\nVERSION=0.2.0-test\nSOURCE_COMMIT=0000000000000000000000000000000000000000\nBUILT_AT=2026-11-30T21:00:00Z\n' > "$SRC/BUILD"
 
-run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" sh tools/test-install.sh "$@"; }
-run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" sh tools/test-remove.sh "$@"; }
+run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-install.sh "$@"; }
+run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
+run_remove_orphan() { VPNM_TEST_ORPHAN=1 run_remove "$@"; }
+snapshot() { find "$R" \( -type f -o -type l \) -exec sh -c 'for p; do if [ -L "$p" ]; then printf "L %s -> %s\n" "$p" "$(readlink "$p")"; else sha256sum "$p"; fi; done' sh {} \; | LC_ALL=C sort > "$1"; }
+install_ok() { expect "install: $1" 0 run_install; }
 
+# 1. Базовые операции install/remove и отсутствие изменений при dry-run/отказе.
 expect "dry-run install" 0 run_install --dry-run
-[ ! -e "$R/etc/vpnmanager-test" ] && ok "dry-run не создал manifest" || bad "dry-run создал manifest"
-expect "clean install" 0 run_install
-[ -f "$R/usr/sbin/vpnmand" ] && ok "payload установлен" || bad "payload не установлен"
-[ ! -e "$R/etc/rc.d" ] && ok "autostart не создан" || bad "autostart создан"
+assert_absent /etc/vpnmanager-test "dry-run не создал manifest"
+install_ok "basic"
+assert_present /usr/sbin/vpnmand "payload установлен"
+assert_absent /etc/rc.d "autostart не создан"
 expect "repeat install" 0 run_install
-printf 'data\n' > "$R/usr/sbin/vpnmand"
-expect "changed payload ordinary" 8 run_remove
-[ -f "$R/usr/sbin/vpnmand" ] && ok "changed payload сохранён" || bad "changed payload удалён"
-[ -f "$R/etc/vpnmanager-test/manifest.json" ] && ok "manifest сохранён при partial-remove" || bad "manifest удалён при partial-remove"
-expect "all without confirmation noninteractive" 7 run_remove --all
-[ -f "$R/usr/sbin/vpnmand" ] && ok "отказ --all ничего не удалил" || bad "отказ --all удалил payload"
+
+mkdir -p "$R/etc/vpnmanager" "$R/var/log/vpnmanager" "$R/tmp/vpnmanager" "$R/var/run/vpn-manager"
+printf 'user-data\n' > "$R/etc/vpnmanager/settings.json"
+printf 'new-data\n' > "$R/etc/vpnmanager/new-unknown.json"
+snapshot "$T/before-dry-all"
 expect "all dry-run" 0 run_remove --all --dry-run
+snapshot "$T/after-dry-all"
+cmp -s "$T/before-dry-all" "$T/after-dry-all" && ok "all dry-run ничего не изменил" || bad "all dry-run изменил дерево"
+snapshot "$T/before-no-confirm"
+expect "all without confirmation noninteractive" 7 run_remove --all
+snapshot "$T/after-no-confirm"
+cmp -s "$T/before-no-confirm" "$T/after-no-confirm" && ok "отказ --all ничего не изменил" || bad "отказ --all изменил дерево"
+
+# Обычное удаление: изменённый payload сохраняется; --all затем удаляет его.
+printf 'changed\n' > "$R/usr/sbin/vpnmand"
+before_ordinary_payload=$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')
+before_ordinary_data=$(sha256sum "$R/etc/vpnmanager/settings.json" | awk '{print $1}')
+expect "changed payload ordinary" 8 run_remove
+[ "$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')" = "$before_ordinary_payload" ] && ok "partial-remove сохранил payload" || bad "partial-remove изменил payload"
+[ "$(sha256sum "$R/etc/vpnmanager/settings.json" | awk '{print $1}')" = "$before_ordinary_data" ] && ok "partial-remove сохранил данные" || bad "partial-remove изменил данные"
+assert_present /usr/sbin/vpnmand "changed payload сохранён"
+assert_present /etc/vpnmanager-test/manifest.json "manifest сохранён при partial-remove"
+
 expect "all confirmed" 0 run_remove --all --confirm-delete-data
-[ ! -e "$R/etc/vpnmanager" ] && ok "/etc/vpnmanager очищен" || bad "/etc/vpnmanager остался"
-[ ! -e "$R/etc/vpnmanager-test/manifest.json" ] && ok "manifest очищен" || bad "manifest остался"
+assert_roots_absent "all after partial-remove"
 expect "repeat all is no-op" 0 run_remove --all --confirm-delete-data
 
-mkdir -p "$R/etc/vpnmanager/backup" "$R/var/log/vpnmanager" "$R/tmp/vpnmanager" "$R/var/run/vpn-manager"
-expect "install again" 0 run_install
-printf 'nested\n' > "$R/etc/vpnmanager/backup/new-unknown.bin"
-printf 'nested\n' > "$R/etc/vpnmanager/new-unknown.json"
-printf 'nested\n' > "$R/var/log/vpnmanager/new.log"
-printf 'nested\n' > "$R/tmp/vpnmanager/new.runtime"
-printf 'nested\n' > "$R/var/run/vpn-manager/new.lock"
-expect "all removes future nested files" 0 run_remove --all --confirm-delete-data
-for p in /etc/vpnmanager/backup/new-unknown.bin /etc/vpnmanager/new-unknown.json /var/log/vpnmanager/new.log /tmp/vpnmanager/new.runtime /var/run/vpn-manager/new.lock; do
-	[ ! -e "$R$p" ] && ok "удалён $p" || bad "остался $p"
+# 2. Отдельный неизвестный набор в каждом из шести корней.
+install_ok "six roots"
+i=0
+for root in $ROOTS; do
+	i=$((i + 1))
+	mkdir -p "$R$root/newdir-$i/deep-$i"
+	printf 'ordinary-%s\n' "$i" > "$R$root/newdir-$i/ordinary-$i.bin"
+	printf 'unknown-%s\n' "$i" > "$R$root/unknown-$i.name"
+	printf 'deep-%s\n' "$i" > "$R$root/newdir-$i/deep-$i/deep-$i.bin"
+	if grep -Fq "ordinary-$i.bin" "$R/etc/vpnmanager-test/manifest.json" || grep -Fq "unknown-$i.name" "$R/etc/vpnmanager-test/manifest.json"; then
+		bad "тестовые объекты $root попали в старый manifest"
+	else
+		ok "объекты $root отсутствуют в старом manifest"
+	fi
 done
+expect "all removes all six roots" 0 run_remove --all --confirm-delete-data
+for root in $ROOTS; do
+	assert_absent "$root" "корень $root удалён"
+done
+for root in $ROOTS; do
+	for f in newdir-*/ordinary-*.bin newdir-*/deep-*/deep-*.bin unknown-*.name; do
+		[ -e "$R$root/$f" ] && bad "вложенный файл остался: $root/$f"
+	done
+done
+ok "все новые вложенные файлы шести корней отсутствуют"
+assert_roots_absent "six roots absent"
+expect "repeat all after six roots is no-op" 0 run_remove --all --confirm-delete-data
 
-# symlink-корень: отказ до изменений (если платформа умеет symlink).
-mkdir -p "$R/etc" "$T/outside"
-ln -s "$T/outside" "$R/etc/vpnmanager" 2>/dev/null || true
-if [ -L "$R/etc/vpnmanager" ]; then
-	expect "symlink root refused" 4 run_remove --all --confirm-delete-data
-	[ -d "$T/outside" ] && ok "symlink target сохранён" || bad "symlink target затронут"
+# 3. Symlink внутри корней. На Windows symlink может быть недоступен: BLOCKED.
+mkdir -p "$T/outside-a" "$T/outside-b" "$T/outside-c" "$T/outside-d"
+printf 'outside-a\n' > "$T/outside-a/control-a"
+printf 'outside-b\n' > "$T/outside-b/control-b"
+printf 'outside-c\n' > "$T/outside-c/control-c"
+printf 'outside-d\n' > "$T/outside-d/control-d"
+ln -s "$T/outside-a/control-a" "$T/probe-link" 2>/dev/null || true
+if [ -L "$T/probe-link" ]; then
+	SYMLINK_OK=1
+else
+	SYMLINK_OK=0
+	blocked "symlink-сценарии: платформа не создаёт symlink"
+fi
+rm -f "$T/probe-link"
+
+if [ "$SYMLINK_OK" -eq 1 ]; then
+	# A: symlink-файл внутри /etc/vpnmanager.
+	install_ok "symlink A"
+	mkdir -p "$R/etc/vpnmanager"
+	ln -s "$T/outside-a/control-a" "$R/etc/vpnmanager/outside-a.link"
+	expect "all with symlink file" 0 run_remove --all --confirm-delete-data
+	assert_absent /etc/vpnmanager/outside-a.link "symlink-файл удалён"
+	assert_content "$T/outside-a/control-a" outside-a "внешний файл symlink-файла сохранён"
+	assert_roots_absent "symlink file roots absent"
+
+	# B: symlink-каталог внутри /var/log/vpnmanager.
+	install_ok "symlink B"
+	mkdir -p "$R/var/log/vpnmanager"
+	ln -s "$T/outside-b" "$R/var/log/vpnmanager/outside-b.link"
+	expect "all with symlink directory" 0 run_remove --all --confirm-delete-data
+	assert_absent /var/log/vpnmanager/outside-b.link "symlink-каталог удалён"
+	assert_content "$T/outside-b/control-b" outside-b "внешний каталог symlink-каталога сохранён"
+	assert_roots_absent "symlink dir roots absent"
+
+	# C: symlink на внешний каталог внутри обычного вложенного каталога.
+	install_ok "symlink C"
+	mkdir -p "$R/tmp/vpnmanager/deep"
+	ln -s "$T/outside-c" "$R/tmp/vpnmanager/deep/outside-c.link"
+	expect "all with nested symlink" 0 run_remove --all --confirm-delete-data
+	assert_absent /tmp/vpnmanager/deep/outside-c.link "вложенный symlink удалён"
+	assert_content "$T/outside-c/control-c" outside-c "внешний target вложенного symlink сохранён"
+	assert_roots_absent "nested symlink roots absent"
+
+	# D: symlink вместо корня; отказ до изменений, payload/manifest/target целы.
+	install_ok "symlink D"
+	before_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+	before_payload=$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')
+	for root in /etc/vpnmanager /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager; do
+		mkdir -p "$R$(dirname "$root")"
+		ln -s "$T/outside-d" "$R$root"
+		expect "symlink root refused: $root" 4 run_remove --all --confirm-delete-data
+		assert_content "$T/outside-d/control-d" outside-d "symlink target сохранён: $root"
+		[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$before_manifest" ] && ok "manifest цел: $root" || bad "manifest изменён: $root"
+		[ "$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')" = "$before_payload" ] && ok "payload цел: $root" || bad "payload изменён: $root"
+		rm -f "$R$root"
+	done
+	expect "all after symlink-root refusals" 0 run_remove --all --confirm-delete-data
+	assert_roots_absent "after symlink-root refusals"
+else
+	blocked "symlink file/directory/nested/root сценарии"
 fi
 
-printf 'RESULT pass=%d fail=%d\n' "$PASS" "$FAIL"
+# 4. APK ownership: только mock/fault injection, не реальная проверка APK.
+install_ok "APK ownership mock"
+mkdir -p "$R/etc/vpnmanager"
+printf 'apk-owned\n' > "$R/etc/vpnmanager/apk-owned.bin"
+printf 'apk-unknown\n' > "$R/etc/vpnmanager/apk-unknown.bin"
+printf 'outside-unknown\n' > "$T/outside-unknown"
+before_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+before_payload=$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')
+expect "all refuses APK-owned object (mock)" 4 run_remove_mock /etc/vpnmanager/apk-owned.bin "" --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/apk-owned.bin" apk-owned "APK-owned объект сохранён"
+assert_content "$R/etc/vpnmanager/apk-unknown.bin" apk-unknown "пользовательские данные сохранены"
+[ "$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')" = "$before_payload" ] && ok "payload цел после APK-owned отказа" || bad "payload изменён после APK-owned отказа"
+[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$before_manifest" ] && ok "manifest цел после APK-owned отказа" || bad "manifest изменён после APK-owned отказа"
+assert_content "$T/outside-unknown" outside-unknown "неизвестный файл вне корней сохранён"
+
+expect "all refuses unknown APK ownership (mock)" 4 run_remove_mock "" /etc/vpnmanager/apk-unknown.bin --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/apk-unknown.bin" apk-unknown "unknown ownership не удалил файл"
+assert_content "$T/outside-unknown" outside-unknown "unknown ownership не затронул внешний файл"
+
+expect "ordinary refuses APK-owned payload (mock)" 4 run_remove_mock /usr/sbin/vpnmand ""
+[ "$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')" = "$before_payload" ] && ok "APK-owned payload сохранён" || bad "APK-owned payload изменён"
+assert_present /etc/vpnmanager-test/manifest.json "manifest цел после ordinary APK-owned отказа"
+
+rm -f "$R/etc/vpnmanager/apk-owned.bin" "$R/etc/vpnmanager/apk-unknown.bin"
+expect "all after APK ownership tests" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after APK ownership tests"
+assert_content "$T/outside-unknown" outside-unknown "внешний неизвестный файл сохранён после --all"
+
+# 5. Восстановление после частичной очистки (fault injection состояния).
+install_ok "partial cleanup recovery"
+mkdir -p "$R/etc/vpnmanager/recovery" "$R/var/log/vpnmanager"
+printf 'recovery\n' > "$R/etc/vpnmanager/recovery/data"
+rm -rf "$R/var/log/vpnmanager"
+"$HELPER" set-status "$R/etc/vpnmanager-test/manifest.json" partial-remove
+expect "all resumes partial-remove" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "partial recovery roots absent"
+
+# 6. Осиротевший процесс: отказ до удаления, затем безопасный повтор.
+install_ok "orphan refusal"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep\n' > "$R/etc/vpnmanager/keep"
+expect "all refuses orphan (mock)" 5 run_remove_orphan --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/keep" keep "orphan refusal сохранил данные"
+assert_present /etc/vpnmanager-test/manifest.json "orphan refusal сохранил manifest"
+expect "all retry after orphan" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after orphan retry"
+
+printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

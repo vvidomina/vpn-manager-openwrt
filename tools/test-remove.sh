@@ -233,7 +233,11 @@ if [ "$ALL" -eq 1 ]; then
 	remove_tree "$MANIFEST_DIR" || true
 	remove_tree "$(staging_dir)" || true
 	sync
-	[ -e "$(p /etc/vpnmanager)" ] && fail 8 "каталог /etc/vpnmanager остался"
+	for root in $ROOTS; do
+		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
+			fail 8 "после полной очистки остался корень: $root"
+		fi
+	done
 	note "полная очистка Test Build и данных завершена"
 	exit 0
 fi
