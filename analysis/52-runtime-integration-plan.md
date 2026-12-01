@@ -354,7 +354,7 @@ W-11 **PASSED** (`RT-16` закрыт в проверенной части; `RB-
 
 ### 7.1. Текущая конфигурация (факт)
 
-`files/init.d/vpnmanager`: `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, команда `/usr/sbin/vpnmand -config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager -log-level info`, `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`, триггер `procd_add_reload_trigger "vpnmanager"`.
+`files/init.d/vpnmanager`: `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, команда `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI-триггер удалён. Каталоги runtime, блокировок и логов готовятся в `start_service`; постоянные данные создаёт Storage. **Факт после задания №75 (R3).**
 
 `cmd/vpnmand/main.go`: foreground, `SIGINT`/`SIGTERM` — корректное завершение (Core.Stop с таймаутом 10 с), `SIGHUP` — журналируется и игнорируется.
 
@@ -384,7 +384,7 @@ W-11 **PASSED** (`RT-16` закрыт в проверенной части; `RB-
 3. **Обновление пакета не сбрасывает автозапуск.** Если администратор его отключил, обновление не создаёт ссылку заново.
 4. **Второго источника истины нет.** Ни UCI, ни файл в `/etc/config` не дублируют `intent`, стратегию, серверы или профили.
 
-**Остальные UCI-настройки.** После удаления `option enabled` пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет (демон UCI не читает). Решением O-3 файл `/etc/config/vpnmanager` в v1 не создаётся и не поставляется (§9.5); удаление файла из пакета и init-скрипта — работа R3, в №59 файлы пакета не менялись.
+**Остальные UCI-настройки.** После удаления `option enabled` пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет (демон UCI не читает). Решением O-3 файл `/etc/config/vpnmanager` в v1 не создаётся и не поставляется (§9.5); удаление файла из пакета и init-скрипта — работа R3; в №59 файлы пакета не менялись, в №75 UCI-триггер и файл удалены.
 
 Следствия для init-скрипта (будущее задание, в №56/№57 не меняется): убрать `option enabled`, заменить `procd_set_param file` на фактический файл настроек (`/etc/vpnmanager/settings.json`), пересмотреть `procd_add_reload_trigger`, передать `-runtime-dir /tmp/vpnmanager`, создать каталог `/var/run/vpn-manager` с правами `0700`.
 
@@ -413,7 +413,7 @@ stateDiagram-v2
 | Загрузка | `rc.d` запускает `vpnmand`; конфигурация читается один раз; невалидная конфигурация **не** завершает процесс (`config=Invalid`, `DEGRADED`) |
 | Ручной запуск | `/etc/init.d/vpnmanager start`; повторный запуск при работающем экземпляре — no-op procd |
 | Старт при занятой блокировке Xray | `vpnmand` остаётся работающим в диагностическом `DEGRADED` с причиной в Report; второй экземпляр не стартует, чужой процесс не завершается; бесконечного respawn-цикла нет (§8.2.1) |
-| `stop` | `SIGTERM` → Core останавливает движок и дочерний Xray → выход ≤10 с; затем procd добивает по `term_timeout` `[Т]` |
+| `stop` | `SIGTERM` → Core выполняет graceful shutdown (до 10 с) и ожидает остановки ubus (до 5 с); init задаёт `term_timeout 20` (5 с запаса). Фактическое поведение под procd остаётся `[Т]` до E-05. |
 | `reload` | перезапуск только при изменении наблюдаемого файла; иначе no-op |
 | `restart` | stop + start, безусловно |
 | Ошибка конфигурации | процесс жив, `ConfigInvalid`, API доступен, сеть не меняется |
@@ -524,11 +524,11 @@ stateDiagram-v2
 
 | № | Что | Где сейчас | Норматив | Статус после №57 |
 |---|---|---|---|---|
-| C-4 | `config.json` | `cmd/vpnmand/main.go`, `files/init.d/vpnmanager` | `/etc/vpnmanager/settings.json` | **документально решено** (№59); миграция кода — R3, не выполнена |
-| C-5 | `/var/lib/vpnmanager` | код и init | `/tmp/vpnmanager` (Q-10) | решение `[У]`; правка кода в R3 |
+| C-4 | `config.json` | `cmd/vpnmand/main.go`, `files/init.d/vpnmanager` | `/etc/vpnmanager/settings.json` | **закрыто в R3 (№75)**: CLI и init используют `settings.json`; legacy `config.json` мигрируется однократно с резервной копией |
+| C-5 | `/var/lib/vpnmanager` | код и init | `/tmp/vpnmanager` (Q-10) | **закрыто в R3 (№75)**: `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не используется |
 | C-1 | `/etc/xray/config.json` | №11 §5 (устаревшая формулировка пути) | `/etc/vpnmanager/xray/config.json` (Q-3, решено 29.11.2026) | **решено**; измерение восстановления §9.4.1 остаётся |
 | C-3 | `/var/log/Xray/access.log`, `/var/log/Xray/error.log` | AGENTS §6 | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | решение `[У]`; AGENTS §6 и №13 приведены заданиями №58–№59 |
-| C-6 | `option enabled '0'` | `files/vpnmanager.config` | не определён ни в одном документе; дублирует rc.d и `intent` | решение `[У]`: удаляется (Q-1) |
+| C-6 | `option enabled '0'` | `files/vpnmanager.config` | не определён ни в одном документе; дублирует rc.d и `intent` | **закрыто в R3 (№75)**: файл удалён из репозитория, init UCI не читает, триггер снят |
 
 ### 9.3. Таблица путей и решений
 
@@ -546,7 +546,7 @@ stateDiagram-v2
 | Журнал демона | — | — | `/var/log/vpnmanager/vpnmanager.log` (Q-4) | журнал приложения | RAM (`/var`→`/tmp`) | приложение | §9.6 | теряется |
 | Логи Xray | — | — | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | два Xray-лога | RAM (`/var`→`/tmp`) | Xray (пишет), приложение читает | ADR-02, §9.6 | теряются |
 | Lock Xray | — | — | `/var/run/vpn-manager/xray.lock` | `flock` | RAM | Launcher | каталог `0700` создаётся до старта | освобождается ядром |
-| UCI `/etc/config/vpnmanager` | не читается | не читается | не создаётся и не поставляется (O-3) | второго источника настроек нет | — | — | удалить файл из пакета и init при реализации (R3) | — |
+| UCI `/etc/config/vpnmanager` | не читается | не читается | не создаётся и не поставляется (O-3) | второго источника настроек нет | — | — | **сделано в R3 (№75)**: `files/vpnmanager.config` удалён, init UCI не использует | — |
 
 ### 9.4. ADR по путям: `[У]` (Q-4, Q-10) и `[П]` предварительно (Q-3)
 
@@ -590,7 +590,7 @@ stateDiagram-v2
 
 **Решение владельца 29.11.2026 (O-3):** `/etc/config/vpnmanager` в v1 **не создаётся и не поставляется**. Настройки приложения хранятся в JSON в `/etc/vpnmanager/` — это единственный источник конфигурации VPN Manager. UCI не используется как второй источник тех же настроек; LuCI управляет ими через согласованный ubus API; `procd` управляет жизненным циклом демона; автозапуск через штатные `enable`/`disable` не смешивается с VPN intent. Отсутствие UCI-файла не означает отсутствия стандартной procd-службы.
 
-Проверка остальных UCI-настроек: пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет, поэтому и он не является причиной сохранять файл. Удаление файла из состава пакета и init-скрипта — работа R3; в документационной задаче №59 файлы пакета не менялись. Проверить при реализации: штатное включение автозапуска при установке работает без conffile.
+Проверка остальных UCI-настроек: пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет, поэтому и он не является причиной сохранять файл. Удаление файла из состава пакета и init-скрипта — работа R3; в документационной задаче №59 файлы пакета не менялись, в №75 `files/vpnmanager.config` удалён и UCI в init не используется. Проверить при реализации: штатное включение автозапуска при установке работает без conffile.
 
 Если автозапуск нужно менять из UI, это делается через `rc.common` (`/etc/init.d/vpnmanager enable|disable`), а не через `option enabled`.
 
@@ -649,7 +649,7 @@ stateDiagram-v2
 6. Defaults не содержат пользовательских секретов и не являются рабочей конфигурацией.
 7. Подготовка настроек завершается до штатного запуска `vpnmand`.
 
-Порядок APK post-install и procd lifecycle проверяется на целевом SDK при реализации (R3); считать конкретный install hook гарантированно выполняющимся до старта службы нельзя.
+Порядок APK post-install и procd lifecycle проверяется на целевом SDK при реализации (R8; в R3 не проверялся — SDK и procd в окружении отсутствуют); считать конкретный install hook гарантированно выполняющимся до старта службы нельзя.
 
 ---
 
@@ -901,6 +901,8 @@ W-11 выполнен на устройстве (PASSED, №69); остаточ�
 
 Зависимости: R1 (W-11) выполнен, R2 — транспорт реализован, остаточная работа по событиям и бизнес-логике; R7 не начинается без R5; R9 — только после R1–R8; любой пункт, требующий сети, — только в окне с откатом.
 
+**Статус R3 после задания №75.** Реализованы Storage (`internal/storage`), канонические настройки и defaults (`internal/config`, `internal/bootstrap`), миграция `config.json` → `settings.json`, CLI и runtime-пути (`cmd/vpnmand`), procd init-скрипт без UCI. H-08 и H-09 — PASS на host и в Linux WSL2 (POSIX-права, symlink, read-only, ENOSPC, конкурентная инициализация); миграционные сценарии 1–12 — PASS. **E-05 — BLOCKED**: в окружении нет procd/OpenWrt, поэтому start/stop/restart/reload/respawn/stdout/stderr и поведение под procd не проверены, `sh -n` их не заменяет. `term_timeout 20` добавлен в init-скрипт по решению владельца; E-05 остаётся BLOCKED, поэтому фактическая остановка под целевым procd не подтверждена. Проверки на роутере, SDK/APK, `sysupgrade`, Xray, launcher, gRPC и сетевой политике остаются `[Т]`. R3 не означает готовности к Release Candidate. Отчёт — №75.
+
 ---
 
 ## 14. Риски и блокеры
@@ -912,8 +914,8 @@ W-11 выполнен на устройстве (PASSED, №69); остаточ�
 | C-1 | Конфиг Xray: `/etc/xray/config.json` vs `/tmp/vpnmanager/xray/config.json` | №11 §5 vs №13 §2 | ADR-01 → `/etc/vpnmanager/xray/config.json` | **закрыто** решением владельца 29.11.2026; измерение восстановления §9.4.1 остаётся |
 | C-2 | Xray «запускается procd» vs launcher с `flock` внутри Xray Manager | №20 §8.1 vs №11 §5, REQ-172 | Xray — дочерний процесс vpnmand; уточнить формулировку №20 | **закрыто** (Q-2): №20 §8.1, §8 п.3 и §8.2 приведены к модели §8.3 |
 | C-3 | Логи: `/var/log/Xray/*` vs `/tmp/vpnmanager/logs/*` | AGENTS §6 vs №13 §2 | ADR-02 | **решено** (Q-4): `/var/log/vpnmanager/*`; AGENTS §6 и №13 приведены заданиями №58–№59 |
-| C-4 | `config.json` vs `settings.json` | код/init vs №13 §2 | миграция в R3 | **документально решено** (№59): `/etc/vpnmanager/settings.json`; миграция кода остаётся в R3 |
-| C-5 | `/var/lib/vpnmanager` vs `/tmp/vpnmanager` | код/init vs №13 §2 | ADR-03 | **решено** (Q-10): `/var/lib` не используется; правка кода в R3 |
+| C-4 | `config.json` vs `settings.json` | код/init vs №13 §2 | миграция в R3 | **закрыто в R3 (№75)**: `/etc/vpnmanager/settings.json`, однократная миграция с резервной копией |
+| C-5 | `/var/lib/vpnmanager` vs `/tmp/vpnmanager` | код/init vs №13 §2 | ADR-03 | **закрыто в R3 (№75)**: `/var/lib` не используется, runtime в `/tmp/vpnmanager` |
 | C-6 | Три «enabled»: UCI `option enabled`, rc.d, `intent` | `files/vpnmanager.config`, №13 §1 | удалить UCI-параметр | **решено** (Q-1); удаление из init и пакета — R3 |
 | C-7 | ACL-файл: `operation` как метод `vpnmanager`, `write`-группа без `control` | `luci/acl.d/luci-app-vpnmanager.json` vs №12 §6 | сверка в №70 | **закрыт как устаревшее утверждение**: фактический файл содержит отдельный объект `vpnmanager.operation`, 13 объектов/48 методов, расхождений с №12 §6 нет |
 | C-8 | `vpnmanager.event` как объект vs событие ubus | №12 §5 | считать событием (`ubus listen vpnmanager.event`) | **закрыто** (№59): §5.4 и №12 §5 приведены к типу события |
@@ -973,8 +975,8 @@ W-11 выполнен на устройстве (PASSED, №69); остаточ�
 |---|---|---|---|
 | O-1 | Разделение пакетов (§11.6) | один APK `vpnmanager` со встроенным Xray; отдельного `xray-core` нет; конфликт с внешним `xray-core` обязателен | проверка метаданных и resolver на SDK 25.12.6 (R8) |
 | O-2 | Лимиты логов (§9.6) | 1 MB для каждого из трёх файлов; одна сжатая копия; порог не настраивается; `get_rotation` только чтение; `set_rotation` удалён | измерение расхода RAM при ротации (W-15) |
-| O-3 | Судьба `/etc/config/vpnmanager` (§9.5) | файл не создаётся и не поставляется | удаление из пакета и init при реализации (R3) |
-| O-4 | Defaults и миграции настроек (§9.7) | defaults в `/usr/share/vpnmanager/defaults/settings.json`; рабочий файл не перезаписывается; повреждённый JSON не заменяется автоматически; миграции версионированы с резервной копией | проверка install hook и порядка procd на SDK (R3) |
+| O-3 | Судьба `/etc/config/vpnmanager` (§9.5) | файл не создаётся и не поставляется | выполнено в R3 (№75): файл и UCI-триггер удалены |
+| O-4 | Defaults и миграции настроек (§9.7) | defaults в `/usr/share/vpnmanager/defaults/settings.json`; рабочий файл не перезаписывается; повреждённый JSON не заменяется автоматически; миграции версионированы с резервной копией | defaults и миграция реализованы в R3 (№75) и проверены на host/Linux; install hook и порядок procd на SDK — `[Т]` |
 | O-5 | Сохранение данных при `sysupgrade` (§11.4) | `/lib/upgrade/keep.d/vpnmanager` с `/etc/vpnmanager/`; данные не удаляются при обновлении и `apk del` | `sysupgrade -l`, `sysupgrade -b`, восстановление на тестовой системе |
 
 Q-3 по пути закрыт: конфигурация Xray — `/etc/vpnmanager/xray/config.json`. Измерение времени восстановления после перезагрузки (§9.4.1) остаётся обязательным. W-11 PASSED — защищённый ubus API разблокирован; L-2 остаётся отдельной проверкой.

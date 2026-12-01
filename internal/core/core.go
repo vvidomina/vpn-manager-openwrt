@@ -31,13 +31,14 @@ type Component interface {
 
 // Core — координатор жизненного цикла.
 type Core struct {
-	cfg      config.Config
-	log      logging.Logger
-	state    *state.Store
-	now      func() time.Time
-	stopT    time.Duration
-	cfgState state.ConfigState
-	cfgErr   string
+	cfg        config.Config
+	log        logging.Logger
+	state      *state.Store
+	now        func() time.Time
+	stopT      time.Duration
+	cfgState   state.ConfigState
+	cfgErr     string
+	runtimeErr string
 
 	mu         sync.RWMutex
 	components []Component
@@ -64,6 +65,13 @@ func WithConfigState(cs state.ConfigState, reason string) Option {
 		c.cfgState = cs
 		c.cfgErr = reason
 	}
+}
+
+// WithRuntimeError marks the runtime storage as unavailable. The core stays in
+// a diagnostic DEGRADED state, never reports readiness and never lets intent
+// logic treat the system as operational (H-09).
+func WithRuntimeError(reason string) Option {
+	return func(c *Core) { c.runtimeErr = reason }
 }
 
 // New создаёт ядро.
@@ -130,6 +138,22 @@ func (c *Core) Start(ctx context.Context) error {
 			"config", string(cfgState), "error", cfgErr)
 		return vmerrors.New(vmerrors.CodeValidation, "core.start",
 			"невалидная конфигурация: "+cfgErr)
+	}
+
+	runtimeErr := c.runtimeErr
+	if runtimeErr != "" {
+		// Runtime storage is unavailable: the daemon stays reachable for
+		// diagnostics but is not operational and does not fall back to
+		// another directory.
+		reason := "RUNTIME_UNAVAILABLE: " + runtimeErr
+		if err := c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		c.ready = false
+		c.mu.Unlock()
+		c.log.Error("runtime storage is unavailable: daemon is not ready", "error", runtimeErr)
+		return vmerrors.New(vmerrors.CodeStorage, "core.start", runtimeErr)
 	}
 
 	for _, comp := range comps {
