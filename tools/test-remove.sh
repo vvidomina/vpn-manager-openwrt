@@ -49,6 +49,9 @@ all_roots_absent() {
 }
 
 if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
+	for root in $ROOTS; do
+		[ -L "$(p "$root")" ] && fail 4 "корневой путь является symlink: $root"
+	done
 	if [ "$ALL" -eq 1 ] && all_roots_absent; then
 		note "чистое состояние: удалять нечего"
 		exit 0

@@ -51,7 +51,7 @@ func (s *Store) EnsureRoot() error {
 	if !info.IsDir() {
 		return vmerrors.New(vmerrors.CodeStorage, "storage.root", "корневой путь не является каталогом: "+s.root)
 	}
-	if !ownedByRoot(info) {
+	if rootOwnerRequired() && !ownedByRoot(info) {
 		return vmerrors.New(vmerrors.CodeStorage, "storage.root", "корневой каталог принадлежит не root: "+s.root)
 	}
 	return nil
@@ -78,7 +78,7 @@ func (s *Store) EnsureSettings(name, defaultsPath string) (bool, error) {
 		if !info.Mode().IsRegular() {
 			return false, vmerrors.New(vmerrors.CodeStorage, "storage.settings", "settings.json не является обычным файлом")
 		}
-		if !ownedByRoot(info) {
+		if rootOwnerRequired() && !ownedByRoot(info) {
 			return false, vmerrors.New(vmerrors.CodeStorage, "storage.settings", "settings.json принадлежит не root")
 		}
 		return false, nil
