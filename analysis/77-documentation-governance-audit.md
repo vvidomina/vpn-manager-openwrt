@@ -190,3 +190,28 @@ a documentation-only increment).
    open until verified in the OpenWrt SDK.
 5. The pull request could not be opened: `gh` is unavailable and no GitHub token
    is configured. The branch is pushed for review.
+
+## 8. Corrective pass (F-13…F-18)
+
+An independent review of the first Task 77 increment raised findings F-13…F-18.
+This pass addressed them on the same branch, without starting the document
+translation work.
+
+| Finding | Change |
+|---|---|
+| F-13 | `AGENTS.md` reduced to eight rule categories. Exact Xray version, strategies and manual override, storage paths, log parameters, `flock`/singleton details, build flags and the excluded-feature list were replaced by references to their normative owners. D-04 and D-15 remain as short prohibitions with links. |
+| F-14 | `analysis/00-README.md` §4 no longer repeats technical values; it is a constraint-to-owner navigation table. |
+| F-15 | `AGENTS.md` §8 states explicitly that the agent performs branch, commit, push and pull-request work, that review does not authorize a merge, that merge and branch deletion need separate owner confirmation, that history is never rewritten, and that the Task 72, 76 and 77 branches are protected. |
+| F-16 | The root `README.md` separates approved architecture, planned package contents and actual implementation status; no claim that an APK exists or that Xray is integrated. |
+| F-17 | `analysis/00-README.md` §3 records document type and document currency as independent properties, with per-document currency rows. |
+| F-18 | The product-purpose paragraph uses the standard OpenWrt DNS formulation and denies a project-owned DNS subsystem. |
+
+Checks for this pass: `git diff --check` exit 0; every relative Markdown link in
+the three changed files resolves; Cyrillic count 0 in all three; `22-scope-v1.md`
+unchanged (no diff, identical REQ/D/Q/O/W/C3 sets); no source, build, script,
+LuCI or configuration file changed.
+
+`AGENTS.md` is 184 lines. The 140–170 line orientation was not reached because
+F-15 added explicit Git-authority rules; safety and workflow completeness were
+given priority over line count. Remaining translation of normative documents
+still waits for acceptance of Task 77.

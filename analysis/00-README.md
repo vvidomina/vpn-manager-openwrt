@@ -35,9 +35,8 @@ the moment any individual report was written.
 - **R3 — persistent storage and procd script.** `/etc/vpnmanager` with defaults
   and one-time legacy migration, CLI and runtime paths, init script without
   UCI; H-08/H-09 PASS on host and Linux WSL2 (Report 75).
-- **Build contract.** `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, stripping
-  for `vpnmand`, standard Go Build ID, CRLF-safe `fmt-check`, `go 1.27.4`
-  minimum toolchain (Report 76).
+- **Build contract.** Host and cross `vpnmand` build contract, including the
+  toolchain requirement and the `fmt-check` behaviour (Report 76 §13).
 
 ### Not implemented or not verified
 
@@ -81,7 +80,7 @@ procd, Xray, gRPC or routing.
 7. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
    operation, Release Candidate.
 
-## 3. Document ownership map
+## 3. Document ownership, type and currency
 
 One canonical owner per technical subject. Other documents reference it rather
 than restating its values.
@@ -108,36 +107,73 @@ than restating its values.
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
-### Document classes
+### Document type
 
-| Class | Documents |
+Type describes what a document is. It does not by itself say whether the
+document is current.
+
+| Type | Documents |
 |---|---|
-| Current normative specification | 10, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 52, 71, 76 |
-| Decision register | 14 (normative), 16 (user rows), 07 (decision-impact register, partly superseded) |
-| Navigation and instructions | `../README.md`, this file, `../AGENTS.md` |
-| Implementation or verification report | 24–41, 44–51, 53–56, 60–70, 71-report, 73, 75, 76 |
-| Historical or superseded | 01–09, 15, 19, 24–51 where superseded, 73 (build decision superseded by D-15) |
+| Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
+| Decision register | 14, 16; 07 is a partly superseded predecessor |
+| Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75 |
+| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit) |
+| Technical study | 29, 37, 73 |
+| Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
+| Navigation and agent instructions | `../README.md`, this file, `../AGENTS.md` |
 
-## 4. Key constraints
+### Document currency
 
-- **D-15:** only the full, unmodified upstream `XTLS/Xray-core` build with the
-  standard registry. No fork, local patch or Minimal variant.
-- **D-04:** VLESS+REALITY, VMess and Trojan remain in v1; the full build is not
-  grounds to narrow or widen that set.
-- **Xray version:** `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`.
-- **Lifecycle chain:** `procd → vpnmand → Xray Manager → launcher → xray`.
-- **Single instance:** one managed Xray process; orphaned Xray is refused.
-- **Storage:** `/etc/vpnmanager/settings.json`; no `/etc/config/vpnmanager`.
-- **Logs:** three files, fixed 1 MB rotation threshold, `logrotate` +
-  `copytruncate`.
-- **Excluded:** Blocklists/AdBlock, P4/P0 subsystems, DNS Manager, custom
-  health/failover, analytics, resource monitoring, VPN IPv6 in v1.
+Currency describes whether a document, or part of it, may be used as a source
+today. A document is not declared wholly obsolete when individual sections keep
+normative force.
+
+- `current` — an active source.
+- `partially current` — contains both active and historical parts.
+- `historical` — records the state at the time of execution.
+- `superseded` — replaced by a newer decision or document.
+- `archived` — kept for history, not a normative source.
+
+| Document | Type | Currency | Note |
+|---|---|---|---|
+| 22 | Normative specification | `current` | v1 scope, including §5 exclusions |
+| 14 | Decision register | `current` | |
+| 16 | Decision register | `current` with superseded entries | Superseded rows keep their markers |
+| 10–13, 17, 18, 20, 21, 23, 52, 71 | Normative specification | `current` | |
+| 76 | Build audit report | `partially current` | §1–§12 are historical audit evidence; §13 holds the active build contract |
+| 73 | Technical study | `historical` | Not a source for the current Xray build decision (D-15) |
+| 75 | Implementation report | `historical` | E-05 remains BLOCKED |
+| 07 | Decision register | `partially current` | Partly superseded by 14 and 16 |
+| 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
+| 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
+| 77 | Governance audit report | `current` for Task 77 | |
+
+## 4. Where the constraints are defined
+
+This file does not restate technical values. Each constraint has one normative
+owner:
+
+| Constraint | Normative owner |
+|---|---|
+| Xray source and version (D-15) | D-15 in `14-stage2-decisions.md` §12; `76-project-build-flags-audit.md` §13 |
+| v1 protocols (D-04) | D-04 in `14-stage2-decisions.md` |
+| Lifecycle ownership, procd, singleton | `52-runtime-integration-plan.md` §7–§8; `71-lifecycle-scripts-spec.md` §4 |
+| Traffic model, Always DIRECT, UDP, DNS border, server selection | `18-priority-model.md` |
+| Storage paths, limits and migration | `13-stage2-data-models.md`; `52-runtime-integration-plan.md` §9 |
+| Logs and rotation | `52-runtime-integration-plan.md` §9; `13-stage2-data-models.md` §8 |
+| Build flags and toolchain | `76-project-build-flags-audit.md` §13 |
+| Packaging and APK lifecycle | `52-runtime-integration-plan.md` §11; `71-lifecycle-scripts-spec.md` §8 |
+| Requirements, scope and exclusions | `17-requirements-matrix.md`; `22-scope-v1.md` §5 |
+| States and state machines | `20-state-machines.md` |
+| API and ACL | `12-stage2-ubus-api.md`; `52-runtime-integration-plan.md` §5–§6 |
+| Test plan, windows and release gates | `23-test-plan.md` |
 
 ## 5. Documentation rules
 
 - Repository-authored content is English (see `AGENTS.md` §2).
 - Reports keep their execution-time state and must not be read as current
   status.
+- Document type and currency are recorded independently (§3).
 - Superseded decisions stay in the registers with an explicit marker.
 - Requirement and scenario IDs are never reused or deleted.
 - A change to a requirement updates its full traceability chain.
