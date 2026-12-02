@@ -609,3 +609,79 @@ D-16 canonical source is now explicitly `14-stage2-decisions.md` §13 in both th
 - New commit message: `docs: finalize D-16 lifecycle consistency`
 - Branch: `task-77-documentation-governance`
 - Push target: `origin/task-77-documentation-governance`
+
+## 16. Corrective pass 6 — D-16 reference cleanup
+
+Commit `edd87fc6129550f0bfbfa3e240a43abeb186c74e` (2026-12-02) changed three files:
+`analysis/00-README.md`, `analysis/20-state-machines.md` and
+`analysis/77-documentation-governance-audit.md`. This pass was a reference-cleanup
+correction, not a new architectural decision.
+
+### `analysis/20-state-machines.md`
+
+- §8.2: removed the implication that procd directly observes the Xray child.
+  Clarified that Xray Manager/launcher detects child start failure and process
+  exit under the documented contract.
+- Clarified that procd manages only `vpnmand`.
+- State diagram: removed duplicate general transitions from `STARTING`
+  (`STARTING --> ACTIVE: S2..S6 ok` and `STARTING --> DEGRADED: timeout` were
+  already shown above; only the D-16 recovery transition
+  `DEGRADED --> STARTING: explicit admin Xray start (D-16)` is retained).
+- Preserved the explicit D-16 recovery transition:
+  `DEGRADED --> STARTING: explicit admin Xray start (D-16)`.
+- §8.2 item 3: changed "наблюдение procd" to "обнаружение Xray Manager/launcher";
+  added note that procd does not directly observe the child Xray.
+- §8.2 item 5: clarified that absence of the child Xray process is determined
+  through Xray Manager/launcher and the contractually defined child-process
+  observation, not through procd (which manages only `vpnmand`) and not by API
+  error text.
+
+### `analysis/00-README.md`
+
+- Added D-16 to the decision-register navigation row:
+  "Includes D-04, D-15, D-16, Q-1…Q-10, O-1…O-5".
+- Preserved `14-stage2-decisions.md §13` as the canonical source for D-16.
+
+### `analysis/77-documentation-governance-audit.md`
+
+- Updated the §15 scope table to include both §10 and §14 of document 10
+  (previously only §10 was listed).
+- This adjustment is a correction of the pass-5 record, not a separate
+  architectural decision.
+
+### Verification record
+
+- `git diff --check`: clean (only CRLF warnings on Windows, no whitespace errors).
+- Full-text search for `D-15`: confirmed in 14 §12 (Xray source/build only).
+- Full-text search for `D-16`: confirmed in 14 §13 (unexpected Xray exit only).
+- Search for `explicit/next operation`: 0 in normative documents.
+- Search for `vpnmand respawn limit`: 0 in normative documents.
+- Search for `Xray does not start`: D-16 reference removed from §10.
+- Search for `Xray crashed after start`: D-16 reference preserved (correct).
+- Search for `procd respawn`: confirmed only in context of `vpnmand` crash.
+- Search for `respawn 3600 5 5`: confirmed applies only to `vpnmand`.
+- Search for `parent/child restart semantics`: 0 as open question.
+- Search for `terminate vpnmand`: 0 as open question.
+- Search for `unexpected xray exit`: present in §8.3 (№20), §8.2 (№52), §10 (№10).
+- Search for `DEGRADED/ENGINE_DOWN`: consistent across all documents.
+- Search for `manual recovery` / `explicit admin action`: consistent.
+- §20 state diagram: contains D-16 transition and explicit admin recovery path.
+- §52 table: steps 1–8 in continuous order, D-16 row after step 8.
+- Q-8 Refuse: preserved in §8.2.1 (№52).
+- Fail-closed: preserved in all documents.
+- No automatic DIRECT: preserved in all documents.
+- No source code, build, package, LuCI, init scripts, configuration, network
+  policy or router changes.
+
+### Historical audit integrity
+
+- §13 is marked as [HISTORICAL SNAPSHOT] — its initial assessment was incomplete.
+- §14 (corrective pass 4) remains as the record of the first alignment pass.
+- §15 records corrective pass 5.
+- This §16 records corrective pass 6.
+- All six corrective passes are now represented in chronological order.
+- No historical findings were deleted; only superseded status was added.
+- The latest normative state is established by the actual source documents, not
+  by historical audit prose.
+
+- Task 77 Batch 1 remains unaccepted; Task 78 not started.
