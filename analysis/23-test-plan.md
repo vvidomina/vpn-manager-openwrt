@@ -1,1018 +1,1023 @@
-# Документ №23. План тестирования: условия допуска, окна, риски, откат
+# Document 23. Test Plan: Admission Conditions, Windows, Risks, Rollback
 
-**Актуализация U9 (26.11.2026).** W-12 (Blocklists) и W-14 (точность DNS↔устройство) выведены; W-03 и W-05 переписаны под штатный Xray; §4.2 (P0-gate) и §4.3 (R-05) переписаны. Сценарии действующей архитектуры — §9. Сценарии U8, относящиеся к исключённым функциям, помечены как исторические. Ни один тест не выполнялся.
+**U9 actualization (26.11.2026).** W-12 (Blocklists) and W-14 (DNS-to-device binding accuracy) are removed; W-03 and W-05 are rewritten for standard Xray; §4.2 (P0 gate) and §4.3 (R-05) are rewritten. Current-architecture scenarios are in §9. U8 scenarios related to excluded functions are marked historical. No test was executed.
 
-Дата: 22.11.2026
-Основание: ТЗ v1.0 §16 (этапы и последовательность), §19; документы №9 (W-02…W-09; W-01 запрещён в v1 и в план не входит), №14 (W-10 предложение), №17 (критерии), №21 (OQ).
-Статус: **W-11 выполнен и PASSED** (12/12, 50 PASS / 0 FAIL / 0 ABORT; №69 §17.4). Остальные окна не запускались; любое из них требует отдельного плана и отдельного разрешения (ТЗ §1, §16). Историческая пометка ниже о том, что ни один тест не выполнялся, относится к редакции до №69.
+Date: 22.11.2026
+Basis: Specification v1.0 §16 (stages and sequence), §19; documents No. 9 (W-02…W-09; W-01 is forbidden in v1 and is not part of the plan), No. 14 (W-10 proposal), No. 17 (criteria), No. 21 (OQ).
+Status: **W-11 executed and PASSED** (12/12, 50 PASS / 0 FAIL / 0 ABORT; No. 69 §17.4). The other windows were not started; each requires a separate plan and separate permission (Specification §1, §16). The historical note below that no test was executed refers to the edition before No. 69.
 
-Актуализация 24.11.2026: все OQ-01…OQ-13 закрыты решениями владельца. Сценарии 34–41 добавлены под утверждённые решения (OQ-06/07/08/10/11/12/13). **После независимого ревью проверки разделены:** W-11 — только идентичность/ACL rpcd (C3-13), W-14 — только точность привязки DNS↔устройство; прохождение одной не заменяет другую. Добавлены сценарии 42–50 (C3-15, P0 и комбинации DNS-приоритетов). **Корректирующий diff 24.11.2026:** добавлены сценарии 51–61 (Always DIRECT + User BLOCK/S1/S2/S3/обычные списки/Quick Block, восстановление из fallback, независимость `server_health` и `excluded`), §4.2 (технический gate P0) и §4.3 (UDP-сессии, R-05). Сценарии только описаны; ни один не запускался. **U7 (25.11.2026):** уточнён сценарий 51 (проверка решения DNS и политики, независимость от порядка записей), добавлен сценарий 62 (ни один сервер не подходит), §4.1 дополнен перечнем доступного до W-14, §8 — открытые пункты `identity_fields` и включённости `Malware`/`Phishing`. **U8 (25.11.2026):** разделены Quick Block (P2 — только UDP, вне DNS) и `temp_blocklist_off` (P3 — только обычные списки); сценарий 44 разделён на уровень сервера и уровень сервиса; добавлены сценарии 63–68 (два значения `route_order`, Quick Block TCP/DNS, D3 до/после W-14, один успешный ответ сервера, приоритет ручного выбора); сценарии, зависящие от открытых вопросов, помечены как не окончательные.
-
----
-
-## 1. Условия допуска к любому окну (gate)
-
-Окно не начинается, пока не выполнено **всё**:
-
-1. Утверждён письменный план именно этого окна: цель, команды, ожидаемые результаты, критерий остановки.
-2. Есть снимок «до»: `nft list ruleset`, `ip rule`, `ip route`, `uci export`, `ubus list`, состояние служб, `df -h`, свободная RAM.
-3. Есть проверенный откат для каждого шага, выполнимый без сети (если сеть пострадает).
-4. Подтверждено, что кратковременная деградация доступа допустима; определено максимальное время перерыва.
-5. Есть доступ к устройству не только по SSH через проверяемый канал (альтернатива: локальный доступ/консоль), иначе риск «запертой двери».
-6. Все секреты в выводе маскируются тем же фильтром, что в `stage1/collect.sh`; логи окна не попадают в Git.
-7. Явно указано, какие файлы/правила будут созданы и как удалены.
-8. Ни один шаг не меняет `network`/`firewall` UCI (ТЗ §4, §5); если шаг это требует — он не выполняется, а выносится на согласование.
-
-**Немедленная остановка окна:** рост числа ошибок dnsmasq; потеря default route дольше объявленного перерыва; трафик в мёртвый порт; непредусмотренное изменение сетевых настроек, включая IPv6 (v1 их не меняет и не измеряет); падение демона без восстановления; заполнение overlay.
+Actualization 24.11.2026: all OQ-01…OQ-13 are closed by owner decisions. Scenarios 34–41 were added for the approved decisions (OQ-06/07/08/10/11/12/13). **After independent review the checks were separated:** W-11 covers only rpcd identity/ACL (C3-13), W-14 covers only DNS-to-device binding accuracy; passing one does not replace the other. Scenarios 42–50 were added (C3-15, P0, and combinations of DNS priorities). **Corrective diff 24.11.2026:** scenarios 51–61 were added (Always DIRECT + User BLOCK/S1/S2/S3/ordinary lists/Quick Block, fallback recovery, independence of `server_health` and `excluded`), §4.2 (technical P0 gate), and §4.3 (UDP sessions, R-05). The scenarios are only described; none was executed. **U7 (25.11.2026):** scenario 51 was clarified (DNS decision and policy check, independence from record order), scenario 62 was added (no suitable server), §4.1 was expanded with the list available before W-14, and §8 was expanded with open items `identity_fields` and inclusion of `Malware`/`Phishing`. **U8 (25.11.2026):** Quick Block (P2 — UDP only, outside DNS) and `temp_blocklist_off` (P3 — ordinary lists only) were separated; scenario 44 was split into server level and service level; scenarios 63–68 were added (two values of `route_order`, Quick Block TCP/DNS, D3 before/after W-14, one successful server response, manual-selection priority); scenarios depending on open questions are marked not final.
 
 ---
 
-## 2. Уровни тестирования
+## 1. Admission conditions for any window (gate)
 
-| Уровень | Где | Что проверяется | Сеть |
+A window does not start until **all** of the following are true:
+
+1. A written plan for this exact window is approved: goal, commands, expected results, stop criterion.
+2. A “before” snapshot exists: `nft list ruleset`, `ip rule`, `ip route`, `uci export`, `ubus list`, service state, `df -h`, free RAM.
+3. A tested rollback exists for each step, executable without network if the network is affected.
+4. It is confirmed that short access degradation is acceptable; the maximum interruption time is defined.
+5. Device access exists not only through SSH over the tested channel (alternative: local access/console); otherwise there is a “locked door” risk.
+6. All secrets in output are masked by the same filter as in `stage1/collect.sh`; window logs do not enter Git.
+7. It is explicitly stated which files/rules will be created and how they will be removed.
+8. No step changes `network`/`firewall` UCI (Specification §4, §5); if a step requires it, it is not executed and is escalated for approval.
+
+**Immediate window stop:** growing dnsmasq error count; loss of default route longer than the declared interruption; traffic to a dead port; unintended network-settings change, including IPv6 (v1 does not change or measure it); daemon crash without recovery; overlay fill.
+
+---
+
+## 2. Testing levels
+
+| Level | Where | What is checked | Network |
 |---|---|---|---|
-| Unit | локально | модель приоритетов (21 пример №18 §8), валидаторы, схемы, миграции, расчёт состояния по признакам | нет |
-| Integration | локально/эмуляция | API↔модули, транзакция apply/rollback с фейковыми адаптерами, журнал, аудит, Dry Run | нет |
-| Emulation (этап 2) | Docker/OpenWrt-эмуляция | ubus/rpcd, ACL, nft-синтаксис, `xray -test`, поведение при сбоях | изолированная |
-| Device (этап 4) | AX3000T | W-02…W-11, W-13, W-15 (W-01 запрещён) | реальная |
-| Acceptance | устройство + UI | сценарии §6 | реальная |
+| Unit | locally | priority model (21 examples in No. 18 §8), validators, schemas, migrations, state calculation from signs | none |
+| Integration | locally/emulation | API↔modules, apply/rollback transaction with fake adapters, journal, audit, Dry Run | none |
+| Emulation (stage 2) | Docker/OpenWrt emulation | ubus/rpcd, ACL, nft syntax, `xray -test`, failure behavior | isolated |
+| Device (stage 4) | AX3000T | W-02…W-11, W-13, W-15 (W-01 forbidden) | real |
+| Acceptance | device + UI | scenarios §6 | real |
 
-Роутер **не** используется как рабочая станция разработки (ТЗ §16).
-
----
-
-## 3. Последовательность окон (ТЗ §16 + предложения)
-
-Последовательность ТЗ §16: **W-01**, W-02, W-04, W-05, W-06, W-10, затем W-03, W-07, W-08, W-09. **W-01 из неё исключён** — запрещён ТЗ §5; окно v1 начинается с W-02. **W-07 и W-10 в U9 не выполняются:** общего журнала событий нет, DNS-подсистемы и DNS-цепочек нет. Действующая последовательность: W-02, W-04, W-05, W-06, W-03, W-08, W-09, затем W-11, W-13, W-15.
-Предлагаемые дополнительные окна (требуют согласования): **W-11** (идентичность/ACL), **W-13** (интервалы UI), **W-15** (`logrotate` и `crond`). **W-12** (Blocklists) и **W-14** (точность привязки DNS↔устройство) выведены и в активной последовательности не предлагаются; их карточки сохранены только как история.
-
-> **W-01 — запрещён в v1 (C3-02, OQ-01 закрыт).** ТЗ §5 дословно запрещает IPv6-тестирование в v1; предварительная последовательность §16, где W-01 стоит первым, этому противоречит, и действует запрет. W-01 — **не «ожидает разрешения»**, а исключён из v1 целиком (включая read-only часть). Окно v1 начинается с W-02. Риск IPv6 bypass уже принят пользователем (ТЗ §5) и повторно не подтверждается.
+The router is **not** used as a development workstation (Specification §16).
 
 ---
 
-## 4. Карточки тестов
+## 3. Window sequence (Specification §16 + proposals)
 
-### W-01. Клиентский IPv6-выход — **ЗАПРЕЩЁН в v1 (не выполняется)**
+Specification §16 sequence: **W-01**, W-02, W-04, W-05, W-06, W-10, then W-03, W-07, W-08, W-09. **W-01 is excluded from it** — forbidden by Specification §5; the v1 window starts with W-02. **W-07 and W-10 are not performed in U9:** there is no common event journal, no DNS subsystems and no DNS chains. Current sequence: W-02, W-04, W-05, W-06, W-03, W-08, W-09, then W-11, W-13, W-15.
+Proposed additional windows (require approval): **W-11** (identity/ACL), **W-13** (UI intervals), **W-15** (`logrotate` and `crond`). **W-12** (Blocklists) and **W-14** (DNS-to-device binding accuracy) are removed and are not proposed in the active sequence; their cards are retained only as history.
 
-> Карточка сохранена только как задел v2. В v1 не выполняется ни целиком, ни частично; никаких IPv6-команд, замеров, имитации префикса и изменения настроек IPv6.
+> **W-01 — forbidden in v1 (C3-02, OQ-01 closed).** Specification §5 literally forbids IPv6 testing in v1; the preliminary sequence in §16, where W-01 comes first, contradicts this, and the prohibition applies. W-01 is **not “awaiting permission”** but is excluded from v1 entirely (including the read-only part). The v1 window starts with W-02. The IPv6 bypass risk has already been accepted by the user (Specification §5) and is not reconfirmed.
 
-| Поле | Значение |
+---
+
+## 4. Test cards
+
+### W-01. Client IPv6 egress — **FORBIDDEN in v1 (not executed)**
+
+> The card is retained only as v2 groundwork. It is not executed in v1 in whole or in part; no IPv6 commands, measurements, prefix emulation, or IPv6 settings changes.
+
+| Field | Value |
 |---|---|
-| Что предполагалось выяснить | фактическое поведение IPv6 у клиента (диагностика, не политика) |
-| Метод | **не приводится**: в v1 запрещены IPv6-команды, замеры и имитация префикса |
-| Влияние | в v1 не выполняется |
-| Перерыв | нет (окно не открывается) |
-| Критерий | **отсутствует**: в v1 нет критериев выполнения W-01 |
-| Откат | не требуется |
-| Статус | **запрещён в v1** (ТЗ §5); не выполняется ни в каком окне, включая read-only часть и имитацию префикса; задел v2 — отдельный план тестов |
+| What was to be determined | actual IPv6 behavior of the client (diagnostics, not policy) |
+| Method | **not provided**: IPv6 commands, measurements, and prefix emulation are forbidden in v1 |
+| Impact | not performed in v1 |
+| Interruption | none (window does not open) |
+| Criterion | **absent**: v1 has no W-01 execution criteria |
+| Rollback | not required |
+| Status | **forbidden in v1** (Specification §5); not executed in any window, including the read-only part and prefix emulation; v2 groundwork — a separate test plan |
 
 ### W-02. Offload A/B (T-12)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | проверить, обходит ли flowtable per-device политику, Always DIRECT, UDP allowlist и счётчики |
-| Метод | A/B: offload вкл/выкл; одинаковые сценарии DIRECT/PROXY/UDP с allowlist и без; счётчики nft; throughput |
-| Влияние | возможна деградация/рост CPU в окне; правила проекта временные |
-| Перерыв | до 30 мин при переключении offload |
-| Критерий | политика (Always DIRECT, UDP allowlist, балансировщик) корректна при offload **либо** доказана необходимость точечного исключения; глобальное отключение не выполнено; блокирующих уровней нет |
-| Откат | вернуть настройки offload; снять временные правила; сверить ruleset со снимком |
-| Риск | R3-07 |
+| Goal | check whether flowtable bypasses per-device policy, Always DIRECT, the UDP allowlist, and counters |
+| Method | A/B: offload on/off; identical DIRECT/PROXY/UDP scenarios with and without allowlist; nft counters; throughput |
+| Impact | possible degradation/CPU growth during the window; project rules are temporary |
+| Interruption | up to 30 min when switching offload |
+| Criterion | policy (Always DIRECT, UDP allowlist, balancer) is correct with offload **or** the need for a targeted exception is proven; global disable is not performed; no blocking levels |
+| Rollback | restore offload settings; remove temporary rules; compare ruleset with snapshot |
+| Risk | R3-07 |
 
-### W-03. Observatory, стратегии и fallback (T-02) — редакция U9
+### W-03. Observatory, strategies, and fallback (T-02) — U9 edition
 
-**Цель:** подтвердить, что штатный Xray обеспечивает согласованную модель доступности без собственного менеджера здоровья, и зафиксировать границы fail-closed.
-**Метод:** read-only инвентаризация версии Xray; проверка поддержки `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, четырёх стратегий, `fallbackTag`, outbound `blackhole`; на изолированной сборке — конфигурация с несколькими серверами, `probeInterval: "300s"`; наблюдение первого цикла и последующих; отдельно `random`, `roundRobin`, `leastPing`, `leastLoad` и их фактическое различие; пустой и несовпавший `subjectSelector`; запуск без `observatory` при заданном `fallbackTag`; падение одного сервера сразу после успешной проверки; недоступность всех серверов при `direct_on_failure=true` и `false`; восстановление серверов и судьба открытых соединений; замер длительности цикла на большой подписке (сценарий 105); проверка локального gRPC `ObservatoryService.GetOutboundStatus`: привязка listener к `127.0.0.1`, состав `api.services`, поля ответа, пустой результат и ошибка API (сценарии 119–124); проверка честности подписи `leastLoad` и отсутствия `burstObservatory` (сценарии 126–130).
-**Критерии:** непроверенные outbound считаются доступными для `random`/`roundRobin`; `leastPing`/`leastLoad` без результатов не работают как `random`, а дают `fallbackTag` (сценарий 116); 300 с — пауза после набора; при `false` нет выхода в DIRECT; `fallbackTag` без Observatory не стартует и это видно на `xray -test`; пустой селектор даёт warning и отключает fallback; `leastPing` и `leastLoad` при обычной `observatory` либо различаются измеримо, либо их эквивалентность зафиксирована (OQ-15, вариант A: подпись честная, `burstObservatory` не добавляется); мгновенный failover не наблюдается и не обещается. Наблюдаемость: listener только на `127.0.0.1`, в `api.services` только `ObservatoryService`, пустой список не трактуется как ошибка API.
-**Статическая проверка — обязательный критерий:** непустой `subjectSelector` с точным покрытием серверных outbound без префиксных коллизий, состав `selector` без DIRECT/`blackhole`/технических outbound, существование outbound с тегом `fallbackTag` (G4–G5, сценарии 110–115). Warning Xray сам по себе критерием не является.
-**Ограничение:** измеряется фактическое поведение Xray; собственные счётчики отказов и собственная проба не создаются. Протокол фиксирует версию Xray и фактические значения.
+**Goal:** confirm that standard Xray provides a consistent availability model without a custom health manager, and record fail-closed boundaries.
+**Method:** read-only inventory of the Xray version; check support for `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag`, outbound `blackhole`; on an isolated build — configuration with several servers, `probeInterval: "300s"`; observation of the first and subsequent cycles; separate checks of `random`, `roundRobin`, `leastPing`, `leastLoad` and their actual differences; empty and mismatched `subjectSelector`; start without `observatory` with `fallbackTag` set; one server failing immediately after a successful check; all servers unavailable with `direct_on_failure=true` and `false`; server recovery and fate of open connections; cycle duration measurement on a large subscription (scenario 105); check of local gRPC `ObservatoryService.GetOutboundStatus`: listener
+### W-04. Trial window, Xray start, rollback budget (T-06)
 
-### W-04. Trial-окно, старт Xray, бюджет отката (T-06)
-
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | измерить `xray -test`, время старта, listeners-ready, длительность trial, полный откат |
-| Метод | серия apply с искусственными сбоями на каждой фазе; замер каждого этапа |
-| Влияние | краткие разрывы; возможен выход в DIRECT между фазами |
-| Перерыв | несколько окон по 10–20 с; суммарно до 15 мин |
-| Критерий | нет трафика в мёртвый порт; откат возвращает last-good; длительности записаны |
-| Откат | last-good + проверка трафика; при неудаче — emergency |
-| Риск | появление «молчаливого DIRECT» — фиксируется как дефект |
+| Goal | measure `xray -test`, start time, listeners-ready, trial duration, full rollback |
+| Method | series of apply operations with artificial failures at each phase; measure each phase |
+| Impact | short interruptions; possible DIRECT exit between phases |
+| Interruption | several windows of 10–20 s; total up to 15 min |
+| Criterion | no traffic to a dead port; rollback returns last-good; durations recorded |
+| Rollback | last-good + traffic check; on failure — emergency |
+| Risk | appearance of “silent DIRECT” is recorded as a defect |
 
-### W-05. Ручной override сервера (T-03) — редакция U9
-**Цель:** проверить override одного сервера без собственного failover.
-**Метод:** закрепить сервер при активном VPN; проверить по конфигу, что override реализован сужением `selector` балансировщика (вариант A), а не `SetOverrideTarget` (вариант B: `fallbackTag` не срабатывает, №18 §7.4.1); убедиться, что балансировщик использует только его; погасить закреплённый сервер; проверить срабатывание `fallbackTag` (DIRECT при `direct_on_failure=true`, `blackhole` при `false`) и отсутствие перебора других серверов; вернуть автоматический режим — проверить восстановление выбранной стратегии; успешно обновить подписку, в которой выбранный сервер остался — проверить сохранение override и перепривязку к новому `srv_id`; обновить подписку без этого сервера — проверить сброс в `auto`; проверить обновление с изменённым порядком серверов.
-**Критерии:** нет собственного перебора серверов; в UI однозначно видно режим; override сохраняется только при точном совпадении нормализованной конфигурации; при исчезновении сервера режим автоматический; поведение открытых соединений фиксируется, но не обещается.
+### W-05. Manual server override (T-03) — U9 edition
+**Goal:** check override of one server without custom failover.
+**Method:** pin a server with VPN active; verify by config that override is implemented by narrowing the balancer `selector` (variant A), not `SetOverrideTarget` (variant B: `fallbackTag` does not fire, No. 18 §7.4.1); ensure the balancer uses only it; shut down the pinned server; check `fallbackTag` firing (DIRECT with `direct_on_failure=true`, `blackhole` with `false`) and absence of trying other servers; return to automatic mode — check restoration of the selected strategy; successfully update a subscription in which the selected server remained — check override preservation and rebind to the new `srv_id`; update a subscription without that server — check reset to `auto`; check an update with changed server order.
+**Criteria:** no custom server retry; mode is unambiguous in the UI; override is preserved only on exact match of the normalized configuration; when the server disappears the mode becomes automatic; open-connection behavior is recorded but not promised.
 
-### W-06. Протоколы (T-04)
+### W-06. Protocols (T-04)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | VLESS+REALITY, VMess, Trojan: импорт, конфиг, подключение, health |
-| Метод | по одному серверу каждого типа; ошибочные ссылки, пропущенные поля |
-| Влияние | переключения между серверами |
-| Перерыв | короткие |
-| Критерий | все три работают; невалидное не показывается готовым; значимые параметры не теряются |
-| Откат | вернуть прежний сервер |
-| Зависимость | нужны доступные серверы каждого типа (запрос владельцу) |
+| Goal | VLESS+REALITY, VMess, Trojan: import, config, connection, health |
+| Method | one server of each type; invalid links, missing fields |
+| Impact | switching between servers |
+| Interruption | short |
+| Criterion | all three work; invalid data is not shown as ready; significant parameters are not lost |
+| Rollback | return to the previous server |
+| Dependency | available servers of each type are needed (request to owner) |
 
-### W-07. Кольцевой журнал — **superseded U9**
+### W-07. Ring journal — **superseded U9**
 
-Окно не выполняется: общего журнала событий и кольцевого Flash-журнала в v1 нет. Журналирование сведено к двум Xray-логам и проверяется в W-15. Карточка сохранена как история U8.
+The window is not executed: there is no common event journal or ring Flash journal in v1. Logging is reduced to two Xray logs and is checked in W-15. The card is retained as U8 history.
 
 ### W-08. Backup/restore (T-10)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | состав, размер, права, предупреждение, restore с проверкой схемы, restore без Geo |
-| Метод | создать, распаковать (проверить состав), восстановить, попробовать несовместимую версию |
-| Влияние | конфигурация проекта (не системная) |
-| Перерыв | нет, если VPN не перезапускается; иначе краткий |
-| Критерий | состав по D-10; Geo/логи отсутствуют; невалидный архив отклонён; профили с Geo-зависимостями не применяются тихо |
-| Откат | восстановить рабочую копию, созданную перед тестом |
-| Риск | R3-11 |
+| Goal | composition, size, permissions, warning, restore with schema check, restore without Geo |
+| Method | create, unpack (check composition), restore, try an incompatible version |
+| Impact | project configuration (not system) |
+| Interruption | none if VPN is not restarted; otherwise short |
+| Criterion | composition per D-10; Geo/logs absent; invalid archive rejected; profiles with Geo dependencies are not applied silently |
+| Rollback | restore the working copy created before the test |
+| Risk | R3-11 |
 
-### W-09. Throughput, MTU, offload (базовая линия)
+### W-09. Throughput, MTU, offload (baseline)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | три числа (DIRECT / PROXY / без offload) в одинаковых условиях; MTU/PPPoE |
-| Метод | замеры без установки новых пакетов, если возможно; `iperf3` — только по отдельному разрешению |
-| Влияние | нагрузка на канал/CPU |
-| Перерыв | нет |
-| Критерий | числа получены в сопоставимых условиях; вывод о точечном исключении обоснован |
-| Откат | вернуть настройки; удалить временные файлы |
+| Goal | three numbers (DIRECT / PROXY / without offload) under identical conditions; MTU/PPPoE |
+| Method | measurements without installing new packages if possible; `iperf3` only with separate permission |
+| Impact | channel/CPU load |
+| Interruption | none |
+| Criterion | numbers obtained under comparable conditions; conclusion about a targeted exception is justified |
+| Rollback | restore settings; remove temporary files |
 
-### W-10. DNS без рестарта dnsmasq — **superseded U9**
+### W-10. DNS without dnsmasq restart — **superseded U9**
 
-Окно не выполняется: DNS-подсистемы, DNS-цепочек и переключения upstream в U9 нет — все устройства используют штатный DNS роутера (REQ-140). Карточка сохранена как история U8.
+The window is not executed: there are no DNS subsystems, DNS chains, or upstream switching in U9 — all devices use the router's standard DNS (REQ-140). The card is retained as U8 history.
 
-### W-11. Идентичность и ACL rpcd — **только C3-13** (T-05, **ВЫПОЛНЕНО — PASSED**)
+### W-11. rpcd identity and ACL — **only C3-13** (T-05, **EXECUTED — PASSED**)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Цель | проверить, как демон узнаёт вызывающего по действительному SID rpcd (SID-only); что видит непривилегированный процесс; работает ли разделение прав. UID/GID и peer credentials не являются источником полномочий. **Не проверяет** DNS-атрибуцию: в U9 её нет, W-14 выведено |
-| Метод | вызовы из LuCI-сессии; `ubus call` под root без SID (ожидается отказ) и с действительным SID; попытка вызова без права; проверка, что actor берётся из `session.get`, а не из UID |
-| Влияние | нет (только вызовы API) |
-| Перерыв | нет |
-| Критерий | права разделены; подмена имени в теле запроса не даёт доступа; причина отказа логируется; результат фиксируется отдельно; DNS-атрибуции в U9 нет |
-| Откат | не требуется |
-| Риск | R3-12, OQ-11 |
-| Допуск | **только** к функциональной реализации API; Blocklists и DNS-атрибуции в U9 нет, окно не является условием для удалённых функций |
-| Уточнение №66 | 12 проверок — №60 §9; таймауты: 2 с — `session.access` из демона, `script_timeout × 500` мс — проверка uhttpd; `session.access` продлевает логин-сессию, поэтому сценарий истечения требует паузы без обращения к SID. Подробно — №66 §4, №60 §9.2 |
-| **Результат** | **PASSED 12/12** в едином последовательном прогоне на Xiaomi AX3000T, OpenWrt 25.12.6 r33311, kernel 6.12.112: 50 PASS, 0 FAIL, 0 ABORT. Все 13 объектов зарегистрированы на реальном `ubusd`, 48 методов соответствуют реестру; actor 14/14; `SIGSTOP` rpcd → отказ за 2.00 с; watchdog восстановил rpcd; mock fault-injection — 19 pass. Бинарник `d87bf3b4…`. Источник — №69 §17.3–§17.4, №67, №68 |
-| **Ограничения (L-1…L-5)** | L-1: персистентного аудита нет, `vpnmanager.audit.*` — заглушки. L-2: ACL-группы проверены через `session.grant`, login с ACL-файлом не проверялся. L-3: некорректные ответы `session.access` — mock, не изменение реального rpcd. L-4: `TestValidConfigStarts` нестабилен (не регрессия). L-5: версия `uhttpd` отличается от пина №66. Подробно — №69 §17.5 |
+| Goal | check how the daemon learns the caller from a valid rpcd SID (SID-only); what an unprivileged process sees; whether rights are separated. UID/GID and peer credentials are not a source of authority. **Does not check** DNS attribution: it does not exist in U9, W-14 is removed |
+| Method | calls from a LuCI session; `ubus call` as root without a SID (expected refusal) and with a valid SID; attempt a call without a right; check that the actor comes from `session.get`, not UID |
+| Impact | none (API calls only) |
+| Interruption | none |
+| Criterion | rights are separated; substituting a name in the request body does not grant access; refusal reason is logged; result is recorded separately; no DNS attribution in U9 |
+| Rollback | not required |
+| Risk | R3-12, OQ-11 |
+| Admission | **only** to functional API implementation; Blocklists and DNS attribution do not exist in U9, the window is not a condition for removed functions |
+| Clarification No. 66 | 12 checks — No. 60 §9; timeouts: 2 s — `session.access` from the daemon, `script_timeout × 500` ms — uhttpd check; `session.access` extends the login session, so the expiry scenario requires a pause without SID access. Details — No. 66 §4, No. 60 §9.2 |
+| **Result** | **PASSED 12/12** in a single sequential run on Xiaomi AX3000T, OpenWrt 25.12.6 r33311, kernel 6.12.112: 50 PASS, 0 FAIL, 0 ABORT. All 13 objects registered on real `ubusd`, 48 methods match the registry; actor 14/14; `SIGSTOP` rpcd → refusal in 2.00 s; watchdog restored rpcd; mock fault-injection — 19 pass. Binary `d87bf3b4…`. Source — No. 69 §17.3–§17.4, No. 67, No. 68 |
+| **Limitations (L-1…L-5)** | L-1: no persistent audit, `vpnmanager.audit.*` are stubs. L-2: ACL groups checked through `session.grant`, login with an ACL file was not checked. L-3: invalid `session.access` responses — mock, not modification of real rpcd. L-4: `TestValidConfigStarts` is unstable (not a regression). L-5: `uhttpd` version differs from the No. 66 pin. Details — No. 69 §17.5 |
 
-### W-12. Blocklists — **выведено (superseded U9)**
-Окно не выполняется: подсистема Blocklists исключена из проекта. Карточка сохранена как история; требования REQ-070…REQ-088 помечены superseded (№17 §15).
+### W-12. Blocklists — **removed (superseded U9)**
 
-### W-13. Интервалы обновления UI (предлагается)
+The window is not executed: the Blocklists subsystem is excluded from the project. The card is retained as history; requirements REQ-070…REQ-088 are marked superseded (No. 17 §15).
 
-| Поле | Значение |
+### W-13. UI update intervals (proposed)
+
+| Field | Value |
 |---|---|
-| Цель | подобрать интервалы 2–5/5/5–10/30–60 с по нагрузке и отзывчивости |
-| Метод | замер CPU/запросов ubus при разных интервалах и числе открытых вкладок |
-| Влияние | нагрузка на демон |
-| Перерыв | нет |
-| Критерий | интервалы не создают заметной нагрузки и не «залипают» |
-| Откат | вернуть прежние значения |
+| Goal | choose intervals 2–5/5/5–10/30–60 s by load and responsiveness |
+| Method | measure CPU/ubus requests at different intervals and numbers of open tabs |
+| Impact | daemon load |
+| Interruption | none |
+| Criterion | intervals create no noticeable load and do not “stick” |
+| Rollback | restore previous values |
 
-### W-14. Точность привязки DNS↔устройство — **выведено (superseded U9)**
-Окно не выполняется: индивидуальной DNS-атрибуции, DNS-фильтрации и Blocklists в U9 нет; DNS — штатный DNS роутера для всех устройств (№18 §6). Карточка сохранена как история.
+### W-14. DNS-to-device binding accuracy — **removed (superseded U9)**
 
-### W-15. `logrotate` и `crond` (U9)
+The window is not executed: there is no individual DNS attribution, DNS filtering, or Blocklists in U9; DNS is the router's standard DNS for all devices (No. 18 §6). The card is retained as history.
 
-| Поле | Значение |
+### W-15. `logrotate` and `crond` (U9)
+
+| Field | Value |
 |---|---|
-| Цель | подтвердить пакет, директивы, расписание и место для ротации двух Xray-логов |
-| Метод | read-only проверка feed и установленного пакета; на изолированной сборке — `daily` + `minsize`, `rotate 1`, `compress`, `copytruncate`; проверка запуска `crond`; контроль свободного места |
-| Влияние | запись на flash; при нехватке места — ошибка ротации |
-| Перерыв | нет |
-| Критерий | пакет доступен в официальном feed и устанавливается как зависимость; ротация не чаще раза в сутки и только при превышении порога; `size` не используется; Xray не перезапускается; при нехватке места лог цел; диапазон порога подтверждён |
-| Откат | вернуть конфигурацию ротации и прежний порог |
-| Риск | нехватка места; потеря части записей в окне `copytruncate` |
+| Goal | confirm package, directives, schedule, and location for rotation of two Xray logs |
+| Method | read-only check of feed and installed package; on an isolated build — `daily` + `minsize`, `rotate 1`, `compress`, `copytruncate`; check `crond` startup; free-space control |
+| Impact | flash write; on insufficient space — rotation error |
+| Interruption | none |
+| Criterion | package available in the official feed and installed as a dependency; rotation no more than once per day and only when threshold is exceeded; `size` is not used; Xray is not restarted; on insufficient space the log remains intact; threshold range confirmed |
+| Rollback | restore rotation configuration and previous threshold |
+| Risk | insufficient space; loss of part of records in the `copytruncate` window |
 
-### 4.1 Условия допуска (U9)
+### 4.1 Admission conditions (U9)
 
-| Условие | Что проверяет | Что открывает при успехе | Что **не** открывает |
+| Condition | What it checks | What success opens | What it does **not** open |
 |---|---|---|---|
-| **C3-13 / W-11** | передача identity через rpcd: только действительный SID, игнорирование поля `user`; UID/GID и peer credentials полномочий не дают; штатные rpcd ACL | функциональную реализацию API | ничего сверх API: отдельной системы identity нет |
-| **Read-only аудит сетевой части** | трафик роутера не идёт через туннель; маршрутизация клиентов соответствует модели | подтверждение сетевого поведения | кодирование и публикацию |
+| **C3-13 / W-11** | identity transfer through rpcd: only a valid SID, field `user` ignored; UID/GID and peer credentials grant no authority; standard rpcd ACL | functional API implementation | nothing beyond the API: no separate identity system |
+| **Read-only audit of the network part** | router traffic does not go through the tunnel; client routing matches the model | confirmation of network behaviour | encoding and publication |
 
-**Правило:** успех одного окна не считается успехом другого; результаты указываются раздельно (окно, дата, критерий).
+**Rule:** success of one window is not success of another; results are recorded separately (window, date, criterion).
 
-**Снято в U9:** прежнее условие W-14 (точность привязки DNS↔устройство) и связанное с ним включение индивидуальных Blocklists/DNS-части D3 не действуют — этих функций в U9 нет. Прежняя формулировка «что доступно до W-14» (общий набор Blocklists, whitelist, `temp_blocklist_off`, S2/S3, Quick Block) относится к удалённым механизмам и сохранена только в истории (№33).
+**Removed in U9:** previous condition W-14 (DNS-to-device binding accuracy) and the related inclusion of individual Blocklists/DNS part D3 no longer apply — these functions are absent in U9. The previous wording “what is available before W-14” (general set of Blocklists, whitelist, `temp_blocklist_off`, S2/S3, Quick Block) refers to removed mechanisms and is preserved only in history (No. 33).
 
-### 4.2 Исключение трафика роутера — **не проверено (U9)**
+### 4.2 Router traffic exclusion — **not verified (U9)**
 
-Отдельного P0-gate и подсистемы маркировки служебного трафика в U9 нет. Остаётся требование **REQ-165**: собственный трафик роутера не направляется через VPN-туннель приложения (№18 §2, §3.1).
+There is no separate P0 gate and no marking subsystem for service traffic in U9. Requirement **REQ-165** remains: the router's own traffic is not directed through the application's VPN tunnel (No. 18 §2, §3.1).
 
-**Метод:** read-only аудит в составе окна VPN-маршрутизации, с отдельным разрешением владельца. Проверяется каждый поток из перечня №18 §3.1:
+**Method:** read-only audit as part of the VPN routing window, with separate owner permission. Each flow from the list in No. 18 §3.1 is checked:
 
-1. загрузка подписки и bootstrap;
-2. плановое обновление по `crond`;
-3. пробы Observatory;
-4. внешнее соединение самого туннеля;
-5. DNS-запросы `dnsmasq` к upstream;
-6. системные обращения OpenWrt (NTP, пакеты).
+1. subscription download and bootstrap;
+2. scheduled update via `crond`;
+3. Observatory probes;
+4. the tunnel's own external connection;
+5. `dnsmasq` DNS queries to upstream;
+6. system OpenWrt requests (NTP, packages).
 
-Для каждого фиксируется фактический путь (интерфейс, таблица, наличие метки перехвата) без изменения настроек.
+For each, the actual path is recorded (interface, table, presence of an interception mark) without changing settings.
 
-**Критерий:** ни один из потоков не попадает в перехват и балансировщик; отдельно подтверждено, что соединение Xray к серверу не захватывается повторно (сценарий 103); при обнаружении попадания реализация останавливается до отдельного решения.
+**Criterion:** none of the flows enters interception or the balancer; it is separately confirmed that the Xray connection to the server is not captured again (scenario 103); if capture is found, implementation stops until a separate decision.
 
-**Ограничение:** отсутствие проверки не даёт права утверждать, что требование выполнено на устройстве. Наличие требования в документе не является доказательством P0.
+**Limitation:** absence of verification does not give the right to claim the requirement is met on the device. Presence of the requirement in the document is not proof of P0.
 
-### 4.3 Существующие UDP-сессии при смене пути (R-05) — **не проверено**
+### 4.3 Existing UDP sessions on path change (R-05) — **not verified**
 
-Утверждённого поведения нет; правила TCP на UDP не переносятся. В U9 проверяется фактическое поведение при переходе в `fallbackTag` (DIRECT или `blackhole`) и после восстановления серверов: сохраняются ли существующие UDP-сессии, прекращаются ли они, возникает ли утечка в DIRECT при `direct_on_failure=false`.
+There is no approved behaviour; TCP rules are not transferred to UDP. In U9 the actual behaviour is checked on transition to `fallbackTag` (DIRECT or `blackhole`) and after server recovery: whether existing UDP sessions are preserved, whether they terminate, and whether a leak to DIRECT occurs with `direct_on_failure=false`.
 
-**Критерий:** поведение описано по факту, без обещаний; при `false` утечки UDP в DIRECT нет. Quick Block в U9 отсутствует, поэтому его влияние не проверяется.
+**Criterion:** behaviour is described by fact, without promises; with `false` there is no UDP leak to DIRECT. Quick Block is absent in U9, so its influence is not checked.
 
-## 5. Соответствие T-01…T-14 и W-окон (U9)
+## 5. Correspondence of T-01…T-14 and W-windows (U9)
 
-| T | Тема | Окно | Статус |
+| T | Topic | Window | Status |
 |---|---|---|---|
-| T-01 | IPv6 и обход политики | W-01 запрещён в v1 | не выполнялось и не планируется |
-| T-02 | Доступность серверов (Observatory, стратегии, fallback) | W-03 | не выполнялось |
-| T-03 | Ручной override сервера | W-05 | не выполнялось |
-| T-04 | Протоколы | W-06 | не выполнялось |
-| T-05 | ubus/rpcd/ACL | W-11 | **PASSED** 12/12 (№69 §17.4); ограничения L-1…L-5 |
-| T-06 | Staged apply/rollback | W-04 | не выполнялось |
-| T-07 | Restricted JSON | этап 3 (без окна, при наличии форматов) | не выполнялось |
-| T-08 | Сторонние компоненты | preflight, read-only | частично (этап 1) |
-| T-09 | Журналирование (два Xray-лога) | W-15 | не выполнялось |
-| T-10 | Backup/restore | W-08 | не выполнялось |
-| T-11 | Conntrack — **superseded U9** | не выполняется | не выполняется |
-| T-12 | Flowtable | W-02 | не выполнялось |
-| T-13 | Подписки и автообновление | W-06 / этап 3 | не выполнялось |
-| T-14 | Состояния VPN (включая `FALLBACK_*`) | этап 3 + W-04/W-05 | не выполнялось |
-| — | `logrotate` двух Xray-логов | W-15 | не выполнялось |
-| — | Исключение трафика роутера | read-only аудит (§4.2) | не выполнялось |
+| T-01 | IPv6 and policy bypass | W-01 forbidden in v1 | not executed and not planned |
+| T-02 | Server availability (Observatory, strategies, fallback) | W-03 | not executed |
+| T-03 | Manual server override | W-05 | not executed |
+| T-04 | Protocols | W-06 | not executed |
+| T-05 | ubus/rpcd/ACL | W-11 | **PASSED** 12/12 (No. 69 §17.4); limitations L-1…L-5 |
+| T-06 | Staged apply/rollback | W-04 | not executed |
+| T-07 | Restricted JSON | stage 3 (without a window, if formats exist) | not executed |
+| T-08 | Third-party components | preflight, read-only | partially (stage 1) |
+| T-09 | Logging (two Xray logs) | W-15 | not executed |
+| T-10 | Backup/restore | W-08 | not executed |
+| T-11 | Conntrack — **superseded U9** | not executed | not executed |
+| T-12 | Flowtable | W-02 | not executed |
+| T-13 | Subscriptions and auto-update | W-06 / stage 3 | not executed |
+| T-14 | VPN states (including `FALLBACK_*`) | stage 3 + W-04/W-05 | not executed |
+| — | `logrotate` of two Xray logs | W-15 | not executed |
+| — | Router traffic exclusion | read-only audit (§4.2) | not executed |
 
-**Выведено:** W-12 (Blocklists), W-14 (точность DNS↔устройство) — окна не выполняются, функции исключены. **Также выведено:** W-07 (кольцевой журнал) — общего журнала событий в v1 нет; журналирование проверяется W-15.
+**Removed:** W-12 (Blocklists), W-14 (DNS-to-device accuracy) — windows are not executed, functions excluded. **Also removed:** W-07 (ring journal) — there is no common event journal in v1; logging is checked by W-15.
 
-## 6. Функциональные сценарии приёмки (без отдельного окна, этап 2–3) — **история U8; действующие сценарии — §9**
+## 6. Functional acceptance scenarios (without a separate window, stages 2–3) — **U8 history; current scenarios are in §9**
 
-| № | Сценарий | Ожидание |
+| No. | Scenario | Expected result |
 |---|---|---|
-| 1 | Первый старт, `intent=disabled` | `DISABLED_BY_USER`, VPN не включается, ошибок нет |
-| 2 | Включение | `STARTING → ACTIVE` только после traffic proof |
-| 3 | Ручное выключение | `STOPPING → DISABLED_BY_USER`, событие `disabled_by_user`, нет `DEGRADED` |
-| 4 | `kill -9` Xray | правила сняты/не подняты, `DEGRADED/ENGINE_DOWN`, backoff, нет трафика в мёртвый порт |
-| 5 | `kill -9` демона | политика сохраняется, procd перезапускает, состояние пересчитывается |
-| 6 | Ребут при `intent=disabled` | VPN не включается |
-| 7 | WAN down | `WAN_DOWN`, сервер не считается виновным, переключений нет |
-| 8 | Все серверы недоступны, подписки off, устройство с `proxy_fallback=on` | `PROXY_FALLBACK_DIRECT` + постоянный баннер; новые соединения — DIRECT, установленные не переносятся; устройства без разрешения остаются заблокированными (OQ-13) |
-| 9 | Apply с невалидным конфигом | отказ до применения, last-good активен |
-| 10 | Сбой в фазе APPLY | откат, проверка трафика, событие |
-| 11 | Restricted-импорт | provider-профиль неизменяем, попытка правки → `VM_ERR_FORBIDDEN` |
-| 12 | Blocklists: пустой/битый ответ | версия не создана/отклонена, активная не меняется |
-| 13 | Blocklists: массовое удаление | `needs_confirmation`, без подтверждения не применяется |
-| 14 | Blocklists: сбой после применения | авто-rollback, прежняя версия активна |
-| 15 | Whitelist + пользовательский BLOCK | BLOCK сохраняется (P4 > P5) |
-| 16 | Quick Block вкл/выкл | только UDP устройства блокируется; TCP идёт по обычной маршрутизации; системный трафик не затронут; после выкл конфигурация побитово совпадает; Always DIRECT не затронут (OQ-06) |
-| 17 | Временный DIRECT, таймер истекает | прежний режим восстановлен, аудит записан |
-| 18 | Параллельные изменения | второй запрос → `VM_ERR_BUSY` с `retry_after` |
-| 19 | Устаревшая ревизия | `VM_ERR_CONFLICT`, данные не перезаписаны |
-| 20 | Вызов без права | `VM_ERR_FORBIDDEN`, действие не выполнено |
-| 21 | Restore несовместимой схемы | отказ с причиной, текущая конфигурация не тронута |
-| 22 | Maintenance Mode | операции ограничены, политика сохранена, выход проверяет компоненты |
-| 23 | Экспорт диагностики | секреты замаскированы, автоотправки нет |
-| 24 | Dry Run и apply | одинаковый вердикт, Dry Run без побочных эффектов |
-| 25 | Always DIRECT + обычный Blocklist (реклама/трекеры) | DIRECT; `DIRECT_VIA_LIST` в Dry Run; блокировки нет ни в DNS, ни в L3 |
-| 26 | Always DIRECT + домен `Malware` (при активной категории) | BLOCK; `PROTECTED_BLOCK_KEPT`; блокировка на DNS и L3; сценарий не окончателен до решения о включённости категории (№21 §8.1) |
-| 27 | Always DIRECT + домен `Phishing` (при активной категории) | BLOCK; `PROTECTED_BLOCK_KEPT`; блокировка на DNS и L3; сценарий не окончателен до решения о включённости категории (№21 §8.1) |
-| 28 | Whitelist + `Malware` | BLOCK сохраняется; попытка исключения отклоняется или не действует |
-| 29 | Whitelist + `Phishing` | BLOCK сохраняется |
-| 30 | Временное отключение Blocklists + `Malware` | BLOCK сохраняется; обычные категории не применяются |
-| 31 | Временное отключение Blocklists + `Phishing` | BLOCK сохраняется |
-| 32 | Согласованность DNS и L3 | Для одного домена решение на обоих уровнях совпадает; расхождение — дефект (кроме допустимого D2/P6 для обычных категорий) |
-| 33 | Включение Always DIRECT — UI | Предупреждение показано; объяснены обход обычных списков и сохранение `Malware`/`Phishing`; в карточке устройства есть постоянное краткое пояснение |
-| 34 | DNS-блокировка домена | Ответ `NXDOMAIN`; `0.0.0.0` не используется; формат не настраивается в UI (OQ-08) |
-| 35 | Изменение Blocklists и DNS-кеш | Инвалидируются только записи изменённой политики; полный сброс не выполняется; установленные соединения не закрываются (OQ-08) |
-| 36 | Индивидуальные Blocklists до W-14 | Функция недоступна (отсутствует или отклоняется с объяснением); применяется только общий набор; для Always DIRECT — то же (OQ-07) |
-| 37 | Restore беза Geo, профиль с Geo-правилами | Профиль `Invalid` + предупреждение с причиной; профиль не применяется; последняя рабочая политика сохранена; авто PROXY→DIRECT нет; после добавления Geo — повторная валидация (OQ-12) |
-| 38 | Restricted: смена профиля и подписки | Смена активного профиля отклонена с объяснением; переключение подписки разрешено (OQ-10) |
-| 39 | Вызов без сессии / с полем `user` | Вызов без сессии отвергнут; SID обязателен и для CLI; поле `user` не влияет на авторизацию; fail-closed, дедлайн ≤2 с, без повторов и кэша (OQ-11; W-11 PASSED — №69 §17.4) |
-| 40 | Возврат из fallback | Только после трёх последовательных успешных проверок с интервалом 5 минут и проверок VPN/DNS/маршрутизации; неудача сбрасывает счётчик; автовозврат только из-за восстановления первичного сервера не выполняется (OQ-13) |
-| 41 | Список серверов: ping и «Проверить сейчас» | При отсутствии свежих данных — «Неизвестно»; ручная проверка не меняет приоритеты и не подключает; результат в журнале (OQ-13) |
-| 42 | 2 последовательных отказа сервера | Сервер `DEGRADED`/`SERVER_UNREACHABLE`; автоматического переключения нет; событие записано (C3-15, вариант Б) |
-| 43 | 3-й последовательный отказ | Сервер недоступен для failover; запускается последовательное переключение на следующий по приоритету администратора; событие с причиной (C3-15) |
-| 44 | Успешная проверка сервера после отказов | **Уровень сервера:** последовательный счётчик отказов сброшен, `server_health` → `healthy` (из `suspect`/`degraded`) или `suspect` (из `unavailable`); состояние сервиса от этого не меняется. **Уровень сервиса:** `ACTIVE` — только после трёх последовательных успешных проверок с интервалом 5 минут + проверки VPN/DNS/маршрутизации; три успеха в пределах пяти минут порогом не являются (C3-15, D-03, №20 §2.2/§3) |
-| 45 | Служебный трафик и P0 | Пробы, обновление списков, bootstrap и восстановление не блокируются S1–S3 и пользовательскими правилами; обычный трафик LAN/приложений не получает P0; подмена метки клиентом невозможна (P0). До прохождения §4.2 сценарий описан, но не подтверждён на устройстве |
-| 46 | User BLOCK + Whitelist | Блокировка сохраняется (P4/D3 выше P5/D1) |
-| 47 | User BLOCK + обычный Blocklist | Блокировка сохраняется; источник — User BLOCK |
-| 48 | Whitelist + обычный Blocklist | Whitelist снимает **только** обычную блокировку; S1–S3 и User BLOCK не затронуты |
-| 49 | Активный `Malware`/`Phishing` + Whitelist | Защищённая категория продолжает блокировать на DNS и L3 (при активной категории); сценарий не окончателен до решения о включённости (№21 §8.1) |
-| 50 | `temp_blocklist_off` | Отключает только обычные внешние категории (P6/D2); User BLOCK, S1–S3 и whitelist-логика не обходятся |
-| 51 | Always DIRECT + User BLOCK | BLOCK и на DNS, и в решении политики (P4/D3 проверяются до P1); в Dry Run — BLOCK с причиной P4; терминального DIRECT нет; результат **не зависит** от порядка записей профиля и не зависит от `route_order` (проверяются два значения: `block → direct` и `direct → block`); Dry Run показывает причину P4; до W-14 проверяется L3-часть, DNS-часть — после W-14 (№18 §3.1, §5 п. 1a) (R-01) |
-| 52 | Always DIRECT + обычный Blocklist | DIRECT на DNS и L3; `DIRECT_VIA_LIST`; детализация сценария 25 на обоих уровнях |
-| 53 | Always DIRECT + `Malware` (при активной категории) | BLOCK на DNS и L3 (`PROTECTED_BLOCK_KEPT`); детализация сценария 26; не окончателен до решения о включённости категории |
-| 54 | Always DIRECT + `Phishing` (при активной категории) | BLOCK на DNS и L3; детализация сценария 27; не окончателен до решения о включённости категории |
-| 55 | Always DIRECT + User BLOCK + `temp_blocklist_off` | BLOCK сохраняется (P4 выше P1 и P3); отключение списков результата не меняет |
-| 56 | Always DIRECT + системный защищённый домен (S1) | Правило S1/D0 действует; Always DIRECT его не меняет; пользовательский BLOCK на такой домен отклоняется валидацией |
-| 57 | Always DIRECT + Quick Block (UDP и TCP) | UDP → DIRECT (P1 выше P2); TCP → обычная маршрутизация; DNS не затрагивается |
-| 58 | Восстановление primary сервера | Автоматического возврата нет: после восстановления primary устройство продолжает работать на текущем сервере; событие записано (R-02) |
-| 59 | Возврат из fallback: последний рабочий сервер доступен | Используется `last_working_server`, а не primary и не сервер с наивысшим приоритетом; условие — три последовательные успешные проверки с интервалом 5 минут + проверки VPN/DNS/маршрутизации |
-| 60 | Возврат из fallback: последний рабочий сервер исключён | Выбирается следующий допустимый сервер обычной последовательной процедурой; исключённый сервер не используется |
-| 61 | Исключённый сервер восстановился | `server_health` = `healthy`, `excluded` сохраняется; автоматического подключения нет; статус и событие в списке обновлены (R-04) |
-| 62 | Возврат из fallback: ни один сервер не подходит | Устройство остаётся в `PROXY_FALLBACK_DIRECT`; перехода в неработоспособный PROXY нет; автовозврата на primary нет; проверки продолжаются, событие с причиной записано (R-02, №20 §2.2 п. 7) |
-| 63 | `route_order` и R-01 | Два значения `route_order` (`block → direct` и `direct → block`) и два порядка записей дают один итог — BLOCK; терминального DIRECT нет; Dry Run показывает причину P4; глобальная последовательность не меняется (№18 §3.1, §5.2) |
-| 64 | Quick Block: UDP, TCP и DNS | UDP устройства блокируется (кроме P0); TCP идёт по обычной маршрутизации; DNS-ответ не меняется; в `dns_verdict` Quick Block не участвует; после выключения конфигурация совпадает (№18 §5 п. 0a, §6) |
-| 65 | `temp_blocklist_off` + User BLOCK + защищённые категории | Обычные списки не применяются; User BLOCK сохраняется (BLOCK); S1–S3 сохраняются **при активной категории**; Quick Block не затрагивается (№18 §3, №19 §6) |
-| 66 | Индивидуальная DNS-часть D3: до и после W-14 | **До успешного W-14:** L3-часть P4 блокирует, индивидуальная DNS-часть D3 не активируется, DNS-атрибуция устройства не считается подтверждённой, UI не обещает DNS-блокировку. **После успешного W-14:** D3 допускается, DNS и L3 сравниваются на согласованность, проверяется User BLOCK + Always DIRECT. Окно W-14 не запускалось, часть «после W-14» не выполняется |
-| 67 | Выход из fallback: актуальный ручной выбор и `last_working_server` оба пригодны | **Ожидаемый результат не определён** — вопрос владельцу (№20 §2.2); сценарий не считается окончательным и не подтверждает выход из fallback, пока приоритет не решён; автовозврат на primary запрещён в любом варианте (R-02) |
-| 68 | Один успешный ответ сервера при fallback | Сервис остаётся в `PROXY_FALLBACK_DIRECT`; `server_health` сервера обновляется; счётчик последовательных успехов равен 1; в `ACTIVE` сервис не переходит (№20 §2.2/§3) |
+| 1 | First start, `intent=disabled` | `DISABLED_BY_USER`, VPN does not start, no errors |
+| 2 | Enable | `STARTING → ACTIVE` only after traffic proof |
+| 3 | Manual disable | `STOPPING → DISABLED_BY_USER`, event `disabled_by_user`, no `DEGRADED` |
+| 4 | `kill -9` Xray | rules removed/not raised, `DEGRADED/ENGINE_DOWN`, backoff, no traffic to a dead port |
+| 5 | `kill -9` daemon | policy is preserved, procd restarts it, state is recalculated |
+| 6 | Reboot with `intent=disabled` | VPN does not start |
+| 7 | WAN down | `WAN_DOWN`, server is not blamed, no switching |
+| 8 | All servers unavailable, subscriptions off, device with `proxy_fallback=on` | `PROXY_FALLBACK_DIRECT` + permanent banner; new connections — DIRECT, established ones are not migrated; devices without permission remain blocked (OQ-13) |
+| 9 | Apply with invalid config | refusal before apply, last-good remains active |
+| 10 | Failure in the APPLY phase | rollback, traffic check, event |
+| 11 | Restricted import | provider profile is immutable, attempted edit → `VM_ERR_FORBIDDEN` |
+| 12 | Blocklists: empty/broken response | version not created/rejected, active version unchanged |
+| 13 | Blocklists: mass deletion | `needs_confirmation`, not applied without confirmation |
+| 14 | Blocklists: failure after apply | auto-rollback, previous version active |
+| 15 | Whitelist + user BLOCK | BLOCK preserved (P4 > P5) |
+| 16 | Quick Block on/off | only UDP of the device is blocked; TCP follows normal routing; system traffic unaffected; after off the configuration is byte-identical; Always DIRECT unaffected (OQ-06) |
+| 17 | Temporary DIRECT, timer expired | previous mode restored, audit recorded |
+| 18 | Parallel changes | second request → `VM_ERR_BUSY` with `retry_after` |
+| 19 | Stale revision | `VM_ERR_CONFLICT`, data not overwritten |
+| 20 | Call without right | `VM_ERR_FORBIDDEN`, action not performed |
+| 21 | Restore of incompatible schema | refusal with reason, current configuration untouched |
+| 22 | Maintenance Mode | operations restricted, policy preserved, exit checks components |
+| 23 | Diagnostic export | secrets masked, no auto-send |
+| 24 | Dry Run and apply | same verdict, Dry Run has no side effects |
+| 25 | Always DIRECT + ordinary Blocklist (ads/trackers) | DIRECT; `DIRECT_VIA_LIST` in Dry Run; no blocking in DNS or L3 |
+| 26 | Always DIRECT + `Malware` domain (with active category) | BLOCK; `PROTECTED_BLOCK_KEPT`; blocking in DNS and L3; scenario not final until the category-inclusion decision (No. 21 §8.1) |
+| 27 | Always DIRECT + `Phishing` domain (with active category) | BLOCK; `PROTECTED_BLOCK_KEPT`; blocking in DNS and L3; scenario not final until the category-inclusion decision (No. 21 §8.1) |
+| 28 | Whitelist + `Malware` | BLOCK preserved; attempted exclusion rejected or ineffective |
+| 29 | Whitelist + `Phishing` | BLOCK preserved |
+| 30 | Temporary Blocklists disable + `Malware` | BLOCK preserved; ordinary categories not applied |
+| 31 | Temporary Blocklists disable + `Phishing` | BLOCK preserved |
+| 32 | DNS and L3 consistency | For one domain the decision matches at both levels; divergence is a defect (except permitted D2/P6 for ordinary categories) |
+| 33 | Enabling Always DIRECT — UI | Warning shown; explains bypassing ordinary lists and preserving `Malware`/`Phishing`; device card has a permanent short explanation |
+| 34 | DNS blocking of a domain | Answer `NXDOMAIN`; `0.0.0.0` not used; format not configurable in UI (OQ-08) |
+| 35 | Blocklists change and DNS cache | Only records of the changed policy are invalidated; full reset not performed; established connections are not closed (OQ-08) |
+| 36 | Individual Blocklists before W-14 | Function unavailable (absent or rejected with explanation); only the common set applies; same for Always DIRECT (OQ-07) |
+| 37 | Restore without Geo, profile with Geo rules | Profile `Invalid` + warning with reason; profile not applied; last working policy preserved; no auto PROXY→DIRECT; re-validation after Geo added (OQ-12) |
+| 38 | Restricted: profile change and subscription | Active profile change rejected with explanation; switching subscription allowed (OQ-10) |
+| 39 | Call without session / with `user` field | Call without session rejected; SID required even for CLI; `user` field does not affect authorization; fail-closed, deadline ≤2 s, no retries or cache (OQ-11; W-11 PASSED — No. 69 §17.4) |
+| 40 | Return from fallback | Only after three consecutive successful checks with 5-minute interval and VPN/DNS/routing checks; failure resets the counter; auto-return solely due to primary server recovery does not occur (OQ-13) |
+| 41 | Server list: ping and “Check now” | With no fresh data — “Unknown”; manual check does not change priorities and does not connect; result recorded in the log (OQ-13) |
+| 42 | 2 consecutive server failures | Server `DEGRADED`/`SERVER_UNREACHABLE`; no automatic switching; event recorded (C3-15, variant B) |
+| 43 | 3rd consecutive failure | Server unavailable for failover; sequential switching to the next server by administrator priority starts; event with reason (C3-15) |
+| 44 | Successful server check after failures | **Server level:** consecutive failure counter reset, `server_health` → `healthy` (from `suspect`/`degraded`) or `suspect` (from `unavailable`); service state unaffected. **Service level:** `ACTIVE` only after three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks; three successes within five minutes do not meet the threshold (C3-15, D-03, No. 20 §2.2/§3) |
+| 45 | Service traffic and P0 | Probes, list updates, bootstrap and recovery are not blocked by S1–S3 or user rules; ordinary LAN/application traffic does not receive P0; client label substitution impossible (P0). Until §4.2 is passed the scenario is described but not confirmed on device |
+| 46 | User BLOCK + Whitelist | Blocking preserved (P4/D3 above P5/D1) |
+| 47 | User BLOCK + ordinary Blocklist | Blocking preserved; source — User BLOCK |
+| 48 | Whitelist + ordinary Blocklist | Whitelist removes **only** ordinary blocking; S1–S3 and User BLOCK unaffected |
+| 49 | Active `Malware`/`Phishing` + Whitelist | Protected category continues to block in DNS and L3 (with active category); scenario not final until inclusion decision (No. 21 §8.1) |
+| 50 | `temp_blocklist_off` | Disables only ordinary external categories (P6/D2); User BLOCK, S1–S3 and whitelist logic are not bypassed |
+| 51 | Always DIRECT + User BLOCK | BLOCK in both DNS and policy decision (P4/D3 checked before P1); Dry Run — BLOCK with reason P4; no terminal DIRECT; result **independent** of profile record order and independent of `route_order` (two values checked: `block → direct` and `direct → block`); Dry Run shows reason P4; before W-14 the L3 part is checked, the DNS part — after W-14 (No. 18 §3.1, §5 item 1a) (R-01) |
+| 52 | Always DIRECT + ordinary Blocklist | DIRECT in DNS and L3; `DIRECT_VIA_LIST`; scenario 25 detailed at both levels |
+| 53 | Always DIRECT + `Malware` (with active category) | BLOCK in DNS and L3 (`PROTECTED_BLOCK_KEPT`); scenario 26 detailed; not final until category inclusion decision |
+| 54 | Always DIRECT + `Phishing` (with active category) | BLOCK in DNS and L3; scenario 27 detailed; not final until category inclusion decision |
+| 55 | Always DIRECT + User BLOCK + `temp_blocklist_off` | BLOCK preserved (P4 above P1 and P3); disabling lists does not change the result |
+| 56 | Always DIRECT + system protected domain (S1) | S1/D0 rule applies; Always DIRECT does not change it; user BLOCK on such a domain rejected by validation |
+| 57 | Always DIRECT + Quick Block (UDP and TCP) | UDP → DIRECT (P1 above P2); TCP → normal routing; DNS unaffected |
+| 58 | Primary server recovery | No automatic return: after primary recovery the device continues on the current server; event recorded (R-02) |
+| 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the hig
+| 35 | Blocklists change and DNS cache | Only records of the changed policy are invalidated; full reset not performed; established connections are not closed (OQ-08) |
+| 36 | Individual Blocklists before W-14 | Function unavailable (absent or rejected with explanation); only the common set applies; same for Always DIRECT (OQ-07) |
+| 37 | Restore without Geo, profile with Geo rules | Profile `Invalid` + warning with reason; profile not applied; last working policy preserved; no auto PROXY→DIRECT; re-validation after Geo added (OQ-12) |
+| 38 | Restricted: profile change and subscription | Active profile change rejected with explanation; switching subscription allowed (OQ-10) |
+| 39 | Call without session / with `user` field | Call without session rejected; SID required even for CLI; `user` field does not affect authorization; fail-closed, deadline ≤2 s, no retries or cache (OQ-11; W-11 PASSED — No. 69 §17.4) |
+| 40 | Return from fallback | Only after three consecutive successful checks with 5-minute interval and VPN/DNS/routing checks; failure resets the counter; auto-return solely due to primary server recovery does not occur (OQ-13) |
+| 41 | Server list: ping and “Check now” | With no fresh data — “Unknown”; manual check does not change priorities and does not connect; result recorded in the log (OQ-13) |
+| 42 | 2 consecutive server failures | Server `DEGRADED`/`SERVER_UNREACHABLE`; no automatic switching; event recorded (C3-15, variant B) |
+| 43 | 3rd consecutive failure | Server unavailable for failover; sequential switching to the next server by administrator priority starts; event with reason (C3-15) |
+| 44 | Successful server check after failures | **Server level:** consecutive failure counter reset, `server_health` → `healthy` (from `suspect`/`degraded`) or `suspect` (from `unavailable`); service state unaffected. **Service level:** `ACTIVE` only after three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks; three successes within five minutes do not meet the threshold (C3-15, D-03, No. 20 §2.2/§3) |
+| 45 | Service traffic and P0 | Probes, list updates, bootstrap and recovery are not blocked by S1–S3 or user rules; ordinary LAN/application traffic does not receive P0; client label substitution impossible (P0). Until §4.2 is passed the scenario is described but not confirmed on device |
+| 46 | User BLOCK + Whitelist | Blocking preserved (P4/D3 above P5/D1) |
+| 47 | User BLOCK + ordinary Blocklist | Blocking preserved; source — User BLOCK |
+| 48 | Whitelist + ordinary Blocklist | Whitelist removes **only** ordinary blocking; S1–S3 and User BLOCK unaffected |
+| 49 | Active `Malware`/`Phishing` + Whitelist | Protected category continues to block in DNS and L3 (with active category); scenario not final until inclusion decision (No. 21 §8.1) |
+| 50 | `temp_blocklist_off` | Disables only ordinary external categories (P6/D2); User BLOCK, S1–S3 and whitelist logic are not bypassed |
+| 51 | Always DIRECT + User BLOCK | BLOCK in both DNS and policy decision (P4/D3 checked before P1); Dry Run — BLOCK with reason P4; no terminal DIRECT; result **independent** of profile record order and independent of `route_order` (two values checked: `block → direct` and `direct → block`); Dry Run shows reason P4; before W-14 the L3 part is checked, the DNS part — after W-14 (No. 18 §3.1, §5 item 1a) (R-01) |
+| 52 | Always DIRECT + ordinary Blocklist | DIRECT in DNS and L3; `DIRECT_VIA_LIST`; scenario 25 detailed at both levels |
+| 53 | Always DIRECT + `Malware` (with active category) | BLOCK in DNS and L3 (`PROTECTED_BLOCK_KEPT`); scenario 26 detailed; not final until category inclusion decision |
+| 54 | Always DIRECT + `Phishing` (with active category) | BLOCK in DNS and L3; scenario 27 detailed; not final until category inclusion decision |
+| 55 | Always DIRECT + User BLOCK + `temp_blocklist_off` | BLOCK preserved (P4 above P1 and P3); disabling lists does not change the result |
+| 56 | Always DIRECT + system protected domain (S1) | S1/D0 rule applies; Always DIRECT does not change it; user BLOCK on such a domain rejected by validation |
+| 57 | Always DIRECT + Quick Block (UDP and TCP) | UDP → DIRECT (P1 above P2); TCP → normal routing; DNS unaffected |
+| 58 | Primary server recovery | No automatic return: after primary recovery the device continues on the current server; event recorded (R-02) |
+| 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the highest-priority server; condition — three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks |
+| 60 | Return from fallback: last working server excluded | Next eligible server selected by the ordinary sequential procedure; excluded server not used |
+| 61 | Excluded server recovered | `server_health` = `healthy`, `excluded` preserved; no automatic connection; status and event updated in the list (R-04) |
+| 62 | Return from fallback: no suitable server | Device remains in `PROXY_FALLBACK_DIRECT`; no transition to non-working PROXY; no auto-return to primary; checks continue, event with reason recorded (R-02, No. 20 §2.2 item 7) |
+| 63 | `route_order` and R-01 | Two `route_order` values (`block → direct` and `direct → block`) and two record orders yield one result — BLOCK; no terminal DIRECT; Dry Run shows reason P4; global sequence unchanged (No. 18 §3.1, §5.2) |
+| 64 | Quick Block: UDP, TCP and DNS | Device UDP blocked (except P0); TCP follows normal routing; DNS answer unchanged; Quick Block does not participate in `dns_verdict`; after disable configuration matches (No. 18 §5 item 0a, §6) |
+| 65 | `temp_blocklist_off` + User BLOCK + protected categories | Ordinary lists not applied; User BLOCK preserved (BLOCK); S1–S3 preserved **with active category**; Quick Block unaffected (No. 18 §3, No. 19 §6) |
+| 66 | Individual DNS part D3: before and after W-14 | **Before successful W-14:** L3 part P4 blocks, individual DNS part D3 not activated, device DNS attribution not considered confirmed, UI does not promise DNS blocking. **After successful W-14:** D3 allowed, DNS and L3 compared for consistency, User BLOCK + Always DIRECT checked. W-14 was not run, so the “after W-14” part is not executed |
+| 67 | Exit from fallback: both current manual selection and `last_working_server` eligible | **Expected result not defined** — owner question (No. 20 §2.2); scenario not considered final and does not confirm exit from fallback until priority is resolved; auto-return to primary forbidden in any variant (R-02) |
+| 68 | One successful server response during fallback | Service remains in `PROXY_FALLBACK_DIRECT`; server `server_health` updated; consecutive success counter = 1; service does not enter `ACTIVE` (No. 20 §2.2/§3) |
+
 
 ---
 
-## 7. Формат протокола окна
+## 7. Window protocol format
 
-Для каждого пункта: дата/время, версия прошивки и пакета, снимок «до», команды, вывод (с маскированием), наблюдения, критерий выполнен/не выполнен, откат выполнен, остаточные изменения, статус **пройдено / не пройдено / требует дополнительного теста**.
+For each item: date/time, firmware and package version, “before” snapshot, commands, output (masked), observations, criterion met/not met, rollback performed, residual changes, status **passed / not passed / requires additional test**.
 
-Запрещено: считать тест пройденным без записанного вывода; скрывать частичный успех; оставлять временные правила после окна.
+Prohibited: treating a test as passed without recorded output; hiding partial success; leaving temporary rules after the window.
 
 ---
 
-## 8. Что сейчас заблокировано (U9)
+## 8. What is currently blocked (U9)
 
-| Пункт | Состояние | Что нужно |
+| Item | State | What is needed |
 |---|---|---|
-| Разрешение на кодирование | **снято для этапа 1; E2/E3 реализованы** | дальнейшие компоненты (Storage/procd, Xray, сетевая политика) требуют отдельных заданий и проверок |
-| Технические проверки OQ-14/OQ-15 | **не проверено** | сценарии 119–136; listener, локальный доступ UID/GID, stale и `leastLoad` на целевой сборке |
-| Fail-closed gates G1–G7 | **не проверено** | изолированная сборка + read-only аудит; сценарии 101, 108 |
-| Маршрут DNS при `FALLBACK_BLOCK` | **не проверено** | сценарий 102 |
-| Повторный захват проб и туннеля | **не проверено** | сценарий 103 |
-| Версия Xray и поддержка функций | **не проверено** | read-only инвентаризация / изолированная сборка |
-| `logrotate` и `crond` в сборке | **не проверено** | W-15 и проверка расписания |
-| Штатные rpcd ACL | **PASSED в границах W-11** (12/12); login с ACL-файлом — **не проверено** (L-2) | отдельная проверка полноценного login (L-2) |
-| Исключение трафика роутера | **не проверено** | read-only аудит с отдельным разрешением |
-| Поведение открытых соединений при `fallbackTag` | **не проверено** | сценарий W-03; перенос соединений не обещается |
-| UDP-поддержка сервером | **не проверено** | W-06 / сценарий 106 |
-| gRPC `ObservatoryService` | **не проверено** | версия Xray, listener на loopback, набор сервисов, поля ответа | W-03 / сценарии 119–124 |
-| Семантика `leastLoad` и подпись | **не проверено на устройстве** | выбор по доступной задержке, отсутствие `burstObservatory`, честный текст UI | W-03 / сценарии 126–130 |
-| W-01 (IPv6) | **запрещён в v1** | не выполняется |
-| Сборка, функциональные тесты, тесты на AX3000T | **не выполнялись** | после утверждения документации и отдельного разрешения |
+| Permission to code | **lifted for stage 1; E2/E3 implemented** | further components (Storage/procd, Xray, network policy) require separate tasks and checks |
+| Technical checks OQ-14/OQ-15 | **not checked** | scenarios 119–136; listener, local access UID/GID, stale and `leastLoad` on target build |
+| Fail-closed gates G1–G7 | **not checked** | isolated build + read-only audit; scenarios 101, 108 |
+| DNS route at `FALLBACK_BLOCK` | **not checked** | scenario 102 |
+| Re-capture of probes and tunnel | **not checked** | scenario 103 |
+| Xray version and feature support | **not checked** | read-only inventory / isolated build |
+| `logrotate` and `crond` in build | **not checked** | W-15 and schedule check |
+| Standard rpcd ACL | **PASSED within W-11** (12/12); login with ACL file — **not checked** (L-2) | separate full login check (L-2) |
+| Router traffic exclusion | **not checked** | read-only audit with separate permission |
+| Open-connection behavior at `fallbackTag` | **not checked** | W-03 scenario; connection migration not promised |
+| Server UDP support | **not checked** | W-06 / scenario 106 |
+| gRPC `ObservatoryService` | **not checked** | Xray version, loopback listener, service set, response fields | W-03 / scenarios 119–124 |
+| `leastLoad` semantics and label | **not checked on device** | selection by available delay, absence of `burstObservatory`, honest UI text | W-03 / scenarios 126–130 |
+| W-01 (IPv6) | **forbidden in v1** | not performed |
+| Build, functional tests, tests on AX3000T | **not performed** | after documentation approval and separate permission |
 
-**Снято в U9:** W-12 (Blocklists), W-14 (точность DNS↔устройство), P0-gate, спецификация `identity_fields`, включённость `Malware`/`Phishing`, приоритет ручного выбора и `last_working_server` — соответствующих функций или механизмов в U9 нет.
+**Removed in U9:** W-12 (Blocklists), W-14 (DNS↔device accuracy), P0 gate, `identity_fields` specification, inclusion of `Malware`/`Phishing`, manual-selection priority and `last_working_server` — corresponding functions or mechanisms do not exist in U9.
 
-## 9. Сценарии действующей архитектуры U9 (описаны, не выполнялись)
+## 9. Current-architecture U9 scenarios (described, not executed)
 
-Нумерация продолжает существующую; сценарии прежних редакций, относящиеся к исключённым функциям (Blocklists, Quick Block, P4, P0-подсистема, DNS Manager, собственный failover), считаются историческими и для приёмки U9 не используются.
+Numbering continues the existing sequence; scenarios from previous editions related to excluded functions (Blocklists, Quick Block, P4, P0 subsystem, DNS Manager, custom failover) are considered historical and are not used for U9 acceptance.
 
-| № | Сценарий | Ожидаемый результат |
+| No. | Scenario | Expected result |
 |---|---|---|
-| 69 | Собственное подключение роутера (обновление подписки, проба) | не перехватывается, идёт по штатной маршрутизации OpenWrt |
-| 70 | Клиентское устройство с VPN | трафик идёт через балансировщик с выбранной стратегией |
-| 71 | Always DIRECT | трафик DIRECT, туннель не используется, DNS общий |
-| 72 | UDP-порт вне allowlist | DIRECT, firewall не блокирует |
-| 73 | UDP-порт в allowlist, сервер поддерживает UDP | трафик в туннеле |
-| 74 | UDP-порт в allowlist, сервер не поддерживает UDP | трафик не уходит в DIRECT молча; ограничение зафиксировано |
-| 75 | Always DIRECT + порт в allowlist | DIRECT (L1 выше L2) |
-| 76 | TCP и DNS при изменении UDP-allowlist | поведение TCP/DNS не меняется |
-| 77 | Четыре стратегии в UI | все четыре доступны, передаются в конфиг; `random` по умолчанию |
-| 78 | `roundRobin` на нескольких серверах | новые соединения распределяются по кругу, не последовательный failover |
-| 79 | `leastPing`/`leastLoad` до первых результатов Observatory | поведение не приравнивается к `random`; ограничение видно в диагностике |
-| 80 | Холодный старт | непроверенные outbound считаются доступными; `COLD_START` в диагностике |
-| 81 | Все серверы недоступны, `direct_on_failure=true` | VPN-предназначенный трафик DIRECT, постоянное предупреждение |
-| 82 | Все серверы недоступны, `direct_on_failure=false` | `blackhole`, утечки в DIRECT нет |
-| 83 | Серверы восстановились | новые соединения идут по стратегии; судьба открытых фиксируется |
-| 84 | Ручной override | используется только закреплённый сервер; другие не перебираются |
-| 85 | Закреплённый сервер упал | при override через сужение `selector` стратегия не даёт кандидата и срабатывает `fallbackTag` (DIRECT или `blackhole` по `direct_on_failure`); другие серверы не перебираются; runtime-override Xray не используется (№18 §7.4.1, сценарий 109) |
-| 86 | Возврат в автоматический режим | действует выбранная стратегия |
-| 87 | Успешное обновление подписки при ручном override | сервер есть в новой подписке — override сохранён и указывает на новый `srv_id`; сервера нет — режим `auto` |
-| 88 | Обновление подписки: сеть/HTTP/разбор/0 серверов | предыдущий набор сохранён целиком |
-| 89 | Успешное обновление подписки | набор заменён атомарно, ID созданы заново |
-| 90 | Автообновление выключено по умолчанию | плановых запусков нет |
-| 91 | Автообновление включено (6/12/24) | первый плановый запуск по выбранному интервалу (немедленного запроса нет), далее по расписанию; ручная загрузка доступна всегда; UI не показывает cron |
-| 92 | Ошибка автообновления | нет внепланового цикла повторов; следующая попытка плановая |
-| 93 | Отображение логов | только `access.log` и `error.log`, 20/50/100 строк |
-| 94 | Ручная очистка логов | операция отсутствует в UI и API |
-| 95 | `logrotate`: `daily` + `minsize` 1 MB | каждый из трёх файлов ротируется независимо, одна сжатая копия, Xray не перезапускается; при недостижении порога за сутки ротации нет; `size` не используется; порог не настраивается, `set_rotation` отсутствует |
-| 96 | `logrotate` при нехватке места | ошибка зафиксирована, исходный лог цел, Xray работает; потеря части записей в окне `copytruncate` не отрицается |
-| 97 | `logLevel=none` | оба журнала отключены; иные значения управляют error log |
-| 98 | Dashboard при ошибке сервера/подписки | аварийного статуса сервиса нет; ошибка в своём разделе |
-| 99 | Dashboard при падении Xray | критический статус и причина видны |
-| 100 | DNS при смене профиля/подписки | DNS не меняется; остаётся штатным DNS роутера |
+| 69 | Router’s own connection (subscription update, probe) | not intercepted, follows normal OpenWrt routing |
+| 70 | Client device with VPN | traffic goes through the balancer with the selected strategy |
+| 71 | Always DIRECT | traffic DIRECT, tunnel not used, DNS shared |
+| 72 | UDP port outside allowlist | DIRECT, firewall does not block |
+| 73 | UDP port in allowlist, server supports UDP | traffic in tunnel |
+| 74 | UDP port in allowlist, server does not support UDP | traffic does not silently go DIRECT; limitation recorded |
+| 75 | Always DIRECT + port in allowlist | DIRECT (L1 above L2) |
+| 76 | TCP and DNS when changing UDP allowlist | TCP/DNS behavior unchanged |
+| 77 | Four strategies in UI | all four available, passed to config; `random` by default |
+| 78 | `roundRobin` on several servers | new connections distributed round-robin, not sequential failover |
+| 79 | `leastPing`/`leastLoad` before first Observatory results | behavior not equated to `random`; limitation visible in diagnostics |
+| 80 | Cold start | unchecked outbound considered available; `COLD_START` in diagnostics |
+| 81 | All servers unavailable, `direct_on_failure=true` | VPN-intended traffic DIRECT, permanent warning |
+| 82 | All servers unavailable, `direct_on_failure=false` | `blackhole`, no leak to DIRECT |
+| 83 | Servers recovered | new connections follow the strategy; fate of open connections recorded |
+| 84 | Manual override | only the pinned server used; others not tried |
+| 85 | Pinned server down | with override via narrowing `selector` the strategy yields no candidate and `fallbackTag` fires (DIRECT or `blackhole` per `direct_on_failure`); other servers not tried; Xray runtime override not used (No. 18 §7.4.1, scenario 109) |
+| 86 | Return to automatic mode | selected strategy applies |
+| 87 | Successful subscription update with manual override | server present in new subscription — override preserved and points to new `srv_id`; server absent — mode `auto` |
+| 88 | Subscription update: network/HTTP/parse/0 servers | previous set preserved in full |
+| 89 | Successful subscription update | set replaced atomically, IDs recreated |
+| 90 | Auto-update off by default | no scheduled runs |
+| 91 | Auto-update on (6/12/24) | first scheduled run by selected interval (no immediate request), then on schedule; manual download always available; UI does not show cron |
+| 92 | Auto-update error | no unplanned retry cycle; next attempt scheduled |
+| 93 | Log display | only `access.log` and `error.log`, 20/50/100 lines |
+| 94 | Manual log cleanup | operation absent from UI and API |
+| 95 | `logrotate`: `daily` + `minsize` 1 MB | each of the three files rotated independently, one compressed copy, Xray not restarted; no rotation if threshold not reached in a day; `size` not used; threshold not configurable, `set_rotation` absent |
+| 96 | `logrotate` with insufficient space | error recorded, source log intact, Xray works; partial record loss in `copytruncate` window not denied |
+| 97 | `logLevel=none` | both logs disabled; other values control error log |
+| 98 | Dashboard on server/subscription error | no emergency service status; error in its own section |
+| 99 | Dashboard on Xray crash | critical status and reason visible |
+| 100 | DNS on profile/subscription change | DNS unchanged; remains standard router DNS |
 
-### 9.1 Сценарии архитектурного усиления U9-H (описаны, не выполнялись)
+### 9.1 U9-H architectural hardening scenarios (described, not executed)
 
-Нумерация продолжает §9. Каждый сценарий содержит предусловия, действия, ожидаемый результат, диагностические признаки и статус. **Ни один не выполнялся**; окна W не запускались.
+Numbering continues §9. Each scenario includes preconditions, actions, expected result, diagnostic signs and status. **None was executed**; W windows were not started.
 
-**Единый формат статуса (уточнено пост-ревью U9-H3).** Для всех сценариев 101–152 используется одна запись: `**не выполнялся** [Т]`. Первая часть констатирует, что сценарий не запускался; `[Т]` обозначает требование технической проверки, а не факт успешного тестирования. Статусы `PASS` и эквивалентные им не используются ни для одного сценария. Сценарии 109–118 добавлены по итогам независимого ревью U9-H (U9-H1); сценарии 119–130 — по решениям OQ-14 (вариант B) и OQ-15 (вариант A), отчёт №37; сценарии 131–136 — по итогам ревью №38 (U9-H2, отчёт №39); сценарии 137–141 — по итогам независимого ревью U9-H2 (U9-H3, отчёт №41); сценарии 142–152 — по четырём решениям владельца (дедлайн gRPC 2 с, `grace` 2 с, `respawn 3600 5 5`, singleton через `flock`) и заданию №46 (отчёт №43).
+**Unified status format (clarified after U9-H3 review).** For all scenarios 101–152 one record is used: `**not executed** [Т]`. The first part states that the scenario was not run; `[Т]` denotes a technical-check requirement, not a successful test. Statuses `PASS` and equivalents are not used for any scenario. Scenarios 109–118 added from independent U9-H review (U9-H1); scenarios 119–130 from OQ-14 (variant B) and OQ-15 (variant A), report No. 37; scenarios 131–136 from review No. 38 (U9-H2, report No. 39); scenarios 137–141 from independent U9-H2 review (U9-H3, report No. 41); scenarios 142–152 from four owner decisions (gRPC deadline 2 s, `grace` 2 s, `respawn 3600 5 5`, singleton via `flock`) and task No. 46 (report No. 43).
 
-#### 101. Правило не совпало при `direct_on_failure=false`
+#### 101. Rule did not match with `direct_on_failure=false`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | собранный конфиг Xray с G1–G6 (№18 §7.3.1); VPN включён; `direct_on_failure=false`; известен набор правил и порядок `outbounds` |
-| Действия | сформировать клиентский поток, заведомо не совпадающий ни с одним явным правилом (например, новый TCP-порт назначения); наблюдать маршрут и счётчики; отдельно проверить `outbounds[0]` и наличие финального catch-all |
-| Ожидаемый результат | поток уходит в `balancerTag`; при отсутствии живых серверов — `blackhole`; пакетов в WAN DIRECT нет |
-| Признаки успеха | счётчик catch-all растёт; в WAN нет нового потока к целевому адресу; `xray -test` проходит; default outbound не DIRECT |
-| Признаки отказа | поток виден в WAN; счётчик catch-all не растёт; в конфиге нет финального правила или `outbounds[0]` — DIRECT |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | built Xray config with G1–G6 (No. 18 §7.3.1); VPN enabled; `direct_on_failure=false`; known rule set and `outbounds` order |
+| Actions | generate a client flow that matches no explicit rule (for example a new TCP destination port); observe route and counters; separately check `outbounds[0]` and presence of final catch-all |
+| Expected result | flow goes to `balancerTag`; with no live servers — `blackhole`; no packets in WAN DIRECT |
+| Success signs | catch-all counter grows; no new flow to target address in WAN; `xray -test` passes; default outbound is not DIRECT |
+| Failure signs | flow visible in WAN; catch-all counter does not grow; no final rule in config or `outbounds[0]` is DIRECT |
+| Status | **not executed** [Т] |
 
-#### 102. Все VPN-серверы недоступны: фактический маршрут DNS
+#### 102. All VPN servers unavailable: actual DNS route
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN включён; `direct_on_failure=false`; клиент использует DNS роутера; известен upstream `dnsmasq` |
-| Действия | сделать все серверы недоступными; с клиента разрешить новое имя и открыть TCP-соединение, предназначенное VPN; проверить `dnsmasq` и его upstream; отдельно проверить DNS клиента по TCP/53 и DoH |
-| Ожидаемый результат | DNS через роутер отвечает; VPN-предназначенное TCP-соединение не проходит; DNS по TCP/53 и DoH не проходят; `access.log`/`error.log` не трактуются как доказательство отказа DNS |
-| Признаки успеха | ответ DNS получен; соединение к VPN-адресу отсутствует; upstream-запрос `dnsmasq` уходит в WAN |
-| Признаки отказа | DNS не отвечает (признак нарушения §2/G1); VPN-трафик уходит DIRECT |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | VPN enabled; `direct_on_failure=false`; client uses router DNS; known `dnsmasq` upstream |
+| Actions | make all servers unavailable; from client resolve a new name and open a TCP connection intended for VPN; check `dnsmasq` and its upstream; separately check client DNS over TCP/53 and DoH |
+| Expected result | DNS through router answers; VPN-intended TCP connection does not pass; DNS over TCP/53 and DoH do not pass; `access.log`/`error.log` are not treated as proof of DNS failure |
+| Success signs | DNS answer received; connection to VPN address absent; `dnsmasq` upstream query goes to WAN |
+| Failure signs | DNS does not answer (sign of §2/G1 violation); VPN traffic goes DIRECT |
+| Status | **not executed** [Т] |
 
-#### 103. Observatory и прозрачный прокси: повторный захват проб
+#### 103. Observatory and transparent proxy: re-capture of probes
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | прозрачный перехват включён; Observatory с несколькими серверами; `probeUrl` доступен |
-| Действия | запустить цикл; трассировать соединение Xray к серверу и проверочный HTTP-запрос; сопоставить метки/правила и счётчики; проверить отсутствие петли |
-| Ожидаемый результат | проба идёт через выбранный outbound; внешнее соединение к серверу уходит в WAN без повторного перехвата |
-| Признаки успеха | в логах Observatory — alive/delay; нет роста задержки по циклам; счётчики перехвата не растут на адрес сервера |
-| Признаки отказа | задержка растёт от цикла к циклу; серверы помечаются мёртвыми при доступном сервере; видна петля |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | transparent interception enabled; Observatory with several servers; `probeUrl` available |
+| Actions | run the cycle; trace Xray connection to the server and the check HTTP request; match marks/rules and counters; check absence of a loop |
+| Expected result | probe goes through the selected outbound; external connection to the server goes to WAN without repeated interception |
+| Success signs | Observatory logs show alive/delay; no delay growth across cycles; interception counters do not grow on the server address |
+| Failure signs | delay grows from cycle to cycle; servers marked dead while server is available; loop visible |
+| Status | **not executed** [Т] |
 
-#### 104. Dashboard получает состояние разрешённым способом
+#### 104. Dashboard receives state by an allowed method
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | OQ-14 закрыт решением владельца (вариант B): источник — локальный gRPC `ObservatoryService` на `127.0.0.1`, в `api.services` только этот сервис, блок `observatory` присутствует |
-| Действия | остановить Xray, затем запустить; имитировать недоступность серверов; проверить `status` и события; попытаться обратиться к слушателю с LAN |
-| Ожидаемый результат | критическое состояние Xray видно по S2/S3; поля доступности и `FALLBACK_*` заполняются из Xray с разделением «наблюдение / производное»; при остановленном процессе — `engine_down`/`DEGRADED/ENGINE_DOWN`, а не `api_error`; с LAN слушатель недоступен |
-| Признаки успеха | `status` не содержит неподтверждённых полей; обращение с LAN отклонено; нет собственной пробы; при недоступном API — `observability=error`, а не отказ VPN |
-| Признаки отказа | доступность или `FALLBACK_*` появляются без источника; слушатель доступен из LAN/WAN; создана собственная проба; возврат к вариантам A/C |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | OQ-14 closed by owner decision (variant B): source is local gRPC `ObservatoryService` on `127.0.0.1`, only this service in `api.services`, `observatory` block present |
+| Actions | stop Xray, then start it; simulate server unavailability; check `status` and events; attempt to reach the listener from LAN |
+| Expected result | critical Xray state visible via S2/S3; availability and `FALLBACK_*` fields filled from Xray with “observation / derived” separation; stopped process — `engine_down`/`DEGRADED/ENGINE_DOWN`, not `api_error`; listener unreachable from LAN |
+| Success signs | `status` has no unconfirmed fields; LAN access rejected; no own probe; with API unavailable — `observability=error`, not VPN refusal |
+| Failure signs | availability or `FALLBACK_*` appear without source; listener reachable from LAN/WAN; own probe created; return to variants A/C |
+| Status | **not executed** [Т] |
 
-#### 105. Большая подписка: фактическое время цикла Observatory
+#### 105. Large subscription: actual Observatory cycle time
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | подписка с большим числом серверов (например, 100+); `enableConcurrency: true`; `probeInterval: "300s"` |
-| Действия | запустить цикл; зафиксировать время начала и завершения всех проб; измерить CPU, RSS и число сокетов; повторить 3 цикла |
-| Ожидаемый результат | цикл ≈ 300 с + длительность самой медленной пробы (таймаут 5 с); память и сокеты не растут между циклами |
-| Признаки успеха | измеренные значения записаны; рост ресурсов отсутствует |
-| Признаки отказа | время цикла растёт линейно по N (признак последовательного режима); нехватка памяти; исчерпание сокетов |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | subscription with many servers (for example 100+); `enableConcurrency: true`; `probeInterval: "300s"` |
+| Actions | start the cycle; record start and end time of all probes; measure CPU, RSS and socket count; repeat 3 cycles |
+| Expected result | cycle ≈ 300 s + duration of the slowest probe (5 s timeout); memory and sockets do not grow between cycles |
+| Success signs | measured values recorded; no resource growth |
+| Failure signs | cycle time grows linearly with N (sign of sequential mode); memory shortage; socket exhaustion |
+| Status | **not executed** [Т] |
 
-#### 106. UDP в allowlist, сервер не поддерживает UDP
+#### 106. UDP in allowlist, server does not support UDP
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | порт в `udp.allowlist`; выбранный сервер без поддержки UDP; VPN включён |
-| Действия | отправить UDP-датаграммы на разрешённый порт; наблюдать ответ, `access.log`/`error.log`, счётчики; проверить, что TCP и DNS не изменились |
-| Ожидаемый результат | молчаливого DIRECT нет; наблюдаемое поведение (ошибка outbound, отброс, отсутствие ответа) зафиксировано по факту |
-| Признаки успеха | в WAN нет UDP-потока к целевому адресу в обход туннеля; поведение описано без обещаний |
-| Признаки отказа | датаграммы уходят DIRECT; меняется TCP/DNS |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | port in `udp.allowlist`; selected server without UDP support; VPN enabled |
+| Actions | send UDP datagrams to the allowed port; observe response, `access.log`/`error.log`, counters; check that TCP and DNS are unchanged |
+| Expected result | no silent DIRECT; observed behavior (outbound error, drop, no response) recorded as fact |
+| Success signs | no UDP flow to target address in WAN bypassing the tunnel; behavior described without promises |
+| Failure signs | datagrams go DIRECT; TCP/DNS change |
+| Status | **not executed** [Т] |
 
-#### 107. Рестарт Xray при активном VPN
+#### 107. Xray restart with VPN active
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN активен; правила применены; `intent=enabled`; известно число правил и цепочек |
-| Действия | перезапустить Xray (procd), затем демон приложения; проверить число процессов и владельцев порта (`ss -lntp`), правила, `intent`, состояние, продолжение трафика; отдельно убедиться, что старый процесс остановлен до запуска нового |
-| Ожидаемый результат | один экземпляр (второго слушателя на том же порту нет); правила не дублируются; `intent` сохранён; состояние пересчитано по признакам; автоматического DIRECT нет |
-| Признаки успеха | счётчики правил совпадают до/после; второй процесс отсутствует; `status` не показывает `ACTIVE` без S6 |
-| Признаки отказа | дубли правил; два процесса или два владельца одного порта; сброс `intent`; переход в DIRECT |
-| Статус | **не выполнялся** [Т] |
+| Preconditions | VPN active; rules applied; `intent=enabled`; known number of rules and chains |
+| Actions | restart Xray (procd), then the application daemon; check process count and port owner (`ss -lntp`), rules, `intent`, state, continued traffic; separately ensure the old process is stopped before the new one starts |
+| Expected result | one instance (no second listener on the same port); rules not duplicated; `intent` preserved; state recalculated from signs; no automatic DIRECT |
+| Success signs | rule counters match before/after; second process absent; `status` does not show `ACTIVE` without S6 |
+| Failure signs | duplicated rules; two processes or two owners of one port; `intent` reset; transition to DIRECT |
+| Status | **not executed** [Т] |
 
-#### 108. Падение Xray при `direct_on_failure=false`
+#### 108. Xray crash with `direct_on_failure=false`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN активен; `direct_on_failure=false`; перехват включён |
-| Действия | завершить процесс Xray; отправить новый VPN-предназначенный поток; дождаться respawn; повторить; проверить число попыток procd и сохранность правил; при `intent=enabled` проверить, что состояние не `ACTIVE` |
-| Ожидаемый результат | в окне отказа поток отбрасывается (мёртвый listener), а не уходит DIRECT; состояние — `DEGRADED/ENGINE_DOWN`; после respawn трафик восстанавливается |
-| Признаки успеха | в WAN нет потока в обход туннеля; `ENGINE_DOWN` виден; правила, `ip rule` и route сохранены; число попыток procd зафиксировано фактически, а не назначено |
-| Признаки отказа | трафик уходит DIRECT; политика снята; состояние остаётся `ACTIVE`; тип ответа утверждается без измерения |
-| Статус | **не выполнялся** [Т] |
-| Связано | G7 (№18 §7.3.1); REQ-166 |
+| Preconditions | VPN active; `direct_on_failure=false`; interception enabled |
+| Actions | terminate the Xray process; send a new VPN-intended flow; wait for respawn; repeat; check procd attempt count and rule preservation; with `intent=enabled` check that state is not `ACTIVE` |
+| Expected result | during the failure window the flow is dropped (dead listener), not sent DIRECT; state — `DEGRADED/ENGINE_DOWN`; after respawn traffic restores |
+| Success signs | no flow in WAN bypassing the tunnel; `ENGINE_DOWN` visible; rules, `ip rule` and route preserved; procd attempt count recorded factually, not assigned |
+| Failure signs | traffic goes DIRECT; policy removed; state remains `ACTIVE`; response type asserted without measurement |
+| Status | **not executed** [Т] |
+| Related | G7 (No. 18 §7.3.1); REQ-166 |
 
-#### 109. Ручной override и отказ закреплённого сервера
+#### 109. Manual override and failure of the pinned server
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN активен; закреплён один сервер; в конфиге балансировщик с `selector`, содержащим только тег закреплённого сервера; `direct_on_failure=false` |
-| Действия | проверить конфиг: состав `selector`, отсутствие вызовов `SetOverrideTarget`; погасить закреплённый сервер; дождаться цикла Observatory; отправить новый VPN-предназначенный поток; повторить при `direct_on_failure=true`; проверить, что другие серверы не выбираются |
-| Ожидаемый результат | при `false` поток не уходит в DIRECT и получает отказ; другие серверы не используются; при `true` применяется штатный DIRECT из `fallbackTag`; локальный API Xray для override не требуется |
-| Признаки успеха | `selector` содержит только тег закреплённого сервера; в `access.log`/счётчиках нет выбора другого outbound; при `false` нет DIRECT; при `true` DIRECT только через `fallbackTag` |
-| Признаки отказа | при `false` поток уходит DIRECT; выбран другой сервер; используется `SetOverrideTarget`; при `true` fallback не срабатывает (признак варианта B) |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-133, REQ-132; №18 §7.4/§7.4.1, §7.3.1; №20 §4; W-05 |
+| Preconditions | VPN active; one server pinned; balancer config with `selector` containing only the pinned server tag; `direct_on_failure=false` |
+| Actions | check config: composition of `selector`, absence of `SetOverrideTarget` calls; take down the pinned server; wait for Observatory cycle; send a new VPN-intended flow; repeat with `direct_on_failure=true`; check that other servers are not selected |
+| Expected result | with `false` the flow does not go DIRECT and is rejected; other servers not used; with `true` standard DIRECT from `fallbackTag` applies; the local Xray API for override is not required |
+#### 110. Empty `subjectSelector`
 
-#### 110. Пустой `subjectSelector`
-
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | сгенерированный конфиг; VPN включён; `fallbackTag` задан |
-| Действия | удалить `subjectSelector` (сделать пустым); собрать конфиг; проверить статическую проверку генератора; запустить Xray и наблюдать статусы и трафик |
-| Ожидаемый результат | генератор отклоняет конфиг до запуска; если конфиг всё же запущен, цикл Observatory не идёт, статусов нет, `fallbackTag` не срабатывает |
-| Признаки успеха | статическая проверка не пропускает пустой селектор; предупреждение Xray воспроизведено только как подтверждение, а не как способ обнаружения |
-| Признаки отказа | конфиг применяется без ошибки; отсутствие статусов не замечано; ошибка обнаруживается только по логам Xray |
-| Статус | **не выполнялся** [Т] |
-| Связано | G4; REQ-166; №18 §7.2; W-03 |
+| Preconditions | generated configuration; VPN enabled; `fallbackTag` set |
+| Actions | remove `subjectSelector` (make it empty); build the configuration; check the generator's static validation; start Xray and observe statuses and traffic |
+| Expected result | the generator rejects the configuration before start; if the configuration is nevertheless started, the Observatory cycle does not run, there are no statuses, and `fallbackTag` does not trigger |
+| Success signs | static validation does not accept an empty selector; the Xray warning is reproduced only as confirmation, not as a detection method |
+| Failure signs | the configuration is applied without error; the absence of statuses goes unnoticed; the error is discovered only from Xray logs |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2; W-03 |
+#### 111. Non-empty but mismatched `subjectSelector`
 
-#### 111. Непустой, но несовпавший `subjectSelector`
-
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | конфиг с `subjectSelector`, не совпадающим ни с одним outbound; `fallbackTag` задан; `direct_on_failure=false` |
-| Действия | применить конфиг; проверить статическую проверку; погасить все серверы; отправить VPN-предназначенный поток; сопоставить состав outbound с селектором |
-| Ожидаемый результат | статическая проверка выявляет расхождение до применения; без проверки цикл не идёт, статусов нет, `fallbackTag` не срабатывает и при `false` fail-closed не обеспечивается |
-| Признаки успеха | расхождение выявлено генератором; в конфиге нет «тихо неработающего» селектора |
-| Признаки отказа | конфиг применяется, при `false` поток уходит DIRECT из-за отсутствия статусов; дефект виден только по логам |
-| Статус | **не выполнялся** [Т] |
-| Связано | G4; REQ-166; №18 §7.2; W-03 |
+| Preconditions | config with `subjectSelector` matching no outbound; `fallbackTag` set; `direct_on_failure=false` |
+| Actions | apply config; check static validation; take down all servers; send VPN-intended flow; compare outbound composition with selector |
+| Expected result | static validation detects the mismatch before apply; without validation the cycle does not run, no statuses, `fallbackTag` does not fire and fail-closed is not ensured with `false` |
+| Success signs | mismatch detected by generator; no “silently non-working” selector in config |
+| Failure signs | config applied, with `false` flow goes DIRECT due to absence of statuses; defect visible only in logs |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2; W-03 |
 
-#### 112. Префиксные коллизии в `selector`
+#### 112. Prefix collisions in `selector`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | теги серверов, где один является префиксом другого (например `srv` и `srv2`), и технические outbound |
-| Действия | собрать конфиг с селектором по короткому префиксу; сравнить набор `Select` с набором серверов подписки; проверить, не попали ли `direct`/`blackhole`/технические outbound |
-| Ожидаемый результат | генератор обнаруживает коллизию и не выпускает конфиг; фактический набор кандидатов совпадает с набором серверов подписки ровно |
-| Признаки успеха | коллизия обнаружена статически; в наборе кандидатов нет лишних тегов |
-| Признаки отказа | в кандидаты попадает `srv2` или технический outbound; проверка сравнивает только «есть хотя бы один сервер» |
-| Статус | **не выполнялся** [Т] |
-| Связано | G4; REQ-166; №18 §7.2/§7.4.1; сценарий 114 |
+| Preconditions | server tags where one is a prefix of another (for example `srv` and `srv2`), and technical outbound |
+| Actions | build config with selector by short prefix; compare `Select` set with subscription server set; check that `direct`/`blackhole`/technical outbound did not enter |
+| Expected result | generator detects collision and does not release config; actual candidate set exactly equals subscription server set |
+| Success signs | collision detected statically; no extra tags in candidate set |
+| Failure signs | `srv2` or technical outbound enters candidates; check compares only “at least one server present” |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2/§7.4.1; scenario 114 |
 
-#### 113. G3: отсутствие DIRECT-правила для VPN-предназначенного трафика
+#### 113. G3: no DIRECT rule for VPN-intended traffic
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | сгенерированный конфиг с профилями, Always DIRECT, UDP-allowlist; `direct_on_failure=false` |
-| Действия | статически перебрать правила: для каждого VPN-предназначенного потока проверить, что первое совпавшее правило ведёт в `balancerTag`; отдельно проверить, что правила DIRECT применяются только к Always DIRECT и UDP вне allowlist |
-| Ожидаемый результат | ни одно правило, совпадающее с VPN-предназначенным трафиком, не выдаёт DIRECT и не выводит поток из `balancerTag` |
-| Признаки успеха | отчёт проверки по каждому правилу; контрпримеры отсутствуют; `xray -test` проходит |
-| Признаки отказа | найдено DIRECT-правило для VPN-потока; проверка ограничена ручным просмотром без перебора правил |
-| Статус | **не выполнялся** [Т] |
-| Связано | G3; REQ-166; №18 §7.3.1, §3 |
+| Preconditions | generated config with profiles, Always DIRECT, UDP allowlist; `direct_on_failure=false` |
+| Actions | statically iterate rules: for each VPN-intended flow check that the first matching rule leads to `balancerTag`; separately check that DIRECT rules apply only to Always DIRECT and UDP outside allowlist |
+| Expected result | no rule matching VPN-intended traffic yields DIRECT or removes the flow from `balancerTag` |
+| Success signs | per-rule check report; no counterexamples; `xray -test` passes |
+| Failure signs | DIRECT rule found for VPN flow; check limited to manual review without rule iteration |
+| Status | **not executed** [Т] |
+| Related | G3; REQ-166; No. 18 §7.3.1, §3 |
 
-#### 114. G4: точный состав `selector`
+#### 114. G4: exact composition of `selector`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | конфиг с известным набором серверов подписки и техническими outbound |
-| Действия | статически вычислить набор кандидатов по всем `selector` с учётом префиксного сопоставления; сравнить с набором серверов; отдельно проверить отсутствие `direct`, `blackhole` и технических тегов |
-| Ожидаемый результат | набор кандидатов совпадает с набором серверов подписки ровно; посторонних тегов нет |
-| Признаки успеха | проверка сравнивает множества, а не наличие хотя бы одного совпадения; расхождение блокирует применение |
-| Признаки отказа | проверка проходит при лишнем теге; префиксные коллизии не учитываются |
-| Статус | **не выполнялся** [Т] |
-| Связано | G4; REQ-166; №18 §7.2/§7.3.1; сценарий 112 |
+| Preconditions | config with known subscription server set and technical outbound |
+| Actions | statically compute candidate set from all `selector` with prefix matching; compare with server set; separately check absence of `direct`, `blackhole` and technical tags |
+| Expected result | candidate set exactly equals subscription server set; no foreign tags |
+| Success signs | check compares sets, not mere presence of at least one match; mismatch blocks apply |
+| Failure signs | check passes with an extra tag; prefix collisions ignored |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2/§7.3.1; scenario 112 |
 
-#### 115. G5: значение `fallbackTag` и существование outbound
+#### 115. G5: value of `fallbackTag` and existence of outbound
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | два конфига: `direct_on_failure=true` и `false` |
-| Действия | статически проверить значение `fallbackTag` и наличие outbound с этим тегом; удалить outbound с тегом `blackhole` и повторить проверку |
-| Ожидаемый результат | при `true` — DIRECT, при `false` — `blackhole`; отсутствие outbound с указанным тегом всегда считается дефектом |
-| Признаки успеха | проверка падает на отсутствующем outbound даже при `true`; значения совпадают с настройкой |
-| Признаки отказа | отсутствие outbound не обнаруживается; проверка сводится к «DIRECT не возник» |
-| Статус | **не выполнялся** [Т] |
-| Связано | G5; REQ-166; №18 §7.3/§7.3.1 |
+| Preconditions | two configs: `direct_on_failure=true` and `false` |
+| Actions | statically check `fallbackTag` value and presence of an outbound with that tag; remove outbound with `blackhole` tag and repeat |
+| Expected result | with `true` — DIRECT, with `false` — `blackhole`; absence of outbound with the specified tag always a defect |
+| Success signs | check fails on missing outbound even with `true`; values match setting |
+| Failure signs | missing outbound not detected; check reduced to “DIRECT did not arise” |
+| Status | **not executed** [Т] |
+| Related | G5; REQ-166; No. 18 §7.3/§7.3.1 |
 
-#### 116. Холодный старт `leastPing` и `leastLoad`
+#### 116. Cold start `leastPing` and `leastLoad`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | свежий запуск Xray; результатов Observatory нет; стратегия `leastPing` или `leastLoad`; `direct_on_failure=true`; `fallbackTag` = DIRECT |
-| Действия | сразу после старта отправить VPN-предназначенный поток; наблюдать маршрут до и после первого цикла; повторить с `direct_on_failure=false`; проверить диагностику `COLD_START` |
-| Ожидаемый результат | до первых результатов кандидатов нет и применяется `fallbackTag`: при `true` поток идёт DIRECT, при `false` — `blackhole`; после цикла трафик возвращается в балансировщик |
-| Признаки успеха | окно DIRECT/`blackhole` воспроизведено и зафиксировано; в UI нет утверждения о защищённой работе VPN в этом окне |
-| Признаки отказа | поведение описано как «VPN работает» без оговорки; DIRECT в окне скрыт; значения отличаются от `fallbackTag` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-130, REQ-132; №18 §7.2, №20 §8; W-03 |
+| Preconditions | fresh Xray start; no Observatory results; strategy `leastPing` or `leastLoad`; `direct_on_failure=true`; `fallbackTag` = DIRECT |
+| Actions | immediately after start send a VPN-intended flow; observe route before and after first cycle; repeat with `direct_on_failure=false`; check diagnostics `COLD_START` |
+| Expected result | until first results no candidates and `fallbackTag` applies: with `true` flow goes DIRECT, with `false` — `blackhole`; after cycle traffic returns to balancer |
+| Success signs | DIRECT/`blackhole` window reproduced and recorded; UI does not claim protected VPN operation in this window |
+| Failure signs | behavior described as “VPN works” without caveat; DIRECT hidden in the window; values differ from `fallbackTag` |
+| Status | **not executed** [Т] |
+| Related | REQ-130, REQ-132; No. 18 §7.2, No. 20 §8; W-03 |
 
-#### 117. Диагностический экспорт по REQ-171
+#### 117. Diagnostic export per REQ-171
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN активен; в логах есть записи с адресами, доменами и токенами; подготовлены тестовые секреты |
-| Действия | открыть диалог экспорта; проверить предпросмотр состава; отказаться и повторить с подтверждением; распаковать архив и проверить файлы; отдельно проверить `access.log`, доменные имена, IP, токены/UUID/ключи/пароли; убедиться в отсутствии сетевой отправки и расписания |
-| Ожидаемый результат | состав фиксирован и виден до подтверждения; `access.log` по умолчанию не включается; имена не считаются удалёнными из-за маскирования IP; секреты замаскированы; автоотправки нет; полная анонимность не обещается |
-| Признаки успеха | предпросмотр до подтверждения; секретов в архиве нет; сетевых запросов нет; формулировки UI не обещают анонимности |
-| Признаки отказа | экспорт формируется без подтверждения; `access.log` включается молча; домены остаются при «маскированных IP»; есть сетевой получатель |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-171, REQ-110; №13 §8.1, №20 §7.1, №17 §8 |
+| Preconditions | VPN active; logs contain addresses, domains and tokens; test secrets prepared |
+| Actions | open export dialog; check composition preview; decline and repeat with confirmation; unpack archive and check files; separately check `access.log`, domain names, IP, tokens/UUID/keys/passwords; ensure no network send and no schedule |
+| Expected result | composition fixed and visible before confirmation; `access.log` not included by default; names are not considered removed due to IP masking; secrets masked; no auto-send; full anonymity not promised |
+| Success signs | preview before confirmation; no secrets in archive; no network requests; UI wording does not promise anonymity |
+| Failure signs | export created without confirmation; `access.log` silently included; domains remain under “masked IP”; network recipient exists |
+| Status | **not executed** [Т] |
+| Related | REQ-171, REQ-110; No. 13 §8.1, No. 20 §7.1, No. 17 §8 |
 
-#### 118. UDP/53 при включении порта в allowlist
+#### 118. UDP/53 when enabling the port in allowlist
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | DNS клиента — штатный DNS роутера (№18 §6.1); затем порт 53 добавлен в `udp.allowlist` |
-| Действия | до включения allowlist проверить UDP/53 клиента к внешнему резолверу (ожидается L2 DIRECT); добавить 53 в allowlist; повторить; отдельно проверить DNS роутера и `dnsmasq`; проверить при недоступных серверах и `direct_on_failure=false` |
-| Ожидаемый результат | без allowlist UDP/53 идёт DIRECT; с allowlist — в VPN-балансировщик по общей UDP-политике; скрытого исключения DNS-порта нет; DNS роутера (`dnsmasq`) не затрагивается |
-| Признаки успеха | маршрут UDP/53 меняется только при изменении allowlist; DNS роутера работает в обоих случаях |
-| Признаки отказа | UDP/53 всегда исключён независимо от allowlist; DNS роутера перестаёт работать; появляется отдельное DNS-правило |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-150–REQ-153; №18 §5/§6.1 |
+| Preconditions | client DNS is standard router DNS (No. 18 §6.1); then port 53 added to `udp.allowlist` |
+| Actions | before enabling allowlist check client UDP/53 to external resolver (expected L2 DIRECT); add 53 to allowlist; repeat; separately check router DNS and `dnsmasq`; check with unavailable servers and `direct_on_failure=false` |
+| Expected result | without allowlist UDP/53 goes DIRECT; with allowlist — to VPN balancer under general UDP policy; no hidden DNS-port exception; router DNS (`dnsmasq`) unaffected |
+| Success signs | UDP/53 route changes only when allowlist changes; router DNS works in both cases |
+| Failure signs | UDP/53 always excluded regardless of allowlist; router DNS stops working; separate DNS rule appears |
+| Status | **not executed** [Т] |
+| Related | REQ-150–REQ-153; No. 18 §5/§6.1 |
 
-#### 119. gRPC listener только на `127.0.0.1`
+#### 119. gRPC listener only on `127.0.0.1`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | собранный конфиг с `api.listen: "127.0.0.1:<port>"` и `api.services: ["ObservatoryService"]`; Xray запущен; известен номер порта |
-| Действия | посмотреть слушающие сокеты: `ss -lntp`, при его отсутствии `netstat -lntp`, при отсутствии обоих — `/proc/net/tcp` и `/proc/net/tcp6` с расшифровкой адреса и порта; проверить отсутствие `0.0.0.0`, LAN-адреса роутера и `[::]`; выполнить `xray -test` |
-| Ожидаемый результат | единственный TCP-listener на `127.0.0.1:<port>`; IPv4-loopback; других адресов для этого порта нет |
-| Признаки успеха | в выводе только `127.0.0.1:<port>` (IPv4 loopback), а не просто открытый порт; нет `0.0.0.0` и `::`; `/proc/net/tcp6` не содержит этого порта; `xray -test` проходит; дополнительные пакеты только ради проверки не устанавливаются |
-| Признаки отказа | listener на `0.0.0.0`, LAN-адресе или `::`; несколько слушателей; порт назначен без проверки конфликта |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2/§4.3; сценарий 120 |
+| Preconditions | built config with `api.listen: "127.0.0.1:<port>"` and `api.services: ["ObservatoryService"]`; Xray running; port number known |
+| Actions | inspect listening sockets: `ss -lntp`, if absent `netstat -lntp`, if both absent `/proc/net/tcp` and `/proc/net/tcp6` with address/port decoding; check absence of `0.0.0.0`, router LAN address and `[::]`; run `xray -test` |
+| Expected result | single TCP listener on `127.0.0.1:<port>`; IPv4 loopback; no other addresses for this port |
+| Success signs | only `127.0.0.1:<port>` (IPv4 loopback), not merely an open port; no `0.0.0.0` or `::`; `/proc/net/tcp6` does not contain this port; `xray -test` passes; no extra packages installed just for the check |
+| Failure signs | listener on `0.0.0.0`, LAN address or `::`; multiple listeners; port assigned without conflict check |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 21 §4.2/§4.3; scenario 120 |
 
-#### 120. Доступ к gRPC с LAN и WAN отсутствует
+#### 120. No gRPC access from LAN and WAN
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | тот же конфиг; клиент в LAN; внешний адрес WAN известен; firewall не менялся |
-| Действия | с LAN-клиента попытаться открыть TCP к LAN-адресу роутера на порту API и к `127.0.0.1`; с WAN — к внешнему адресу; read-only проверить отсутствие правила, открывающего порт |
-| Ожидаемый результат | соединения с LAN/WAN отклонены или таймаутят; правило firewall для порта отсутствует; доступ возможен только с самого роутера |
-| Признаки успеха | с LAN/WAN соединения нет; в nftables нет правила для порта; системные зоны UCI не изменены |
-| Признаки отказа | порт доступен из LAN/WAN; добавлено правило firewall; порт открыт в зоне `lan` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2; сценарий 119 |
+| Preconditions | same config; client in LAN; WAN external address known; firewall unchanged |
+| Actions | from LAN client attempt to open TCP to router LAN address on API port and to `127.0.0.1`; from WAN — to external address; read-only check absence of rule opening the port |
+| Expected result | connections from LAN/WAN rejected or time out; firewall rule for port ab
+#### 121. Only `ObservatoryService` in `api.services`
 
-#### 121. В `api.services` включён только `ObservatoryService`
-
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | сгенерированный конфиг; **gRPC-клиент указан явно** (существующий тестовый клиент, изолированный внешний стенд или заранее подготовленный инструмент в разрешённой среде); установка пакетов на роутер ради теста не требуется и не предполагается |
-| Действия | статически проверить список `api.services`; вызвать `ObservatoryService.GetOutboundStatus` и убедиться, что RPC проходит; вызвать методы не включённых сервисов (`StatsService.GetStats`, `HandlerService.ListInbounds`, `LoggerService.RestartLogger`); отдельно проверить конфигурацию с опечаткой в имени `ObservatoryService`; Reflection не использовать |
-| Ожидаемый результат | в `services` ровно одно значение `ObservatoryService`; `GetOutboundStatus` выполняется; методы других сервисов возвращают `Unimplemented`; опечатка даёт `Unimplemented` на `GetOutboundStatus`, а не ошибку конфигурации |
-| Признаки успеха | вызов разрешённого метода проходит; чужие вызовы `Unimplemented`; перечисление сервисов не требуется и не выполняется; приложение проверяет наличие сервиса вызовом, а не отсутствием ошибки конфига |
-| Признаки отказа | в конфиге лишние сервисы; используется Reflection; опечатка приводит к `observability=ok` без данных |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2/§4.3 |
+| Preconditions | generated config; **gRPC client specified explicitly** (existing test client, isolated external stand, or pre-prepared tool in an allowed environment); installing packages on the router for the test is not required and not assumed |
+| Actions | statically check `api.services` list; call `ObservatoryService.GetOutboundStatus` and ensure RPC passes; call methods of non-included services (`StatsService.GetStats`, `HandlerService.ListInbounds`, `LoggerService.RestartLogger`); separately check config with a typo in `ObservatoryService` name; do not use Reflection |
+| Expected result | exactly one value `ObservatoryService` in `services`; `GetOutboundStatus` executes; other service methods return `Unimplemented`; typo gives `Unimplemented` on `GetOutboundStatus`, not a config error |
+| Success signs | allowed method call passes; foreign calls `Unimplemented`; service enumeration not required and not performed; application checks service presence by call, not by absence of config error |
+| Failure signs | extra services in config; Reflection used; typo leads to `observability=ok` without data |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 21 §4.2/§4.3 |
 
-#### 122. `GetOutboundStatus` возвращает сведения об outbound
+#### 122. `GetOutboundStatus` returns outbound information
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | два и более серверов; цикл Observatory завершён; один сервер погашен |
-| Действия | вызвать `GetOutboundStatus`; сверить теги с набором подписки; проверить `alive`, `delay`, `last_seen_time`, `last_try_time`, `last_error_reason`; погасить сервер и повторить после цикла |
-| Ожидаемый результат | по записи на каждый серверный outbound; у живого — измеренная задержка и обновлённое `last_seen_time`; у мёртвого — `alive=false`, `delay=99999999`, непустой `last_error_reason`, `last_seen_time` не обновлён |
-| Признаки успеха | набор тегов совпадает с подпиской; поля согласуются с поведением из исходника; записей для DIRECT/`blackhole` нет |
-| Признаки отказа | записи для несерверных outbound; поля отсутствуют; сентинел задержки трактуется как реальная задержка |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-124, REQ-168; №21 §4.3; сценарий 114 |
+| Preconditions | two or more servers; Observatory cycle completed; one server taken down |
+| Actions | call `GetOutboundStatus`; compare tags with subscription set; check `alive`, `delay`, `last_seen_time`, `last_try_time`, `last_error_reason`; take down server and repeat after cycle |
+| Expected result | one record per server outbound; live one — measured delay and updated `last_seen_time`; dead one — `alive=false`, `delay=99999999`, non-empty `last_error_reason`, `last_seen_time` not updated |
+| Success signs | tag set matches subscription; fields consistent with source behavior; no records for DIRECT/`blackhole` |
+| Failure signs | records for non-server outbound; fields absent; delay sentinel treated as real delay |
+| Status | **not executed** [Т] |
+| Related | REQ-124, REQ-168; No. 21 §4.3; scenario 114 |
 
-#### 123. Пустые результаты отличаются от ошибки API
+#### 123. Empty results differ from API error
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | свежий запуск Xray (цикла ещё не было); затем — конфигурация с опечаткой `api.services` (сценарий 132) и остановленный Xray |
-| Действия | сразу после старта вызвать `GetOutboundStatus` — RPC успешен, список пуст; применить конфиг с опечаткой сервиса и повторить — ожидается `Unimplemented`; остановить Xray и повторить — ожидается транспортная ошибка при отсутствующем процессе |
-| Ожидаемый результат | пустой список → `no_data`; `Unimplemented` при работающем Xray → `api_error`; `connection refused` при остановленном процессе → `ENGINE_DOWN`, а не `api_error`; состояния не смешиваются |
-| Признаки успеха | три разных состояния; при пустом списке нет текста «серверы недоступны»; `Unimplemented` не выдаётся за отказ движка |
-| Признаки отказа | пустой ответ трактуется как ошибка или как «все серверы мертвы»; `Unimplemented` и `connection refused` трактуются одинаково; ошибка API выдаётся за отказ VPN |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №20 §3.1/§7.2; №21 §4.3; сценарии 132, 133 |
+| Preconditions | fresh Xray start (cycle not yet run); then configuration with typo in `api.services` (scenario 132) and stopped Xray |
+| Actions | immediately after start call `GetOutboundStatus` — RPC succeeds, list empty; apply config with service typo and repeat — expected `Unimplemented`; stop Xray and repeat — expected transport error with process absent |
+| Expected result | empty list → `no_data`; `Unimplemented` with running Xray → `api_error`; `connection refused` with stopped process → `ENGINE_DOWN`, not `api_error`; states not mixed |
+| Success signs | three distinct states; with empty list no “servers unavailable” text; `Unimplemented` not treated as engine failure |
+| Failure signs | empty response treated as error or “all servers dead”; `Unimplemented` and `connection refused` treated the same; API error presented as VPN failure |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 20 §3.1/§7.2; No. 21 §4.3; scenarios 132, 133 |
 
-#### 124. Ошибка API при работающем Xray не выдаётся за отказ VPN
+#### 124. API error with running Xray is not presented as VPN failure
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | VPN активен; трафик идёт; в `api.services` опечатка (`ObservatoryServce`), Xray запущен |
-| Действия | проверить процесс Xray; вызвать `GetOutboundStatus` (ожидается `Unimplemented`); открыть `status` и Dashboard; проверить прохождение контролируемого трафика; исправить имя сервиса и перезапустить Xray |
-| Ожидаемый результат | `observability=error` с `error_code=unimplemented`; `ENGINE_DOWN` не выставляется; трафик продолжается; после исправления — `ok` |
-| Признаки успеха | ошибка наблюдаемости в отдельном поле; сервис не объявлен отказавшим; трафик не объявлен нерабочим |
-| Признаки отказа | VPN помечен как отказавший; `ENGINE_DOWN`; трафик объявлен нерабочим без оснований; `no_data` вместо ошибки |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168, REQ-169; №20 §7.2; сценарий 132 |
+| Preconditions | VPN active; traffic flowing; typo in `api.services` (`ObservatoryServce`), Xray running |
+| Actions | check Xray process; call `GetOutboundStatus` (expected `Unimplemented`); open `status` and Dashboard; check controlled traffic; fix service name and restart Xray |
+| Expected result | `observability=error` with `error_code=unimplemented`; `ENGINE_DOWN` not set; traffic continues; after fix — `ok` |
+| Success signs | observability error in separate field; service not declared failed; traffic not declared non-working |
+| Failure signs | VPN marked failed; `ENGINE_DOWN`; traffic declared non-working without grounds; `no_data` instead of error |
+| Status | **not executed** [Т] |
+| Related | REQ-168, REQ-169; No. 20 §7.2; scenario 132 |
 
-#### 125. Dashboard не выдаёт вычисленный fallback за наблюдение
+#### 125. Dashboard does not present derived fallback as observation
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | все серверные outbound мертвы по данным Observatory; `direct_on_failure=false` |
-| Действия | открыть Dashboard и `status`; проверить поля `servers`, `fallback`, `observability`; проверить тексты; установить контролируемое соединение к тестовому получателю с журналированием источника/адреса/порта (или packet capture) и определить фактический путь; `access.log` как единственное доказательство не использовать |
-| Ожидаемый результат | `servers` — наблюдение; `fallback` — производное (`source=derived`, основание «нет живых outbound»); формулировки не утверждают, что Xray применил `fallbackTag` |
-| Признаки успеха | поле помечено производным; текст содержит оговорку; `alive/delay` совпадают с API; путь подтверждён сетевым доказательством, а не логом приложения |
-| Признаки отказа | «fallback активен» подан как факт; нет пометки; производное смешано с наблюдением |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168, REQ-124; №12 §4.1; №20 §3.1 |
+| Preconditions | all server outbound dead according to Observatory; `direct_on_failure=false` |
+| Actions | open Dashboard and `status`; check fields `servers`, `fallback`, `observability`; check wording; establish a controlled connection to a test recipient with logging of source/address/port (or packet capture) and determine actual path; do not use `access.log` as sole proof |
+| Expected result | `servers` — observation; `fallback` — derived (`source=derived`, basis “no live outbound”); wording does not assert that Xray applied `fallbackTag` |
+| Success signs | field marked derived; text includes caveat; `alive/delay` match API; path confirmed by network evidence, not application log |
+| Failure signs | “fallback active” presented as fact; no mark; derived mixed with observation |
+| Status | **not executed** [Т] |
+| Related | REQ-168, REQ-124; No. 12 §4.1; No. 20 §3.1 |
 
-#### 126. `leastLoad` доступен в UI и применяется
+#### 126. `leastLoad` available in UI and applied
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | поддерживаемая версия Xray; VPN настроен |
-| Действия | открыть список стратегий; выбрать `leastLoad`; применить; проверить сгенерированный конфиг |
-| Ожидаемый результат | стратегия присутствует и применяется; в конфиге `leastLoad`; `burstObservatory` отсутствует |
-| Признаки успеха | выбор сохраняется и применяется; в конфиге одна стратегия `leastLoad`; `burstObservatory` нет |
-| Признаки отказа | стратегия скрыта или недоступна; в конфиг попадает `burstObservatory`; применяется другая стратегия |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-130, REQ-131; OQ-15 A; сценарий 130 |
+| Preconditions | supported Xray version; VPN configured |
+| Actions | open strategy list; select `leastLoad`; apply; check generated config |
+| Expected result | strategy present and applied; `leastLoad` in config; `burstObservatory` absent |
+| Success signs | selection saved and applied; one strategy `leastLoad` in config; no `burstObservatory` |
+| Failure signs | strategy hidden or unavailable; `burstObservatory` enters config; another strategy applied |
+| Status | **not executed** [Т] |
+| Related | REQ-130, REQ-131; OQ-15 A; scenario 130 |
 
-#### 127. Подпись `leastLoad` не обещает стабильность или загрузку
+#### 127. `leastLoad` label does not promise stability or load
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | UI со списком стратегий и подсказкой; экран диагностики |
-| Действия | проверить подпись, подсказку и текст диагностики; выполнить поиск запрещённых формулировок в UI-строках и документации UI |
-| Ожидаемый результат | подпись «`leastLoad` — выбор по доступной оценке Xray»; пояснение про данные задержки и отсутствие гарантии измерения загрузки/стабильности; запрещённых формулировок нет |
-| Признаки успеха | тексты совпадают; ограничение видно пользователю |
-| Признаки отказа | «самый стабильный сервер», «минимальная нагрузка», «наименьшая загрузка» |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-130; №18 §7.1; №21 §4.4 |
+| Preconditions | UI with strategy list and hint; diagnostics screen |
+| Actions | check label, hint and diagnostics text; search for forbidden wording in UI strings and UI documentation |
+| Expected result | label “`leastLoad` — selection by Xray’s available estimate”; explanation about delay data and absence of guarantee of measuring load/stability; no forbidden wording |
+| Success signs | texts match; limitation visible to user |
+| Failure signs | “most stable server”, “minimum load”, “lowest load” |
+| Status | **not executed** [Т] |
+| Related | REQ-130; No. 18 §7.1; No. 21 §4.4 |
 
-#### 128. Холодный старт `leastLoad` и `fallbackTag`
+#### 128. Cold start `leastLoad` and `fallbackTag`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | стратегия `leastLoad`; `direct_on_failure=true`; свежий запуск Xray |
-| Действия | сразу отправить VPN-предназначенный поток; вызвать `GetOutboundStatus` (ожидается пустой список); после первого цикла повторить |
-| Ожидаемый результат | до результатов — `fallbackTag` → DIRECT; `observability=no_data`; после цикла — `results_received` и выбор по доступной задержке |
-| Признаки успеха | окно DIRECT зафиксировано; `no_data` не показан как «серверы недоступны»; после цикла данные появились |
-| Признаки отказа | DIRECT скрыт; пустой результат объявлен отказом; поведение описано как защищённая работа VPN |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-130, REQ-132, REQ-168; №18 §7.2; сценарий 116 |
+| Preconditions | strategy `leastLoad`; `direct_on_failure=true`; fresh Xray start |
+| Actions | immediately send VPN-intended flow; call `GetOutboundStatus` (expected empty list); repeat after first cycle |
+| Expected result | before results — `fallbackTag` → DIRECT; `observability=no_data`; after cycle — `results_received` and selection by available delay |
+| Success signs | DIRECT window recorded; `no_data` not shown as “servers unavailable”; data appears after cycle |
+| Failure signs | DIRECT hidden; empty result declared a failure; behavior described as protected VPN operation |
+| Status | **not executed** [Т] |
+| Related | REQ-130, REQ-132, REQ-168; No. 18 §7.2; scenario 116 |
 
-#### 129. Диагностика отражает фактически полученные данные
+#### 129. Diagnostics reflect actually received data
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | несколько серверов, часть мертва; API доступен |
-| Действия | открыть диагностику; сверить `alive`/`delay`/время с ответом API; на изолированном стенде подать снимок с `last_try_time` старше TTL (сценарий 135) и проверить `stale`; воспроизвести `api_error` через опечатку сервиса (сценарий 132); отдельно — `no_candidate` |
-| Ожидаемый результат | значения совпадают с API; `stale` по формуле TTL (№20 §7.2); `api_error` отдельно; `no_candidate` ≠ `no_data`; `fallback_expected` помечен как производное; отказ движка показывается отдельно |
-| Признаки успеха | состояния различимы и не подменяют друг друга; время проверки показано |
-| Признаки отказа | данные выдуманы или устаревшие выданы за актуальные; «нет данных» = «нет серверов»; ошибка API = отказ Xray |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168, REQ-090; №20 §7.2 |
+| Preconditions | several servers, some dead; API available |
+| Actions | open diagnostics; compare `alive`/`delay`/time with API response; on isolated stand feed a snapshot with `last_try_time` older than TTL (scenario 135) and check `stale`; reproduce `api_error` via service typo (scenario 132); separately — `no_candidate` |
+| Expected result | values match API; `stale` by TTL formula (No. 20 §7.2); `api_error` separate; `no_candidate` ≠ `no_data`; `fallback_expected` marked derived; engine failure shown separately |
+| Success signs | states distinguishable and do not substitute each other; time of check shown |
+| Failure signs | data invented or stale presented as current; “no data” = “no servers”; API error = Xray failure |
+| Status | **not executed** [Т] |
+| Related | REQ-168, REQ-090; No. 20 §7.2 |
 
-#### 130. `burstObservatory` отсутствует в конфигурации
+#### 130. `burstObservatory` absent from configuration
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | любой профиль и любая из четырёх стратегий |
-| Действия | статически проверить сгенерированный конфиг на `burstObservatory`; проверить наличие `health_ping` в ответе API |
-| Ожидаемый результат | `burstObservatory` отсутствует; `health_ping` не заполняется; действует обычный `observatory` с утверждёнными параметрами |
-| Признаки успеха | поиск по конфигу пуст; `health_ping` отсутствует; параметры `probeInterval`/`enableConcurrency` не изменены |
-| Признаки отказа | `burstObservatory` появился; UI или диагностика опираются на `HealthPing` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-131; OQ-15 A; №21 §4.4; сценарий 126 |
+#### 131. Listener bind error before Xray start
 
-#### 131. Ошибка bind listener до старта Xray
-
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | два независимых случая: **A** — порт из `api.listen` занят listener'ом **без** `SO_REUSEPORT` (обычный процесс); **B** — порт занят listener'ом **с** `SO_REUSEPORT` (например, другой экземпляр Xray того же UID). В обоих: существует last-good конфигурация; `intent=enabled` |
-| Действия | статически убедиться, что `api.listen` в новой и last-good конфигурациях совпадает по адресу и порту; в случае A запустить применение и дождаться результата; в случае B — запустить применение и отдельно проверить число процессов Xray и владельцев порта (`ss -lntp`); в обоих случаях проверить `status`, журнал применения и сохранность правил; освободить порт и повторить |
-| Ожидаемый результат | **A:** bind не проходит, Xray не запускается, применение завершается ошибкой запуска, состояние `DEGRADED/ENGINE_DOWN`; откат на last-good даёт **ту же** ошибку (тот же занятый порт) и успешным не объявляется; политика сохранена; `EMERGENCY_DIRECT` не выставляется; после освобождения порта запуск проходит. **B:** bind **может** пройти — результат не считается одинаковым с A; тест обязан обнаружить риск совместного использования порта и подтвердить, что приложение не запускает второй экземпляр; если второй экземпляр появился — это дефект, а не допустимый режим |
-| Признаки успеха | A: процесс не стартовал, ошибка запуска зафиксирована, откат не объявлен успешным, политика цела. B: зафиксировано фактическое поведение bind; число процессов и владельцев порта равно одному; риск описан |
-| Признаки отказа | `observability=error` как единственная причина; статус «VPN активен»; зависшее применение; политика в полуприменённом состоянии; в случае B — два процесса или два владельца порта при заявленной единственности |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168, REQ-169, REQ-172; №20 §7.2/§8.1/§8.2; №21 §4.2 п.10; сценарии 107, 137 |
+| Preconditions | two independent cases: **A** — port from `api.listen` occupied by listener **without** `SO_REUSEPORT` (ordinary process); **B** — port occupied by listener **with** `SO_REUSEPORT` (for example another Xray instance of same UID). In both: last-good configuration exists; `intent=enabled` |
+| Actions | case A: start Xray with config; check process exit code, stderr/log, `xray -test`; check that last-good config and policy are not replaced; check `status`/events. Case B: start Xray; check whether both processes bind the same port; send controlled request; check listener owner and port owner; check `status`/events; check that no second instance is used |
+| Expected result | case A: process does not start, error recorded, last-good preserved, `intent=enabled` remains, state not `ACTIVE`, no automatic DIRECT. Case B: both bind the same port; the second instance is not considered primary; ownership ambiguity recorded; no silent use of the second process; `status` shows `api_error` or `engine_down`, not `ok`; no automatic DIRECT |
+| Success signs | case A: nonzero exit code, clear error, unchanged last-good, no application of new config. Case B: both owners visible, ambiguity recorded, no successful use of the second instance, no DIRECT |
+| Failure signs | case A: error hidden; new config applied despite failure; `intent` reset; state becomes `ACTIVE`. Case B: second instance used silently; ambiguity not recorded; DIRECT arises |
+| Status | **not executed** [Т] |
+| Related | REQ-169, REQ-135; No. 20 §7.2; scenario 133 |
 
-#### 132. Опечатка в имени `ObservatoryService`
+#### 132. Typo in `api.services`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | сгенерированный конфиг с `api.services: ["ObservatoryServce"]`; порт свободен; gRPC-клиент указан в предусловиях стенда |
-| Действия | запустить Xray; проверить процесс и listener; вызвать `GetOutboundStatus`; открыть `status`; проверить прохождение трафика |
-| Ожидаемый результат | Xray работает; listener доступен; RPC возвращает `Unimplemented`; `observability=error` с `error_code=unimplemented`; `ENGINE_DOWN` не выставляется; трафик продолжается |
-| Признаки успеха | `Unimplemented`; ошибка в отдельном поле; VPN не объявлен отказавшим; `xray -test` не считается доказательством включения сервиса |
-| Признаки отказа | `xray -test` объявляет конфиг невалидным или приложение считает сервис включённым; `no_data` вместо ошибки; `ENGINE_DOWN` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.3; сценарии 121, 133 |
+| Preconditions | config with `api.services: ["ObservatoryServce"]` (typo), Xray running, VPN active |
+| Actions | call `GetOutboundStatus` (expected `Unimplemented`); check `status` and Dashboard; check controlled traffic; fix name and restart Xray |
+| Expected result | `observability=error`, `error_code=unimplemented`; `ENGINE_DOWN` not set; traffic continues; after fix — `ok` |
+| Success signs | error in separate field; service not declared failed; traffic not declared non-working |
+| Failure signs | VPN marked failed; `ENGINE_DOWN`; traffic declared non-working without grounds; `no_data` instead of error |
+| Status | **not executed** [Т] |
+| Related | REQ-168, REQ-169; No. 20 §7.2; scenario 124 |
 
-#### 133. Разрешённый и запрещённый gRPC-сервис без Reflection
+#### 133. Xray stopped: `ENGINE_DOWN`, not `api_error`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | конфиг с одним `ObservatoryService`; `ReflectionService` не включён; gRPC-клиент указан явно (существующий клиент, изолированный стенд или подготовленный инструмент) |
-| Действия | вызвать `GetOutboundStatus`; вызвать `StatsService.GetStats` и `HandlerService.ListOutbounds`; попытаться выполнить reflection-запрос списка сервисов; сверить состав `api.services` статически |
-| Ожидаемый результат | разрешённый метод выполняется; методы других сервисов и reflection возвращают `Unimplemented`; состав сервисов подтверждается только конфигом |
-| Признаки успеха | коды ответов соответствуют ожиданию; перечисление сервисов не выполняется; Reflection в конфиг не добавлен |
-| Признаки отказа | reflection работает; `StatsService`/`HandlerService` доступны; вывод о составе строится на reflection |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2 п.2/п.7; сценарий 121 |
+| Preconditions | VPN active; Xray running; then Xray stopped |
+| Actions | stop Xray; attempt `GetOutboundStatus` (expected transport error); check `status` and Dashboard; send controlled flow; restart Xray |
+| Expected result | `observability=error`, `error_code=connection_refused` or equivalent; `ENGINE_DOWN` set; traffic stopped or rejected; after restart — `ok` |
+| Success signs | engine failure recorded; traffic not declared working; after restart state restored |
+| Failure signs | `api_error` instead of `ENGINE_DOWN`; traffic declared working; state not restored |
+| Status | **not executed** [Т] |
+| Related | REQ-168, REQ-169; No. 20 §7.2; scenario 123 |
 
-#### 134. Локальный доступ к gRPC от разных UID/GID
+#### 134. `api.listen` on `0.0.0.0`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | доступ к целевому устройству или изолированному стенду; известны владелец процесса Xray, UID/GID демона приложения и тестового непривилегированного пользователя; listener поднят; доступны `ps`, `/proc/<pid>/status` и `ss -lntp` либо `netstat -lntp` |
-| Действия | определить PID, владельца процесса Xray и его UID/GID; определить UID/GID демона приложения; подключиться к `127.0.0.1:<port>` от демона приложения; подключиться от другого непривилегированного UID; при наличии — от процесса с другим GID; зафиксировать результат каждого подключения. Файловые права TCP-сокета не проверяются: у TCP-listener их нет — ограничением являются только сетевой адрес и, опосредованно, права доступа к процессу и порту |
-| Ожидаемый результат | зафиксировано фактическое поведение: кто может вызвать API и чем это ограничено; если другой UID подключается — это свойство доверительной модели, защита от локальных процессов не заявляется; если не подключается — указано конкретное ограничение с доказательством |
-| Признаки успеха | в отчёте есть владелец процесса, UID/GID, результат обоих подключений и перечень ограничений; UI и документация не обещают защиту, которая не подтверждена |
-| Признаки отказа | проверка отсутствует; сделан вывод «loopback = аутентификация»; придуман ACL или механизм аутентификации |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2 п.6; сценарии 119, 120 |
+| Preconditions | config with `api.listen: "0.0.0.0:<port>"`, Xray running |
+| Actions | inspect listening sockets; attempt connection from LAN and WAN; check firewall rules |
+| Expected result | listener on `0.0.0.0`; connections from LAN and WAN succeed (if no firewall); firewall may block, but config is defective |
+| Success signs | defect detected by static check; no use of such config |
+| Failure signs | defect not detected; config applied; listener accessible from network |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 21 §4.2; scenario 119 |
 
-#### 135. Расчёт свежести и состояние `stale`
+#### 135. Stale data (TTL)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд с подменяемым ответом API или управляемыми часами; известны `probeInterval`, `enableConcurrency`, фактическое `N` (число outbound после префиксного сопоставления) и `max_probe_time`; TTL рассчитан по формуле №20 §7.2 отдельно для concurrent и sequential |
-| Действия | подать снимок с `last_try_time = 0`; подать снимок без записи для одного из outbound; подать снимок ровно на границе (`now − last_try_time = TTL`), затем `now − (TTL + 1)` и `now − (TTL − 1)`; подать неудачную пробу (`alive=false`, `delay=99999999`) с обновлённым `last_try_time`; подать смешанный список (часть записей свежая, часть устаревшая, часть отсутствует); повторить для concurrent и sequential при `N > 1`; изменить длительность отдельных проб на стенде |
-| Ожидаемый результат | `last_try_time = 0` и отсутствующая запись → `no_data`, не `stale`; ровно на границе запись свежая; на `TTL + 1` — устаревшая, на `TTL − 1` — свежая; старый `last_seen_time` при свежем `last_try_time` не даёт `stale`; неудачная проба обновляет `last_try_time` и не обновляет `last_seen_time`, а `delay=99999999` не показывается как задержка; смешанный список не становится ни «целиком свежим», ни целиком `stale`: `state=ok` при наличии свежих записей, устаревшие строки помечены, вердикт доступности строится только по свежим записям; `grace = 2 с` применён как утверждённое значение, `max_probe_time` — расчётная граница (5 с по v26.9.9), а не измеренная длительность |
-| Признаки успеха | граница TTL применяется по `last_try_time`; формулы concurrent и sequential различаются и совпадают с №20 §7.2; в формуле используется `grace = 2 с`, а `max_probe_time` и фактическая длительность пробы остаются `[Т]`; `last_try_time = 0` даёт `no_data`; смешанная свежесть представлена без подмены всего списка |
-| Признаки отказа | свежесть считается по `last_seen_time`; значение `grace` заменено без решения владельца; `stale` смешан с `no_data` или `api_error` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №20 §7.2; сценарии 129, 143 |
+| Preconditions | API available; `last_try_time` older than TTL; several servers |
+| Actions | call `GetOutboundStatus`; compare `last_try_time` with current time; check `stale` flag; check diagnostics |
+| Expected result | `stale=true` if `last_try_time` older than TTL; `stale=false` otherwise; values shown with caveat |
+| Success signs | stale correctly determined; no false positives/negatives |
+| Failure signs | stale always false or always true; caveat absent |
+| Status | **not executed** [Т] |
+| Related | REQ-090; No. 20 §7.2; scenario 129 |
 
-#### 136. Фактический маршрут контролируемого соединения
+#### 136. `no_candidate` ≠ `no_data`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | тестовый получатель с журналированием источника, адреса и порта или packet capture; один живой сервер; `direct_on_failure=true` |
-| Действия | установить контролируемое соединение к получателю при живом сервере; погасить все серверы и повторить после цикла Observatory; зафиксировать путь по журналу получателя, capture или счётчикам правил |
-| Ожидаемый результат | при живом сервере соединение приходит через туннель (источник — адрес сервера/туннеля); при отсутствии живых — DIRECT с WAN-адреса; путь доказан сетевым свидетельством |
-| Признаки успеха | источник и путь совпадают с ожидаемым в обоих режимах; `access.log` не используется как единственное доказательство; вывод не опирается на текст UI |
-| Признаки отказа | маршрут определяется только по `access.log` или по полю `fallback`; путь не установлен; результат противоречит статусу без объяснения |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-132, REQ-168; №20 §3.1; сценарий 125 |
+| Preconditions | API returns empty list but Xray is alive; or API returns records but no candidate matches |
+| Actions | call `GetOutboundStatus`; check `status` and Dashboard; compare with `no_data` case |
+| Expected result | `no_candidate` when records exist but no candidate; `no_data` when list empty; states distinct |
+| Success signs | states distinguishable; no conflation |
+| Failure signs | `no_candidate` and `no_data` mixed; wrong state shown |
+| Status | **not executed** [Т] |
+| Related | REQ-090, REQ-168; No. 20 §7.2; scenario 129 |
 
-#### 137. Два экземпляра Xray и `SO_REUSEPORT`
+#### 137. `connect_timeout` and `probe_interval` at boundary values
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд; конфиг с `api.listen: 127.0.0.1:<port>`; известны UID/GID управляемого процесса; доступны `ps` и `ss -lntp` (или `netstat -lntp`) |
-| Действия | запустить первый экземпляр Xray и дождаться listener; не останавливая его, запустить второй экземпляр тем же конфигом от того же UID; проверить результат запуска и фактических владельцев порта; выполнить несколько вызовов `GetOutboundStatus`; затем повторить от другого UID |
-| Ожидаемый результат | Архитектурное требование — второй экземпляр не запускается: запуск отклоняется launcher'ом (`flock`) либо процесс завершается; владелец порта один; все RPC обслуживает один процесс. Фактическое поведение Xray без такого контроля фиксируется отдельно: **A — одинаковый effective UID:** при `SO_REUSEPORT` повторный bind может пройти, соединения распределяются между listener; это не подтверждает singleton и считается дефектом. **B — разные effective UID:** для Linux reuseport-группа требует одинакового effective UID, поэтому при соответствующих условиях ожидается отказ bind (например, `EADDRINUSE`); наблюдаемый результат фиксируется, но утверждение не распространяется на все платформы |
-| Признаки успеха | число процессов и владельцев порта равно одному при `intent=enabled`; RPC не обслуживается «чужим» процессом; ограничение зафиксировано фактически |
-| Признаки отказа | два процесса принимают на одном порту; часть RPC уходит во второй экземпляр; проверка «порт свободен» объявлена достаточной защитой |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-169, REQ-172; №20 §8.1; №21 §4.2 п.10; сценарии 107, 131, 146–147 |
+| Preconditions | config with `connect_timeout` and `probe_interval` at minimum/maximum values |
+| Actions | build config; run `xray -test`; start Xray; measure probe duration; check timeout behavior |
+| Expected result | values within approved range; Xray accepts config; probes time out as configured |
+| Success signs | `xray -test` passes; measured timeout matches config |
+| Failure signs | config rejected; timeout not enforced; values outside range |
+| Status | **not executed** [Т] |
+| Related | REQ-130, REQ-131; No. 18 §7.2 |
 
-#### 138. Пустой `api.listen` отклоняется
+#### 138. `enableConcurrency` false: sequential probes
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | генератор конфигурации; вариант с `api.listen: ""`; запуск Xray для основной проверки не требуется |
-| Действия | подать конфигурацию с пустым `api.listen`; проверить результат генератора; при обходе проверки — запустить Xray и проверить, поднялся ли TCP-listener и появился ли outbound с тегом `api.tag` |
-| Ожидаемый результат | генератор отклоняет конфигурацию с понятной ошибкой; приложение не запускает Xray с пустым `listen`; путь `OutboundListener` не используется |
-| Признаки успеха | ошибка валидации до запуска; нет outbound с тегом `api`; `observability` не публикует `ok` без listener |
-| Признаки отказа | конфигурация проходит генератор; Xray стартует без TCP-listener; появляется технический outbound |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2 п.1/п.9; №18 §7.2.1 |
+| Preconditions | config with `enableConcurrency: false`; several servers |
+| Actions | start Xray; measure cycle duration; check CPU usage; compare with `true` case |
+| Expected result | probes run sequentially; cycle duration = sum of probe durations; CPU lower |
+| Success signs | cycle duration matches sum; no concurrency |
+| Failure signs | probes overlap; cycle shorter than sum; concurrency despite false |
+| Status | **not executed** [Т] |
+| Related | REQ-130, REQ-131; No. 18 §7.2 |
 
-#### 139. Unix socket и недопустимые адреса `api.listen`
+#### 139. `subjectSelector` with special characters
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | генератор; набор значений: `/tmp/xray-api.sock`, `@xray-api`, `localhost:<port>`, `[::1]:<port>`, `0.0.0.0:<port>`, LAN-адрес, некорректный порт |
-| Действия | подать каждое значение; зафиксировать результат генератора; для `/` и `@` дополнительно сверить по исходнику, что значение трактуется как `net.UnixAddr` |
-| Ожидаемый результат | все значения отклонены; принимается только литерал `127.0.0.1:<port>` с корректным портом |
-| Признаки успеха | ни одно недопустимое значение не доходит до Xray; сообщение указывает причину |
-| Признаки отказа | unix socket или `localhost` принимаются; IPv6/`0.0.0.0` проходят |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №21 §4.2 п.1/п.9; сценарий 119 |
+| Preconditions | server tags containing special characters (dots, hyphens) |
+| Actions | build config; check selector matching; verify no regex injection |
+| Expected result | selector matches exact tags; no unintended matches |
+| Success signs | exact match only; no regex behavior |
+| Failure signs | partial match; regex injection possible |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2 |
 
-#### 140. `ObservatoryService` без блока `observatory`
+#### 140. Empty subscription (0 servers)
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | конфиг с `api.services: ["ObservatoryService"]` и **без** блока `observatory`; изолированный стенд |
-| Действия | запустить Xray; проверить код завершения, процесс и `error.log`; при наличии процесса попытаться вызвать `GetOutboundStatus` |
-| Ожидаемый результат | процесс не стартует; в логе/коде завершения — ошибка о неразрешённых зависимостях («not all dependencies are resolved.»); состояние `DEGRADED/ENGINE_DOWN`; panic не заявляется |
-| Признаки успеха | отказ запуска зафиксирован; генератор отклоняет такую конфигурацию статически до запуска |
-| Признаки отказа | Xray стартует без Observatory; приложение считает наблюдаемость рабочей; случай описан как `api_error` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168, REQ-169; №18 §7.2.1; №20 §8.2 |
+| Preconditions | subscription update returns 0 servers; last-good set exists |
+| Actions | trigger update; check state; verify last-good preserved |
+| Expected result | previous set preserved in full; no empty config applied; state unchanged |
+| Success signs | last-good intact; no apply of empty set |
+| Failure signs | empty config applied; state broken; crash |
+| Status | **not executed** [Т] |
+| Related | REQ-088, REQ-089; No. 20 §2.2 |
 
-#### 141. Конечный дедлайн `GetOutboundStatus`
+#### 141. Concurrent subscription updates
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд с задержкой ответа API или listener'ом, который принимает соединение и не отвечает; gRPC-клиент указан явно |
-| Действия | выполнить вызов с дедлайном **2 с** при быстром ответе; затем при задержке, превышающей 2 с; зафиксировать код ошибки, длительность, число вызовов и влияние на `observability` и свежесть |
-| Ожидаемый результат | при быстром ответе — `ok`; при превышении — `error_code=deadline_exceeded`, `observability=error`; вызов завершается не позднее чем через 2 с; процесс Xray не объявляется отказавшим; `last_try_time` вызовом не обновляется; после серии таймаутов данные становятся `stale` по TTL |
-| Признаки успеха | дедлайн конечен и измерим; коды не смешаны; бесконечного ожидания нет |
-| Признаки отказа | вызов без дедлайна; таймаут назван `unimplemented` или отказом движка; таймаут «освежает» данные |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №12 §4.1; №20 §8.2; сценарий 142 |
+| Preconditions | two update requests arrive simultaneously |
+| Actions | trigger both; check responses; verify no corruption |
+| Expected result | second request → `VM_ERR_BUSY` with `retry_after`; first completes; no corruption |
+| Success signs | busy error; retry_after present; data consistent |
+| Failure signs | both proceed; corruption; crash |
+| Status | **not executed** [Т] |
+| Related | REQ-018, REQ-019; No. 20 §2.2 |
 
-#### 142. Отсутствие автоматического повтора RPC после `deadline_exceeded`
+#### 142. gRPC deadline 2 s
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд с управляемой задержкой gRPC-ответа; журнал вызовов на стороне клиента и сервера |
-| Действия | вызвать `GetOutboundStatus` при задержке больше 2 с; зафиксировать число вызовов за интервал наблюдения; дождаться обычного цикла опроса и повторить |
-| Ожидаемый результат | вызов завершается `deadline_exceeded` не позднее чем через 2 с; немедленного повторного вызова того же RPC нет; следующий вызов выполняется только по обычному циклу; процесс Xray продолжает работать |
-| Признаки успеха | ровно один вызов на цикл; в журнале нет серии немедленных повторов; длительность вызова не превышает 2 с с учётом планировщика |
-| Признаки отказа | автоматический retry; несколько вызовов подряд после одной ошибки; таймаут трактуется как `engine_down` |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №12 §4.1; №20 §8.2; сценарий 141 |
+| Preconditions | config with gRPC deadline 2 s; Xray running; slow server |
+| Actions | call `GetOutboundStatus` with slow server; measure response time; check timeout |
+| Expected result | call completes within 2 s or times out; no hang |
+| Success signs | response within deadline or clean timeout |
+| Failure signs | hang; no timeout; crash |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 20 §7.2 |
 
-#### 143. `grace = 2 с` в TTL на контролируемых данных
+#### 143. `grace` 2 s
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | подставные ответы Observatory с заданными `last_try_time`; управляемые часы или пересчёт `now`; `probeInterval = 300`, `max_probe_time = 5` |
-| Действия | рассчитать `TTL` для concurrent и sequential режимов; проверить границы `fresh`/`stale` при возрасте записи `T_cycle + 1`, `T_cycle + 2` и `T_cycle + 3` с; при возможности воспроизвести на стенде с реальной задержкой цикла |
-| Ожидаемый результат | используется `TTL = T_cycle + 2 с`; запись свежая при возрасте ≤ `T_cycle + 2` и устаревшая при большем; смешанная свежесть сохраняется (по каждой записи отдельно); формулы не объявляются строгой гарантией реального времени |
-| Признаки успеха | границы совпадают с формулой; `state=ok` при хотя бы одной свежей записи; `last_try_time = 0` даёт `no_data`; значение 2 с не подменяется другим |
-| Признаки отказа | иное значение `grace`; TTL по `last_seen_time`; вердикт доступности по несвежим записям |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-168; №20 §7.2; №18 §7.2.1; сценарий 135 |
+| Preconditions | Xray with `grace` 2 s; shutdown signal sent |
+| Actions | send SIGTERM; measure shutdown time; check connections |
+| Expected result | graceful shutdown within 2 s; connections closed cleanly |
+| Success signs | shutdown within grace; no abrupt kill |
+| Failure signs | hang beyond grace; abrupt termination; connection leak |
+| Status | **not executed** [Т] |
+| Related | REQ-169; No. 20 §7.2 |
 
-#### 144. Серия быстрых отказов procd и прекращение respawn
+#### 144. `respawn 3600 5 5`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд; launcher и init-скрипт с `respawn 3600 5 5`; способ заставить Xray завершаться сразу после старта (неверный конфиг или подставной бинарник) |
-| Действия | запустить сервис; дождаться шести быстрых отказов; фиксировать число запусков, интервалы, `status` procd (`respawn_count`, `next_restart`, `last_restarted`), события и состояние приложения; проверить правила и `intent` |
-| Ожидаемый результат | исходный запуск плюс до пяти повторных с задержкой около 5 с; шестой быстрый отказ прекращает respawn (`instance.fail`), сервис остановлен; состояние `DEGRADED/ENGINE_DOWN`; политика сохранена; DIRECT не включается; причина и факт исчерпания лимита видимы; новых запусков без явного действия нет |
-| Признаки успеха | ровно пять повторных запусков; интервал около 5 с; после лимита процессов Xray нет; правила и `intent` не изменены |
-| Признаки отказа | бесконечные повторы; снятие политики; автоматический DIRECT; исчерпание лимита не видно в диагностике |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172, REQ-169; №20 §8.2; №21 §4.5; сценарий 107 |
+| Preconditions | procd config with `respawn 3600 5 5`; Xray crashes repeatedly |
+| Actions | crash Xray 6 times; check procd behavior; verify respawn stops after 5 attempts in 3600 s |
+| Expected result | procd respawns up to 5 times in 3600 s, then stops; state reflects failure |
+| Success signs | respawn count ≤5 per 3600 s; state shows failure |
+| Failure signs | infinite respawn; no limit; crash loop |
+| Status | **not executed** [Т] |
+| Related | REQ-169; No. 52 §7 |
 
-#### 145. Сброс счётчика respawn после работы не менее 3600 с
+#### 145. Singleton via `flock`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд; `respawn 3600 5 5`; значение `threshold` не меняется; доступен способ контролировать время работы процесса или длительное наблюдение |
-| Действия | обеспечить непрерывную работу Xray не менее 3600 с; затем вызвать быстрый отказ и повторить его несколько раз; фиксировать `respawn_count` и число повторных запусков |
-| Ожидаемый результат | после работы ≥ 3600 с счётчик сбрасывается; последующий быстрый отказ снова разрешает до пяти повторных запусков; поведение состояния и политики не меняется |
-| Признаки успеха | `respawn_count` уменьшается после длительной работы; серия повторных запусков снова доступна; нет второго процесса |
-| Признаки отказа | счётчик не сбрасывается; respawn прекращается сразу после длительной работы; тест меняет `threshold` вместо проверки утверждённого значения |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.2; №21 §4.5; сценарий 144 |
+| Preconditions | two vpnmand instances started |
+| Actions | start second instance; check lock file; verify refusal |
+| Expected result | second instance refuses to start; error recorded; no duplicate |
+| Success signs | lock prevents second instance; clear error |
+| Failure signs | both start; duplicate processes; lock not checked |
+| Status | **not executed** [Т] |
+| Related | REQ-135; No. 52 §7 |
 
-#### 146. Два параллельных запуска launcher
+#### 146. `xray -test` on valid config
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд; launcher с `flock(LOCK_EX \| LOCK_NB)` на `/var/run/vpn-manager/xray.lock`; каталог создан |
-| Действия | запустить два экземпляра launcher одновременно; зафиксировать коды возврата, число процессов Xray и владельца lock; проверить логи |
-| Ожидаемый результат | блокировку получает ровно один launcher; второй завершается с ошибкой конфликта и не запускает Xray; работающий экземпляр не завершается; состояние и политика не меняются |
-| Признаки успеха | один процесс Xray; один успешный захват; второй запуск явно сообщает конфликт |
-| Признаки отказа | два процесса Xray; второй launcher завершает первый; конфликт не фиксируется |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; сценарии 137, 147 |
+| Preconditions | valid generated config |
+| Actions | run `xray -test`; check exit code and output |
+| Expected result | exit code 0; no errors; config accepted |
+| Success signs | exit 0; no warnings |
+| Failure signs | nonzero exit; errors; config rejected |
+| Status | **not executed** [Т] |
+| Related | REQ-166; No. 18 §7.3.1 |
 
-#### 147. Попытка запуска при удерживаемом lock
+#### 147. `xray -test` on invalid config
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | Xray уже запущен через launcher и удерживает блокировку; отдельный процесс удерживает тестовый `flock` на том же файле в контрольном прогоне |
-| Действия | запустить launcher повторно; проверить код возврата и отсутствие нового процесса; повторить при блокировке, удерживаемой посторонним процессом |
-| Ожидаемый результат | запуск отклоняется как конфликт блокировки; второй экземпляр не появляется; существующий процесс и его блокировка не затрагиваются |
-| Признаки успеха | ошибка захвата зафиксирована; число процессов не изменилось; lock всё ещё удерживается владельцем |
-| Признаки отказа | запуск проходит; появляется второй процесс; lock снимается или файл пересоздаётся |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; сценарий 146 |
+| Preconditions | config with syntax error |
+| Actions | run `xray -test`; check exit code and error message |
+| Expected result | nonzero exit; clear error message; config rejected |
+| Success signs | nonzero exit; error identifies problem |
+| Failure signs | exit 0; no error; invalid config accepted |
+| Status | **not executed** [Т] |
+| Related | REQ-166; No. 18 §7.3.1 |
 
-#### 148. Освобождение блокировки после завершения Xray
+#### 148. Config with missing `outbounds[0]`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | Xray запущен через launcher и удерживает `flock`; доступна проверка `flock` на том же файле из отдельного процесса |
-| Действия | штатно остановить Xray; проверить, что процесс завершён; попытаться захватить блокировку отдельным процессом |
-| Ожидаемый результат | после закрытия последнего дескриптора ядро освобождает блокировку; захват другим процессом проходит; файл lock не удалён и не пересоздан |
-| Признаки успеха | блокировка свободна сразу после завершения процесса; inode файла не изменился |
-| Признаки отказа | блокировка остаётся занятой; файл удалён или пересоздан при живом держателе |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; сценарий 149 |
+| Preconditions | config with empty outbounds array |
+| Actions | run `xray -test`; check rejection |
+| Expected result | config rejected; error about missing outbound |
+| Success signs | nonzero exit; clear error |
+| Failure signs | accepted; no error |
+| Status | **not executed** [Т] |
+| Related | G1; REQ-166; No. 18 §7.3.1 |
 
-#### 149. Повторный запуск после освобождения блокировки
+#### 149. Config with DIRECT as `outbounds[0]`
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | предыдущий экземпляр Xray завершён и блокировка освобождена (сценарий 148) |
-| Действия | запустить сервис через launcher; проверить захват блокировки, запуск Xray и состояние; повторить цикл остановки и запуска несколько раз |
-| Ожидаемый результат | каждый запуск захватывает блокировку и стартует ровно один процесс; состояние возвращается к работе по подтверждённым признакам; политика не дублируется |
-| Признаки успеха | повторяемый цикл без «залипшей» блокировки; один процесс и один владелец порта на каждом цикле |
-| Признаки отказа | запуск блокируется остаточной блокировкой; появляются дубли правил или процессов |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172, REQ-169; №20 §8.1; сценарий 148 |
+| Preconditions | config with DIRECT as first outbound |
+| Actions | run `xray -test`; check behavior |
+| Expected result | config may be syntactically valid but violates G1; static check must reject |
+| Success signs | static check rejects; no apply |
+| Failure signs | accepted and applied; G1 violated |
+| Status | **not executed** [Т] |
+| Related | G1; REQ-166; No. 18 §7.3.1 |
 
-#### 150. PID-файл не является механизмом блокировки
+#### 150. Config with `balancerTag` referencing nonexistent outbound
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | включён PID-файл Xray; доступна запись в файл; отдельный экземпляр блокировки не запущен |
-| Действия | оставить PID-файл с устаревшим PID; запустить launcher; затем удалить PID-файл при работающем Xray и снова попытаться запустить второй экземпляр; проверить, что решение принимается по `flock`, а не по наличию файла |
-| Ожидаемый результат | устаревший PID-файл не мешает запуску; удаление PID-файла не освобождает блокировку и не разрешает второй экземпляр; PID-файл используется только для диагностики |
-| Признаки успеха | поведение определяется результатом `flock`; PID-файл не влияет на допуск запуска; устаревший PID не выдаётся за живой процесс |
-| Признаки отказа | алгоритм «PID-файл существует — процесс жив»; второй экземпляр запускается после удаления файла; PID-файл используется вместо lock |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; сценарий 147 |
+| Preconditions | config with balancer referencing tag not in outbounds |
+| Actions | run `xray -test`; check rejection |
+| Expected result | config rejected; error about missing outbound |
+| Success signs | nonzero exit; clear error |
+| Failure signs | accepted; runtime error or silent failure |
+| Status | **not executed** [Т] |
+| Related | G5; REQ-166; No. 18 §7.3 |
 
-#### 151. Сохранение FD и блокировки через `execve`
+#### 151. Config with `fallbackTag` referencing nonexistent outbound
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | изолированный стенд; launcher на целевом языке/сборке; доступны `ls -l /proc/<pid>/fd` или эквивалент; известен Go-бинарник Xray целевой сборки |
-| Действия | запустить Xray через launcher; проверить наличие унаследованного дескриптора lock-файла и отсутствие `FD_CLOEXEC`; удерживать процесс длительное время; попытаться захватить блокировку извне; проверить, что Go runtime не закрывает дескриптор при старте |
-| Ожидаемый результат | дескриптор сохраняется после `execve`; блокировка удерживается всё время жизни Xray; внешний захват невозможен; после завершения блокировка освобождается |
-| Признаки успеха | дескриптор виден у процесса Xray; `flock` извне не проходит; lock жив до завершения |
-| Признаки отказа | дескриптор закрыт при старте; блокировка снимается сразу после `execve`; singleton держится только на PID-файле или проверке порта |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; №21 §4.5; сценарии 146, 148 |
+| Preconditions | config with fallbackTag not in outbounds |
+| Actions | run `xray -test`; check rejection |
+| Expected result | config rejected; error about missing outbound |
+| Success signs | nonzero exit; clear error |
+| Failure signs | accepted; fallback never fires; silent failure |
+| Status | **not executed** [Т] |
+| Related | G5; REQ-166; No. 18 §7.3 |
 
-#### 152. Обходные пути запуска и права `/var/run/vpn-manager`
+#### 152. Config with empty `subjectSelector` but valid otherwise
 
-| Поле | Значение |
+| Field | Value |
 |---|---|
-| Предусловия | установленный пакет и init-скрипт; runtime-каталог создаётся при запуске сервиса; доступен перечень всех мест запуска Xray |
-| Действия | проверить init-скрипт, boot-последовательность, обработчики restart/respawn и скрипты обслуживания на прямой запуск Xray; проверить владельца и права каталога и lock-файла; проверить поведение после перезагрузки |
-| Ожидаемый результат | все штатные пути запуска и восстановления используют один launcher; прямого запуска в обход launcher нет; каталог создаётся в runtime с правами модели привилегий; после перезагрузки каталог и файл создаются заново; удаление lock-файла при возможном держателе не выполняется |
-| Признаки успеха | поиск по пакету не находит обходного запуска; права соответствуют launcher'у; после boot singleton сохраняется |
-| Признаки отказа | второй путь запуска; world-writable каталог; lock-файл удаляется и пересоздаётся при живом процессе |
-| Статус | **не выполнялся** [Т] |
-| Связано | REQ-172; №20 §8.1; №10 §13; сценарий 146 |
+| Preconditions | config with empty subjectSelector; all other fields valid |
+| Actions | run static validation; check rejection |
+| Expected result | static check rejects before `xray -test`; clear error about empty selector |
+| Success signs | rejected by generator; no need for Xray |
+| Failure signs | passes to Xray; Xray warning only; not caught |
+| Status | **not executed** [Т] |
+| Related | G4; REQ-166; No. 18 §7.2 |

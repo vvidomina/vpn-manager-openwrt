@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed; Batch 2A corrective pass 1 is committed; Batch 2A corrective pass 2 for document 21 is pending independent verification. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B translated documents 23, 52 and 71, pending independent review. Task 77 is not yet complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -1025,3 +1025,70 @@ Batch 2A corrective pass 2 does not authorize implementation. Batch 2A is not
 accepted by this pass; it is ready for independent review only after the actual
 checks and push have completed. Task 77 remains incomplete: documents 23, 52 and
 71 are still pending. Task 78 is not started.
+## 23. Batch 2B — translation of documents 23, 52 and 71
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Starting HEAD: `ca29b21a6abe412a1bb7f52245b307371b825267` (owner-accepted Batch 2A
+checkpoint).
+Commit message: `docs: translate normative documents 23 52 71`.
+
+### 23.1 Scope
+
+Only five files were modified:
+
+1. `analysis/23-test-plan.md`
+2. `analysis/52-runtime-integration-plan.md`
+3. `analysis/71-lifecycle-scripts-spec.md`
+4. `analysis/00-README.md`
+5. `analysis/77-documentation-governance-audit.md`
+
+No Batch 1 or Batch 2A document was modified. No source, build, package, router or
+network file was changed. No implementation, build, packaging, router or test
+execution occurred.
+
+### 23.2 Translation
+
+Documents 23, 52 and 71 were translated completely into English. Stable
+identifiers, section/subsection order, tables, table rows, numbered lists, code
+blocks, appendices and traceability were preserved. Approved status markers
+(`[Т]`, `[О]`, `[П]`, `[У]`, `[Р]`), numeric and technical values, paths, modes,
+commands, API names, state names, error codes and cross-references were preserved.
+Historical, superseded, blocked, deferred and excluded statuses remain unchanged.
+Unverified technical checks remain unverified. No planned or unverified test was
+turned into a passed result. No new product functionality or owner decision was
+added.
+
+### 23.3 Cross-document consistency
+
+D-04, D-15, D-16 and Q-8 were checked against `analysis/14-stage2-decisions.md`
+and the accepted normative sources. Process ownership, the single-package
+architecture, Xray child-process lifecycle and failure handling, fail-closed and
+no-automatic-DIRECT constraints, API/ACL identity rules, storage and runtime path
+ownership, DNS and network-policy boundaries, IPv6 scope, test-window and
+scenario traceability, and proposed/unverified status were preserved. No source
+contradiction was resolved independently; any contradiction found is recorded
+rather than interpreted.
+
+### 23.4 Verification
+
+- Full content and structural preservation checks were performed for documents
+  23, 52 and 71 against their pre-translation versions: heading hierarchies,
+  section and subsection identifiers and order, table counts and row counts,
+  numbered lists, code-block counts, appendices and final LF.
+- Identifier preservation checks were performed for each document.
+- Technical value preservation checks were performed for each document.
+- Unicode-aware Cyrillic scans were run over documents 23, 52 and 71; only
+  approved status markers remain.
+- Markdown link and internal section-reference validation was performed for the
+  changed documents.
+- `git diff --check`: exit 0.
+- Working-tree status and exact changed-file list were reviewed.
+- No files outside the five-file scope changed.
+
+### 23.5 Remaining work
+
+Batch 2B is ready for independent review only. It is not accepted by this pass.
+Task 77 remains incomplete until Batch 2B passes independent review and receives
+explicit owner acceptance. Task 78 (historical documents) does not start until
+Task 77 is completed and accepted. Batch 2B does not authorize implementation.

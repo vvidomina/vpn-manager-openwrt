@@ -1,608 +1,607 @@
-# Документ №52. План runtime-интеграции U9 с OpenWrt
+# Document 52. U9 Runtime Integration Plan with OpenWrt
 
-Дата: 28.11.2026; ред. 2 — 29.11.2026 (задание №57: решения владельца Q-1…Q-10, модель поставки); ред. 4 — 30.11.2026 (задание №70: синхронизация с E2/E3/W-11, закрытие C-7).
-Основание: задания №56, №57 и №70; документы №10–№14, №17, №18, №20–№23, №44, №45; отчёты №48–№51, №53, №67–№69.
-Исходный HEAD задания №56: `9e36742b38983f0a573b853497632b784795fb58` (результат задания №55).
-Исходный HEAD задания №57: `1a2a3de0e14b73fed55b451dc6d9a0089ff58d7f` (результат задания №56).
+**Date:** 28.11.2026; rev. 2 — 29.11.2026 (task No. 57: owner decisions Q-1…Q-10, delivery model); rev. 4 — 30.11.2026 (task No. 70: synchronization with E2/E3/W-11, closure of C-7).
 
-Статусы: **[У]** утверждено владельцем; **[П]** предложение, требует утверждения; **[Т]** требует технической проверки (не выполнялась); **[О]** открытый вопрос к владельцу.
+**Basis:** tasks No. 56, No. 57 and No. 70; documents No. 10–No. 14, No. 17, No. 18, No. 20–No. 23, No. 44, No. 45; reports No. 48–No. 51, No. 53, No. 67–No. 69.
 
-**Границы документа.** Изначально это было проектирование: в рамках №56 и №57 не менялись код, init-скрипт, ACL, UCI или Storage; к роутеру подключения не было; Xray, IPK/APK и пакеты не собирались; скрипты `tools/test-install.sh` и `tools/test-remove.sh` описаны, но не реализованы. По состоянию на №70 E2/E3 реализованы и проверены, W-11 PASSED (№69), ACL сверен с №12 §6; остальные утверждения о поведении на устройстве остаются `[Т]` и не выдаются за проверенные. Задание №70 — только документация: код, скрипты, пакеты и роутер не менялись.
+**Original HEAD of task No. 56:** `9e36742b38983f0a573b853497632b784795fb58` (result of task No. 55).
 
----
+**Original HEAD of task No. 57:** `1a2a3de0e14b73fed55b451dc6d9a0089ff58d7f` (result of task No. 56).
 
-## 1. Цель и границы
+**Statuses:** **[У]** approved by owner; **[П]** proposal, requires approval; **[Т]** requires technical verification (not performed); **[О]** open question to owner.
 
-### 1.1. Цель
-
-Определить проверяемый путь от принятого Go-каркаса (этап 1, задания №52–№54) к работающему runtime U9 на Xiaomi AX3000T с OpenWrt 25.12.6: транспорт ubus/rpcd, идентичность вызывающего (W-11 — PASSED), жизненный цикл под procd, singleton Xray, границы постоянного и временного хранения, интеграцию Xray/ Observatory, сборку пакета и последовательность последующих заданий.
-
-### 1.2. Что входит
-
-1. Выбор и обоснование транспорта ubus для Go-демона.
-2. Отображение реестра №12 §6 на реальные ubus-объекты и ACL-группы.
-3. Модель идентичности вызывающего и тест W-11 (выполнен, PASSED).
-4. Схема procd lifecycle и разделение трёх понятий «включено».
-5. Механика singleton `vpnmand` и `xray`.
-6. Карта путей конфигурации и Storage с разрешением расхождений.
-7. Границы Xray Manager, Observatory/gRPC и честной наблюдаемости.
-8. Схема сборки и упаковки для `mediatek/filogic`, `aarch64_cortex-a53`.
-9. Перечень технических проверок с разделением «host/mock» и «только устройство».
-10. Дорожная карта последующих заданий с критериями приёмки.
-11. Модель трёх уровней поставки: Test Build → procd Integration Test → Release Candidate APK (§16).
-12. Требования к скриптам тестовой установки и удаления, общий install manifest и обязательная очистка перед RC (§17).
-
-### 1.3. Что не входит
-
-- Реализация транспорта, ACL enforcement, singleton, launcher, генератора конфигурации Xray.
-- Установка Xray, сборка APK/IPK, любые изменения роутера.
-- Возврат исключённых функций U8/beta v1: DNS Manager, Blocklists, Quick Block, собственный failover/failback, IPv6 Guard, индивидуальная DNS-атрибуция, пользовательская лента событий, мониторинг ресурсов.
-- Открытие TCP/UDP-порта приложения, HTTP API, собственный REST, произвольный shell-мост, новый пользовательский Unix-сокет как IPC.
-
-### 1.4. Ограничения, действующие при чтении документа
-
-Любой пункт `[П]` **не является** согласованным решением. Пункт `[Т]` не позволяет заявлять гарантию. Пункт `[О]` блокирует соответствующую реализацию до ответа владельца.
+**Document boundaries.** Initially this was design: within No. 56 and No. 57 no code, init script, ACL, UCI or Storage was changed; there was no router connection; Xray, IPK/APK and packages were not built; scripts `tools/test-install.sh` and `tools/test-remove.sh` are described but not implemented. As of No. 70 E2/E3 are implemented and verified, W-11 PASSED (No. 69), ACL reconciled with No. 12 §6; other statements about device behaviour remain `[Т]` and are not presented as verified. Task No. 70 is documentation only: code, scripts, packages and router were not changed.
 
 ---
 
-## 2. Текущее состояние репозитория и устройства
+## 1. Purpose and boundaries
 
-### 2.1. Репозиторий
+### 1.1. Purpose
 
-| Параметр | Значение |
+Define a verifiable path from the accepted Go skeleton (stage 1, tasks No. 52–No. 54) to a working U9 runtime on Xiaomi AX3000T with OpenWrt 25.12.6: ubus/rpcd transport, caller identity (W-11 — PASSED), lifecycle under procd, Xray singleton, boundaries of persistent and temporary storage, Xray/Observatory integration, package build, and the sequence of subsequent tasks.
+
+### 1.2. What is included
+
+1. Selection and justification of ubus transport for the Go daemon.
+2. Mapping of the No. 12 §6 registry onto real ubus objects and ACL groups.
+3. Caller identity model and test W-11 (executed, PASSED).
+4. procd lifecycle scheme and separation of three “enabled” concepts.
+5. `vpnmand` and `xray` singleton mechanics.
+6. Configuration and Storage path map with resolution of discrepancies.
+7. Boundaries of Xray Manager, Observatory/gRPC and honest observability.
+8. Build and packaging scheme for `mediatek/filogic`, `aarch64_cortex-a53`.
+9. List of technical checks with separation of “host/mock” and “device only”.
+10. Roadmap of subsequent tasks with acceptance criteria.
+11. Three-level delivery model: Test Build → procd Integration Test → Release Candidate APK (§16).
+12. Requirements for test installation and removal scripts, common install manifest and mandatory cleanup before RC (§17).
+
+### 1.3. What is not included
+
+- Implementation of transport, ACL enforcement, singleton, launcher, Xray configuration generator.
+- Installation of Xray, APK/IPK build, any router changes.
+- Return of excluded U8/beta v1 functions: DNS Manager, Blocklists, Quick Block, custom failover/failback, IPv6 Guard, individual DNS attribution, user event feed, resource monitoring.
+- Opening a TCP/UDP application port, HTTP API, own REST, arbitrary shell bridge, new user Unix socket as IPC.
+
+### 1.4. Constraints in effect while reading this document
+
+Any `[П]` item is **not** an agreed decision. A `[Т]` item does not allow a guarantee. An `[О]` item blocks the corresponding implementation until the owner answers.
+
+---
+
+## 2. Current repository and device state
+
+### 2.1. Repository
+
+| Parameter | Value |
 |---|---|
-| Ветка | `main` = `origin/main` = `1a2a3de0e14b73fed55b451dc6d9a0089ff58d7f` (на начало задания №57; в №56 было `9e36742`) |
-| Локальная историческая ветка | `architecture` = `fb0baad5dd4fa44a3dba270670b99a7a15379aec` (не опубликована) |
-| Рабочее дерево | чистое на начало заданий №56 и №57 |
-| Go-модуль | `github.com/vvidomina/vpn-manager-openwrt`, `go 1.27.4` (решение O-6, отчёт №76), **внешних зависимостей нет** |
-| Каркас | `cmd/vpnmand` (foreground, флаги `-config`, `-runtime-dir`, `-log-level`, `-version`; `-state-dir` заменён в R3, `/var/lib/vpnmanager` не используется), `internal/{api,config,core,devices,logging,policy,profiles,state,storage,subscriptions,txn}`, `luci/`, `files/` |
-| ACL-файл | `luci/acl.d/luci-app-vpnmanager.json` содержит отдельный объект `vpnmanager.operation` и три технические группы (`luci-app-vpnmanager`, `-control`, `-admin`). Двусторонняя сверка с №12 §6 в задании №70: 13 объектов, 48 методов, расхождений нет; JSON действителен. Утверждение о дефекте (C-7) было устаревшим и закрыто в №70 |
+| Branch | `main` = `origin/main` = `1a2a3de0e14b73fed55b451dc6d9a0089ff58d7f` (at start of task No. 57; in No. 56 it was `9e36742`) |
+| Local historical branch | `architecture` = `fb0baad5dd4fa44a3dba270670b99a7a15379aec` (not published) |
+| Working tree | clean at start of tasks No. 56 and No. 57 |
+| Go module | `github.com/vvidomina/vpn-manager-openwrt`, `go 1.27.4` (decision O-6, report No. 76), **no external dependencies** |
+| Skeleton | `cmd/vpnmand` (foreground, flags `-config`, `-runtime-dir`, `-log-level`, `-version`; `-state-dir` replaced in R3, `/var/lib/vpnmanager` not used), `internal/{api,config,core,devices,logging,policy,profiles,state,storage,subscriptions,txn}`, `luci/`, `files/` |
+| ACL file | `luci/acl.d/luci-app-vpnmanager.json` contains a separate object `vpnmanager.operation` and three technical groups (`luci-app-vpnmanager`, `-control`, `-admin`). Two-way reconciliation with No. 12 §6 in task No. 70: 13 objects, 48 methods, no discrepancies; JSON valid. The defect claim (C-7) was stale and closed in No. 70 |
 
-### 2.2. Устройство
+### 2.2. Device
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Модель / прошивка | Xiaomi Mi Router AX3000T, OpenWrt 25.12.6 r33311, `mediatek/filogic`, `aarch64_cortex-a53`, Linux 6.12.112 |
-| Пакетный менеджер | APK, apk-tools 3.0.5, 182 установленных пакета |
-| Состояние после задания №55 | beta v1 и старые VPN-компоненты удалены; `xray-core` отсутствует; `/etc/config` без `xray`, `forkop`, `bridger`, `v2raya`, `zapret.tmp`; crontab пуст; `/root` пуст; `/overlay` ≈ 55 724 kB свободно |
-| Сохранено намеренно | `network.wan.type='bridge'`, три DNS-записи (`/mask.icloud.com/`, `/mask-h2.icloud.com/`, `/use-application-dns.net/`), `inet fw4`, штатные правила |
-| U9 / Xray / IPK | **не установлены** |
-| Runtime-проверки U9 | **не выполнялись**: ubus-объект, procd-цикл, `flock`, gRPC, nft, DNS |
+| Model / firmware | Xiaomi Mi Router AX3000T, OpenWrt 25.12.6 r33311, `mediatek/filogic`, `aarch64_cortex-a53`, Linux 6.12.112 |
+| Package manager | APK, apk-tools 3.0.5, 182 installed packages |
+| State after task No. 55 | beta v1 and old VPN components removed; `xray-core` absent; `/etc/config` without `xray`, `forkop`, `bridger`, `v2raya`, `zapret.tmp`; crontab empty; `/root` empty; `/overlay` ≈ 55 724 kB free |
+| Preserved intentionally | `network.wan.type='bridge'`, three DNS entries (`/mask.icloud.com/`, `/mask-h2.icloud.com/`, `/use-application-dns.net/`), `inet fw4`, standard rules |
+| U9 / Xray / IPK | **not installed** |
+| U9 runtime checks | **not performed**: ubus object, procd cycle, `flock`, gRPC, nft, DNS |
 
-Следствия: (1) все технические утверждения этого плана о поведении на устройстве — `[Т]`; (2) версия Xray для будущей установки не унаследована от beta v1 (`26.10.21-r1` был удалён и не является утверждённой версией U9); (3) любые работы на устройстве требуют отдельного окна и разрешения (№23, №45).
+Consequences: (1) all technical claims in this plan about device behaviour are `[Т]`; (2) the Xray version for future installation is not inherited from beta v1 (`26.10.21-r1` was removed and is not the approved U9 version); (3) any work on the device requires a separate window and permission (No. 23, No. 45).
 
 ---
 
-## 3. Архитектура ubus/rpcd
+## 3. ubus/rpcd architecture
 
-### 3.1. Роли участников `[У]`
+### 3.1. Participant roles `[У]`
 
-| Участник | Роль | Что не делает |
+| Participant | Role | What it does not do |
 |---|---|---|
-| `ubusd` | брокер: регистрация объектов, маршрутизация invoke, доставка событий | не проверяет права приложения на уровне его методов |
-| `rpcd` | объект `session` (login/access/get/set), ACL rpcd, прокси для `uci`/`file` | не реализует методы `vpnmanager.*` |
-| `uhttpd` + `uhttpd-mod-ubus` | HTTP JSON-RPC шлюз `/ubus`: `list`, `call`, инъекция `ubus_rpc_session`, проверка `session.access` до вызова | не хранит состояние приложения |
-| `vpnmand` | **владелец** всех объектов `vpnmanager*`, единственная реализация методов реестра №12 §6, повторная проверка прав, публикация событий | не открывает порт, не имеет HTTP, не принимает shell-команд, не регистрирует объекты вне реестра |
-| LuCI JS | клиент: `rpc.declare({object, method})` → `POST /ubus` | не пишет UCI, не подписывается на ubus-события (см. §5.5) |
+| `ubusd` | broker: object registration, invoke routing, event delivery | does not check application-level method rights |
+| `rpcd` | object `session` (login/access/get/set), rpcd ACL, proxy for `uci`/`file` | does not implement `vpnmanager.*` methods |
+| `uhttpd` + `uhttpd-mod-ubus` | HTTP JSON-RPC gateway `/ubus`: `list`, `call`, injection of `ubus_rpc_session`, `session.access` check before call | does not store application state |
+| `vpnmand` | **owner** of all `vpnmanager*` objects, sole implementation of No. 12 §6 registry methods, re-check of rights, event publication | does not open a port, has no HTTP, accepts no shell commands, registers no objects outside the registry |
+| LuCI JS | client: `rpc.declare({object, method})` → `POST /ubus` | does not write UCI, does not subscribe to ubus events (see §5.5) |
 
-Поток вызова: `браузер → uhttpd-mod-ubus (JSON-RPC) → session.access (проверка ACL) → ubusd (invoke) → vpnmand (повторная проверка) → Core`.
+Call flow: `browser → uhttpd-mod-ubus (JSON-RPC) → session.access (ACL check) → ubusd (invoke) → vpnmand (re-check) → Core`.
 
-**Каталог ACL.** Группы проекта (`read`/`control`/`admin`) объявляются в `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`: оттуда rpcd читает ACL LuCI-приложений и по ним отвечает на `session.access`. Каталог `/usr/share/acl.d/` относится к отдельному механизму ACL самого `ubusd` и правами проекта не управляет; второй ACL-файл для тех же методов не создаётся.
+**ACL catalog.** Project groups (`read`/`control`/`admin`) are declared in `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`: from there rpcd reads LuCI application ACLs and answers `session.access` by them. Directory `/usr/share/acl.d/` belongs to a separate ACL mechanism of `ubusd` itself and does not manage project rights; a second ACL file for the same methods is not created.
 
-### 3.2. Требования к транспорту
+### 3.2. Transport requirements
 
-1. Только ubus через rpcd/ubusd; сетевых слушателей приложения нет (D-05).
-2. Несколько объектов: `vpnmanager`, `vpnmanager.config`, `vpnmanager.servers`, `vpnmanager.subscriptions`, `vpnmanager.profiles`, `vpnmanager.devices`, `vpnmanager.policy`, `vpnmanager.maintenance`, `vpnmanager.audit`, `vpnmanager.logs`, `vpnmanager.diagnostics`, `vpnmanager.backup`, `vpnmanager.operation` (№12 §2).
-3. Типизация аргументов через blobmsg-политики (`UBUS_METHOD`/`UBUS_METHOD_MAP` в C; эквивалент в Go обязателен), чтобы неверный тип давал `UBUS_STATUS_INVALID_ARGUMENT`, а не панику.
-4. Ограничения §12 §1: тело ≤ 256 КБ, список ≤ 1000, строка ≤ 4 КБ — проверяются в демоне, а не в ACL.
-5. Длительные операции: обработчик не блокирует цикл событий; используется отложенный ответ (`ubus_defer_request`/`ubus_complete_deferred_request`) и `op_id`.
-6. События: `ubus_send_event` с типом `vpnmanager.event`; конверт из №12 §5 внутри `data`.
-7. Отключение/переподключение: при потере соединения с `ubusd` демон не завершает VPN-работу и не снимает политику; он переподключается и заново регистрирует объекты; пропущенные события не воспроизводятся, подписчики получают `resync_required` (§5.4).
+1. Only ubus through rpcd/ubusd; no application network listeners (D-05).
+2. Multiple objects: `vpnmanager`, `vpnmanager.config`, `vpnmanager.servers`, `vpnmanager.subscriptions`, `vpnmanager.profiles`, `vpnmanager.devices`, `vpnmanager.policy`, `vpnmanager.maintenance`, `vpnmanager.audit`, `vpnmanager.logs`, `vpnmanager.diagnostics`, `vpnmanager.backup`, `vpnmanager.operation` (No. 12 §2).
+3. Argument typing through blobmsg policies (`UBUS_METHOD`/`UBUS_METHOD_MAP` in C; an equivalent in Go is mandatory), so a wrong type yields `UBUS_STATUS_INVALID_ARGUMENT`, not a panic.
+4. Limits from No. 12 §1: body ≤ 256 KB, list ≤ 1000, string ≤ 4 KB — checked in the daemon, not in ACL.
+5. Long operations: the handler must not block the event loop; a deferred response (`ubus_defer_request`/`ubus_complete_deferred_request`) and `op_id` are used.
+6. Events: `ubus_send_event` with type `vpnmanager.event`; the No. 12 §5 envelope inside `data`.
+7. Disconnect/reconnect: on loss of connection to `ubusd` the daemon does not terminate VPN operation and does not remove policy; it reconnects and re-registers objects; missed events are not replayed, subscribers receive `resync_required` (§5.4).
 
-### 3.3. Границы
+### 3.3. Boundaries
 
-Транспорт — **адаптер**: он делает разбор blobmsg, проверку схемы, вызов `api.Service`, сериализацию ответа и публикацию события. Бизнес-логика остаётся в Core и модулях; транспорт не владеет ни одним системным ресурсом.
+Transport is an **adapter**: it performs blobmsg parsing, schema validation, `api.Service` invocation, response serialization and event publication. Business logic remains in Core and modules; transport owns no system resource.
+## 4. Transport implementation options
 
----
+### 4.1. Comparison
 
-## 4. Варианты транспортной реализации
-
-### 4.1. Сравнение
-
-| Критерий | A. cgo + libubus в процессе демона | B. Минимальный C-адаптер над libubus | C. rpcd/ucode-адаптер | D. Чистый Go-клиент/сервер ubus |
+| Criterion | A. cgo + libubus in daemon process | B. Minimal C adapter over libubus | C. rpcd/ucode adapter | D. Pure Go ubus client/server |
 |---|---|---|---|---|
-| Совместимость с 25.12.6 | полная: `libubus`/`libubox` — штатные пакеты базовой системы | полная, тот же ABI | полная (rpcd умеет ucode-плагины) | протокол ubusd не является стабильным публичным API; серверная часть (регистрация объектов, peer-атрибуты) в Go не реализована |
-| Зависимости | `libubus`, `libubox`, `libblobmsg-json`, CGO, SDK-тулчейн | то же + один файл C | `rpcd`, `ucode`, `ucode-mod-ubus` | внешняя Go-библиотека (запрещена в №56, не проверена) |
-| Сложность поддержки | средняя: правила cgo, единый поток uloop, владение blob | ниже A: весь cgo изолирован в одном файле | высокая: второй процесс, дублирование схемы, IPC | высокая: собственная реализация TLV-протокола |
-| Безопасность | ACL — ubusd/rpcd; демон видит `req.acl` | то же | ACL считается в rpcd; демон не может перепроверить | ACL зависит от самодельного клиента; риск ошибок |
-| ACL | штатный `/usr/share/rpcd/acl.d/*.json` | тот же | тот же | тот же, но проверка на стороне чужого кода |
-| Идентичность вызывающего | `req->acl.user/group` + `ubus_rpc_session` в сообщении | то же, единая точка извлечения | sid доступен только внутри rpcd | потребуется вручную разбирать атрибуты invoke |
-| События | `ubus_send_event` из того же соединения | то же | из rpcd, не из демона | вручную |
-| Длительные операции | `ubus_defer_request` + uloop timeout | то же | ограничено архитектурой rpcd-плагина | вручную, риск блокировки |
-| Тестирование на хосте | частично: ubusd есть в OpenWrt-контейнере; unit-тесты адаптера — с фейковым слоем | лучше: C-слой тестируется отдельно, Go — на моках | требует rpcd+ucode | требует собственного эмулятора |
-| Размер/RSS | +десятки КБ к бинарнику, +несколько сотен КБ RSS (libubox уже в системе) | как A | +процесс rpcd уже работает; RAM ucode | сопоставимо с A |
+| Compatibility with 25.12.6 | full: `libubus`/`libubox` are standard base-system packages | full, same ABI | full (rpcd supports ucode plugins) | ubusd protocol is not a stable public API; server side (object registration, peer attributes) is not implemented in Go |
+| Dependencies | `libubus`, `libubox`, `libblobmsg-json`, CGO, SDK toolchain | same + one C file | `rpcd`, `ucode`, `ucode-mod-ubus` | external Go library (forbidden in No. 56, not verified) |
+| Support complexity | medium: cgo rules, single uloop thread, blob ownership | lower than A: all cgo isolated in one file | high: second process, schema duplication, IPC | high: own TLV protocol implementation |
+| Security | ACL — ubusd/rpcd; daemon sees `req.acl` | same | ACL evaluated in rpcd; daemon cannot re-check | ACL depends on third-party code; risk of errors |
+| ACL | standard `/usr/share/rpcd/acl.d/*.json` | same | same | same, but verified in foreign code |
+| Caller identity | `req->acl.user/group` + `ubus_rpc_session` in message | same, single extraction point | sid available only inside rpcd | peer invoke attributes must be parsed manually |
+| Events | `ubus_send_event` from the same connection | same | from rpcd, not from daemon | manual |
+| Long operations | `ubus_defer_request` + uloop timeout | same | limited by rpcd plugin architecture | manual, risk of blocking |
+| Host testing | partly: ubusd exists in OpenWrt container; adapter unit tests with fake layer | better: C layer tested separately, Go on mocks | requires rpcd+ucode | requires own emulator |
+| Size/RSS | +tens of KB to binary, +several hundred KB RSS (libubox already in system) | as A | +rpcd process already runs; ucode RAM | comparable to A |
 
-### 4.2. Основной вариант — A `[П]` — **superseded**
+### 4.2. Primary option — A `[П]` — **superseded**
 
-> **Superseded (задание №66, 29.11.2026).** Вариант A не действует: `CGO_ENABLED=0` — контракт сборки (`AGENTS.md` §5), поэтому транспорт — чистая Go-реализация ubus (вариант D) без cgo и без внешних зависимостей. Обоснование — `analysis/66-w11-decisions-and-e2-design.md` §5–§6. Текст ниже сохранён как история выбора.
+> **Superseded (task No. 66, 29.11.2026).** Option A is not in force: `CGO_ENABLED=0` is a build contract (`AGENTS.md` §5), so transport is a pure Go implementation of ubus (option D) without cgo and without external dependencies. Rationale — `analysis/66-w11-decisions-and-e2-design.md` §5–§6. The text below is preserved as selection history.
 
-**cgo-обвязка над штатными `libubus`/`libubox` внутри `vpnmand`.**
+**cgo binding over standard `libubus`/`libubox` inside `vpnmand`.**
 
-Обоснование:
+Rationale:
 
-1. Это единственный способ реализовать **владельца** объектов в том же процессе, что и Core (требование «демон повторно проверяет права» №12 §6 п.3, №12 §9).
-2. `req->acl` доступен только нативному обработчику: `struct ubus_request_data` содержит `peer`, `seq` и `struct ubus_acl_key acl {user, group, object}`; поля `acl` заполняются из атрибутов `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` в `ubus_process_invoke()` (openwrt/ubus `libubus.h`, `libubus-obj.c`).
-3. ACL остаётся штатным: rpcd хранит сессии и читает ACL-файлы из `/usr/share/rpcd/acl.d/`; собственный слой прав приложению не нужен.
-4. События, отложенные ответы и таймауты — штатные механизмы libubus.
-5. Зависимости — пакеты базовой системы OpenWrt, уже присутствующие на устройстве; новых демонов и портов не появляется.
-6. ABI: `libubus`/`libubox` версионируются (`ABI_VERSION` в пакете). Бинарник пакета должен собираться **в SDK той же ветки**, что и прошивка; перенос бинарника между релизами не гарантируется `[Т]`.
+1. This is the only way to implement the **owner** of objects in the same process as Core (requirement “daemon re-checks rights” No. 12 §6 item 3, No. 12 §9).
+2. `req->acl` is available only to a native handler: `struct ubus_request_data` contains `peer`, `seq` and `struct ubus_acl_key acl {user, group, object}`; fields `acl` are filled from attributes `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` in `ubus_process_invoke()` (openwrt/ubus `libubus.h`, `libubus-obj.c`).
+3. ACL remains standard: rpcd stores sessions and reads ACL files from `/usr/share/rpcd/acl.d/`; the application needs no own rights layer.
+4. Events, deferred responses and timeouts are standard libubus mechanisms.
+5. Dependencies are base-system OpenWrt packages already present on the device; no new daemons or ports appear.
+6. ABI: `libubus`/`libubox` are versioned (`ABI_VERSION` in the package). The package binary must be built **in the SDK of the same branch** as the firmware; moving the binary between releases is not guaranteed `[Т]`.
 
-Известные издержки, которые нельзя замалчивать:
+Known costs that must not be concealed:
 
-- **Потоковая модель.** libubus не потокобезопасен: одно соединение — один цикл `uloop`. Все вызовы libubus выполняются в одном выделенном OS-потоке (C-цикл); Go-горутины общаются с ним через канал команд, а ответы отдаются только из этого потока. Обработчик не имеет права блокироваться: длительная работа уходит в Core, ответ — через `ubus_defer_request`/`ubus_complete_deferred_request`.
-- **Владение памятью.** Указатели `blob_attr*` живут только на время обработчика; Go обязан скопировать значения (строки, числа) до возврата. Обратная передача — только через `blob_buf` в C-слое.
-- **cgo и кросс-сборка.** Требуется SDK-тулчейн `aarch64-openwrt-linux-musl-gcc` и `CGO_ENABLED=1`; воспроизводимость вне SDK не гарантируется.
-- **`uloop` и сигналы.** Обработка `SIGTERM`/`SIGHUP` остаётся в Go; C-цикл не должен перехватывать сигналы, иначе procd-остановка изменит поведение.
+- **Threading model.** libubus is not thread-safe: one connection — one `uloop` cycle. All libubus calls run in one dedicated OS thread (C cycle); Go goroutines communicate with it through command channels, and responses are returned only from that thread. The handler must not block: long work goes to Core, the response is returned through `ubus_defer_request`/`ubus_complete_deferred_request`.
+- **Memory ownership.** Pointers `blob_attr*` live only for the duration of the handler; Go must copy values (strings, numbers) before returning. Reverse transfer — only through `blob_buf` in the C layer.
+- **cgo and cross-build.** Requires SDK toolchain `aarch64-openwrt-linux-musl-gcc` and `CGO_ENABLED=1`; reproducibility outside the SDK is not guaranteed.
+- **`uloop` and signals.** Handling `SIGTERM`/`SIGHUP` remains in Go; the C cycle must not intercept signals, otherwise procd stop behaviour changes.
 
-### 4.3. Резервный вариант — B `[П]`
+### 4.3. Reserve option — B `[П]`
 
-**Минимальный C-адаптер** (один файл `ubus_bridge.c` + заголовок): регистрация объектов по таблице, извлечение `req->acl` и `ubus_rpc_session`, преобразование blobmsg → компактное представление (JSON-строка или плоская структура), вызов экспортированной Go-функции, возврат ответа.
+**Minimal C adapter** (one file `ubus_bridge.c` + header): object registration by table, extraction of `req->acl` and `ubus_rpc_session`, conversion blobmsg → compact representation (JSON string or flat structure), call of an exported Go function, return of response.
 
-Когда применяется: если вариант A окажется неподдерживаемым из-за правил cgo (например, не удаётся безопасно разделить Go-рантайм и `uloop` в одном процессе) или если ревью потребует минимизировать cgo-код. Даёт: одну точку аудита владения памятью, простой unit-тест C-слоя, те же зависимости и размер.
+When applied: if option A proves unsupportable due to cgo rules (for example, Go runtime and `uloop` cannot be safely separated in one process) or if review requires minimizing cgo code. It gives: one audit point for memory ownership, simple unit test of the C layer, the same dependencies and size.
 
-Цена: копирование данных, дополнительный слой трансляции схемы, дублирование таблицы методов (C и Go).
+Cost: data copying, additional schema translation layer, duplication of method table (C and Go).
 
-### 4.4. Отклонённые варианты
+### 4.4. Rejected options
 
-**C. rpcd/ucode-адаптер — отклонён.** rpcd действительно умеет регистрировать ubus-объекты из ucode-плагинов (`/usr/share/rpcd/ucode/*.uc`, `examples/ucode/example-plugin.uc`, `ucode.c`); модуль `ubus` ucode умеет `publish`. Но объекты и методы в этом случае живут **в процессе rpcd**, а не в демоне:
+**C. rpcd/ucode adapter — rejected.** rpcd can indeed register ubus objects from ucode plugins (`/usr/share/rpcd/ucode/*.uc`, `examples/ucode/example-plugin.uc`, `ucode.c`); ucode module `ubus` can `publish`. But objects and methods in this case live **in the rpcd process**, not in the daemon:
 
-1. Бизнес-логика оказалась бы в ucode или потребовала бы IPC «rpcd → vpnmand», то есть нового пользовательского канала, запрещённого §4.2 задания и архитектурой D-05.
-2. Демон не смог бы «повторно проверить права»: `req->acl` и sid остаются в rpcd.
-3. ucode-плагин не владеет процессом Xray, `flock` и nftables; он стал бы параллельным слоем управления — прямое нарушение AGENTS §1.
-4. Появляется второй источник истины по схемам API.
+1. Business logic would end up in ucode or require IPC “rpcd → vpnmand”, i.e. a new user channel forbidden by §4.2 of the task and architecture D-05.
+2. The daemon could not “re-check rights”: `req->acl` and sid remain in rpcd.
+3. A ucode plugin does not own the Xray process, `flock` and nftables; it would become a parallel control layer — a direct violation of AGENTS §1.
+4. A second source of truth for API schemas appears.
 
-Допустимое будущее применение ucode: только как **тонкий локальный мост для событий** (см. §5.5) и только отдельным решением владельца `[О]`.
+Permissible future use of ucode: only as a **thin local bridge for events** (see §5.5) and only by a separate owner decision `[О]`.
 
-**D. Чистый Go без cgo — исторически отклонён как основной; superseded решением №66 и реализацией E2.** Ниже сохранена аргументация на момент №56; действующий итог — врезка «Обновление №66» и §4.5. Технически возможно подключиться к `/var/run/ubus/ubus.sock` и вызывать методы (существующие сторонние клиенты используют HTTP JSON-RPC или unix-сокет), но:
+**D. Pure Go without cgo — historically rejected as primary; superseded by decision No. 66 and implementation E2.** Below is the argumentation as of No. 56; the current result is the insert “Update No. 66” and §4.5. Technically it is possible to connect to `/var/run/ubus/ubus.sock` and call methods (existing third-party clients use HTTP JSON-RPC or unix socket), but:
 
-1. Регистрация объекта, приём invoke и разбор peer-атрибутов в Go означают собственную реализацию бинарного TLV-протокола ubusd, у которого нет стабильного публичного контракта.
-2. Поддержанной серверной реализации на Go нет; сторонние библиотеки — клиентские, требуют добавления зависимости (в №56 запрещено) и не проверены для 25.12.6.
-3. Ошибка в разборе атрибутов вызывающего напрямую ломает W-11.
+1. Registering an object, accepting invoke and parsing peer attributes in Go means a custom implementation of the binary TLV protocol of ubusd, which has no stable public contract.
+2. There is no supported server implementation in Go; third-party libraries are client-side, require adding a dependency (forbidden in No. 56) and are unverified for 25.12.6.
+3. An error in parsing the caller’s attributes directly breaks W-11.
+3. An error in parsing the caller's attributes directly breaks W-11.
 
-Вариант сохраняется в реестре рисков как путь миграции, если cgo окажется неприемлемым по требованиям сборки `[О]`.
+The option is retained in the risk register as a migration path if cgo proves unacceptable under build requirements `[О]`.
 
-**Обновление №66:** вариант D принят как основной (см. врезку в §4.2).
+**Update No. 66:** option D is accepted as primary (see the insert in §4.2).
 
-### 4.5. Итог выбора
+### 4.5. Selection result
 
-**Действующий итог (обновлён №66/№67):** основной и реализованный — **D**, чистый Go без cgo (E2). Вариант A и резервный B — исторические, superseded; описание выше сохранено как история проектирования. Переход на cgo не требуется и не планируется без отдельного решения владельца и доказанной необходимости.
+**Current result (updated No. 66/No. 67):** primary and implemented — **D**, pure Go without cgo (E2). Options A and reserve B are historical, superseded; the description above is preserved as design history. A move to cgo is not required and is not planned without a separate owner decision and proven necessity.
 
 ---
 
-## 5. API и ACL
+## 5. API and ACL
 
-### 5.1. Отображение реестра №12 §6
+### 5.1. Mapping of the No. 12 §6 registry
 
-Реестр — единственный источник истины. Объект ubus — плоское имя с точками; вложенность «метод внутри объекта» недопустима.
+The registry is the single source of truth. A ubus object is a flat dotted name; nesting “method inside object” is not allowed.
 
-| ubus-объект | Методы | Изменяет |
+| ubus object | Methods | Mutates |
 |---|---|---|
-| `vpnmanager` | `status`, `enable`, `disable`, `reload` | да |
-| `vpnmanager.config` | `get`, `set`, `validate`, `apply`, `discard` | да |
-| `vpnmanager.servers` | `list`, `get`, `get_strategy`, `set_strategy`, `set_override` | да |
-| `vpnmanager.subscriptions` | `list`, `add`, `update`, `remove`, `reorder`, `report`, `get_autoupdate`, `set_autoupdate` | да |
-| `vpnmanager.profiles` | `list`, `get`, `save`, `remove`, `assign` | да |
-| `vpnmanager.devices` | `list`, `set_mode`, `merge`, `forget` | да |
-| `vpnmanager.policy` | `status`, `set_udp` | да (allowlist) |
-| `vpnmanager.maintenance` | `status`, `enter`, `exit` | да |
-| `vpnmanager.audit` | `list`, `undo` | да (undo) |
-| `vpnmanager.logs` | `list`, `tail`, `get_rotation` | нет |
-| `vpnmanager.diagnostics` | `report`, `listeners` | нет |
-| `vpnmanager.backup` | `create`, `list`, `restore` | да |
-| **`vpnmanager.operation`** | **`status`, `cancel`** | нет (кроме cancel) |
+| `vpnmanager` | `status`, `enable`, `disable`, `reload` | yes |
+| `vpnmanager.config` | `get`, `set`, `validate`, `apply`, `discard` | yes |
+| `vpnmanager.servers` | `list`, `get`, `get_strategy`, `set_strategy`, `set_override` | yes |
+| `vpnmanager.subscriptions` | `list`, `add`, `update`, `remove`, `reorder`, `report`, `get_autoupdate`, `set_autoupdate` | yes |
+| `vpnmanager.profiles` | `list`, `get`, `save`, `remove`, `assign` | yes |
+| `vpnmanager.devices` | `list`, `set_mode`, `merge`, `forget` | yes |
+| `vpnmanager.policy` | `status`, `set_udp` | yes (allowlist) |
+| `vpnmanager.maintenance` | `status`, `enter`, `exit` | yes |
+| `vpnmanager.audit` | `list`, `undo` | yes (undo) |
+| `vpnmanager.logs` | `list`, `tail`, `get_rotation` | no |
+| `vpnmanager.diagnostics` | `report`, `listeners` | no |
+| `vpnmanager.backup` | `create`, `list`, `restore` | yes |
+| **`vpnmanager.operation`** | **`status`, `cancel`** | no (except cancel) |
 
-Обязательные свойства:
+Mandatory properties:
 
-1. `vpnmanager.status` принадлежит только объекту `vpnmanager`.
-2. `vpnmanager.operation.status` и `vpnmanager.operation.cancel` принадлежат **отдельному** объекту `vpnmanager.operation`.
-3. Не регистрируются: `vpnmanager.version`, `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6`; заглушки не создаются. Отсутствующий объект ubus → системный `UBUS_STATUS_NOT_FOUND` (код 4); существующий объект без запрошенного метода → `UBUS_STATUS_METHOD_NOT_FOUND` (код 3). `VM_ERR_UNSUPPORTED` — только прикладная ошибка **существующего** метода, который не поддерживает запрошенную возможность в v1 (например, неподдерживаемая версия Xray в `servers.set_strategy`); системные ошибки отсутствия объекта или метода он не заменяет.
+1. `vpnmanager.status` belongs only to the object `vpnmanager`.
+2. `vpnmanager.operation.status` and `vpnmanager.operation.cancel` belong to the **separate** object `vpnmanager.operation`.
+3. The following are not registered: `vpnmanager.version`, `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6`; stubs are not created. A missing ubus object → system `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is only an application error of an **existing** method that does not support the requested capability in v1 (for example, an unsupported Xray version in `servers.set_strategy`); it does not replace system errors for missing object or method.
 
-### 5.2. ACL-группы
+### 5.2. ACL groups
 
-Три группы rpcd, как в №12 §6: `read` (просмотр и диагностика), `control` (управление VPN и данными), `admin` (backup/restore, `devices.forget`). Требования:
+Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (VPN and data control), `admin` (backup/restore, `devices.forget`). Requirements:
 
-1. Чтение статуса не даёт права менять.
-2. `backup.create|restore` и `devices.forget` — только `admin`. Порог ротации логов не настраивается: `set_rotation` отсутствует в API и LuCI (O-2).
-3. `vpnmanager.operation.status` — во всех группах; `cancel` — только `control`.
-4. Каждая группа объявляет объект один раз; повторяющихся ключей нет.
-5. `dns`, `blocklists`, `ipv6` в ACL отсутствуют.
-6. UI не получает `uci`-права на запись.
-7. Демон проверяет право повторно и не полагается на ACL rpcd.
-8. Файл групп — `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`; каталог `/usr/share/acl.d/` (ACL самого `ubusd`) для прав проекта не используется. В репозитории файл лежит в `luci/acl.d/luci-app-vpnmanager.json` и при установке попадает в `/usr/share/rpcd/acl.d/`.
+1. Reading status does not grant the right to change.
+2. `backup.create|restore` and `devices.forget` — `admin` only. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
+3. `vpnmanager.operation.status` — in all groups; `cancel` — `control` only.
+4. Each group declares an object once; there are no duplicate keys.
+5. `dns`, `blocklists`, `ipv6` are absent from ACL.
+6. The UI receives no `uci` write rights.
+7. The daemon re-checks the right and does not rely on rpcd ACL.
+8. The group file is `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`; directory `/usr/share/acl.d/` (ACL of `ubusd` itself) is not used for project rights. In the repository the file lies in `luci/acl.d/luci-app-vpnmanager.json` and on installation goes into `/usr/share/rpcd/acl.d/`.
 
-### 5.3. Дефекты текущего ACL-файла (не исправлялись)
+### 5.3. Defects of the current ACL file (not corrected)
 
-`luci/acl.d/luci-app-vpnmanager.json` содержит:
+`luci/acl.d/luci-app-vpnmanager.json` contains:
 
 ```json
 "read":  { "ubus": { "vpnmanager": ["status", "operation"] } },
 "write": { "ubus": { "vpnmanager": ["operation"] } }
 ```
 
-Нарушения: `operation` объявлен методом `vpnmanager` (нет в реестре); `write`-группа даёт право на `operation` без `control`-семантики; объекты `vpnmanager.operation` и остальные из §5.1 отсутствуют. Исправление — R1 (№56 и №57 запрещают менять ACL); до исправления ACL не соответствует №12 §6.
+Violations: `operation` is declared as a method of `vpnmanager` (not in the registry); the `write` group grants the right to `operation` without `control` semantics; objects `vpnmanager.operation` and the rest from §5.1 are absent. Correction is R1 (No. 56 and No. 57 forbid changing ACL); until corrected the ACL does not conform to No. 12 §6.
 
-### 5.4. События `vpnmanager.event`
+### 5.4. Events `vpnmanager.event`
 
-Формат — №12 §5: конверт `{seq, ts, type, data}`; `seq` монотонный в пределах жизни процесса, `ts` — Unix ms UTC. Типы: `state`, `intent`, `config`, `servers`, `devices`, `operation`, `service.fallback_entered|left` (только `source="derived"`), `subscription.updated|update_failed`, `strategy.changed`, `override.set|preserved|reset`, `logrotate.completed|failed`.
+Format is No. 12 §5: envelope `{seq, ts, type, data}`; `seq` is monotonic within the lifetime of the process, `ts` is Unix ms UTC. Types: `state`, `intent`, `config`, `servers`, `devices`, `operation`, `service.fallback_entered|left` (only `source="derived"`), `subscription.updated|update_failed`, `strategy.changed`, `override.set|preserved|reset`, `logrotate.completed|failed`.
 
-Правила:
+Rules:
 
-1. `vpnmanager.event` — имя **типа** ubus-события, а не объект и не метод. Публикация — механизм отправки ubus-события (`ubus_send_event(ctx, "vpnmanager.event", blob)`); прослушивание — `ubus listen vpnmanager.event`. `ubus subscribe` относится к подписке на уведомления объекта и прослушивание типа событий не описывает.
-2. Буфер локального подписчика ограничен; при переполнении ему публикуется `resync_required` (поле внутри `data`), после чего подписчик обязан перечитать `vpnmanager.status`. Это сигнал локальным подписчикам daemon, а не доставка события в браузер: LuCI на ubus-события не подписывается (§5.5). Событие никогда не считается источником истины.
-3. События не содержат секретов (URL с токеном, UUID, ключи) — только маски.
-4. Общей истории событий, кольцевого журнала и аналитики нет; `seq` не сохраняется между перезапусками (§13 запрещает собственный event bus).
-5. `state`/`intent`/`config`/`operation` — транзиентные сигналы, не журнал (№13 §8.2).
+1. `vpnmanager.event` is the **name of the ubus event type**, not an object and not a method. Publication is the mechanism for sending a ubus event (`ubus_send_event(ctx, "vpnmanager.event", blob)`); listening is `ubus listen vpnmanager.event`. `ubus subscribe` concerns subscription to object notifications and does not describe listening to an event type.
+2. The local subscriber buffer is limited; on overflow `resync_required` (a field inside `data`) is published to it, after which the subscriber must re-read `vpnmanager.status`. This is a signal to local daemon subscribers, not delivery of an event to the browser: LuCI does not subscribe to ubus events (§5.5). An event is never a source of truth.
+3. Events contain no secrets (URL with token, UUID, keys) — only masks.
+4. There is no common event history, ring journal or analytics; `seq` is not persisted across restarts (§13 forbids an own event bus).
+5. `state`/`intent`/`config`/`operation` are transient signals, not a journal (No. 13 §8.2).
 
-### 5.5. Доставка событий в LuCI — ограничение `[Т]`
+### 5.5. Event delivery to LuCI — limitation `[Т]`
 
-`uhttpd-mod-ubus` реализует JSON-RPC `list` и `call`; `LuCI.rpc` (`rpc.js`) предоставляет `list`, `declare`, `getSessionID`, интерсепторы — **метода подписки на ubus-события в браузерном API нет**. `ubus listen` работает только с локального сокета.
+`uhttpd-mod-ubus` implements JSON-RPC `list` and `call`; `LuCI.rpc` (`rpc.js`) provides `list`, `declare`, `getSessionID`, interceptors — **there is no method for subscribing to ubus events in the browser API**. `ubus listen` works only from a local socket.
 
-Следствие: UI **не может** получать `vpnmanager.event` напрямую. Варианты:
+Consequence: the UI **cannot** receive `vpnmanager.event` directly. Options:
 
-| Вариант | Оценка |
+| Option | Assessment |
 |---|---|
-| **P1. Опрос `status`/`operation.status` из UI** `[У]` (Q-9, 29.11.2026) | штатный механизм LuCI (`Request.poll`, интервалы №22: 2–5 / 5 / 5–10 / 30–60 с); нет нового кода на роутере; события остаются для локальных подписчиков и диагностики. Утверждено |
-| P2. ucode-мост rpcd → браузер через long-poll | новый серверный слой и канал; отклонён (§4.4) |
-| P3. SSE/WebSocket от демона | прямое нарушение запрета на порт и HTTP API |
+| **P1. Polling `status`/`operation.status` from the UI** `[У]` (Q-9, 29.11.2026) | standard LuCI mechanism (`Request.poll`, intervals from No. 22: 2–5 / 5 / 5–10 / 30–60 s); no new code on the router; events remain for local subscribers and diagnostics. Approved |
+| P2. rpcd ucode bridge → browser via long-poll | new server layer and channel; rejected (§4.4) |
+| P3. SSE/WebSocket from the daemon | direct violation of the ban on a port and HTTP API |
 
-При P1 требование №12 §5 «при переполнении буфера UI получает `resync_required`» применяется к локальным подписчикам; UI при опросе опирается на `revision`/`seq` в ответе `status` и обнаруживает расхождение сам.
+With P1 the No. 12 §5 requirement “on subscriber buffer overflow the UI receives `resync_required`” applies to local subscribers; the UI on polling relies on `revision`/`seq` in the `status` response and detects divergence itself.
 
-**Утверждено (Q-9):** polling — модель v1; частота опроса адаптируется к состоянию операции и вкладке; параллельные одинаковые запросы предотвращаются; после восстановления связи выполняется полный запрос `status`; события `vpnmanager.event` остаются для локальных подписчиков; собственный HTTP API, SSE и WebSocket не добавляются; события не превращаются в подсистему хранения истории. Формулировка №12 §5 о `resync_required` для UI читается через polling-модель: UI не является ubus-подписчиком, и ни `vpnmanager.event`, ни `resync_required` не доставляются в браузер.
+**Approved (Q-9):** polling is the v1 model; polling frequency adapts to operation state and tab; parallel identical requests are prevented; after connectivity recovery a full `status` request is performed; `vpnmanager.event` events remain for local subscribers; no own HTTP API, SSE or WebSocket is added; events are not turned into a history-storage subsystem. The No. 12 §5 wording about `resync_required` for the UI is read through the polling model: the UI is not a ubus subscriber, and neither `vpnmanager.event` nor `resync_required` is delivered to the browser.
 
-### 5.6. Валидация и ошибки
+### 5.6. Validation and errors
 
-- Схема аргументов задаётся один раз (таблица методов), используется и для blobmsg-политики, и для unit-тестов.
-- Коды `VM_ERR_*` из №12 §1; ubus-статус — только транспортный (`INVALID_ARGUMENT` для неверного типа/размера, `NOT_FOUND` для неизвестного объекта/op_id, `PERMISSION_DENIED` для W-11, `TIMEOUT` для истёкшего обработчика).
-- `message` — для человека, `code` — для логики; текст ошибки не содержит путей с секретами.
+- The argument schema is defined once (method table) and used both for the blobmsg policy and for unit tests.
+- `VM_ERR_*` codes from No. 12 §1; ubus status is transport-level only (`INVALID_ARGUMENT` for wrong type/size, `NOT_FOUND` for unknown object/op_id, `PERMISSION_DENIED` for W-11, `TIMEOUT` for an expired handler).
+- `message` is for humans, `code` is for logic; the error text contains no paths with secrets.
 
 ---
 
-## 6. Идентификация вызывающего и W-11
+## 6. Caller identity and W-11
 
-### 6.1. Что удалось установить по исходникам
+### 6.1. What was established from sources
 
-| Факт | Источник |
+| Fact | Source |
 |---|---|
-| `struct ubus_request_data` содержит `peer` (uint32), `seq`, `struct ubus_acl_key acl {user, group, object}` | openwrt/ubus `libubus.h` |
-| `acl.user`/`acl.group` заполняются **только** если в сообщении есть `UBUS_ATTR_USER` и `UBUS_ATTR_GROUP`; `acl.object` — имя объекта | `libubus-obj.c`, `ubus_process_invoke()` |
-| `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` добавляет **ubusd** при пересылке invoke, из `cl->user`/`cl->group` — то есть из учётных данных **процесса-отправителя**, зафиксированных брокером | `ubusd_proto.c`, `ubusd_forward_invoke()` |
-| Поле `user` в JSON-теле запроса не влияет на `req.acl` | следствие: `acl` формируется из атрибутов сообщения, а не из blobmsg-данных |
-| `uhttpd-mod-ubus` перед вызовом объекта запрашивает `session.access {ubus_rpc_session, object, function}` и отказывает при `access=false` | `uhttpd/ubus.c`, `uh_ubus_allowed()` |
-| HTTP-шлюз **сам добавляет** `ubus_rpc_session` в аргументы вызова; попытка передать sid в теле HTTP-запроса отклоняется | документация ubus/LuCI, разъяснение мейнтейнера LuCI `[Т]` — требует проверки в 25.12.6 |
-| rpcd в `master` (коммит 2026-10-28) добавил `rpc_session_pre_invoke()`, который для не-root вызывающего проверяет ACL сессии по `sid` из сообщения | openwrt/rpcd `session.c` `[Т]` — наличие в 25.12.6 не подтверждено |
-| `session.get` возвращает `ubus_rpc_session`, `timeout`, `expires`, `acls`, `data` (включая `username`) | openwrt/rpcd `session.c`, `rpc_session_to_blob()` |
+| `struct ubus_request_data` contains `peer` (uint32), `seq`, `struct ubus_acl_key acl {user, group, object}` | openwrt/ubus `libubus.h` |
+| `acl.user`/`acl.group` are filled **only** if the message contains `UBUS_ATTR_USER` and `UBUS_ATTR_GROUP`; `acl.object` is the object name | `libubus-obj.c`, `ubus_process_invoke()` |
+| `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` are added by **ubusd** when forwarding invoke, from `cl->user`/`cl->group` — that is, from the credentials of the **sending process** recorded by the broker | `ubusd_proto.c`, `ubusd_forward_invoke()` |
+| The `user` field in the JSON request body does not affect `req.acl` | consequence: `acl` is formed from message attributes, not from blobmsg data |
+| `uhttpd-mod-ubus` before calling an object requests `session.access {ubus_rpc_session, object, function}` and rejects on `access=false` | `uhttpd/ubus.c`, `uh_ubus_allowed()` |
+| The HTTP gateway **itself adds** `ubus_rpc_session` to the call arguments; an attempt to pass sid in the HTTP request body is rejected | ubus/LuCI documentation, LuCI maintainer clarification `[Т]` — requires verification on 25.12.6 |
+| rpcd in `master` (commit 2026-10-28) added `rpc_session_pre_invoke()`, which for a non-root caller checks the session ACL by `sid` from the message | openwrt/rpcd `session.c` `[Т]` — presence in 25.12.6 not confirmed |
+| `session.get` returns `ubus_rpc_session`, `timeout`, `expires`, `acls`, `data` (including `username`) | openwrt/rpcd `session.c`, `rpc_session_to_blob()` |
 
-### 6.2. Ключевой вывод: два разных «пользователя»
+### 6.2. Key conclusion: two different “users”
 
-1. **`req.acl.user`** — это uid **процесса, отправившего invoke**. При вызове из браузера это `uhttpd` (обычно root), при вызове из консоли — оболочка пользователя. Это **не** идентичность человека в LuCI.
-2. **`ubus_rpc_session`** — серверный идентификатор сессии rpcd, связанный с проверенным именем пользователя и его ACL. Только он отличает администратора LuCI от непривилегированного пользователя.
+1. **`req.acl.user`** is the uid of the **process that sent the invoke**. On a browser call this is `uhttpd` (usually root), on a console call it is the user’s shell. This is **not** the identity of the person in LuCI.
+2. **`ubus_rpc_session`** is the server-side rpcd session identifier tied to a verified user name and their ACL. Only it distinguishes an administrator in LuCI from an unprivileged user.
 
-Поэтому `req.acl.user == "root"` **нельзя** трактовать как «вызывающий — администратор LuCI»: при HTTP-вызове это всегда транспорт. Отсутствие sid при `acl.user == "root"` означает лишь локальный root-CLI; это транспортная классификация, а не разрешение: без действительного SID вызов отклоняется.
+Therefore `req.acl.user == "root"` **must not** be read as “the caller is a LuCI administrator”: on an HTTP call this is always the transport. Absence of sid with `acl.user == "root"` means only a local root CLI; this is a transport classification, not a permission: without a valid SID the call is rejected.
 
-Дополнительно: `SO_PEERCRED` на соединении с `ubusd` возвращает **ubusd**, а не автора запроса: у демона одно AF_UNIX-соединение с брокером. `SO_PEERCRED` применим только к собственному сокету, что запрещено (§4.2 задания). Поэтому «peer credentials» в смысле «UID вызывающего» через ubus недоступны; доступны `req->peer` (внутренний id клиента ubusd) и атрибуты `acl`.
+Additionally: `SO_PEERCRED` on the connection to `ubusd` returns **ubusd**, not the author of the request: the daemon has a single AF_UNIX connection to the broker. `SO_PEERCRED` applies only to its own socket, which is forbidden (§4.2 of the task). Therefore “peer credentials” in the sense of “UID of the caller” are unavailable through ubus; available are `req->peer` (internal ubusd client id) and the `acl` attributes.
 
-### 6.3. Действующий механизм проверки `[У]` (строгий режим; реализовано E3)
+### 6.3. Active verification mechanism `[У]` (strict mode; implemented in E3)
 
-**Текущая реализация:** `session.access` — обязательная проверка демона; SID обязателен для всех вызовов, включая локальный CLI; вызов без SID не получает автоматических root-полномочий и отклоняется. Запросы через LuCI/uhttpd также обязаны иметь действительную rpcd-сессию и проходить повторную проверку разрешений внутри демона. Авторизация fail-closed; дедлайн `session.access` — не более 2 с на весь процесс проверки; повторов и кэширования результата нет.
+**Current implementation:** `session.access` is a mandatory daemon check; SID is required for all calls, including local CLI; a call without SID does not receive automatic root privileges and is rejected. Requests through LuCI/uhttpd must also have a valid rpcd session and pass re-check of permissions inside the daemon. Authorization is fail-closed; the `session.access` deadline is no more than 2 s for the whole verification process; there are no retries and no caching of the result.
 
-**Q-7.** Направление владельца допускало локальный root CLI без SID только при достоверном подтверждении локального root, но такой bypass **не реализован**. Возможность отдельного режима остаётся открытым вопросом Q-7 для будущего явного решения владельца; до него действует строгий режим и менять его самостоятельно запрещено.
+**Q-7.** The owner’s direction allowed a local root CLI without SID only with reliable confirmation of local root, but such a bypass **is not implemented**. The possibility of a separate mode remains an open question Q-7 for a future explicit owner decision; until then strict mode applies and changing it independently is forbidden.
 
-Алгоритм на каждый вызов:
+Algorithm on every call:
 
-1. Извлечь `ubus_rpc_session` из аргументов (только как строку; иных полей идентичности не читать).
-2. Если sid отсутствует — вызов отклоняется: `VM_ERR_FORBIDDEN`. Локальный CLI не является исключением; автоматических root-полномочий нет; root CLI bypass не реализован (Q-7 — отдельный будущий вопрос).
-3. Если sid присутствует:
-   - отклонить `sid == "00000000000000000000000000000000"` (default session: неаутентифицированный доступ) — проверено в W-11: HTTP и CLI с нулевым/пустым SID отклоняются (№69 §17.3);
-   - вызвать `session.access {ubus_rpc_session: sid, scope:"ubus", object:<obj>, function:<method>}` через локальное ubus-соединение демона; `access=false` → `VM_ERR_FORBIDDEN`;
-   - при необходимости `actor` — вызвать `session.get {keys:["username"]}`; при недоступности `session.get` использовать `actor="sid:<первые 8 символов>"`, но не имя из запроса;
-   - сопоставить требуемую группу метода (`read`/`control`/`admin`) с результатом ACL; для методов `admin` дополнительно требовать `session.access` на `object`/`function` из admin-группы.
-4. Любое поле `user`, `username`, `actor`, `uid` в теле запроса игнорировать; при аудите всегда записывать проверенного субъекта.
-5. Таймаут на `session.access` — 2 с, без повторов; таймаут → `VM_ERR_FORBIDDEN` (fail-closed), а не «разрешить».
+1. Extract `ubus_rpc_session` from the arguments (only as a string; do not read any other identity fields).
+2. If sid is absent — the call is rejected: `VM_ERR_FORBIDDEN`. Local CLI is not an exception; there are no automatic root privileges; root CLI bypass is not implemented (Q-7 is a separate future question).
+3. If sid is present:
+   - reject `sid == "00000000000000000000000000000000"` (default session: unauthenticated access) — verified in W-11: HTTP and CLI with zero/empty SID are rejected (No. 69 §17.3);
+   - call `session.access {ubus_rpc_session: sid, scope:"ubus", object:<obj>, function:<method>}` through the daemon’s local ubus connection; `access=false` → `VM_ERR_FORBIDDEN`;
+   - if `actor` is needed — call `session.get {keys:["username"]}`; if `session.get` is unavailable use `actor="sid:<first 8 characters>"`, but never a name from the request;
+   - match the method’s required group (`read`/`control`/`admin`) against the ACL result; for `admin` methods additionally require `session.access` on the object/function from the admin group.
+4. Any `user`, `username`, `actor`, `uid` field in the request body is ignored; the verified subject is always recorded in the audit.
+5. Timeout on `session.access` is 2 s, without retries; timeout → `VM_ERR_FORBIDDEN` (fail-closed), not “allow”.
 
-**Что это даёт.** Авторизация опирается на данные rpcd, которые браузер не может подделать (sid — bearer-токен сессии). Поля `user`, `username`, `actor`, `uid`, `req.acl.*`, `UBUS_ATTR_USER`, `UBUS_ATTR_GROUP` и `SO_PEERCRED` не подменяют личность и не дают полномочий. Работающий от root процесс uhttpd не получает права автоматически: для HTTP-пути обязательна действительная сессия.
+**What this gives.** Authorization relies on rpcd data that the browser cannot forge (sid is the bearer token of the session). Fields `user`, `username`, `actor`, `uid`, `req.acl.*`, `UBUS_ATTR_USER`, `UBUS_ATTR_GROUP` and `SO_PEERCRED` do not substitute identity and do not grant privileges. A process running as root (uhttpd) does not automatically receive rights: for the HTTP path a valid session is mandatory.
 
-**Что это не даёт (нельзя заявлять):**
+**What this does not give (must not be claimed):**
 
-- защиту от кражи sid (это эквивалент кражи сессии LuCI);
-- разграничение прав внутри одного администратора (ролевой модели в v1 нет);
-- независимость от поведения `uhttpd`/`rpcd` конкретной прошивки — W-11 PASSED на 25.12.6, но остаточная L-2 (login с ACL-файлом) не проверялась;
-- безопасность при локальном root, скомпрометировавшем сам демон: root на устройстве и так имеет полный доступ; строгий режим не создаёт дополнительного исключения.
+- protection against sid theft (equivalent to LuCI session theft);
+- permission differentiation within one administrator (there is no role model in v1);
+- independence from the behaviour of `uhttpd`/`rpcd` on a specific firmware — W-11 PASSED on 25.12.6, but residual L-2 (login with ACL file) was not checked;
+- security against local root that has compromised the daemon itself: root on the device already has full access; strict mode creates no additional exception.
 
-### 6.4. Тест W-11 (выполнен — PASSED)
+### 6.4. Test W-11 (executed — PASSED)
 
-Условия: целевой OpenWrt 25.12.6 на AX3000T, тестовый объект с методами `read`/`control`/`admin`, непривилегированный пользователь LuCI с урезанным ACL, отдельное окно и разрешение владельца. Выполнен в №64/№69.
+Conditions: target OpenWrt 25.12.6 on AX3000T, a test object with `read`/`control`/`admin` methods, an unprivileged LuCI user with reduced ACL, a separate window and owner permission. Executed in No. 64/No. 69.
 
-| № | Шаг | Ожидаемый результат | Что подтверждает |
+| No. | Step | Expected result | What it confirms |
 |---|---|---|---|
-| 1 | `ubus -v list vpnmanager` и `vpnmanager.operation` | объекты и методы соответствуют §5.1; `version`, `dns`, `blocklists`, `ipv6` отсутствуют | реестр №12 §6 |
-| 2 | `ubus call vpnmanager status` как root **без SID** | отказ `VM_ERR_FORBIDDEN`; журнал `missing_sid`, `source=local`; `actor=root` не принимается | SID обязателен для локального CLI |
-| 2a | Тот же вызов как root **с действительным read-SID** | `session.access` = true; вызов проходит; `actor` — username из `session.get` либо `sid:<8>`, не UID | SID — единственный источник identity |
-| 3 | HTTP-вызов из LuCI с валидной сессией администратора | успех; `actor` = имя пользователя сессии | sid → `session.get` |
-| 4 | Тот же вызов с `user:"root"`, но сессией read-only пользователя на `control`-метод | `VM_ERR_FORBIDDEN`; поле `user` не влияет | игнорирование `user` |
-| 5 | Вызов с `sid` другой (чужой/просроченной) сессии | `VM_ERR_FORBIDDEN`; в аудите субъект не подменён | привязка sid к сессии |
-| 6 | Вызов с `sid` = `000…0` | `VM_ERR_FORBIDDEN` | отказ от default session |
-| 7 | HTTP-запрос, в теле которого передан `ubus_rpc_session` | запрос отклонён шлюзом **или** sid проигнорирован демоном | невозможность подмены sid из браузера |
-| 8 | `ubus call` от непривилегированного локального пользователя без ACL | `PERMISSION_DENIED` (ubusd) или `VM_ERR_FORBIDDEN` (демон) | два уровня проверки |
-| 9 | Вызов `session.access` напрямую с тем же набором | результат совпадает с решением демона | отсутствие расхождения ACL |
-| 10 | Проверка журнала аудита | `actor` из сессии, не из запроса; секретов нет | аудит §12 §9 |
-| 11 | Остановка `rpcd` / потеря соединения | демон отвечает fail-closed, а не «разрешить» | отказ при недоступности rpcd |
-| 12 | Проверка версии rpcd/uhttpd | зафиксированы версии и наличие `rpc_session_pre_invoke` | переносимость на 25.12.6 |
+| 1 | `ubus -v list vpnmanager` and `vpnmanager.operation` | objects and methods match §5.1; `version`, `dns`, `blocklists`, `ipv6` absent | No. 12 §6 registry |
+| 2 | `ubus call vpnmanager status` as root **without SID** | rejection `VM_ERR_FORBIDDEN`; log `missing_sid`, `source=local`; `actor=root` is not accepted | SID is mandatory for local CLI |
+| 2a | The same call as root **with a valid read-SID** | `session.access` = true; call passes; `actor` is the username from `session.get` or `sid:<8>`, not UID | SID is the sole source of identity |
+| 3 | HTTP call from LuCI with a valid administrator session | success; `actor` = session user name | sid → `session.get` |
+| 4 | The same call with `user:"root"`, but a read-only user session on a `control` method | `VM_ERR_FORBIDDEN`; field `user` has no effect | ignoring `user` |
+| 5 | Call with `sid` of another (foreign/expired) session | `VM_ERR_FORBIDDEN`; subject in audit is not substituted | binding sid to session |
+| 6 | Call with `sid` = `000…0` | `VM_ERR_FORBIDDEN` | refusal of default session |
+| 7 | HTTP request with `ubus_rpc_session` in the body | rejected by the gateway **or** sid ignored by the daemon | impossibility of sid substitution from the browser |
+| 8 | `ubus call` from an unprivileged local user without ACL | `PERMISSION_DENIED` (ubusd) or `VM_ERR_FORBIDDEN` (daemon) | two levels of checks |
+| 9 | Direct `session.access` call with the same set | result matches the daemon’s decision | absence of ACL divergence |
+| 10 | Audit log check | `actor` from the session, not from the request; no secrets | audit §12 §9 |
+| 11 | Stopping `rpcd` / loss of connection | daemon answers fail-closed, not “allow” | refusal on rpcd unavailability |
+| 12 | rpcd/uhttpd version check | versions and presence of `rpc_session_pre_invoke` recorded | portability to 25.12.6 |
 
-**Историческое примечание.** В первой редакции этого плана шаг 2 ошибочно ожидал успех для локального root CLI без SID и `actor=root`. Фактический прогон W-11 зафиксировал обратное: вызов без SID отклонён (`missing_sid`, `source=local`), а actor для вызова с SID определяется через `session.get` (№69 §17.3–§17.4). Действующая инструкция исправлена; отчёт №69 и его 12 критериев не переписываются.
+**Historical note.** In the first edition of this plan step 2 erroneously expected success for a local root CLI without SID and `actor=root`. The actual W-11 run recorded the opposite: a call without SID is rejected (`missing_sid`, `source=local`), and actor for a call with SID is determined through `session.get` (No. 69 §17.3–§17.4). The active instruction is corrected; report No. 69 and its 12 criteria are not rewritten.
 
-Критерии успеха: шаги 4–7 и 11 обязательны и должны дать отказ; шаг 2 обязан дать отказ; шаги 2a, 3 и 10 — корректного субъекта; расхождений между `session.access` и решением демона нет.
+Success criteria: steps 4–7 and 11 are mandatory and must result in rejection; step 2 must result in rejection; steps 2a, 3 and 10 — correct subject; no divergence between `session.access` and the daemon decision.
 
-**Результат:** 12 PASS, 0 FAIL, 0 BLOCKED в едином последовательном прогоне; 50 PASS / 0 FAIL / 0 ABORT по испытаниям; 13 объектов на реальном `ubusd`, 48 методов; шаг 7 — 4 варианта `-32002` на реальном uhttpd; `SIGSTOP` → отказ за 2.00 с; остановка rpcd восстановлена watchdog. Источник — №69 §17.3–§17.4. Ограничения L-1…L-5 — №69 §17.5.
+**Result:** 12 PASS, 0 FAIL, 0 BLOCKED in a single sequential run; 50 PASS / 0 FAIL / 0 ABORT over tests; 13 objects on real `ubusd`, 48 methods; step 7 — 4 variants `-32002` on real uhttpd; `SIGSTOP` → rejection in 2.00 s; rpcd stop restored by watchdog. Source — No. 69 §17.3–§17.4. Limitations L-1…L-5 — No. 69 §17.5.
 
-### 6.5. Статус
+### 6.5. Status
 
-W-11 **PASSED** (`RT-16` закрыт в проверенной части; `RB-07` — основное требование выполнено; остаточная L-2 открыта). Фактическое поведение `uhttpd-mod-ubus`/`rpcd` в 25.12.6 проверено на устройстве. Ослаблять модель (например, доверять `acl.user` как имени пользователя или полю `user`) по-прежнему запрещено. Демон требует сессию и для CLI; root CLI bypass не реализован (Q-7 — отдельный вопрос).
+W-11 **PASSED** (`RT-16` closed in the verified part; `RB-07` — main requirement met; residual L-2 open). Actual behaviour of `uhttpd-mod-ubus`/`rpcd` on 25.12.6 verified on the device. Weakening the model (for example trusting `acl.user` as a user name or the `user` field) remains forbidden. The daemon requires a session even for CLI; root CLI bypass is not implemented (Q-7 is a separate question).
 
 ---
 
 ## 7. procd lifecycle
 
-### 7.1. Текущая конфигурация (факт)
+### 7.1. Current configuration (fact)
 
-`files/init.d/vpnmanager`: `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, команда `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI-триггер удалён. Каталоги runtime, блокировок и логов готовятся в `start_service`; постоянные данные создаёт Storage. **Факт после задания №75 (R3).**
+`files/init.d/vpnmanager`: `START=95`, `STOP=10`, `USE_PROCD=1`, one `procd_open_instance`, command `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI trigger removed. Runtime, lock and log directories are prepared in `start_service`; persistent data is created by Storage. **Fact after task No. 75 (R3).**
 
-`cmd/vpnmand/main.go`: foreground, `SIGINT`/`SIGTERM` — корректное завершение (Core.Stop с таймаутом 10 с), `SIGHUP` — журналируется и игнорируется.
+`cmd/vpnmand/main.go`: foreground, `SIGINT`/`SIGTERM` — graceful shutdown (Core.Stop with 10 s timeout), `SIGHUP` — logged and ignored.
+### 7.2. Actual semantics of mechanisms (from documentation and sources)
 
-### 7.2. Фактическая семантика механизмов (по документации и исходникам)
-
-| Механизм | Семантика | Следствие для проекта |
+| Mechanism | Semantics | Consequence for the project |
 |---|---|---|
-| `respawn <threshold> <timeout> <retry>` | процесс, проживший меньше `threshold`, считается упавшим; после `retry` быстрых падений respawn прекращается; проживший дольше `threshold` перезапускается безусловно и счётчик сбрасывается | `3600 5 5` сохраняется; шестой быстрый отказ оставляет сервис остановленным |
-| `procd_set_param file <path>` | файл(ы) хэшируются; `reload` перезапускает экземпляр, только если хэш изменился | изменение `settings.json` + `reload` = перезапуск; **автоматического** перечитывания по изменению файла нет |
-| `procd_add_reload_trigger "<uci>"` | событие `config.change` для UCI-пакета вызывает `/etc/init.d/<svc> reload` | демон не читает UCI; триггер полезен только если UCI влияет на запуск (см. §7.3) |
-| `reload` (rc.common) | вызывает `reload_service`; по умолчанию stop/start только при изменении вычисленной командной строки, плюс правила `file`/триггеров | «reload» ≠ «перечитать настройки в памяти» |
-| `SIGHUP` | демон игнорирует | перезагрузка конфигурации — через procd или API `vpnmanager.reload` |
-| `stdout 1`/`stderr 1` | вывод в syslog (`logread`) | отдельный файл лога демона не создаётся |
+| `respawn <threshold> <timeout> <retry>` | a process that lived less than `threshold` is considered crashed; after `retry` fast crashes respawn stops; a process that lived longer than `threshold` is restarted unconditionally and the counter resets | `3600 5 5` is retained; the sixth fast failure leaves the service stopped |
+| `procd_set_param file <path>` | the file(s) are hashed; `reload` restarts the instance only if the hash changed | change to `settings.json` + `reload` = restart; **no automatic** reread on file change |
+| `procd_add_reload_trigger "<uci>"` | a `config.change` event for a UCI package calls `/etc/init.d/<svc> reload` | the daemon does not read UCI; the trigger is useful only if UCI affects startup (see §7.3) |
+| `reload` (rc.common) | calls `reload_service`; by default stop/start only when the computed command line changed, plus `file`/trigger rules | “reload” ≠ “reread settings in memory” |
+| `SIGHUP` | daemon ignores it | configuration reload — through procd or the API `vpnmanager.reload` |
+| `stdout 1`/`stderr 1` | output to syslog (`logread`) | no separate daemon log file is created |
 
-### 7.3. Три понятия «включено» — разделены `[У]` (Q-1, 29.11.2026)
+### 7.3. Three “enabled” concepts — separated `[У]` (Q-1, 29.11.2026)
 
-| Понятие | Где сейчас | Что означает | Решение `[У]` |
+| Concept | Where now | What it means | Decision `[У]` |
 |---|---|---|---|
-| Автозапуск демона при загрузке | симлинк `/etc/rc.d/S95vpnmanager` (`/etc/init.d/vpnmanager enable`) | запускать ли `vpnmand` после ребута | **единственный** переключатель — штатный rc.common; автозапуск включается при первой установке эксплуатационного APK; при обновлении ранее выбранное администратором состояние сохраняется |
-| `option enabled` в `/etc/config/vpnmanager` | файл пакета, значение `0` | сейчас никем не читается; при сохранении стал бы вторым источником истины | **удаляется** как самостоятельный переключатель; сам файл в v1 не создаётся и не поставляется (O-3); UI и код его не читают |
-| Пользовательский `intent` | `settings.json` (№13 §1) | хочет ли пользователь, чтобы VPN работал | единственный источник истины; `/etc/vpnmanager/settings.json`; фактическое состояние — только через Snapshot |
+| Daemon autostart on boot | symlink `/etc/rc.d/S95vpnmanager` (`/etc/init.d/vpnmanager enable`) | whether to start `vpnmand` after reboot | **the only** switch — standard rc.common; autostart is enabled on first installation of the operational APK; on upgrade the administrator’s previously chosen state is preserved |
+| `option enabled` in `/etc/config/vpnmanager` | package file, value `0` | currently read by nobody; if retained it would become a second source of truth | **removed** as an independent switch; the file itself is not created or shipped in v1 (O-3); UI and code do not read it |
+| User `intent` | `settings.json` (No. 13 §1) | whether the user wants VPN to work | single source of truth; `/etc/vpnmanager/settings.json`; actual state — only through Snapshot |
 
-Следствия, которые нельзя смешивать:
+Consequences that must not be mixed:
 
-1. **Демон работает при `intent=disabled`.** Автозапуск демона не включает VPN: после загрузки роутера `vpnmand` может работать, когда VPN выключен пользователем. Иначе UI не сможет включить VPN, а статус станет недоступен.
-2. **Автозапуск не равен включению.** «Выключено пользователем» — состояние сервиса (движок остановлен, правила сняты), а не отсутствие демона.
-3. **Обновление пакета не сбрасывает автозапуск.** Если администратор его отключил, обновление не создаёт ссылку заново.
-4. **Второго источника истины нет.** Ни UCI, ни файл в `/etc/config` не дублируют `intent`, стратегию, серверы или профили.
+1. **The daemon runs with `intent=disabled`.** Daemon autostart does not turn on VPN: after router boot `vpnmand` may run when VPN is disabled by the user. Otherwise the UI could not turn VPN on and status would become unavailable.
+2. **Autostart is not “enabled”.** “Disabled by user” is a service state (engine stopped, rules removed), not absence of the daemon.
+3. **Package upgrade does not reset autostart.** If the administrator disabled it, the upgrade does not recreate the symlink.
+4. **No second source of truth.** Neither UCI nor a file in `/etc/config` duplicates `intent`, strategy, servers or profiles.
 
-**Остальные UCI-настройки.** После удаления `option enabled` пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет (демон UCI не читает). Решением O-3 файл `/etc/config/vpnmanager` в v1 не создаётся и не поставляется (§9.5); удаление файла из пакета и init-скрипта — работа R3; в №59 файлы пакета не менялись, в №75 UCI-триггер и файл удалены.
+**Other UCI settings.** After removal of `option enabled` there are no user parameters that the daemon would read. `procd_add_reload_trigger "vpnmanager"` does not affect startup (the daemon does not read UCI). Resolution O-3: the file `/etc/config/vpnmanager` is not created or shipped in v1 (§9.5); removal of the file from the package and init script is work R3; in No. 59 package files were not changed, in No. 75 the UCI trigger and file were removed.
 
-Следствия для init-скрипта (будущее задание, в №56/№57 не меняется): убрать `option enabled`, заменить `procd_set_param file` на фактический файл настроек (`/etc/vpnmanager/settings.json`), пересмотреть `procd_add_reload_trigger`, передать `-runtime-dir /tmp/vpnmanager`, создать каталог `/var/run/vpn-manager` с правами `0700`.
+Consequences for the init script (future task; not changed in No. 56/No. 57): remove `option enabled`, replace `procd_set_param file` with the actual settings file (`/etc/vpnmanager/settings.json`), reconsider `procd_add_reload_trigger`, pass `-runtime-dir /tmp/vpnmanager`, create directory `/var/run/vpn-manager` with mode `0700`.
 
-### 7.4. Схема состояний сервиса `vpnmand` под procd
+### 7.4. State machine of service `vpnmand` under procd
 
-Схема ниже описывает жизненный цикл родительского демона `vpnmand` под procd.
-Состояния `crashed`/`starting`/`failed` относятся **только** к `vpnmand`, не к
-дочернему процессу Xray. Неожиданное завершение Xray при живом `vpnmand` не
-вызывает procd respawn и не переводит `vpnmand` в `crashed`: см. §8.2 и D-16.
+The scheme below describes the lifecycle of the parent daemon `vpnmand` under procd.
+States `crashed`/`starting`/`failed` apply **only** to `vpnmand`, not to the
+child Xray process. Unexpected termination of Xray while `vpnmand` is alive does
+not trigger procd respawn and does not put `vpnmand` into `crashed`: see §8.2 and D-16.
 
 ```mermaid
 stateDiagram-v2
     [*] --> stopped
     stopped --> starting: procd start / boot (rc.d)
     starting --> running: Core.Start ok
-    starting --> degraded: Core.Start error (диагностический режим)
-    running --> degraded: ошибка модуля / ENGINE_DOWN
-    degraded --> running: успешное восстановление
+    starting --> degraded: Core.Start error (diagnostic mode)
+    running --> degraded: module error / ENGINE_DOWN
+    degraded --> running: successful recovery
     running --> stopping: SIGTERM (procd stop)
     degraded --> stopping: SIGTERM
-    stopping --> stopped: Core.Stop ok (≤10 с)
-    running --> crashed: аварийное завершение vpnmand
-    degraded --> crashed: аварийное завершение vpnmand
-    crashed --> starting: procd respawn (≤5 быстрых)
-    crashed --> failed: retry исчерпан (6-й отказ)
-    failed --> starting: только явное действие
+    stopping --> stopped: Core.Stop ok (≤10 s)
+    running --> crashed: abnormal termination of vpnmand
+    degraded --> crashed: abnormal termination of vpnmand
+    crashed --> starting: procd respawn (≤5 fast)
+    crashed --> failed: retry exhausted (6th failure)
+    failed --> starting: only explicit action
 ```
 
-| Событие | Поведение |
+| Event | Behaviour |
 |---|---|
-| Загрузка | `rc.d` запускает `vpnmand`; конфигурация читается один раз; невалидная конфигурация **не** завершает процесс (`config=Invalid`, `DEGRADED`) |
-| Ручной запуск | `/etc/init.d/vpnmanager start`; повторный запуск при работающем экземпляре — no-op procd |
-| Старт при занятой блокировке Xray | `vpnmand` остаётся работающим в диагностическом `DEGRADED` с причиной в Report; второй экземпляр не стартует, чужой процесс не завершается; бесконечного respawn-цикла нет (§8.2.1) |
-| `stop` | `SIGTERM` → Core выполняет graceful shutdown (до 10 с) и ожидает остановки ubus (до 5 с); init задаёт `term_timeout 20` (5 с запаса). Фактическое поведение под procd остаётся `[Т]` до E-05. |
-| `reload` | перезапуск только при изменении наблюдаемого файла; иначе no-op |
-| `restart` | stop + start, безусловно |
-| Ошибка конфигурации | процесс жив, `ConfigInvalid`, API доступен, сеть не меняется |
-| Падение процесса `vpnmand` | procd respawn по `3600 5 5`; после исчерпания — `failed`, состояние `DEGRADED/ENGINE_DOWN`, политика сохраняется, DIRECT не включается |
-| Завершение во время длительной операции | транзакция помечается `interrupted`; при старте выполняется recovery (незавершённая транзакция отбрасывается, last-good восстанавливается) |
-| Остановка Xray | `SIGTERM` дочернему процессу, ожидание, при необходимости `SIGKILL`; `flock` освобождается ядром |
+| Boot | `rc.d` starts `vpnmand`; configuration is read once; invalid configuration **does not** terminate the process (`config=Invalid`, `DEGRADED`) |
+| Manual start | `/etc/init.d/vpnmanager start`; repeated start while an instance runs is a procd no-op |
+| Start with Xray lock held | `vpnmand` remains running in diagnostic `DEGRADED` with reason in Report; a second instance does not start, the foreign process is not terminated; no infinite respawn cycle (§8.2.1) |
+| `stop` | `SIGTERM` → Core performs graceful shutdown (up to 10 s) and waits for ubus stop (up to 5 s); init sets `term_timeout 20` (5 s margin). Actual behaviour under procd remains `[Т]` until E-05. |
+| `reload` | restart only if the watched file changed; otherwise no-op |
+| `restart` | stop + start, unconditionally |
+| Configuration error | process stays alive, `ConfigInvalid`, API available, network unchanged |
+| `vpnmand` process crash | procd respawn by `3600 5 5`; after exhaustion — `failed`, state `DEGRADED/ENGINE_DOWN`, policy preserved, DIRECT not enabled |
+| Termination during a long operation | transaction marked `interrupted`; on start recovery runs (unfinished transaction discarded, last-good restored) |
+| Xray stop | `SIGTERM` to child process, wait, `SIGKILL` if necessary; `flock` released by kernel |
 
-### 7.5. Что проверяется где
+### 7.5. What is checked where
 
-| Проверка | Host/mock | Только устройство |
+| Check | Host/mock | Device only |
 |---|---|---|
-| Разбор аргументов, `SIGHUP`-игнор, `SIGTERM`-остановка | да (юнит-тесты `runWith`) | — |
-| `respawn 3600 5 5`, исчерпание retry, сброс счётчика | — | да (`RT-21`) |
-| Семантика `reload` и `procd_set_param file` | частично: контейнер с procd | да (версия procd прошивки) |
-| `stdout/stderr` → syslog | — | да |
-| Создание `/var/run/vpn-manager` с 0700 до первого старта | — | да |
-| recovery после аварии в каждой фазе P0–P8 | mock-транзакции | да (`RT-22`) |
+| Argument parsing, `SIGHUP` ignored, `SIGTERM` stop | yes (unit tests `runWith`) | — |
+| `respawn 3600 5 5`, retry exhaustion, counter reset | — | yes (`RT-21`) |
+| Semantics of `reload` and `procd_set_param file` | partly: container with procd | yes (firmware procd version) |
+| `stdout/stderr` → syslog | — | yes |
+| Creation of `/var/run/vpn-manager` with 0700 before first start | — | yes |
+| Recovery after a crash in each phase P0–P8 | mock transactions | yes (`RT-22`) |
 
 ---
 
-## 8. Singleton и владение процессами
+## 8. Singleton and process ownership
 
 ### 8.1. `vpnmand`
 
-Один экземпляр запускается procd. Второй механизм блокировки **не добавляется**: конкурирующие lock-файлы создают ложную уверенность и мешают диагностике. Защита от двойного запуска — procd (один instance) и то, что повторная регистрация объектов в ubusd вернула бы `UBUS_STATUS_INVALID_ARGUMENT`/замещение объекта `[Т]`. Дополнительно: при старте демон проверяет, что его объекты ещё не зарегистрированы (иначе — отказ старта с понятной ошибкой), это дешёвая проверка, не являющаяся lock-механизмом `[П]`.
+A single instance is started by procd. A second locking mechanism **is not added**: competing lock files create false confidence and hinder diagnostics. Protection against double start is procd (one instance) and the fact that repeated object registration in ubusd would return `UBUS_STATUS_INVALID_ARGUMENT`/object replacement `[Т]`. Additionally: on startup the daemon checks that its objects are not already registered (otherwise — startup refusal with a clear error); this is a cheap check, not a lock mechanism `[П]`.
 
 ### 8.2. `xray`
 
-Утверждённая модель (решения владельца №3/№4, REQ-172): единственный launcher, kernel `flock` на `/var/run/vpn-manager/xray.lock`, `LOCK_EX | LOCK_NB`, дескриптор без `FD_CLOEXEC`, PID-файл — только диагностика.
+Approved model (owner decisions No. 3/No. 4, REQ-172): a single launcher, kernel `flock` on `/var/run/vpn-manager/xray.lock`, `LOCK_EX | LOCK_NB`, descriptor without `FD_CLOEXEC`, PID file for diagnostics only.
 
-| Шаг | Поведение |
+| Step | Behaviour |
 |---|---|
-| 1. Получение блокировки | launcher открывает lock-файл (`O_CLOEXEC` при открытии, затем `fcntl(F_SETFD, 0)` для снятия `FD_CLOEXEC`) и вызывает `flock(LOCK_EX|LOCK_NB)` |
-| 2. Второй параллельный launcher | `EWOULDBLOCK` → запуск не выполняется, второй процесс Xray не создаётся, работающий не затрагивается; возвращается структурированная ошибка «engine already running» |
-| 3. Передача дескриптора | fd наследуется через `execve`; Go: `cmd.ExtraFiles`/`SysProcAttr` и явная передача нужного fd; в дочернем процессе fd остаётся открытым |
-| 4. Штатное завершение | vpnmand закрывает свой fd после выхода Xray; блокировка снимается, когда закрыт последний дескриптор |
-| 5. Аварийное завершение Xray | ядро снимает блокировку (нет держателей) → следующий запуск возможен |
-| 6. Перезапуск vpnmand | новый launcher пытается взять lock: свободен — обычный запуск; занят — Xray предыдущего поколения ещё жив (см. п.7) |
-| 7. Предотвращение второго Xray | единственная точка запуска + lock; procd управляет **только** `vpnmand`; прямые вызовы `/usr/bin/xray` из других мест запрещены политикой пакета (нет init-скрипта Xray, нет cron-строки) |
-| 8. Процесс, не соответствующий launcher | после захвата lock launcher сверяет `/proc/<pid>/cmdline` и записанный в runtime-метаданных `config_sha256`; при несовпадении — **не** убивает процесс, а фиксирует диагностическое расхождение и отказывается стартовать (`DEGRADED/ENGINE_DOWN`, причина видима) |
-| 9. Неожиданный exit при живом `vpnmand` (D-16) | `vpnmand` остаётся работать, procd не перезапускается, Xray автоматически не стартует; состояние `DEGRADED/ENGINE_DOWN`; новый запуск только по явному административному действию; singleton/lock соблюдается; блокировка освобождается по правилам ядра, но это не даёт автоматического права на запуск нового Xray |
+| 1. Acquiring the lock | launcher opens the lock file (`O_CLOEXEC` on open, then `fcntl(F_SETFD, 0)` to clear `FD_CLOEXEC`) and calls `flock(LOCK_EX|LOCK_NB)` |
+| 2. Second parallel launcher | `EWOULDBLOCK` → launch not performed, no second Xray process is created, the running process is unaffected; a structured error “engine already running” is returned |
+| 3. Passing the descriptor | fd inherited through `execve`; Go: `cmd.ExtraFiles`/`SysProcAttr` and explicit passing of the needed fd; in the child process the fd stays open |
+| 4. Normal termination | vpnmand closes its fd after Xray exits; the lock is released when the last descriptor is closed |
+| 5. Abnormal Xray termination | kernel releases the lock (no holders) → next launch possible |
+| 6. vpnmand restart | new launcher tries to take the lock: free — normal launch; held — Xray of the previous generation is still alive (see item 7) |
+| 7. Preventing a second Xray | single launch point + lock; procd manages **only** `vpnmand`; direct calls to `/usr/bin/xray` from other places are forbidden by package policy (no Xray init script, no cron line) |
+| 8. Process not matching launcher | after acquiring the lock the launcher verifies `/proc/<pid>/cmdline` and `config_sha256` recorded in runtime metadata; on mismatch it **does not** kill the process, records a diagnostic discrepancy and refuses to start (`DEGRADED/ENGINE_DOWN`, reason visible) |
+| 9. Unexpected exit with live `vpnmand` (D-16) | `vpnmand` keeps running, procd is not restarted, Xray is not started automatically; state `DEGRADED/ENGINE_DOWN`; new start only on explicit administrative action; singleton/lock observed; the lock is released by kernel rules, but this does not grant automatic right to start a new Xray |
 
-Решение по «осиротевшему» Xray утверждено — **Refuse** (§8.2.1).
+Decision on “orphaned” Xray is approved — **Refuse** (§8.2.1).
 
-### 8.2.1. Осиротевший Xray — Refuse `[У]` (Q-8, 29.11.2026)
+### 8.2.1. Orphaned Xray — Refuse `[У]` (Q-8, 29.11.2026)
 
-Если новый `vpnmand` обнаруживает занятую блокировку Xray:
+If a new `vpnmand` discovers the Xray lock held:
 
-| № | Поведение |
+| No. | Behaviour |
 |---|---|
-| 1 | второй экземпляр не запускается (`EWOULDBLOCK`) |
-| 2 | существующий процесс **не** принимается под управление автоматически (никакого adopt) |
-| 3 | неизвестный процесс **не** завершается автоматически |
-| 4 | PID-файл не считается доказательством принадлежности процесса |
-| 5 | состояние — диагностическое `DEGRADED`, причина видна в `vpnmanager.diagnostics.report` |
-| 6 | восстановление — только явное административное действие: остановить процесс вручную, затем `restart` службы |
+| 1 | second instance does not start (`EWOULDBLOCK`) |
+| 2 | the existing process is **not** taken under management automatically (no adopt) |
+| 3 | unknown process is **not** terminated automatically |
+| 4 | PID file is not proof of process ownership |
+| 5 | state is diagnostic `DEGRADED`, reason visible in `vpnmanager.diagnostics.report` |
+| 6 | recovery is only an explicit administrative action: stop the process manually, then `restart` the service |
 
-Почему Refuse: launcher не может доказать, что занявшая блокировку программа — именно управляемый Xray с ожидаемым конфигом. `adopt` передал бы управление чужому процессу, а автоматическое убийство по внешним признакам (`cmdline`, PID-файл) опасно и может затронуть процесс, запущенный администратором осознанно.
+Why Refuse: the launcher cannot prove that the program holding the lock is exactly the managed Xray with the expected config. `adopt` would hand control to a foreign process, and automatic killing by external signs (`cmdline`, PID file) is dangerous and may affect a process the administrator started deliberately.
 
-**Демон обязан остаться доступным.** Занятая блокировка — не причина завершения `vpnmand`: при `respawn 3600 5 5` выход дал бы серию быстрых падений и исчерпание retry — демон стал бы недоступен именно тогда, когда нужна диагностика. Поэтому фиксируется расхождение, а не выполняется аварийный выход; бесконечного цикла падений под procd нет.
+**The daemon must remain available.** A held lock is not a reason for `vpnmand` to exit: with `respawn 3600 5 5` an exit would produce a series of fast crashes and retry exhaustion — the daemon would become unavailable exactly when diagnostics are needed. Therefore the discrepancy is recorded, not an emergency exit; there is no infinite crash loop under procd.
 
-**Исследовать до реализации R4 `[Т]`:**
+**To investigate before implementation R4 `[Т]`:**
 
-1. наследование flock-дескриптора: снятие `FD_CLOEXEC` до `execve`, сохранение дескриптора в дочернем процессе, отсутствие случайного закрытия в Go-рантайме и `os/exec`;
-2. поведение при падении `vpnmand`: блокировка остаётся у Xray (он держатель fd), новый `vpnmand` видит её занятой и уходит в `DEGRADED`; проверить на целевой прошивке;
-3. возможность parent-death signal (`PR_SET_PDEATHSIG` / `Pdeathsig` в `SysProcAttr`): применимость ограничена (сигнал привязан к завершению потока-родителя, а не процесса), поэтому он не заменяет `flock` и не считается гарантией — только дополнительная мера после проверки;
-4. безопасная процедура ручной идентификации и остановки: сверка `/proc/<pid>/exe`, `/proc/<pid>/cmdline`, держателя блокировки по `/proc/locks` и `/proc/<pid>/fd`, затем `SIGTERM` и проверка освобождения блокировки. Процедура выполняется администратором; автоматической остановки нет.
+1. flock descriptor inheritance: clearing `FD_CLOEXEC` before `execve`, keeping the descriptor open in the child process, no accidental close in Go runtime and `os/exec`;
+2. behaviour on `vpnmand` crash: the lock stays with Xray (it holds the fd), a new `vpnmand` sees it held and goes to `DEGRADED`; verify on target firmware;
+3. possibility of parent-death signal (`PR_SET_PDEATHSIG` / `Pdeathsig` in `SysProcAttr`): applicability is limited (the signal is bound to termination of the parent thread, not the process), so it does not replace `flock` and is not considered a guarantee — only an additional measure after verification;
+4. safe manual identification and stop procedure: verify `/proc/<pid>/exe`, `/proc/<pid>/cmdline`, the lock holder via `/proc/locks` and `/proc/<pid>/fd`, then `SIGTERM` and verification that the lock is released. The procedure is performed by the administrator; no automatic stop.
 
-`flock` не заменяется PID-файлом ни в одном из сценариев.
+`flock` is not replaced by a PID file in any scenario.
 
-### 8.3. Согласование с №20 §8.1 `[У]` (Q-2)
+### 8.3. Reconciliation with No. 20 §8.1 `[У]` (Q-2)
 
-Противоречие C-2 закрыто решением владельца: **procd управляет только `vpnmand`; Xray — дочерний процесс `vpnmand`, запускаемый единственным launcher**. Независимая procd-служба Xray не создаётся, собственный UCI-переключатель `xray.enabled` не вводится.
+Conflict C-2 is closed by owner decision: **procd manages only `vpnmand`; Xray is a child process of `vpnmand`, started by the single launcher**. No independent procd service for Xray is created, and no own UCI switch `xray.enabled` is introduced.
 
-Формулировка №20 §8.1 «Xray запускается procd как единственный instance» исправлена в рамках №57: единственный instance — это `vpnmand` под procd, а singleton Xray обеспечивает launcher с `flock`. Формулировки №20 §8 п.3 и §8.2 о запуске «через procd» приведены к той же модели; исторические отчёты №48–№53 не переписываются.
+The No. 20 §8.1 wording “Xray is started by procd as a single instance” is corrected within No. 57: the single instance is `vpnmand` under procd, and Xray singleton is provided by the launcher with `flock`. Formulations in No. 20 §8 item 3 and §8.2 about starting “through procd” are brought to the same model; historical reports No. 48–No. 53 are not rewritten.
 
-Разделяются четыре сущности, которые нельзя смешивать: состояние демона (procd/процесс), пользовательский VPN intent (`settings.json`), состояние процесса Xray (launcher/S2) и подтверждённое состояние VPN (S1–S6).
+Four entities that must not be mixed are separated: daemon state (procd/process), user VPN intent (`settings.json`), Xray process state (launcher/S2) and confirmed VPN state (S1–S6).
 
-### 8.4. Технические сценарии (не выполнялись)
+### 8.4. Technical scenarios (not executed)
 
-`RT-18`–`RT-20`, сценарии 137, 142–152 №23 и сценарии отчёта №43 сохраняются как `[Т]`: параллельный запуск не даёт второго процесса; lock освобождается после завершения и повторно захватывается; PID-файл не используется как lock; сохранение fd через `execve`; удержание блокировки Go-процессом; права каталога; отсутствие обходных путей запуска.
+`RT-18`–`RT-20`, scenarios 137, 142–152 of No. 23 and scenarios from report No. 43 are retained as `[Т]`: parallel start does not produce a second process; the lock is released after termination and reacquired; PID file is not used as a lock; fd preservation through `execve`; lock held by the Go process; directory permissions; absence of launch bypass paths.
 
 ---
 
-## 9. Карта конфигурации и Storage
+## 9. Configuration and Storage map
 
-### 9.1. Нормативная модель `[У]` (Q-10, 29.11.2026)
+### 9.1. Normative model `[У]` (Q-10, 29.11.2026)
 
-Четыре уровня, каждый со своим сроком жизни:
+Four levels, each with its own lifetime:
 
-| Уровень | Путь | Содержимое | Переживает ребут |
+| Level | Path | Contents | Survives reboot |
 |---|---|---|---|
-| Встроенные defaults (принадлежат пакету) | `/usr/share/vpnmanager/defaults/` | `settings.json` | да (Flash, пересоздаётся при обновлении пакета) |
-| Постоянные пользовательские данные | `/etc/vpnmanager/` | `settings.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `audit.jsonl`, `last-good/`, `backup/` | да (Flash) |
-| Журналы | `/var/log/vpnmanager/` | `vpnmanager.log`, `xray/access.log`, `xray/error.log` | нет: на стандартной конфигурации OpenWrt `/var` ведёт в `/tmp` (RAM) |
-| Временные runtime-данные | `/tmp/vpnmanager/` | `runtime.json`, `tx/`, временные файлы сборки конфигурации, прочие краткоживущие артефакты; единственной копии конфигурации Xray здесь нет | нет |
-| Блокировки и файлы процессов | `/var/run/vpn-manager/` | `xray.lock` | нет |
+| Built-in defaults (belong to package) | `/usr/share/vpnmanager/defaults/` | `settings.json` | yes (Flash, recreated on package upgrade) |
+| Persistent user data | `/etc/vpnmanager/` | `settings.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `audit.jsonl`, `last-good/`, `backup/` | yes (Flash) |
+| Logs | `/var/log/vpnmanager/` | `vpnmanager.log`, `xray/access.log`, `xray/error.log` | no: on a standard OpenWrt configuration `/var` points to `/tmp` (RAM) |
+| Temporary runtime data | `/tmp/vpnmanager/` | `runtime.json`, `tx/`, temporary files for config build, other short-lived artifacts; there is no single copy of the Xray config here | no |
+| Locks and process files | `/var/run/vpn-manager/` | `xray.lock` | no |
 
-Правила:
+Rules:
 
-1. Storage — единственный писатель постоянных данных; запись атомарна (tmp → `fsync` → `rename` → `fsync` каталога) `[Т]` для overlay.
-2. Права: каталоги `0700`; конфигурация Xray и файлы с секретами `0600`; остальные — по №13 §2.
-3. `/var/lib/vpnmanager` не используется: у U9 нет данных, которым место в `/var/lib`. Дополнительные каталоги постоянного состояния без доказанной необходимости не создаются.
-4. `persistent-var` не включается ради логов: логи остаются в RAM и теряются при перезагрузке.
-5. **Восстановление после отключения питания.** Единственное доказательство применённого постоянного изменения не может храниться только в RAM: `tx/` живёт в `/tmp`, поэтому после ребута незавершённая транзакция считается `interrupted`, а источником истины о последней рабочей конфигурации остаётся last-good на Flash. При старте демон читает `settings.json`/last-good, отбрасывает незавершённую транзакцию, не «догадывается» о её завершении и не объявляет откат успешным без подтверждённого запуска. Отдельная база состояния и второй журнал транзакций не создаются.
-6. `schema.json` — служебный файл версии схемы по №13 §2; в перечне Q-10 он не назван, но остаётся в `/etc/vpnmanager/`.
+1. Storage is the sole writer of persistent data; writes are atomic (tmp → `fsync` → `rename` → `fsync` directory) `[Т]` for overlay.
+2. Permissions: directories `0700`; Xray configuration and files with secrets `0600`; the rest per No. 13 §2.
+3. `/var/lib/vpnmanager` is not used: U9 has no data that belongs in `/var/lib`. Additional persistent state directories are not created without proven need.
+4. `persistent-var` is not enabled for logs: logs stay in RAM and are lost on reboot.
+5. **Recovery after power loss.** The only proof of an applied persistent change cannot be stored only in RAM: `tx/` lives in `/tmp`, so after reboot an unfinished transaction is considered `interrupted`, and the source of truth about the last working configuration remains last-good on Flash. On startup the daemon reads `settings.json`/last-good, discards the unfinished transaction, does not “guess” about its completion and does not declare rollback successful without a confirmed start. No separate state database or second transaction journal is created.
+6. `schema.json` is a service file for schema version per No. 13 §2; it is not named in the Q-10 list but remains in `/etc/vpnmanager/`.
 
-### 9.2. Расхождения (факт)
+### 9.2. Discrepancies (fact)
 
-| № | Что | Где сейчас | Норматив | Статус после №57 |
+| No. | What | Where now | Normative | Status after No. 57 |
 |---|---|---|---|---|
-| C-4 | `config.json` | `cmd/vpnmand/main.go`, `files/init.d/vpnmanager` | `/etc/vpnmanager/settings.json` | **закрыто в R3 (№75)**: CLI и init используют `settings.json`; legacy `config.json` мигрируется однократно с резервной копией |
-| C-5 | `/var/lib/vpnmanager` | код и init | `/tmp/vpnmanager` (Q-10) | **закрыто в R3 (№75)**: `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не используется |
-| C-1 | `/etc/xray/config.json` | №11 §5 (устаревшая формулировка пути) | `/etc/vpnmanager/xray/config.json` (Q-3, решено 29.11.2026) | **решено**; измерение восстановления §9.4.1 остаётся |
-| C-3 | `/var/log/Xray/access.log`, `/var/log/Xray/error.log` | analysis/52 §9.6 | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | решение `[У]`; analysis/52 §9.6 и №13 приведены заданиями №58–№59 |
-| C-6 | `option enabled '0'` | `files/vpnmanager.config` | не определён ни в одном документе; дублирует rc.d и `intent` | **закрыто в R3 (№75)**: файл удалён из репозитория, init UCI не читает, триггер снят |
+| C-4 | `config.json` | `cmd/vpnmand/main.go`, `files/init.d/vpnmanager` | `/etc/vpnmanager/settings.json` | **closed in R3 (No. 75)**: CLI and init use `settings.json`; legacy `config.json` migrated once with a backup copy |
+| C-5 | `/var/lib/vpnmanager` | code and init | `/tmp/vpnmanager` (Q-10) | **closed in R3 (No. 75)**: `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` not used |
+| C-1 | `/etc/xray/config.json` | No. 11 §5 (outdated path wording) | `/etc/vpnmanager/xray/config.json` (Q-3, decided 29.11.2026) | **resolved**; recovery measurement §9.4.1 remains |
+| C-3 | `/var/log/Xray/access.log`, `/var/log/Xray/error.log` | analysis/52 §9.6 | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | decision `[У]`; analysis/52 §9.6 and No. 13 updated by tasks No. 58–No. 59 |
+| C-6 | `option enabled '0'` | `files/vpnmanager.config` | not defined in any document; duplicates rc.d and `intent` | **closed in R3 (No. 75)**: file removed from repository, init does not read UCI, trigger removed |
 
-### 9.3. Таблица путей и решений
+### 9.3. Path table and decisions
 
-| Данные | В коде | В init | Нормативный путь | Назначение | Flash/RAM | Владелец | Требуемое изменение | После ребута |
+| Data | In code | In init | Normative path | Purpose | Flash/RAM | Owner | Required change | After reboot |
 |---|---|---|---|---|---|---|---|---|
-| Настройки + `intent` | `-config /etc/vpnmanager/config.json` | `CONFIG=` | `/etc/vpnmanager/settings.json` | intent, стратегия, override, `direct_on_failure`, автообновление, UDP allowlist, логи | Flash | Storage | переименовать флаг/путь; миграция `config.json` → `settings.json` (однократная, при первом старте) | сохраняется |
-| Подписки/серверы/профили/назначения/устройства | — | — | `/etc/vpnmanager/{subscriptions,servers,profiles,assignments,devices}.json` | пользовательские данные | Flash | Storage | создать при первом запуске демона, не в пакете | сохраняется |
-| Схема | — | — | `/etc/vpnmanager/schema.json` | `schema_version`, миграции | Flash | Storage | — | сохраняется |
-| Аудит | — | — | `/etc/vpnmanager/audit.jsonl` | изменения настроек | Flash | Storage | — | сохраняется |
-| last-good | — | — | `/etc/vpnmanager/last-good/` | последняя рабочая конфигурация | Flash | Storage | — | сохраняется |
-| Backup | — | — | `/etc/vpnmanager/backup/` | архивы `0600` | Flash | Storage | — | сохраняется |
-| Runtime-снимок | `-state-dir /var/lib/vpnmanager` | `STATE_DIR=` | `/tmp/vpnmanager/runtime.json` | вычисленные признаки (не истина) | RAM | Core | заменить флаг на `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не использовать | теряется (by design) |
-| Журнал транзакций | — | — | `/tmp/vpnmanager/tx/<tx_id>.json` | фазы P0–P8 | RAM | Transaction | — | теряется; recovery при старте |
-| Конфигурация Xray | — | — | `/etc/vpnmanager/xray/config.json` (Q-3, решено) | постоянная сгенерированная конфигурация, `0600`, `root:root` | Flash | Xray Manager | ADR-01: временный файл → валидация той же версией Xray → атомарная замена; без записи при неизменившемся содержимом | сохраняется |
-| Журнал демона | — | — | `/var/log/vpnmanager/vpnmanager.log` (Q-4) | журнал приложения | RAM (`/var`→`/tmp`) | приложение | §9.6 | теряется |
-| Логи Xray | — | — | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | два Xray-лога | RAM (`/var`→`/tmp`) | Xray (пишет), приложение читает | ADR-02, §9.6 | теряются |
-| Lock Xray | — | — | `/var/run/vpn-manager/xray.lock` | `flock` | RAM | Launcher | каталог `0700` создаётся до старта | освобождается ядром |
-| UCI `/etc/config/vpnmanager` | не читается | не читается | не создаётся и не поставляется (O-3) | второго источника настроек нет | — | — | **сделано в R3 (№75)**: `files/vpnmanager.config` удалён, init UCI не использует | — |
+| Settings + `intent` | `-config /etc/vpnmanager/config.json` | `CONFIG=` | `/etc/vpnmanager/settings.json` | intent, strategy, override, `direct_on_failure`, auto-update, UDP allowlist, logs | Flash | Storage | rename flag/path; migration `config.json` → `settings.json` (once, on first start) | preserved |
+| Subscriptions/servers/profiles/assignments/devices | — | — | `/etc/vpnmanager/{subscriptions,servers,profiles,assignments,devices}.json` | user data | Flash | Storage | created on first daemon start, not in package | preserved |
+| Schema | — | — | `/etc/vpnmanager/schema.json` | `schema_version`, migrations | Flash | Storage | — | preserved |
+| Audit | — | — | `/etc/vpnmanager/audit.jsonl` | settings changes | Flash | Storage | — | preserved |
+| last-good | — | — | `/etc/vpnmanager/last-good/` | last working configuration | Flash | Storage | — | preserved |
+| Backup | — | — | `/etc/vpnmanager/backup/` | archives `0600` | Flash | Storage | — | preserved |
+| Runtime snapshot | `-state-dir /var/lib/vpnmanager` | `STATE_DIR=` | `/tmp/vpnmanager/runtime.json` | computed indicators (not truth) | RAM | Core | replace flag with `-runtime-dir /tmp/vpnmanager`; do not use `/var/lib/vpnmanager` | lost (by design) |
+| Transaction journal | — | — | `/tmp/vpnmanager/tx/<tx_id>.json` | phases P0–P8 | RAM | Transaction | — | lost; recovery on start |
+| Xray configuration | — | — | `/etc/vpnmanager/xray/config.json` (Q-3, decided) | permanent generated configuration, `0600`, `root:root` | Flash | Xray Manager | ADR-01: temporary file → validation by the same Xray version → atomic replacement; no write when content unchanged | preserved |
+| Daemon log | — | — | `/var/log/vpnmanager/vpnmanager.log` (Q-4) | application log | RAM (`/var`→`/tmp`) | application | §9.6 | lost |
+| Xray logs | — | — | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | two Xray logs | RAM (`/var`→`/tmp`) | Xray (writes), application reads | ADR-02, §9.6 | lost |
+| Xray lock | — | — | `/var/run/vpn-manager/xray.lock` | `flock` | RAM | Launcher | directory `0700` created before start | released by kernel |
+| UCI `/etc/config/vpnmanager` | not read | not read | not created or shipped (O-3) | no second settings source | — | — | **done in R3 (No. 75)**: `files/vpnmanager.config` removed, init does not use UCI | — |
 
-### 9.4. ADR по путям: `[У]` (Q-4, Q-10) и `[П]` предварительно (Q-3)
+### 9.4. ADR on paths: `[У]` (Q-4, Q-10) and `[П]` preliminary (Q-3)
 
-**ADR-01. Где лежит сгенерированный конфиг Xray — `[У]` (решение владельца 29.11.2026).**
+**ADR-01. Where the generated Xray config lives — `[У]` (owner decision 29.11.2026).**
+- The permanent path is approved: `/etc/vpnmanager/xray/config.json`. This is a permanent generated configuration, not a temporary runtime file.
+- Owner `root:root`, mode `0600`; directory `/etc/vpnmanager/xray/` — `0700`.
+- Xray is started with the explicit argument `-config /etc/vpnmanager/xray/config.json`; the path is not computed implicitly.
+- The configuration is generated from VPN Manager’s persistent data; the sole writer is Xray Manager.
+- Write order: temporary file in the same directory → validation by the same Xray version that will be launched → atomic replacement. On failed generation or validation the previous working configuration remains untouched; when content is unchanged no rewrite is performed.
+- Previous variants — `/tmp/vpnmanager/xray/config.json` (No. 13, rev. 2) and `/etc/xray/config.json` (No. 11 §5) — are **not used** as the primary path. `/tmp/vpnmanager/` remains for runtime data and temporary files, but not for the single copy of the configuration needed to start VPN.
+- The path choice is no longer an open question Q-3. What remains mandatory is the measurement §9.4.1: VPN recovery time after reboot, including generation, validation and Xray startup.
 
-- Утверждён постоянный путь: `/etc/vpnmanager/xray/config.json`. Это постоянная сгенерированная конфигурация, а не временный runtime-файл.
-- Владелец `root:root`, права `0600`; каталог `/etc/vpnmanager/xray/` — `0700`.
-- Xray запускается с явным аргументом `-config /etc/vpnmanager/xray/config.json`; путь не вычисляется неявно.
-- Конфигурация генерируется из постоянных данных VPN Manager; единственный писатель — Xray Manager.
-- Порядок записи: временный файл в том же каталоге → проверка средствами той же версии Xray, которая будет запущена → атомарная замена. При неудачной генерации или проверке прежняя рабочая конфигурация остаётся нетронутой; при неизменившемся содержимом повторная запись не выполняется.
-- Прежние варианты — `/tmp/vpnmanager/xray/config.json` (№13, ред. 2) и `/etc/xray/config.json` (№11 §5) — как основной путь **не используются**. `/tmp/vpnmanager/` остаётся для runtime-данных и временных файлов, но не для единственной копии конфигурации, нужной для запуска VPN.
-- Выбор пути больше не является открытым вопросом Q-3. Обязательным остаётся измерение §9.4.1: время восстановления VPN после перезагрузки, включая генерацию, валидацию и запуск Xray.
+**ADR-02. Xray log path.**
 
-**ADR-02. Путь Xray-логов.**
+- Approved (Q-4, 29.11.2026): `/var/log/vpnmanager/` with `vpnmanager.log` and subdirectory `xray/{access,error}.log`.
+- On a standard OpenWrt configuration `/var` is a link to `/tmp`, so logs physically reside in RAM; `persistent-var` is not enabled for logs.
+- Previous variants (`/tmp/vpnmanager/logs/` per No. 13 and `/var/log/Xray/*` per analysis/52 §9.6) are replaced. analysis/52 §9.6 was updated by task No. 58, No. 13 §2 by task No. 59; the old wording is not used as current.
 
-- Утверждено (Q-4, 29.11.2026): `/var/log/vpnmanager/` с `vpnmanager.log` и подкаталогом `xray/{access,error}.log`.
-- На стандартной конфигурации OpenWrt `/var` — ссылка на `/tmp`, поэтому логи физически находятся в RAM; `persistent-var` ради логов не включается.
-- Прежние варианты (`/tmp/vpnmanager/logs/` по №13 и `/var/log/Xray/*` по analysis/52 §9.6) заменены. analysis/52 §9.6 приведён заданием №58, №13 §2 — заданием №59; старая формулировка как действующая не используется.
+**ADR-03. `/var/lib/vpnmanager` is not used `[У]` (Q-10).** In U9 there is no data that belongs in `/var/lib` (persistent — `/etc/vpnmanager`, logs — `/var/log/vpnmanager`, temporary — `/tmp/vpnmanager`, locks — `/var/run/vpn-manager`). Flag `-state-dir` is evaluated for replacement with `-runtime-dir`; the CLI change is made only during subsequent implementation, the directory is not created.
 
-**ADR-03. `/var/lib/vpnmanager` не используется `[У]` (Q-10).** В U9 нет данных, которым место в `/var/lib` (постоянные — `/etc/vpnmanager`, журналы — `/var/log/vpnmanager`, временные — `/tmp/vpnmanager`, блокировки — `/var/run/vpn-manager`). Флаг `-state-dir` оценивается к замене на `-runtime-dir`; изменение CLI выполняется только при последующей реализации, каталог не создаётся.
+### 9.4.1. Recovery measurement after reboot (not performed) `[Т]`
 
-### 9.4.1. Измерение восстановления после перезагрузки (не выполнялось) `[Т]`
+The Xray config path is approved (ADR-01) and is not the subject of measurement. The measurement remains mandatory for verifying VPN recovery time after reboot with a permanent config `/etc/vpnmanager/xray/config.json`: reading persistent data, generating the configuration, validating it and starting Xray.
 
-Путь конфигурации Xray утверждён (ADR-01) и предметом измерения не является. Измерение остаётся обязательным для проверки времени восстановления VPN после перезагрузки при постоянном конфиге `/etc/vpnmanager/xray/config.json`: чтение постоянных данных, генерация конфигурации, её валидация и запуск Xray.
+Measured points (timestamps from boot start):
 
-Измеряемые точки (временные метки от старта загрузки):
+1. OpenWrt boot;
+2. `vpnmand` start;
+3. reading persistent data;
+4. Xray config generation;
+5. Xray start;
+6. connection completion;
+7. confirmed transition to `ACTIVE`.
 
-1. загрузка OpenWrt;
-2. старт `vpnmand`;
-3. чтение постоянных данных;
-4. генерация конфигурации Xray;
-5. запуск Xray;
-6. завершение подключения;
-7. подтверждённый переход в `ACTIVE`.
+Measurement rules: same server set and strategy, several repeats, median and spread recorded; separately — config write time on Flash and behaviour when content is unchanged. The result is documented in a report and then fixed in this section. Unsatisfactory recovery time is grounds for a separate owner decision, not for silently moving the configuration back to RAM.
 
-Правила измерения: одинаковый набор серверов и стратегия, несколько повторов, фиксируются медиана и разброс; отдельно — время записи конфигурации на Flash и поведение при неизменившемся содержимом. Результат оформляется отчётом и затем фиксируется в этом разделе. Неудовлетворительное время восстановления — повод для отдельного решения владельца, а не для молчаливого возврата конфигурации в RAM.
+### 9.5. No project UCI file: `/etc/config/vpnmanager` `[У]` (Q-1, O-3)
 
-### 9.5. UCI-файла проекта нет: `/etc/config/vpnmanager` `[У]` (Q-1, O-3)
+Approved: `option enabled` is removed as an independent switch; autostart is managed by standard `rc.common`, VPN intent only by `settings.json`. There is no second source of truth for `intent`, strategy, servers or profiles.
 
-Утверждено: `option enabled` удаляется как самостоятельный переключатель; автозапуск управляется штатным `rc.common`, VPN intent — только `settings.json`. Второго источника истины для `intent`, стратегии, серверов или профилей нет.
+**Owner decision 29.11.2026 (O-3):** `/etc/config/vpnmanager` is **not created and not shipped** in v1. Application settings are stored in JSON in `/etc/vpnmanager/` — this is the only source of VPN Manager configuration. UCI is not used as a second source of the same settings; LuCI manages them through the agreed ubus API; `procd` manages the daemon lifecycle; autostart through standard `enable`/`disable` is not mixed with VPN intent. Absence of a UCI file does not mean absence of a standard procd service.
 
-**Решение владельца 29.11.2026 (O-3):** `/etc/config/vpnmanager` в v1 **не создаётся и не поставляется**. Настройки приложения хранятся в JSON в `/etc/vpnmanager/` — это единственный источник конфигурации VPN Manager. UCI не используется как второй источник тех же настроек; LuCI управляет ими через согласованный ubus API; `procd` управляет жизненным циклом демона; автозапуск через штатные `enable`/`disable` не смешивается с VPN intent. Отсутствие UCI-файла не означает отсутствия стандартной procd-службы.
+Review of other UCI settings: no user parameters remain that the daemon would read. `procd_add_reload_trigger "vpnmanager"` does not affect startup, so it is not a reason to keep the file. Removal of the file from the package and init script is work R3; in documentation task No. 59 package files were not changed, in No. 75 `files/vpnmanager.config` was removed and UCI is not used in init. Verify on implementation: standard autostart enable on install works without conffile.
 
-Проверка остальных UCI-настроек: пользовательских параметров, которые читал бы демон, не остаётся. `procd_add_reload_trigger "vpnmanager"` на запуск не влияет, поэтому и он не является причиной сохранять файл. Удаление файла из состава пакета и init-скрипта — работа R3; в документационной задаче №59 файлы пакета не менялись, в №75 `files/vpnmanager.config` удалён и UCI в init не используется. Проверить при реализации: штатное включение автозапуска при установке работает без conffile.
+If autostart must be changed from the UI, it is done through `rc.common` (`/etc/init.d/vpnmanager enable|disable`), not through `option enabled`.
 
-Если автозапуск нужно менять из UI, это делается через `rc.common` (`/etc/init.d/vpnmanager enable|disable`), а не через `option enabled`.
+### 9.6. Logs `[У]`: path (Q-4) and limits (O-2)
 
-### 9.6. Журналы `[У]`: путь (Q-4) и лимиты (O-2)
-
-Структура:
+Structure:
 
 ```text
 /var/log/vpnmanager/
@@ -612,580 +611,578 @@ stateDiagram-v2
         error.log
 ```
 
-Утверждено: путь `/var/log/vpnmanager/`; на стандартной конфигурации OpenWrt `/var` — ссылка на `/tmp`, поэтому логи физически находятся в RAM и теряются при перезагрузке; `persistent-var` ради логов не включается; секретов в логах нет (URL с токеном, UUID, ключи REALITY маскируются).
+Approved: path `/var/log/vpnmanager/`; on a standard OpenWrt configuration `/var` is a link to `/tmp`, so logs physically reside in RAM and are lost on reboot; `persistent-var` is not enabled for logs; no secrets in logs (URL with token, UUID, REALITY keys are masked).
 
-Утверждённые лимиты (O-2, 29.11.2026) — одинаковый фиксированный порог для всех трёх файлов:
+Approved limits (O-2, 29.11.2026) — the same fixed threshold for all three files:
 
-| Файл | Порог ротации | Архивов | Максимум на диске |
+| File | Rotation threshold | Archives | Maximum on disk |
 |---|---|---|---|
-| `vpnmanager.log` | 1 MB | 1 сжатый | ~2 MB |
-| `xray/access.log` | 1 MB | 1 сжатый | ~2 MB |
-| `xray/error.log` | 1 MB | 1 сжатый | ~2 MB |
-| **Итого** | — | — | **≤ 6 MB** |
+| `vpnmanager.log` | 1 MB | 1 compressed | ~2 MB |
+| `xray/access.log` | 1 MB | 1 compressed | ~2 MB |
+| `xray/error.log` | 1 MB | 1 compressed | ~2 MB |
+| **Total** | — | — | **≤ 6 MB** |
 
-Правила O-2:
+O-2 rules:
 
-- Порог одинаков для всех трёх файлов, пользователь его не меняет; `get_rotation` остаётся методом только для чтения и возвращает порог, время последнего запуска и результат; `set_rotation` из API-контракта и LuCI удалён.
-- Порог — условие запуска ротации, а не строгий максимальный размер файла: при `daily` + `minsize` файл может вырасти больше 1 MB до очередной суточной проверки.
-- Пиковое потребление RAM при ротации не измерено; фактический расход памяти остаётся отдельной проверкой W-15.
+- The threshold is the same for all three files; the user does not change it; `get_rotation` remains a read-only method returning the threshold, time of last run and result; `set_rotation` is removed from the API contract and LuCI.
+- The threshold is a condition for starting rotation, not a strict maximum file size: with `daily` + `minsize` the file may grow beyond 1 MB until the next daily check.
+- Peak RAM consumption during rotation is not measured; actual memory usage remains a separate W-15 check.
 
-Механика — штатный `logrotate`: `daily` + `minsize` (не `size`), `copytruncate` без перезапуска Xray, `compress`, `rotate 1`, отдельный файл `/etc/logrotate.d/vpnmanager`, запуск штатным `crond`. Пакет `logrotate` в текущей прошивке не установлен; включается зависимостью после W-15.
+Mechanics — standard `logrotate`: `daily` + `minsize` (not `size`), `copytruncate` without restarting Xray, `compress`, `rotate 1`, separate file `/etc/logrotate.d/vpnmanager`, launched by standard `crond`. The `logrotate` package is not installed in the current firmware; it is included as a dependency after W-15.
 
-Поведение при заполнении RAM:
+Behaviour when RAM fills:
 
-1. Порог соблюдается по каждому файлу; при ошибке записи приложение не падает и не блокирует операции.
-2. `copytruncate` имеет окно между копированием и усечением — часть строк может потеряться; ограничение не скрывается.
-3. Сжатие требует временного места; при нехватке места ротация пропускается с предупреждением, файл не удаляется, старый архив не перезаписывается молча.
-4. Операциям, которым нужно место (backup, обновление подписки), при нехватке возвращается `VM_ERR_NO_SPACE`; логи автоматически не удаляются.
-5. Собственная подсистема журналирования, ротации и архивирования не создаётся.
-
----
-
-### 9.7. Defaults и миграции настроек `[У]` (O-4, 29.11.2026)
-
-Встроенные defaults поставляются в APK `vpnmanager`: `/usr/share/vpnmanager/defaults/settings.json`. Рабочий файл — `/etc/vpnmanager/settings.json`.
-
-Правила:
-
-1. При первой установке, если рабочего файла нет, он создаётся из defaults.
-2. При обычном обновлении существующий рабочий файл не перезаписывается.
-3. Если при обновлении рабочий файл неожиданно отсутствует, он может быть восстановлен из defaults.
-4. Повреждённый или некорректный JSON не заменяется defaults автоматически: исходный файл сохраняется, ошибка сообщается.
-5. Изменения схемы настроек выполняются отдельными версионированными миграциями с резервным сохранением предыдущего файла.
-6. Defaults не содержат пользовательских секретов и не являются рабочей конфигурацией.
-7. Подготовка настроек завершается до штатного запуска `vpnmand`.
-
-Порядок APK post-install и procd lifecycle проверяется на целевом SDK при реализации (R8; в R3 не проверялся — SDK и procd в окружении отсутствуют); считать конкретный install hook гарантированно выполняющимся до старта службы нельзя.
+1. The threshold is observed per file; on a write error the application does not crash and does not block operations.
+2. `copytruncate` has a window between copying and truncating — some lines may be lost; the limitation is not hidden.
+3. Compression requires temporary space; when space is insufficient rotation is skipped with a warning, the file is not deleted, the old archive is not silently overwritten.
+4. Operations that need space (backup, subscription update) return `VM_ERR_NO_SPACE` when space is insufficient; logs are not deleted automatically.
+5. No own logging, rotation or archiving subsystem is created.
 
 ---
 
-## 10. Xray Manager и Observatory
+### 9.7. Defaults and settings migrations `[У]` (O-4, 29.11.2026)
 
-### 10.1. Границы ответственности
+Built-in defaults are shipped in APK `vpnmanager`: `/usr/share/vpnmanager/defaults/settings.json`. The working file is `/etc/vpnmanager/settings.json`.
 
-| Действие | Xray Manager | Transaction Manager | Core | Policy Manager |
+Rules:
+
+1. On first installation, if the working file is absent, it is created from defaults.
+2. On a normal upgrade the existing working file is not overwritten.
+3. If on upgrade the working file is unexpectedly absent, it may be restored from defaults.
+4. A corrupted or invalid JSON is not replaced by defaults automatically: the original file is preserved, the error is reported.
+5. Schema changes to settings are performed by separate versioned migrations with backup of the previous file.
+6. Defaults contain no user secrets and are not a working configuration.
+7. Settings preparation completes before the normal start of `vpnmand`.
+
+APK post-install and procd lifecycle ordering is verified on the target SDK during implementation (R8; not verified in R3 — SDK and procd are absent from the environment); it cannot be assumed that a specific install hook runs before the service starts.
+
+---
+
+## 10. Xray Manager and Observatory
+
+### 10.1. Responsibility boundaries
+
+| Action | Xray Manager | Transaction Manager | Core | Policy Manager |
 |---|---|---|---|---|
-| `Build` (генерация конфига в `/tmp`) | **владелец** | инициирует | — | — |
-| `Validate` (`xray run -test`) | **владелец** | учитывает результат | — | — |
-| `Preflight` (проверка outbound без политики) | **владелец** | инициирует | — | — |
-| `Start`/`Stop` процесса | **владелец** (через launcher) | — | координирует | — |
-| `flock`/PID/дочерний процесс | **владелец** (launcher) | — | — | — |
-| `VerifyTraffic` (trial) | **владелец** | решает commit/rollback | публикует состояние | ставит/снимает перехват |
-| `Switch` | **владелец** | инициирует | — | сохраняет правила |
-| nftables, mark, `ip rule` | — | — | — | **владелец** |
-| Вычисление состояния S1–S6 | — | — | **владелец** | — |
-| Выбор сервера | Observatory самого Xray | — | отображает | — |
+| `Build` (config generation in `/tmp`) | **owner** | initiates | — | — |
+| `Validate` (`xray run -test`) | **owner** | accounts for result | — | — |
+| `Preflight` (outbound check without policy) | **owner** | initiates | — | — |
+| `Start`/`Stop` of process | **owner** (through launcher) | — | coordinates | — |
+| `flock`/PID/child process | **owner** (launcher) | — | — | — |
+| `VerifyTraffic` (trial) | **owner** | decides commit/rollback | publishes state | sets/removes interception |
+| `Switch` | **owner** | initiates | — | preserves rules |
+| nftables, mark, `ip rule` | — | — | — | **owner** |
+| Computation of states S1–S6 | — | — | **owner** | — |
+| Server selection | Xray’s own Observatory | — | displays | — |
 
-Ни один модуль не обходит владельца ресурса: только Xray Manager пишет конфиг Xray и запускает процесс; только Policy Manager меняет правила; только Storage пишет файлы проекта.
+No module bypasses the resource owner: only Xray Manager writes the Xray config and starts the process; only Policy Manager changes rules; only Storage writes project files.
 
-### 10.2. Сигнатуры (без изменений контракта №11)
+### 10.2. Signatures (without changing No. 11 contract)
 
-`Build`, `Validate`, `Preflight`, `Start`, `Stop`, `VerifyTraffic`, `Switch` — как в №11 §5. Реализация в №56 не начиналась; заглушки этапа 1 возвращают `not_implemented`.
+`Build`, `Validate`, `Preflight`, `Start`, `Stop`, `VerifyTraffic`, `Switch` — as in No. 11 §5. Implementation in No. 56 did not start; stage 1 stubs return `not_implemented`.
 
 ### 10.3. Observatory/gRPC
 
-Утверждено (OQ-14, вариант B): listener только `127.0.0.1:<port>`, в `api.services` — ровно `ObservatoryService`, без Metrics, `/debug/vars`, HTTP API, dokodemo-door, отдельной маршрутизации. Дедлайн одного вызова — 2 с, без автоматических повторов.
+Approved (OQ-14, option B): listener only on `127.0.0.1:<port>`, in `api.services` exactly `ObservatoryService`, without Metrics, `/debug/vars`, HTTP API, dokodemo-door, separate routing. Deadline for one call — 2 s, no automatic retries.
 
-Проверенные по исходнику свойства (не путать с проверкой на устройстве):
+Properties verified against source (do not confuse with on-device verification):
 
-| Свойство | Источник | Статус |
+| Property | Source | Status |
 |---|---|---|
-| `ObservatoryService.GetOutboundStatus(GetOutboundStatusRequest) → GetOutboundStatusResponse{status: ObservationResult}` | `app/observatory/command/command.proto` (тег `v26.9.30`) | подтверждено по исходнику |
-| `ObservationResult.status[]` — `repeated OutboundStatus` | `app/observatory/config.proto` | подтверждено |
-| Поля `OutboundStatus`: `alive`, `delay` (ms), `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | там же | подтверждено |
-| `api.services` принимает имя сервиса; неизвестное имя молча игнорируется | `infra/conf/api.go` (сверка U9-H3) | подтверждено по исходнику |
-| Единицы `last_try_time` (секунды в U9-модели) | требует проверки на целевой сборке | `[Т]` |
-| `ObservatoryService` присутствует в конкретной сборке `xray-core` для 25.12 | не проверялось (пакет удалён заданием №55) | `[Т]` |
+| `ObservatoryService.GetOutboundStatus(GetOutboundStatusRequest) → GetOutboundStatusResponse{status: ObservationResult}` | `app/observatory/command/command.proto` (tag `v26.9.30`) | confirmed against source |
+| `ObservationResult.status[]` — `repeated OutboundStatus` | `app/observatory/config.proto` | confirmed |
+| Fields of `OutboundStatus`: `alive`, `delay` (ms), `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | same | confirmed |
+| `api.services` accepts a service name; unknown name is silently ignored | `infra/conf/api.go` (U9-H3 reconciliation) | confirmed against source |
+| Units of `last_try_time` (seconds in the U9 model) | requires verification on target build | `[Т]` |
+| Presence of `ObservatoryService` in the specific `xray-core` build for 25.12 | not verified (package removed by task No. 55) | `[Т]` |
 
-### 10.4. Go-клиент gRPC `[П]`
+### 10.4. Go gRPC client `[П]`
 
-| Аспект | Решение |
+| Aspect | Decision |
 |---|---|
-| Генерация | `protoc` + `protoc-gen-go`/`protoc-gen-go-grpc` из `.proto` **выбранной версии Xray**; сгенерированный Go-код хранится в Git; генераторы на роутере не нужны; при смене версии Xray — перегенерация |
-| Зависимости | `google.golang.org/grpc`, `google.golang.org/protobuf` — **утверждены (Q-5, 29.11.2026)**; фиксированные версии в `go.mod`/`go.sum`, транзитивные зависимости также зафиксированы. Добавление в №56/№57 запрещено — это отдельное задание с ревью |
-| Альтернатива | отказ от gRPC невозможен: другого штатного пути получить `GetOutboundStatus` нет (StatsService/HandlerService исключены) |
-| Совместимость | protobuf-контракт стабилен в пределах мажорной версии; при смене версии Xray — перегенерация и повторная проверка полей |
-| Сборка | pure-Go, `CGO_ENABLED` не требуется для gRPC; кросс-компиляция под `aarch64` поддерживается; версия `go` в `go.mod` не выше toolchain целевого SDK — проверяется при добавлении зависимостей `[Т]` |
-| Лицензии | лицензии прямых и транзитивных зависимостей проверяются при ревью; воспроизводимость сборки в SDK — `[Т]` |
-| Размер | gRPC+protobuf заметно увеличивают бинарник (оценка: единицы МБ); это риск RB-13 (12 МБ) — требует измерения, а не предположения |
-| Соединение | одно постоянное соединение на цикл опроса; `grpc.WithBlock` не использовать; `context.WithTimeout(2s)` на каждый вызов; reconnect — силами grpc-go с backoff; после reconnect — полный снимок |
-| Коды | `codes.Unimplemented` → `unimplemented`; `codes.DeadlineExceeded` → `deadline_exceeded`; иная ошибка при живом процессе → `api_error`; отсутствие процесса/`connection refused` → `engine_down` (состояние процесса, не код API) |
-| Reflection/динамика | не используются: только статические стабы, минимум поверхности |
+| Generation | `protoc` + `protoc-gen-go`/`protoc-gen-go-grpc` from the `.proto` of the **chosen Xray version**; generated Go code stored in Git; generators not needed on the router; on Xray version change — regeneration |
+| Dependencies | `google.golang.org/grpc`, `google.golang.org/protobuf` — **approved (Q-5, 29.11.2026)**; fixed versions in `go.mod`/`go.sum`, transitive dependencies also pinned. Adding them in No. 56/No. 57 is forbidden — this is a separate task with review |
+| Alternative | refusing gRPC is impossible: there is no other standard way to obtain `GetOutboundStatus` (StatsService/HandlerService excluded) |
+| Compatibility | protobuf contract is stable within a major version; on Xray version change — regeneration and re-check of fields |
+| Build | pure Go, `CGO_ENABLED` not required for gRPC; cross-compilation for `aarch64` supported; `go` version in `go.mod` not higher than the toolchain of the target SDK — verified when adding dependencies `[Т]` |
+| Licenses | licenses of direct and transitive dependencies are checked at review; reproducibility of build in SDK — `[Т]` |
+| Size | gRPC+protobuf noticeably increase the binary (estimate: single-digit MB); this is risk RB-13 (12 MB) — requires measurement, not assumption |
+| Connection | one permanent connection per polling cycle; do not use `grpc.WithBlock`; `context.WithTimeout(2s)` on every call; reconnect handled by grpc-go with backoff; after reconnect — full snapshot |
+| Codes | `codes.Unimplemented` → `unimplemented`; `codes.DeadlineExceeded` → `deadline_exceeded`; other error with live process → `api_error`; absence of process/`connection refused` → `engine_down` (process state, not API code) |
+| Reflection/dynamics | not used: only static stubs, minimal surface |
 
-### 10.5. Честная наблюдаемость
+### 10.5. Honest observability
 
-Разделяются четыре разные вещи:
+Four different things are separated:
 
-1. Состояние процесса Xray (S2: `running`/`stopped`/`crashed`).
-2. Наблюдения Observatory (`servers[]`: `alive`, `delay_ms`, `last_seen_ts`, `last_try_ts`, `fresh`).
-3. Фактическое состояние сервиса S1–S6, вычисленное по шести признакам.
-4. Производный `fallback` (`source="derived"`, `basis="no_alive_outbound"`).
+1. Xray process state (S2: `running`/`stopped`/`crashed`).
+2. Observatory observations (`servers[]`: `alive`, `delay_ms`, `last_seen_ts`, `last_try_ts`, `fresh`).
+3. Actual service state S1–S6, computed from six indicators.
+4. Derived `fallback` (`source="derived"`, `basis="no_alive_outbound"`).
 
-`GetOutboundStatus` **не сообщает**, какой outbound выбран для конкретного соединения, и не подтверждает применение `fallbackTag`. Fallback, вычисленный приложением, всегда помечается `derived`; события `service.fallback_entered|left` — тоже. Смешанная свежесть: `state=ok` при хотя бы одной свежей записи; вердикт доступности — только по свежим записям. При `observability.state != ok` поля `servers`/`fallback` не заполняются или помечаются несвежими; подстановка «healthy»/«unavailable» запрещена.
+`GetOutboundStatus` **does not report** which outbound is selected for a particular connection and does not confirm application of `fallbackTag`. Fallback computed by the application is always marked `derived`; events `service.fallback_entered|left` are too. Mixed freshness: `state=ok` with at least one fresh record; availability verdict only from fresh records. When `observability.state != ok` fields `servers`/`fallback` are not filled or are marked stale; substituting “healthy”/“unavailable” is forbidden.
 
-Собственных health probe, кастомного failover и собственного health-listener нет.
+There are no own health probes, custom failover or own health listener.
 
-### 10.6. Матрица версий Xray
+### 10.6. Xray version matrix
 
-| Версия | `ObservatoryService` | `GetOutboundStatus` | Поля ответа | Совместимость с U9 | `xray run -test` | Go-клиент |
+| Version | `ObservatoryService` | `GetOutboundStatus` | Response fields | Compatibility with U9 | `xray run -test` | Go client |
 |---|---|---|---|---|---|---|
-| `v26.9.9` (сверка U9-H/U9-H3, документация проекта) | да | да | `alive`, `delay`, `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | да (поля `observatory`, `fallbackTag`, стратегии) | да (синтаксис подтверждён документацией) | генерируется из `command.proto` |
-| `v26.9.30` (актуальный тег, проверен `command.proto`) | да | да | те же | да | да | то же |
-| `26.10.21-r1` (стоял на устройстве до №55, **удалён**) | не проверялось | не проверялось | не проверялось | **не считать утверждённой версией U9** | не проверялось | — |
-| Собственная сборка из `XTLS/Xray-core` по закреплённому тегу (версия — до сборки) | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` |
+| `v26.9.9` (U9-H/U9-H3 reconciliation, project documentation) | yes | yes | `alive`, `delay`, `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | yes (fields `observatory`, `fallbackTag`, strategies) | yes (syntax confirmed by documentation) | generated from `command.proto` |
+| `v26.9.30` (current tag, `command.proto` checked) | yes | yes | same | yes | yes | same |
+| `26.10.21-r1` (stood on the device before No. 55, **removed**) | not checked | not checked | not checked | **not to be treated as an approved U9 version** | not checked | — |
+| Own build from `XTLS/Xray-core` by pinned tag (version — before build) | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` |
 
-**Утверждено (Q-2/Q-5, 29.11.2026):** Xray собирается проектом из официального upstream `XTLS/Xray-core` (§11.3.1); пакет `xray-core` из feed как источник бинарника не используется. Версия закрепляется upstream tag, commit SHA и контрольной суммой исходников; генерируемые из её `.proto` стабы хранятся в Git. Наличие `ObservatoryService` и синтаксис `xray run -test -c <path>` проверяются на **собранном бинарнике** — наличие сервиса в исходниках не доказывает его наличие в артефакте `[Т]`. Готовые бинарники вручную не загружаются.
+**Approved (Q-2/Q-5, 29.11.2026):** Xray is built by the project from official upstream `XTLS/Xray-core` (§11.3.1); the `xray-core` package from the feed is not used as the binary source. The version is pinned by upstream tag, commit SHA and checksum of sources; stubs generated from its `.proto` are stored in Git. Presence of `ObservatoryService` and syntax of `xray run -test -c <path>` are verified on the **built binary** — presence of the service in sources does not prove its presence in the artifact `[Т]`. Ready-made binaries are not downloaded manually.
 
-CLI-синтаксис: официальная документация описывает `xray run [-c config.json] [-test] [-dump]`; форма `xray -test -config` исторически работала как неявный `run`, но **утверждать** её для целевой версии нельзя — используется `xray run -test -c <path>` `[Т]` до проверки.
+CLI syntax: official documentation describes `xray run [-c config.json] [-test] [-dump]`; the form `xray -test -config` historically worked as an implicit `run`, but **asserting** it for the target version is not allowed — `xray run -test -c <path>` is used `[Т]` until verified.
 
 ---
 
-## 11. Сборка и пакетирование
+## 11. Build and packaging
 
-### 11.1. Целевая среда
+### 11.1. Target environment
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Устройство | Xiaomi Mi Router AX3000T |
-| Прошивка | OpenWrt 25.12.6 r33311, Linux 6.12.112 |
+| Device | Xiaomi Mi Router AX3000T |
+| Firmware | OpenWrt 25.12.6 r33311, Linux 6.12.112 |
 | Target/subtarget | `mediatek/filogic` |
-| Архитектура | `aarch64_cortex-a53` (musl, gcc 14.3.0) |
-| Формат пакета | APK (apk-tools 3.0.5) |
+| Architecture | `aarch64_cortex-a53` (musl, gcc 14.3.0) |
+| Package format | APK (apk-tools 3.0.5) |
 
 ### 11.2. SDK
 
-Официальный SDK существует для точной версии: `openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst` (246 832.4 KB, sha256 `1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e`, дата 2026-10-18), там же `openwrt-imagebuilder-25.12.6-...tar.zst` и `openwrt-toolchain-25.12.6-...tar.zst`.
+The official SDK exists for the exact version: `openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst` (246 832.4 KB, sha256 `1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e`, date 2026-10-18), and alongside it `openwrt-imagebuilder-25.12.6-...tar.zst` and `openwrt-toolchain-25.12.6-...tar.zst`.
 
-Одного SDK достаточно и для сборки пакета, и для проверки установки образа `[П]`. Тулчейн в нём — `aarch64-openwrt-linux-musl-gcc`. Действующий контракт сборки — `CGO_ENABLED=0` (вариант D, E2): cgo, `CC`/`CXX` и `CGO_*` для сборки `vpnmand` не требуются; ABI `libubus`/`libubox` не используется.
+One SDK is enough both for package build and for verifying image installation `[П]`. The toolchain in it is `aarch64-openwrt-linux-musl-gcc`. The active build contract is `CGO_ENABLED=0` (option D, E2): cgo, `CC`/`CXX` and `CGO_*` are not required to build `vpnmand`; ABI `libubus`/`libubox` is not used.
+Reproducibility: a static build without cgo is reproducible outside the SDK as far as the Go version and `GOOS/GOARCH` allow; the SDK remains mandatory for the APK package and installation verification. Readiness of `CGO_ENABLED=0` for APK packaging is verified during implementation (there is no package Makefile in the repository yet).
 
-Воспроизводимость: статическая сборка без cgo воспроизводима вне SDK настолько, насколько это позволяет версия Go и `GOOS/GOARCH`; SDK остаётся обязательным для пакета APK и проверки установки. Готовность `CGO_ENABLED=0` к пакетной сборке APK проверяется при её реализации (пакетного Makefile в репозитории пока нет).
-
-### 11.3. Схема сборки
+### 11.3. Build scheme
 
 1. `PKG_BUILD_DEPENDS:=golang/host`; `GO_PKG:=github.com/vvidomina/vpn-manager-openwrt`; `GO_PKG_BUILD_PKG:=./cmd/vpnmand`; `GO_PKG_INSTALL_BIN_PATH:=/usr/sbin`.
-2. `DEPENDS:=+libubus +libubox +libblobmsg-json` (+ `+logrotate` после W-15; `luci` — отдельный пакет). Внешний `xray-core` в зависимости **не входит**: Xray — часть пакета `vpnmanager` (§11.6), а совместная установка с внешним `xray-core` запрещена конфликтом пакета.
-3. Флаги `vpnmand`: `CGO_ENABLED=0` (host и cross), `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (проверено, отчёт №76; решения владельца O-1, O-2). `-s -w` removes the ELF symbol table and DWARF debug information. This makes DWARF-dependent source-level debugging and external symbolization harder, but preserves Go runtime metadata used for function names and file/line information in built-in stack traces. Сборка выполняется Go 1.27.4 (`go.mod`: `go 1.27.4`, решение O-6); штатный Go Build ID сохраняется (O-4).
-4. Версия сейчас — константа `main.Version`; `-X main.Version=...` для константы молча игнорируется (проверено, отчёт №76). Внедрение версии в сборку — отдельное задание, требующее решения владельца.
-5. Проверка пакета: `apk info -L`, `apk manifest`, запуск в ImageBuilder-образе или на устройстве в тестовом окне.
-6. Перед публикацией пакета — измерение размера бинарника и RSS (RB-13) и проверка отсутствия секретов в артефактах.
+2. `DEPENDS:=+libubus +libubox +libblobmsg-json` (+ `+logrotate` after W-15; `luci` is a separate package). External `xray-core` is **not** in dependencies: Xray is part of the `vpnmanager` package (§11.6), and co-installation with external `xray-core` is forbidden by the package conflict.
+3. Flags for `vpnmand`: `CGO_ENABLED=0` (host and cross), `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (verified, report No. 76; owner decisions O-1, O-2). `-s -w` removes the ELF symbol table and DWARF debug information. This makes DWARF-dependent source-level debugging and external symbolization harder, but preserves Go runtime metadata used for function names and file/line information in built-in stack traces. The build is performed with Go 1.27.4 (`go.mod`: `go 1.27.4`, decision O-6); the standard Go Build ID is preserved (O-4).
+4. Version is currently a constant `main.Version`; `-X main.Version=...` for a constant is silently ignored (verified, report No. 76). Injecting the version into the build is a separate task requiring an owner decision.
+5. Package verification: `apk info -L`, `apk manifest`, run in an ImageBuilder image or on the device in a test window.
+6. Before publishing the package — measure binary size and RSS (RB-13) and verify absence of secrets in artifacts.
 
-### 11.3.1. Собственная сборка Xray `[У]` (Q-2)
+### 11.3.1. Own Xray build `[У]` (Q-2)
 
-1. Источник — официальный upstream `XTLS/Xray-core`; собственный fork не создаётся. Состав — только полная штатная upstream-сборка со штатным registry `main/distro/all` (D-15, 01.12.2026): урезанный registry, исключение VMess, Trojan или иных модулей и локальные feature-removal patches не допускаются.
-2. Версия закрепляется тремя значениями: upstream tag, commit SHA, контрольная сумма исходников (tarball). Все три фиксируются в документе сборки и отчёте.
-3. Сборка — в SDK той же ветки, что и прошивка (`CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"`); версия Xray фиксируется в артефакте.
-4. `ObservatoryService` и синтаксис `xray run -test -c <path>` проверяются на собранном бинарнике `[Т]`.
-5. Контроль целостности: SHA-256 бинарника входит в манифест пакета и в отчёт сборки.
-6. Лицензия upstream сохраняется в пакете.
-7. Скачивание готовых бинарников и `xray-core` из feed как источника не используются.
-8. Продуктовый бинарник называется `xray` и устанавливается в `/usr/bin/xray`; названия `xray-full`, `Full Xray`, `Xray Full` не используются и отдельный вариант поставки `xray-full` не создаётся.
+1. Source — official upstream `XTLS/Xray-core`; no own fork is created. Composition is only the full standard upstream build with the standard registry `main/distro/all` (D-15, 01.12.2026): a reduced registry, exclusion of VMess, Trojan or other modules, and local feature-removal patches are not allowed.
+2. The version is pinned by three values: upstream tag, commit SHA, checksum of sources (tarball). All three are fixed in the build document and report.
+3. Build — in the SDK of the same branch as the firmware (`CGO_ENABLED=0`, `GOOS=linux`, `GOARCH=arm64`, `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"`); the Xray version is fixed in the artifact.
+4. `ObservatoryService` and syntax `xray run -test -c <path>` are verified on the built binary `[Т]`.
+5. Integrity control: SHA-256 of the binary is included in the package manifest and build report.
+6. Upstream license is preserved in the package.
+7. Downloading ready-made binaries and `xray-core` from the feed as a source is not used.
+8. The product binary is named `xray` and installed in `/usr/bin/xray`; names `xray-full`, `Full Xray`, `Xray Full` are not used and a separate delivery variant `xray-full` is not created.
 
-### 11.4. Раскладка будущего пакета
+### 11.4. Layout of the future package
 
-| Путь | Содержимое | Права | Принадлежность |
+| Path | Contents | Mode | Ownership |
 |---|---|---|---|
-| `/usr/sbin/vpnmand` | бинарник | 0755 | пакет |
-| `/usr/bin/xray` | бинарник собственной сборки Xray | 0755 | пакет `vpnmanager` (§11.6) |
-| `/etc/init.d/vpnmanager` | procd-скрипт | 0755 | пакет |
-| `/etc/config/vpnmanager` | **не создаётся и не поставляется** (O-3, §9.5) | — | — |
-| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | три ACL-группы | 0644 | пакет |
-| `/usr/share/luci/menu.d/`, `/www/luci-static/resources/view/vpnmanager/` | UI | 0644 | пакет (или luci-app-*) |
-| `/etc/logrotate.d/vpnmanager` | ротация двух логов | 0644 | пакет (после W-15) |
-| `/usr/share/vpnmanager/defaults/settings.json` | встроенные defaults (шаблон без секретов) | 0644 | пакет |
-| `/lib/upgrade/keep.d/vpnmanager` | список сохранения при `sysupgrade` (`/etc/vpnmanager/`) | 0644 | пакет |
-| `/etc/vpnmanager/` | данные пользователя; `xray/config.json` — постоянная конфигурация Xray | 0700 | **не** в пакете; создаётся Storage/Xray Manager |
-| `/tmp/vpnmanager/`, `/var/run/vpn-manager/` | runtime | 0700 | создаются при старте |
+| `/usr/sbin/vpnmand` | binary | 0755 | package |
+| `/usr/bin/xray` | binary of own Xray build | 0755 | package `vpnmanager` (§11.6) |
+| `/etc/init.d/vpnmanager` | procd script | 0755 | package |
+| `/etc/config/vpnmanager` | **not created and not shipped** (O-3, §9.5) | — | — |
+| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | three ACL groups | 0644 | package |
+| `/usr/share/luci/menu.d/`, `/www/luci-static/resources/view/vpnmanager/` | UI | 0644 | package (or luci-app-*) |
+| `/etc/logrotate.d/vpnmanager` | rotation of two logs | 0644 | package (after W-15) |
+| `/usr/share/vpnmanager/defaults/settings.json` | built-in defaults (template without secrets) | 0644 | package |
+| `/lib/upgrade/keep.d/vpnmanager` | preservation list for `sysupgrade` (`/etc/vpnmanager/`) | 0644 | package |
+| `/etc/vpnmanager/` | user data; `xray/config.json` — permanent Xray configuration | 0700 | **not** in package; created by Storage/Xray Manager |
+| `/tmp/vpnmanager/`, `/var/run/vpn-manager/` | runtime | 0700 | created on start |
 
-Правила обновления и удаления `[П]`:
+Update and removal rules `[П]`:
 
-1. Данные в `/etc/vpnmanager/` не входят в conffiles и не удаляются при `apk del` — удаление пользовательских данных только отдельной явно подтверждённой административной операцией (O-5).
-2. Для `sysupgrade` в пакет входит `/lib/upgrade/keep.d/vpnmanager` с содержимым `/etc/vpnmanager/` (целевой механизм, O-5): OpenWrt `sysupgrade` использует `/etc/sysupgrade.conf` и `/lib/upgrade/keep.d/*`, в режиме APK также учитываются conffiles и package-owned файлы. Наличие файла в `/etc` само по себе сохранность не доказывает; применимость к 25.12.6 проверяется при реализации.
-3. `/tmp/vpnmanager` и lock-файлы удаляются при остановке; осиротевшие правила nft снимаются Policy Manager по метке таблицы.
-4. Понижение версии схемы не поддерживается (№13 §9): старый демон не читает новый файл.
+1. Data in `/etc/vpnmanager/` is not in conffiles and is not removed by `apk del` — removal of user data only by a separate explicitly confirmed administrative operation (O-5).
+2. For `sysupgrade` the package includes `/lib/upgrade/keep.d/vpnmanager` with contents `/etc/vpnmanager/` (target mechanism, O-5): OpenWrt `sysupgrade` uses `/etc/sysupgrade.conf` and `/lib/upgrade/keep.d/*`, in APK mode conffiles and package-owned files are also taken into account. Presence of the file in `/etc` by itself does not prove preservation; applicability to 25.12.6 is verified during implementation.
+3. `/tmp/vpnmanager` and lock files are removed on stop; orphaned nft rules are removed by Policy Manager by table tag.
+4. Downgrade of schema version is not supported (No. 13 §9): an old daemon does not read a new file.
 
-### 11.5. Размер и память
+### 11.5. Size and memory
 
-Целевые бюджеты `[У]` (Q-6, 29.11.2026): бинарник `vpnmand` — 12 МБ, RSS `vpnmand` — 25 МБ. Это **цели**, а не автоматически разрешённые пределы: превышение требует отдельного решения владельца. cgo-слоя нет (вариант D); основной вклад в размер даст gRPC+protobuf. Честная позиция — **измерять**, а не обещать.
+Target budgets `[У]` (Q-6, 29.11.2026): binary `vpnmand` — 12 MB, RSS `vpnmand` — 25 MB. These are **goals**, not automatically permitted limits: exceeding them requires a separate owner decision. There is no cgo layer (option D); the main contribution to size will be gRPC+protobuf. The honest position is to **measure**, not to promise.
 
-Если цель не достигается, предоставляется: размер stripped-бинарника, размер APK, RSS `vpnmand` в idle, пиковый RSS при операциях, RSS Xray отдельно, суммарный пик `vpnmand + Xray +` системное окружение, вклад библиотек и конкретных функций. Необходимая функциональность не исключается ради формального соблюдения размера без согласования.
+If the goal is not met, the following are provided: size of the stripped binary, APK size, RSS of `vpnmand` in idle, peak RSS during operations, RSS of Xray separately, total peak of `vpnmand + Xray +` system environment, contribution of libraries and specific functions. Necessary functionality is not excluded for formal compliance with size without agreement.
 
-### 11.6. Способ пакетной поставки `[У]` (решение владельца 29.11.2026, Q-2/O-1)
+### 11.6. Package delivery method `[У]` (owner decision 29.11.2026, Q-2/O-1)
 
-Решение принято: **вариант 1 — один APK `vpnmanager`**, внутри `vpnmand` и собранный проектом бинарник Xray. Отдельного APK `xray-core` для нашего Xray нет, отдельной procd-службы Xray нет. Сравнение вариантов сохранено ниже как история рассмотрения; вариант 2 не применяется.
+Decision taken: **option 1 — one APK `vpnmanager`**, containing `vpnmand` and the Xray binary built by the project. There is no separate APK `xray-core` for our Xray, no separate procd service for Xray. The comparison of options is preserved below as history of consideration; option 2 is not applied.
 
-**Обязательное пакетное ограничение.** Пакет `vpnmanager` конфликтует с внешним пакетом OpenWrt `xray-core`: совместная установка запрещена на уровне фактического пакетного менеджера. Одной декларации `CONFLICTS` в Makefile или текстового предупреждения недостаточно — при реализации проверяются метаданные собранного APK, отказ resolver при уже установленном `xray-core` и невозможность совместной установки. Синтаксическая конструкция, попадающая в метаданные APK целевого SDK 25.12.6, **не объявляется проверенной**: если запись Makefile не попадает в метаданные, это обнаруживается на этапе сборки и исправляется. Автоматическое удаление чужого `xray-core` без отдельного подтверждения владельца не предполагается — конфликт даёт понятный отказ установки.
+**Mandatory package constraint.** Package `vpnmanager` conflicts with the external OpenWrt package `xray-core`: co-installation is forbidden at the level of the actual package manager. A single `CONFLICTS` declaration in the Makefile or a textual warning is not enough — during implementation the metadata of the built APK, resolver refusal when `xray-core` is already installed, and impossibility of co-installation are verified. The syntactic construct that ends up in the APK metadata of target SDK 25.12.6 **is not declared verified**: if the Makefile entry does not make it into the metadata, this is discovered at build time and corrected. Automatic removal of a foreign `xray-core` without separate owner confirmation is not assumed — the conflict produces a clear installation refusal.
 
-**Вариант 1 — один APK VPN Manager (`vpnmanager`), содержащий `vpnmand` и Xray.**
+**Option 1 — one VPN Manager APK (`vpnmanager`), containing `vpnmand` and Xray.**
 
-| Аспект | Оценка |
+| Aspect | Assessment |
 |---|---|
-| Зависимости | один пакет; `xray` не является отдельной зависимостью |
-| Обновление | атомарно: версии демона и Xray всегда согласованы |
-| Откат | один шаг (установка предыдущей версии пакета) |
-| Атомарность версий | гарантирована пакетным менеджером |
-| Удаление | удаляет оба бинарника; данные `/etc/vpnmanager` сохраняются |
-| Конфликт файлов | нет: все файлы принадлежат одному пакету |
-| Минусы | размер пакета и частота обновлений Xray связаны с демоном: обновить Xray без нового релиза проекта нельзя |
+| Dependencies | one package; `xray` is not a separate dependency |
+| Upgrade | atomic: daemon and Xray versions are always consistent |
+| Rollback | one step (install the previous package version) |
+| Version atomicity | guaranteed by the package manager |
+| Removal | removes both binaries; data `/etc/vpnmanager` is preserved |
+| File conflict | none: all files belong to one package |
+| Drawbacks | package size and Xray update frequency are tied to the daemon: Xray cannot be updated without a new project release |
 
-**Вариант 2 — два пакета: `vpnmanager` и `xray-core` (только бинарник и необходимые файлы, без независимой procd-службы и без UCI-управления VPN).**
+**Option 2 — two packages: `vpnmanager` and `xray-core` (binary and necessary files only, without an independent procd service and without UCI-based VPN control).**
 
-| Аспект | Оценка |
+| Aspect | Assessment |
 |---|---|
-| Зависимости | `vpnmanager` зависит от собственного `xray-core` с фиксированной версией |
-| Обновление | Xray можно обновлять отдельно, но появляется матрица «версия демона × версия Xray» |
-| Откат | два пакета и две версии; откат Xray отдельно от демона |
-| Атомарность версий | не гарантирована: возможна несовместимая пара (gRPC-контракт, поля Observatory) |
-| Удаление | `apk del vpnmanager` оставляет `xray-core` либо удаляет его по зависимости — зависит от флагов пакета |
-| Конфликт файлов | путь `/usr/bin/xray` принадлежит `xray-core`; тестовая установка не должна его перезаписывать |
-| Минусы | два пакета и две версии в отчётах; риск рассинхронизации; сложнее приёмка |
+| Dependencies | `vpnmanager` depends on its own `xray-core` with a fixed version |
+| Upgrade | Xray can be updated separately, but a matrix “daemon version × Xray version” appears |
+| Rollback | two packages and two versions; Xray rollback separately from daemon |
+| Version atomicity | not guaranteed: an incompatible pair is possible (gRPC contract, Observatory fields) |
+| Removal | `apk del vpnmanager` leaves `xray-core` or removes it by dependency — depends on package flags |
+| File conflict | path `/usr/bin/xray` belongs to `xray-core`; test installation must not overwrite it |
+| Drawbacks | two packages and two versions in reports; risk of desynchronization; harder acceptance |
 
-**Обоснование решения:** вариант 1 — версия Xray закреплена проектом, gRPC-контракт проверяется вместе с демоном, откат атомарен. Вариант 2 не применяется: отдельное обновление Xray потребовало бы нового решения владельца и повторной приёмки.
+**Rationale for the decision:** option 1 — the Xray version is pinned by the project, the gRPC contract is verified together with the daemon, rollback is atomic. Option 2 is not applied: a separate Xray update would require a new owner decision and re-acceptance.
 
-Общее для обоих вариантов: `xray.enabled` не вводится, независимая procd-служба Xray не создаётся, единственный владелец жизненного цикла — Xray Manager внутри `vpnmand`.
+Common to both options: `xray.enabled` is not introduced, no independent procd service for Xray is created, the sole owner of the lifecycle is Xray Manager inside `vpnmand`.
 
 ---
 
-## 12. Технические проверки
+## 12. Technical checks
 
-Ни одна не выполнялась. Все — `[Т]`.
+None performed. All are `[Т]`.
 
 ### 12.1. Host / mock
 
-| ID | Проверка | Инструмент |
+| ID | Check | Tool |
 |---|---|---|
-| H-01 | Таблица методов ↔ blobmsg-политики: нет методов вне реестра №12 §6 | unit-тест таблицы |
-| H-02 | Ответы на неверные типы/размеры → `INVALID_ARGUMENT`, без паники | unit-тест адаптера на фейковом слое |
-| H-03 | Идемпотентность `client_token`, `BUSY` на второй операции | unit-тест Core (расширение существующих) |
-| H-04 | Сериализация конверта события, монотонный `seq`, отсутствие секретов | unit-тест |
-| H-05 | Классификация ошибок gRPC (`unimplemented`/`deadline_exceeded`/`api_error`/`engine_down`) на фейковом сервере | unit-тест |
-| H-06 | Смешанная свежесть и `derived`-пометка fallback | unit-тест |
-| H-07 | Матрица прав: метод × группа (read/control/admin) | unit-тест + сверка с ACL-файлом |
-| H-08 | Storage: атомарная запись, права 0700/0600, отказ при переполнении | unit-тест на временном каталоге |
-| H-09 | Отказ `intent`-логики при недоступном runtime-каталоге | unit-тест |
-| H-10 | Генератор конфигурации Xray: G3/G4/G5 статические проверки | unit-тест (этап 3) |
+| H-01 | Method table ↔ blobmsg policies: no methods outside No. 12 §6 registry | unit test of table |
+| H-02 | Wrong types/sizes → `INVALID_ARGUMENT`, no panic | unit test of adapter on fake layer |
+| H-03 | Idempotency of `client_token`, `BUSY` on second operation | unit test of Core (extension of existing) |
+| H-04 | Serialization of event envelope, monotonic `seq`, absence of secrets | unit test |
+| H-05 | Classification of gRPC errors (`unimplemented`/`deadline_exceeded`/`api_error`/`engine_down`) on fake server | unit test |
+| H-06 | Mixed freshness and `derived` marking of fallback | unit test |
+| H-07 | Rights matrix: method × group (read/control/admin) | unit test + reconciliation with ACL file |
+| H-08 | Storage: atomic write, modes 0700/0600, refusal on overflow | unit test on temporary directory |
+| H-09 | Refusal of `intent` logic when runtime directory unavailable | unit test |
+| H-10 | Xray config generator: G3/G4/G5 static checks | unit test (stage 3) |
 
-### 12.2. Контейнер/эмуляция OpenWrt
+### 12.2. Container/OpenWrt emulation
 
-| ID | Проверка |
+| ID | Check |
 |---|---|
-| E-01 | Регистрация объектов и вызовы через `ubus call` с реальным `ubusd` |
-| E-02 | ACL-файл: `session.access` для трёх групп |
-| E-03 | `ubus listen vpnmanager.event` и переполнение буфера → `resync_required` |
-| E-04 | `xray run -test` на изолированном конфиге |
-| E-05 | procd: `reload`, `respawn`, `stop` в контейнере (версия procd отличается от прошивки — результат ограничен) |
+| E-01 | Object registration and calls through `ubus call` with real `ubusd` |
+| E-02 | ACL file: `session.access` for three groups |
+| E-03 | `ubus listen vpnmanager.event` and buffer overflow → `resync_required` |
+| E-04 | `xray run -test` on isolated config |
+| E-05 | procd: `reload`, `respawn`, `stop` in container (procd version differs from firmware — result limited) |
 
-### 12.3. Только устройство AX3000T
+### 12.3. Device only AX3000T
 
-W-11 выполнен на устройстве (PASSED, №69); остаточная L-2 — отдельно. `RT-01`…`RT-26` (№45) — включая G1–G7, `fallbackTag`, `flock`/`FD_CLOEXEC`, `respawn 3600 5 5`, recovery, `logrotate`/`crond`, gRPC на целевой сборке, `SO_REUSEPORT` и второй экземпляр, stale-расчёты. Каждая — по отдельному окну и разрешению (№23).
+W-11 executed on the device (PASSED, No. 69); residual L-2 separately. `RT-01`…`RT-26` (No. 45) — including G1–G7, `fallbackTag`, `flock`/`FD_CLOEXEC`, `respawn 3600 5 5`, recovery, `logrotate`/`crond`, gRPC on target build, `SO_REUSEPORT` and second instance, stale calculations. Each — in a separate window and with permission (No. 23).
 
-### 12.4. Порядок
+### 12.4. Order
 
-1. H-01…H-10 (без устройства, до первого применения).
-2. E-01…E-05 (контейнер; W-11 выполнен на устройстве и не заменяется контейнером).
-3. **W-11 на устройстве — ВЫПОЛНЕНО** (PASSED, №69); остаточная L-2 — отдельно.
-4. Остальные окна — по дорожной карте (§13).
+1. H-01…H-10 (without device, before first application).
+2. E-01…E-05 (container; W-11 executed on device and is not replaced by container).
+3. **W-11 on device — PERFORMED** (PASSED, No. 69); residual L-2 separately.
+4. Other windows — per roadmap (§13).
 
 ---
 
-## 13. Последовательность реализации
+## 13. Implementation sequence
 
-Каждое задание — отдельное разрешение владельца; предыдущее не даёт разрешения на следующее. «Роутер» — нужен ли доступ к устройству.
+Each task requires a separate owner permission; the previous one does not authorize the next. “Router” — whether device access is needed.
 
-| ID | Цель | Файлы/компоненты | Зависит от | Разрешено | Запрещено | Unit-тесты | Интеграционные проверки | Критерий приёмки | Роутер | Риск отката |
+| ID | Goal | Files/components | Depends on | Allowed | Forbidden | Unit tests | Integration checks | Acceptance criterion | Router | Rollback risk |
 |---|---|---|---|---|---|---|---|---|---|---|
-| **R1** | Подтверждение W-11 и ACL | тестовый объект/`acl.d`, тестовый пользователь LuCI | утверждение плана | read-only + тестовый объект в окне | любые сетевые изменения | — | W-11 шаги 1–12 | **ВЫПОЛНЕНО (PASSED)**: шаги 4–7, 11 дают отказ; ACL совпадает с №12 §6 (13/48, №70) | да (выполнено) | низкий: тестовый объект и ACL удалены |
-| **R2** | Транспорт ubus/rpcd + события | `internal/ubus` (чистый Go), `internal/api`, `luci/acl.d`, `files/init.d` (минимум) | R1 | регистрация объектов реестра, события | методы вне реестра, порты, HTTP | H-01–H-04, H-07 | E-01–E-03 | **транспорт E2 реализован** (13 объектов/48 методов, W-11); остаются события и бизнес-логика методов | частично (E) | средний: отключение объекта возвращает «API недоступен», VPN не затрагивается |
-| **R3** | Storage, пути, procd | `internal/storage`, `internal/config`, `cmd/vpnmand`, `files/*` | R2 (или параллельно) | пути §9.3, миграция `config.json`→`settings.json`, флаги | удаление данных пользователя | H-08, H-09 | E-05 | данные в `/etc/vpnmanager`, runtime в `/tmp/vpnmanager`; `/var/lib` не используется; `enabled` удалён; `respawn 3600 5 5` сохранён | да (проверка каталогов) | низкий: каталоги, не сеть |
-| **R4** | Singleton и launcher Xray | `internal/xray/launcher` | R3 | `flock`, дочерний процесс, PID только для диагностики | второй механизм блокировки, запуск Xray вне launcher | H-05 (частично) | сценарии 137, 142–152 | второй запуск не стартует; lock освобождается; fd переживает `execve` | да | средний: осиротевший процесс — по §8.2 |
-| **R5** | Xray Manager: Build/Validate/lifecycle | `internal/xray` | R4 | генерация конфига в `/etc/vpnmanager/xray/`, `xray run -test`, start/stop | политика, nft, порты, DNS | H-10 | E-04 | конфиг детерминирован, `-test` обязателен, замена атомарна, файл `0600` | да (Xray) | средний: без политики трафик не перехватывается |
-| **R6** | gRPC Observatory | `internal/xray/observatory`, go.mod | R5 + одобрение зависимостей | grpc-go, статические стабы, дедлайн 2 с | Metrics, `/debug/vars`, reflection, HTTP API | H-05, H-06 | RT-09 | коды ошибок различаются; нет повторов; fallback `derived` | да | низкий: наблюдаемость не влияет на трафик |
-| **R7** | Policy Manager и транзакции P0–P8 | `internal/policy`, `internal/txn` | R5 | nft-таблица проекта, mark, `ip rule` | `/etc/config/firewall`, IPv6, чужие таблицы | тесты транзакций | W-02, W-04 | нет правил на закрытый порт; rollback работает; G1–G7 | да | **высокий**: сетевые правила — только в окне, с откатом |
-| **R8** | APK-пакет и установка | `Makefile`/`packages/`, manifest | R2–R7 | сборка в SDK, собственная сборка Xray, установка в окне | публикация без ревью | — | установка/удаление/обновление, конфликт с `xray-core` | пакет ставится, данные сохраняются, `apk del` не удаляет `/etc/vpnmanager`; resolver отвергает совместную установку с внешним `xray-core`; Test Build ставится в релизные пути (§16.1) | да | средний: удаление пакета возвращает систему в исходное состояние |
-| **R8a** | Инструменты Test Build: `tools/test-install.sh`, `tools/test-remove.sh`, общий install manifest | `tools/`, `packaging/` | R8 | установка в релизные пути без APK, `--dry-run` | автозапуск, `enable`, перезапись пакетных файлов, изменение `/etc/vpnmanager` | проверки манифеста и сумм | прогон на устройстве по §17 | dry-run не меняет систему; другая версия — только после remove; remove не удаляет изменённые и пользовательские файлы | да | низкий: remove возвращает исходное состояние |
-| **R8b** | Release Candidate APK и его приёмка | packaging, чек-лист §16.3 | R8a | установка APK в окне, перезагрузка | публикация без приёмки | — | чек-лист §16.3 (13 пунктов) | RC проходит отдельную приёмку владельца | да | высокий: полный цикл установки/обновления/удаления |
-| **R9** | Согласованное тестовое окно U9 | — | R1–R8 | окна №23 | W-01, IPv6-тесты | — | RT-01…RT-26 | критерии окон выполнены и задокументированы | да | высокий: полный набор сетевых изменений |
+| **R1** | Confirm W-11 and ACL | test object/`acl.d`, test LuCI user | plan approval | read-only + test object in window | any network changes | — | W-11 steps 1–12 | **COMPLETED (PASSED)**: steps 4–7, 11 result in refusal; ACL matches No. 12 §6 (13/48, No. 70) | yes (performed) | low: test object and ACL removed |
+| **R2** | ubus/rpcd transport + events | `internal/ubus` (pure Go), `internal/api`, `luci/acl.d`, `files/init.d` (minimum) | R1 | registration of registry objects, events | methods outside registry, ports, HTTP | H-01–H-04, H-07 | E-01–E-03 | **transport E2 implemented** (13 objects/48 methods, W-11); events and business logic of methods remain | partly (E) | medium: disabling the object returns “API unavailable”, VPN unaffected |
+| **R3** | Storage, paths, procd | `internal/storage`, `internal/config`, `cmd/vpnmand`, `files/*` | R2 (or parallel) | paths §9.3, migration `config.json`→`settings.json`, flags | deletion of user data | H-08, H-09 | E-05 | data in `/etc/vpnmanager`, runtime in `/tmp/vpnmanager`; `/var/lib` not used; `enabled` removed; `respawn 3600 5 5` preserved | yes (directory check) | low: directories, not network |
+| **R4** | Singleton and Xray launcher | `internal/xray/launcher` | R3 | `flock`, child process, PID for diagnostics only | second locking mechanism, Xray launch outside launcher | H-05 (partly) | scenarios 137, 142–152 | second start does not start; lock released; fd survives `execve` | yes | medium: orphaned process — per §8.2 |
+| **R5** | Xray Manager: Build/Validate/lifecycle | `internal/xray` | R4 | config generation in `/etc/vpnmanager/xray/`, `xray run -test`, start/stop | policy, nft, ports, DNS | H-10 | E-04 | config deterministic, `-test` mandatory, replacement atomic, file `0600` | yes (Xray) | medium: without policy traffic is not intercepted |
+| **R6** | gRPC Observatory | `internal/xray/observatory`, go.mod | R5 + dependency approval | grpc-go, static stubs, 2 s deadline | Metrics, `/debug/vars`, reflection, HTTP API | H-05, H-06 | RT-09 | error codes differ; no retries; fallback `derived` | yes | low: observability does not affect traffic |
+| **R7** | Policy Manager and transactions P0–P8 | `internal/policy`, `internal/txn` | R5 | project nft table, mark, `ip rule` | `/etc/config/firewall`, IPv6, foreign tables | transaction tests | W-02, W-04 | no rules on closed port; rollback works; G1–G7 | yes | **high**: network rules — only in window, with rollback |
+| **R8** | APK package and installation | `Makefile`/`packages/`, manifest | R2–R7 | build in SDK, own Xray build, installation in window | publication without review | — | install/remove/upgrade, conflict with `xray-core` | package installs, data preserved, `apk del` does not remove `/etc/vpnmanager`; resolver rejects co-installation with external `xray-core`; Test Build installs into release paths (§16.1) | yes | medium: package removal returns system to initial state |
+| **R8a** | Test Build tools: `tools/test-install.sh`, `tools/test-remove.sh`, common install manifest | `tools/`, `packaging/` | R8 | installation into release paths without APK, `--dry-run` | autostart, `enable`, overwriting package files, changing `/etc/vpnmanager` | manifest and checksum checks | run on device per §17 | dry-run does not change the system; a different version only after remove; remove does not delete modified and user files | yes | low: remove returns initial state |
+| **R8b** | Release Candidate APK and its acceptance | packaging, checklist §16.3 | R8a | APK installation in window, reboot | publication without acceptance | — | checklist §16.3 (13 items) | RC passes separate owner acceptance | yes | high: full install/upgrade/remove cycle |
+| **R9** | Coordinated U9 test window | — | R1–R8 | windows No. 23 | W-01, IPv6 tests | — | RT-01…RT-26 | window criteria met and documented | yes | high: full set of network changes |
 
-Зависимости: R1 (W-11) выполнен, R2 — транспорт реализован, остаточная работа по событиям и бизнес-логике; R7 не начинается без R5; R9 — только после R1–R8; любой пункт, требующий сети, — только в окне с откатом.
+Dependencies: R1 (W-11) performed, R2 — transport implemented, residual work on events and business logic; R7 does not start without R5; R9 — only after R1–R8; any item requiring network — only in a window with rollback.
 
-**Статус R3 после задания №75.** Реализованы Storage (`internal/storage`), канонические настройки и defaults (`internal/config`, `internal/bootstrap`), миграция `config.json` → `settings.json`, CLI и runtime-пути (`cmd/vpnmand`), procd init-скрипт без UCI. H-08 и H-09 — PASS на host и в Linux WSL2 (POSIX-права, symlink, read-only, ENOSPC, конкурентная инициализация); миграционные сценарии 1–12 — PASS. **E-05 — BLOCKED**: в окружении нет procd/OpenWrt, поэтому start/stop/restart/reload/respawn/stdout/stderr и поведение под procd не проверены, `sh -n` их не заменяет. `term_timeout 20` добавлен в init-скрипт по решению владельца; E-05 остаётся BLOCKED, поэтому фактическая остановка под целевым procd не подтверждена. Проверки на роутере, SDK/APK, `sysupgrade`, Xray, launcher, gRPC и сетевой политике остаются `[Т]`. R3 не означает готовности к Release Candidate. Отчёт — №75.
+**Status of R3 after task No. 75.** Implemented: Storage (`internal/storage`), canonical settings and defaults (`internal/config`, `internal/bootstrap`), migration `config.json` → `settings.json`, CLI and runtime paths (`cmd/vpnmand`), procd init script without UCI. H-08 and H-09 — PASS on host and in Linux WSL2 (POSIX permissions, symlink, read-only, ENOSPC, concurrent initialization); migration scenarios 1–12 — PASS. **E-05 — BLOCKED**: no procd/OpenWrt in the environment, so start/stop/restart/reload/respawn/stdout/stderr and behaviour under procd are not verified; `sh -n` does not replace them. `term_timeout 20` added to init script by owner decision; E-05 remains BLOCKED, so actual stop under target procd is not confirmed. Checks on router, SDK/APK, `sysupgrade`, Xray, launcher, gRPC and network policy remain `[Т]`. R3 does not mean readiness for Release Candidate. Report — No. 75.
 
 ---
 
-## 14. Риски и блокеры
+## 14. Risks and blockers
 
-### 14.1. Противоречия источников (не исправлялись молча)
+### 14.1. Source contradictions (not silently corrected)
 
-| ID | Противоречие | Ссылки | Предложение | Статус после №57 |
+| ID | Contradiction | References | Proposal | Status after No. 57 |
 |---|---|---|---|---|
-| C-1 | Конфиг Xray: `/etc/xray/config.json` vs `/tmp/vpnmanager/xray/config.json` | №11 §5 vs №13 §2 | ADR-01 → `/etc/vpnmanager/xray/config.json` | **закрыто** решением владельца 29.11.2026; измерение восстановления §9.4.1 остаётся |
-| C-2 | Xray «запускается procd» vs launcher с `flock` внутри Xray Manager | №20 §8.1 vs №11 §5, REQ-172 | Xray — дочерний процесс vpnmand; уточнить формулировку №20 | **закрыто** (Q-2): №20 §8.1, §8 п.3 и §8.2 приведены к модели §8.3 |
-| C-3 | Логи: `/var/log/Xray/*` vs `/tmp/vpnmanager/logs/*` | analysis/52 §9.6 vs №13 §2 | ADR-02 | **решено** (Q-4): `/var/log/vpnmanager/*`; analysis/52 §9.6 и №13 приведены заданиями №58–№59 |
-| C-4 | `config.json` vs `settings.json` | код/init vs №13 §2 | миграция в R3 | **закрыто в R3 (№75)**: `/etc/vpnmanager/settings.json`, однократная миграция с резервной копией |
-| C-5 | `/var/lib/vpnmanager` vs `/tmp/vpnmanager` | код/init vs №13 §2 | ADR-03 | **закрыто в R3 (№75)**: `/var/lib` не используется, runtime в `/tmp/vpnmanager` |
-| C-6 | Три «enabled»: UCI `option enabled`, rc.d, `intent` | `files/vpnmanager.config`, №13 §1 | удалить UCI-параметр | **решено** (Q-1); удаление из init и пакета — R3 |
-| C-7 | ACL-файл: `operation` как метод `vpnmanager`, `write`-группа без `control` | `luci/acl.d/luci-app-vpnmanager.json` vs №12 §6 | сверка в №70 | **закрыт как устаревшее утверждение**: фактический файл содержит отдельный объект `vpnmanager.operation`, 13 объектов/48 методов, расхождений с №12 §6 нет |
-| C-8 | `vpnmanager.event` как объект vs событие ubus | №12 §5 | считать событием (`ubus listen vpnmanager.event`) | **закрыто** (№59): §5.4 и №12 §5 приведены к типу события |
-| C-9 | «UI получает `resync_required`» при отсутствии подписки из браузера | №12 §5 vs `rpc.js` | P1: опрос | **решено** (Q-9): polling; формулировка №12 читается через polling |
-| C-10 | `VM_ERR_UNSUPPORTED` для методов вне реестра vs ubus `METHOD_NOT_FOUND` | №12 §9 п.6 | неизвестный объект → 4, неизвестный метод → 3, `VM_ERR_UNSUPPORTED` — только прикладная ошибка существующего метода | **закрыто** (№59): §5.1 и №12 §1/§9 п.6 приведены |
+| C-1 | Xray config: `/etc/xray/config.json` vs `/tmp/vpnmanager/xray/config.json` | No. 11 §5 vs No. 13 §2 | ADR-01 → `/etc/vpnmanager/xray/config.json` | **closed** by owner decision 29.11.2026; recovery measurement §9.4.1 remains |
+| C-2 | Xray “started by procd” vs launcher with `flock` inside Xray Manager | No. 20 §8.1 vs No. 11 §5, REQ-172 | Xray is a child process of vpnmand; clarify No. 20 wording | **closed** (Q-2): No. 20 §8.1, §8 item 3 and §8.2 brought to model §8.3 |
+| C-3 | Logs: `/var/log/Xray/*` vs `/tmp/vpnmanager/logs/*` | analysis/52 §9.6 vs No. 13 §2 | ADR-02 | **resolved** (Q-4): `/var/log/vpnmanager/*`; analysis/52 §9.6 and No. 13 updated by tasks No. 58–No. 59 |
+| C-4 | `config.json` vs `settings.json` | code/init vs No. 13 §2 | migration in R3 | **closed in R3 (No. 75)**: `/etc/vpnmanager/settings.json`, one-time migration with backup |
+| C-5 | `/var/lib/vpnmanager` vs `/tmp/vpnmanager` | code/init vs No. 13 §2 | ADR-03 | **closed in R3 (No. 75)**: `/var/lib` not used, runtime in `/tmp/vpnmanager` |
+| C-6 | Three “enabled”: UCI `option enabled`, rc.d, `intent` | `files/vpnmanager.config`, No. 13 §1 | remove UCI parameter | **resolved** (Q-1); removal from init and package — R3 |
+| C-7 | ACL file: `operation` as a method of `vpnmanager`, `write` group without `control` | `luci/acl.d/luci-app-vpnmanager.json` vs No. 12 §6 | reconciliation in No. 70 | **closed as stale claim**: actual file contains separate object `vpnmanager.operation`, 13 objects/48 methods, no discrepancies with No. 12 §6 |
+| C-8 | `vpnmanager.event` as object vs ubus event | No. 12 §5 | treat as event (`ubus listen vpnmanager.event`) | **closed** (No. 59): §5.4 and No. 12 §5 aligned to event type |
+| C-9 | “UI receives `resync_required`” with no browser subscription | No. 12 §5 vs `rpc.js` | P1: polling | **resolved** (Q-9): polling; No. 12 wording read through polling |
+| C-10 | `VM_ERR_UNSUPPORTED` for methods outside registry vs ubus `METHOD_NOT_FOUND` | No. 12 §9 item 6 | unknown object → 4, unknown method → 3, `VM_ERR_UNSUPPORTED` — only application error of an existing method | **closed** (No. 59): §5.1 and No. 12 §1/§9 item 6 aligned |
 
-№57 исправил нормативные документы только там, где это требовало решение владельца (№20 §8.1, №8 п.3, №8.2). №59 закрыл C-1, C-4, C-8 и C-10 и привёл №11–№13, №20 и AGENTS.md. №70 закрыл C-7: ACL-файл двусторонне сверен с №12 §6, расхождений нет. Исторические отчёты №48–№53 не переписываются.
+No. 57 corrected normative documents only where an owner decision required it (No. 20 §8.1, No. 8 item 3, No. 8.2). No. 59 closed C-1, C-4, C-8 and C-10 and aligned No. 11–No. 13, No. 20 and AGENTS.md. No. 70 closed C-7: the ACL file was reconciled two-way with No. 12 §6, no discrepancies. Historical reports No. 48–No. 53 are not rewritten.
 
-### 14.2. Технические риски
+### 14.2. Technical risks
 
-| ID | Риск | Влияние | Смягчение |
+| ID | Risk | Impact | Mitigation |
 |---|---|---|---|
-| T-1 | ~~cgo + `uloop`~~ — **superseded**: реализован чистый Go без cgo | не применимо к E2 | риск снят переходом на вариант D; историческое описание сохранено |
-| T-2 | ~~ABI `libubus`/`libubox`~~ — **superseded**: внешних нативных зависимостей нет | не применимо | риск снят; сборка `CGO_ENABLED=0` |
-| T-3 | gRPC увеличивает бинарник сверх 12 МБ | RB-13 | измерение, `-s -w`, решение владельца о лимите |
-| T-4 | Поведение `uhttpd`/`rpcd` в 25.12.6 отличается от прочитанных исходников | **проверено W-11 — PASSED**; остаточная L-2 (login с ACL-файлом) | fail-closed сохранён; отдельная проверка L-2 |
-| T-5 | Осиротевший Xray после падения vpnmand | второй процесс/занятый порт | `flock`, сверка cmdline, решение `[О]` |
-| T-6 | `copytruncate` теряет строки | потеря части логов | документировано, W-15 |
-| T-7 | `/tmp` заполнен (логи, tx) | отказ ротации/записи | лимиты, `VM_ERR_NO_SPACE`, W-15 |
-| T-8 | ~~Сериализация blobmsg ↔ JSON в варианте B~~ — **superseded**: вариант B не действует, E2 использует собственное кодирование протокола ubus (вариант D) | не применимо в текущей реализации | исторический риск; актуальные риски E2 — в №67 |
+| T-1 | ~~cgo + `uloop`~~ — **superseded**: pure Go without cgo implemented | not applicable to E2 | risk removed by move to option D; historical description preserved |
+| T-2 | ~~ABI `libubus`/`libubox`~~ — **superseded**: no external native dependencies | not applicable | risk removed; build `CGO_ENABLED=0` |
+| T-3 | gRPC increases binary beyond 12 MB | RB-13 | measurement, `-s -w`, owner decision on limit |
+| T-4 | Behaviour of `uhttpd`/`rpcd` on 25.12.6 differs from read sources | **verified W-11 — PASSED**; residual L-2 (login with ACL file) | fail-closed retained; separate check of L-2 |
+| T-5 | Orphaned Xray after vpnmand crash | second process/port occupied | `flock`, cmdline verification, decision `[О]` |
+| T-6 | `copytruncate` loses lines | loss of part of logs | documented, W-15 |
+| T-7 | `/tmp` full (logs, tx) | refusal of rotation/write | limits, `VM_ERR_NO_SPACE`, W-15 |
+| T-8 | ~~Serialization blobmsg ↔ JSON in option B~~ — **superseded**: option B is not in force, E2 uses its own ubus protocol encoding (option D) | not applicable in current implementation | historical risk; current E2 risks are in No. 67 |
 
-### 14.3. Блокеры
+### 14.3. Blockers
 
-| Блокер | Статус |
+| Blocker | Status |
 |---|---|
-| W-11 (идентичность вызывающего) | **PASSED** 12/12, 50/0/0 (№69 §17.4); R1 выполнен, R2 разблокирован; остаточная L-2 (login с ACL-файлом) открыта |
-| C-2 (кто владеет процессом Xray) | **закрыт** решением Q-2; независимой procd-службы Xray нет |
-| Одобрение Go-зависимостей (gRPC/protobuf) | **закрыто** решением Q-5; версии и стабы фиксируются при реализации |
-| Бюджет размера/RSS | цели утверждены (Q-6); измерение — R5/R8 |
-| Q-3 (восстановление после перезагрузки) | путь утверждён (`/etc/vpnmanager/xray/config.json`); измерение §9.4.1 не выполнялось |
-| Разделение пакетов (§11.6) | **закрыто**: один APK `vpnmanager` + конфликт с внешним `xray-core`; проверка конфликта на SDK — R8 |
-| Лимиты логов (§9.6) | **закрыто** (O-2): 1 MB для всех трёх файлов; фактический расход RAM — W-15 |
-| Сетевые окна №23 | **открыты**, блокируют R7/R9 |
+| W-11 (caller identity) | **PASSED** 12/12, 50/0/0 (No. 69 §17.4); R1 performed, R2 unlocked; residual L-2 (login with ACL file) open |
+| C-2 (who owns Xray process) | **closed** by decision Q-2; no independent procd service for Xray |
+| Approval of Go dependencies (gRPC/protobuf) | **closed** by decision Q-5; versions and stubs fixed during implementation |
+| Size/RSS budget | goals approved (Q-6); measurement — R5/R8 |
+| Q-3 (recovery after reboot) | path approved (`/etc/vpnmanager/xray/config.json`); measurement §9.4.1 not performed |
+| Package split (§11.6) | **closed**: one APK `vpnmanager` + conflict with external `xray-core`; conflict verification on SDK — R8 |
+| Log limits (§9.6) | **closed** (O-2): 1 MB for all three files; actual RAM usage — W-15 |
+| Network windows No. 23 | **open**, block R7/R9 |
 
 ---
+## 15. Owner decisions Q-1…Q-10 (29.11.2026)
 
-## 15. Решения владельца Q-1…Q-10 (29.11.2026)
+All questions opened in No. 56 are closed or converted to an explicit status. Decision register — No. 14 §10.
 
-Все вопросы, открытые в №56, закрыты или переведены в явный статус. Реестр решений — №14 §10.
-
-| ID | Решение | Статус |
+| ID | Decision | Status |
 |---|---|---|
-| Q-1 | UCI `option enabled` удаляется; автозапуск — rc.common; intent — `settings.json`; демон работает при `intent=disabled` | **[У]** |
-| Q-2 | procd → `vpnmand` → Xray Manager → launcher → `xray`; собственная сборка из upstream; один APK `vpnmanager` со встроенным Xray и конфликтом с внешним `xray-core` | **[У]** |
-| Q-3 | `/etc/vpnmanager/xray/config.json`; путь утверждён; измерение восстановления — отдельная проверка | **[У]** по пути |
-| Q-4 | `/var/log/vpnmanager/`; лимиты утверждены отдельно (O-2: 1 MB на файл) | **[У]** |
-| Q-5 | `grpc` + `protobuf` разрешены, версии фиксированы, стабы в Git | **[У]** |
-| Q-6 | Цели 12 МБ / 25 МБ RSS; превышение — отдельное решение | **[У]** |
-| Q-7 | Root CLI без SID — только для подтверждённого локального root; иначе сессия обязательна | **[У]** направление; W-11 PASSED; фактически действует строгий режим, bypass не реализован и остаётся отдельным будущим вопросом |
-| Q-8 | Осиротевшая блокировка — Refuse, `DEGRADED`, явное восстановление | **[У]** |
-| Q-9 | Polling `status`/`operation.status`; события — для локальных подписчиков | **[У]** |
-| Q-10 | `/etc` — данные, `/var/log` — журналы, `/tmp` — runtime, `/var/run` — блокировки | **[У]** |
+| Q-1 | UCI `option enabled` removed; autostart — rc.common; intent — `settings.json`; daemon runs with `intent=disabled` | **[У]** |
+| Q-2 | procd → `vpnmand` → Xray Manager → launcher → `xray`; own build from upstream; one APK `vpnmanager` with embedded Xray and conflict with external `xray-core` | **[У]** |
+| Q-3 | `/etc/vpnmanager/xray/config.json`; path approved; recovery measurement — separate check | **[У]** on path |
+| Q-4 | `/var/log/vpnmanager/`; limits approved separately (O-2: 1 MB per file) | **[У]** |
+| Q-5 | `grpc` + `protobuf` allowed, versions pinned, stubs in Git | **[У]** |
+| Q-6 | Goals 12 MB / 25 MB RSS; exceeding requires separate decision | **[У]** |
+| Q-7 | Root CLI without SID — only for confirmed local root; otherwise session required | **[У]** direction; W-11 PASSED; in practice strict mode applies, bypass not implemented and remains a separate future question |
+| Q-8 | Orphaned lock — Refuse, `DEGRADED`, explicit recovery | **[У]** |
+| Q-9 | Polling `status`/`operation.status`; events — for local subscribers | **[У]** |
+| Q-10 | `/etc` — data, `/var/log` — logs, `/tmp` — runtime, `/var/run` — locks | **[У]** |
 
-### 15.1. Решения O-1…O-5 (закрыты 29.11.2026)
+### 15.1. Decisions O-1…O-5 (closed 29.11.2026)
 
-| ID | Вопрос | Решение | Что осталось |
+| ID | Question | Decision | What remains |
 |---|---|---|---|
-| O-1 | Разделение пакетов (§11.6) | один APK `vpnmanager` со встроенным Xray; отдельного `xray-core` нет; конфликт с внешним `xray-core` обязателен | проверка метаданных и resolver на SDK 25.12.6 (R8) |
-| O-2 | Лимиты логов (§9.6) | 1 MB для каждого из трёх файлов; одна сжатая копия; порог не настраивается; `get_rotation` только чтение; `set_rotation` удалён | измерение расхода RAM при ротации (W-15) |
-| O-3 | Судьба `/etc/config/vpnmanager` (§9.5) | файл не создаётся и не поставляется | выполнено в R3 (№75): файл и UCI-триггер удалены |
-| O-4 | Defaults и миграции настроек (§9.7) | defaults в `/usr/share/vpnmanager/defaults/settings.json`; рабочий файл не перезаписывается; повреждённый JSON не заменяется автоматически; миграции версионированы с резервной копией | defaults и миграция реализованы в R3 (№75) и проверены на host/Linux; install hook и порядок procd на SDK — `[Т]` |
-| O-5 | Сохранение данных при `sysupgrade` (§11.4) | `/lib/upgrade/keep.d/vpnmanager` с `/etc/vpnmanager/`; данные не удаляются при обновлении и `apk del` | `sysupgrade -l`, `sysupgrade -b`, восстановление на тестовой системе |
+| O-1 | Package split (§11.6) | one APK `vpnmanager` with embedded Xray; no separate `xray-core`; conflict with external `xray-core` mandatory | verification of metadata and resolver on SDK 25.12.6 (R8) |
+| O-2 | Log limits (§9.6) | 1 MB for each of the three files; one compressed copy; threshold not configurable; `get_rotation` read-only; `set_rotation` removed | measurement of RAM usage during rotation (W-15) |
+| O-3 | Fate of `/etc/config/vpnmanager` (§9.5) | file not created and not shipped | done in R3 (No. 75): file and UCI trigger removed |
+| O-4 | Defaults and settings migrations (§9.7) | defaults in `/usr/share/vpnmanager/defaults/settings.json`; working file not overwritten; corrupted JSON not replaced automatically; migrations versioned with backup | defaults and migration implemented in R3 (No. 75) and verified on host/Linux; install hook and procd ordering on SDK — `[Т]` |
+| O-5 | Preservation of data on `sysupgrade` (§11.4) | `/lib/upgrade/keep.d/vpnmanager` with `/etc/vpnmanager/`; data not removed on upgrade and `apk del` | `sysupgrade -l`, `sysupgrade -b`, restore on test system |
 
-Q-3 по пути закрыт: конфигурация Xray — `/etc/vpnmanager/xray/config.json`. Измерение времени восстановления после перезагрузки (§9.4.1) остаётся обязательным. W-11 PASSED — защищённый ubus API разблокирован; L-2 остаётся отдельной проверкой.
+Q-3 on path is closed: Xray configuration is `/etc/vpnmanager/xray/config.json`. Measurement of recovery time after reboot (§9.4.1) remains mandatory. W-11 PASSED — the protected ubus API is unlocked; L-2 remains a separate check.
 
 ---
 
-## 16. Модель трёх уровней поставки `[У]`
+## 16. Three-level delivery model `[У]`
 
-Утверждено (29.11.2026): путь к работающему U9 проходит три уровня, каждый со своим назначением и ограничениями. Уровни не взаимозаменяемы, и переход на следующий не означает, что предыдущий «почти проверен».
+Approved (29.11.2026): the path to a working U9 goes through three levels, each with its own purpose and limitations. The levels are not interchangeable, and moving to the next does not mean the previous is “almost verified”.
 
-### 16.1. Уровень 1 — Test Build
+### 16.1. Level 1 — Test Build
 
-Test Build — тестовая сборка без APK-регистрации.
+Test Build — a test build without APK registration.
 
-**Ключевое решение:** файлы тестовой сборки размещаются по **тем же абсолютным путям**, по которым они будут установлены из эксплуатационного Release APK.
+**Key decision:** files of the test build are placed at the **same absolute paths** where they will be installed from the operational Release APK.
 
-| Путь | Содержимое |
+| Path | Contents |
 |---|---|
-| `/usr/sbin/vpnmand` | бинарник демона |
-| `/etc/init.d/vpnmanager` | настоящий init-скрипт пакета |
-| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | ACL-группы |
+| `/usr/sbin/vpnmand` | daemon binary |
+| `/etc/init.d/vpnmanager` | real package init script |
+| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | ACL groups |
 | `/usr/share/luci/menu.d/`, `/www/luci-static/resources/...` | LuCI |
-| `/usr/bin/xray` (путь `[О]` до решения §11.6) | бинарник собственной сборки Xray |
-| `/etc/logrotate.d/vpnmanager` | ротация (после W-15) |
-| `/var/log/vpnmanager/`, `/tmp/vpnmanager/` | журналы и runtime (создаются при старте) |
+| `/usr/bin/xray` (path `[О]` until decision §11.6) | binary of own Xray build |
+| `/etc/logrotate.d/vpnmanager` | rotation (after W-15) |
+| `/var/log/vpnmanager/`, `/tmp/vpnmanager/` | logs and runtime (created on start) |
 
-Правила Test Build:
+Test Build rules:
 
-1. Не устанавливается через `apk add`; база установленных APK не изменяется.
-2. Копируется скриптом установки (§17.1), а не пакетным менеджером.
-3. Использует будущие релизные пути; права, владельцы и расположение файлов совпадают с Release APK.
-4. Автозапуск не включается: `/etc/rc.d` не создаётся, `enable` не выполняется.
-5. Независимая procd-служба не создаётся; `vpnmand` запускается вручную.
-6. UCI-настройки не создаются и не изменяются.
-7. Сборочный staging-каталог может находиться в `/tmp/vpnmanager-test/`, но **после установки** файлы обязаны находиться по релизным путям. Проверка «файлы на месте релизных путей» — критерий приёмки Test Build.
+1. Not installed via `apk add`; the installed APK database is not changed.
+2. Copied by an install script (§17.1), not by the package manager.
+3. Uses future release paths; file permissions, owners and locations match the Release APK.
+4. Autostart not enabled: no `/etc/rc.d` created, `enable` not run.
+5. No independent procd service created; `vpnmand` started manually.
+6. No UCI settings created or changed.
+7. The build staging directory may be in `/tmp/vpnmanager-test/`, but **after installation** files must be at release paths. The check “files at release paths” is the Test Build acceptance criterion.
 
-Смысл: тестируются та же раскладка, тот же init-скрипт, те же права и тот же ACL, что попадут в APK; расхождение «в тесте было иначе» исключается по построению.
+Meaning: the same layout, the same init script, the same permissions and the same ACL that will enter the APK are tested; the difference “it was different in the test” is excluded by construction.
 
-### 16.2. Уровень 2 — procd Integration Test
+### 16.2. Level 2 — procd Integration Test
 
-Тот же набор файлов и те же конечные пути. Дополнительно разрешается:
+The same file set and the same final paths. Additionally allowed:
 
-- временная регистрация через настоящий procd;
-- запуск штатного init-скрипта;
+- temporary registration through real procd;
+- running the standard init script;
 - `start`, `stop`, `restart`;
-- проверка `respawn 3600 5 5` и исчерпания retry;
+- checking `respawn 3600 5 5` and retry exhaustion;
 - `SIGTERM`/`SIGINT`/`SIGHUP`;
 - `stdout`/`stderr` → syslog;
-- поведение при падении демона.
+- behaviour on daemon crash.
 
-Ограничения:
+Limitations:
 
-1. Служба запускается вручную; `enable` не выполняется, ссылки `/etc/rc.d` не создаются.
-2. После теста служба останавливается, регистрация procd удаляется.
-3. Временные файлы, runtime-каталоги и блокировки очищаются.
-4. Подтверждается отсутствие тестовых экземпляров процессов и procd instances.
-5. Проверка «занятая блокировка при старте» выполняется отдельно и не оставляет работающих процессов (§8.2.1).
+1. The service is started manually; `enable` is not run, `/etc/rc.d` links are not created.
+2. After the test the service is stopped, procd registration is removed.
+3. Temporary files, runtime directories and locks are cleaned.
+4. Absence of test process instances and procd instances is confirmed.
+5. The check “lock held on startup” is performed separately and leaves no running processes (§8.2.1).
 
-### 16.3. Уровень 3 — Release Candidate APK
+### 16.3. Level 3 — Release Candidate APK
 
-Полноценный устанавливаемый пакет: `vpnmand`, собственная сборка Xray в согласованной пакетной поставке (§11.6), настоящий init-скрипт, procd, rpcd/ubus и ACL, LuCI, UCI defaults только при доказанной необходимости, процедуры установки, обновления, удаления и автозапуска.
+A full installable package: `vpnmand`, own Xray build in the agreed package delivery (§11.6), real init script, procd, rpcd/ubus and ACL, LuCI, UCI defaults only when proven necessary, procedures for installation, upgrade, removal and autostart.
 
-Перед установкой RC обязательна последовательность:
+Before RC installation the following sequence is mandatory:
 
-| № | Шаг | Критерий |
+| No. | Step | Criterion |
 |---|---|---|
-| 1 | Резервная копия создана и проверена | копия читается, состав совпадает |
-| 2 | Свежая инвентаризация устройства | список пакетов, процессов, `/etc/config`, `/etc/rc.d`, runtime |
-| 3 | Удалены все следы Test Build | `test-remove.sh` завершён, манифеста нет |
-| 4 | Очищены конфликтующие компоненты | нет чужих `xray`/VPN-пакетов и процессов |
-| 5 | Проверены процессы и procd instances | тестовых экземпляров нет |
-| 6 | Проверены блокировки и runtime-каталоги | `xray.lock` не удерживается |
-| 7 | Проверено владение целевыми файлами через APK | ни один целевой путь не принадлежит другому пакету |
-| 8 | Установлен APK | `apk add` успешен, зависимости разрешены |
-| 9 | Проверены права и регистрация | права совпадают с §11.4, объект ubus регистрируется |
-| 10 | Проверен autostart | ссылка `/etc/rc.d` создана, состояние зафиксировано |
-| 11 | Контролируемая перезагрузка | демон стартует, VPN не включается сам |
-| 12 | Проверка при `intent=disabled` | демон работает, VPN выключен, статус доступен |
-| 13 | Проверены обновление и удаление RC | данные `/etc/vpnmanager` сохраняются, пакет удаляется |
+| 1 | Backup created and verified | copy readable, contents match |
+| 2 | Fresh device inventory | list of packages, processes, `/etc/config`, `/etc/rc.d`, runtime |
+| 3 | All Test Build traces removed | `test-remove.sh` completed, no manifest |
+| 4 | Conflicting components cleaned | no foreign `xray`/VPN packages and processes |
+| 5 | Processes and procd instances checked | no test instances |
+| 6 | Locks and runtime directories checked | `xray.lock` not held |
+| 7 | Ownership of target files checked via APK | no target path belongs to another package |
+| 8 | APK installed | `apk add` successful, dependencies resolved |
+| 9 | Rights and registration checked | rights match §11.4, ubus object registered |
+| 10 | Autostart checked | `/etc/rc.d` link created, state recorded |
+| 11 | Controlled reboot | daemon starts, VPN does not turn on by itself |
+| 12 | Check with `intent=disabled` | daemon runs, VPN off, status available |
+| 13 | RC upgrade and removal checked | data `/etc/vpnmanager` preserved, package removed |
 
-RC проходит отдельную приёмку владельца; только после приёмки RC может стать основанием эксплуатационного релиза. Если очистка не завершена полностью, RC не устанавливается. Автозапуск демона не включает VPN при `intent=disabled`.
+RC passes separate owner acceptance; only after acceptance of RC can it become the basis for an operational release. If cleanup is not fully complete, RC is not installed. Daemon autostart does not turn on VPN at `intent=disabled`.
 
 ---
 
-## 17. Test Build: скрипты, манифест, очистка `[У]` / `[П]`
+## 17. Test Build: scripts, manifest, cleanup `[У]` / `[П]`
 
-Требования зафиксированы, реализация — отдельное задание. В №57 скрипты не создавались.
+Requirements are fixed; implementation is a separate task. In No. 57 no scripts were created.
 
-**Уточнение №71.** Детальные и проверяемые контракты lifecycle, manifest, `test-install.sh`, `test-remove.sh`, APK и `sysupgrade` — в [№71](71-lifecycle-scripts-spec.md). Для режима `test-remove.sh --all` №71 явно допускает удаление изменённых файлов Test Build, если они перечислены в действительном manifest и не принадлежат APK; это исключение относится только к `--all` и не меняет правило обычного режима «удалять только файлы с совпадающими SHA». №71 также уточняет, что запрет `rm -rf /etc/vpnmanager` в §17.2 относится к обычному режиму: `--all` удаляет весь выделенный каталог `/etc/vpnmanager/` как специальную необратимую операцию после явного подтверждения, проверки ownership, остановки процессов и с проверкой symlink. Требование §17.3 о сохранении данных действует для обычного удаления и не распространяется на подтверждённый `--all`. rc.d-ссылки, указывающие на Test Build init, проверяются и снимаются отдельно; это не файлы payload и не повод использовать маску.
+**Clarification No. 71.** Detailed and verifiable contracts for lifecycle, manifest, `test-install.sh`, `test-remove.sh`, APK and `sysupgrade` are in [No. 71](71-lifecycle-scripts-spec.md). For mode `test-remove.sh --all` No. 71 explicitly allows deletion of modified Test Build files if they are listed in a valid manifest and do not belong to an APK; this exception applies only to `--all` and does not change the rule of normal mode “delete only files with matching SHA”. No. 71 also clarifies that the prohibition `rm -rf /etc/vpnmanager` in §17.2 applies to normal mode: `--all` deletes the whole designated directory `/etc/vpnmanager/` as a special irreversible operation after explicit confirmation, ownership verification, process stop and symlink check. The §17.3 requirement to preserve data applies to normal removal and does not extend to confirmed `--all`. rc.d links pointing to the Test Build init are checked and removed separately; they are not payload files and not a reason to use a mask.
 
 ### 17.1. `tools/test-install.sh`
 
-Назначение: установить Test Build в штатные релизные пути без APK-регистрации.
+Purpose: install Test Build into standard release paths without APK registration.
 
-| № | Обязательная функция |
+| No. | Required function |
 |---|---|
-| 1 | Проверить модель, board, архитектуру и версию OpenWrt |
-| 2 | Проверить права root |
-| 3 | Проверить наличие предыдущего тестового манифеста |
-| 4 | Проверить владельцев файлов через APK |
-| 5 | Проверить отсутствие конфликтующих пакетов и процессов |
-| 6 | Проверить, что целевые файлы не принадлежат другим пакетам |
-| 7 | Отказаться от перезаписи неизвестных файлов |
-| 8 | Копировать атомарно (временный файл в том же каталоге + `rename`) |
-| 9 | Выставить права и владельцев, совпадающие с будущим Release APK |
-| 10 | Создать root-owned манифест с SHA-256 файлов |
-| 11 | Не включать автозапуск |
-| 12 | Не выполнять `enable` |
-| 13 | Не изменять постоянную пользовательскую конфигурацию |
-| 14 | Не изменять базу установленных APK |
-| 15 | Поддерживать `--dry-run` |
+| 1 | Check model, board, architecture and OpenWrt version |
+| 2 | Check root rights |
+| 3 | Check presence of a previous test manifest |
+| 4 | Check file owners via APK |
+| 5 | Check absence of conflicting packages and processes |
+| 6 | Check that target files do not belong to other packages |
+| 7 | Refuse to overwrite unknown files |
+| 8 | Copy atomically (temporary file in same directory + `rename`) |
+| 9 | Set permissions and owners matching the future Release APK |
+| 10 | Create root-owned manifest with SHA-256 of files |
+| 11 | Do not enable autostart |
+| 12 | Do not run `enable` |
+| 13 | Do not change persistent user configuration |
+| 14 | Do not change the installed APK database |
+| 15 | Support `--dry-run` |
 
-Правила:
+Rules:
 
-1. Если та же версия уже установлена — сообщить и не переустанавливать; другая версия ставится только после `test-remove.sh`.
-2. Манифест переживает перезагрузку: `/etc/vpnmanager-test/manifest.json`, файл `0600`, каталог `0700`.
-3. Манифест содержит: идентификатор сборки и SHA, версию, дату установки, список целевых файлов, ожидаемые SHA-256, права и владельца, созданные каталоги, статус установки.
-4. Запись манифеста атомарна (tmp → `fsync` → `rename`); прерванная установка восстанавливается по статусу, а не по догадке.
-5. `eval` для разбора манифеста не применяется; формат — плоский JSON, читаемый BusyBox-совместимым способом без Python; при отсутствии `jq` — детерминированный разбор фиксированного формата или отдельные плоские файлы-списки.
-6. Рабочие файлы — только в релизных путях; `/tmp/vpnmanager-test/` — staging, а не место работы.
+1. If the same version is already installed — report and do not reinstall; a different version is installed only after `test-remove.sh`.
+2. The manifest survives reboot: `/etc/vpnmanager-test/manifest.json`, file `0600`, directory `0700`.
+3. The manifest contains: build identifier and SHA, version, installation date, list of target files, expected SHA-256, permissions and owner, created directories, installation status.
+4. Manifest write is atomic (tmp → `fsync` → `rename`); an interrupted installation is recovered by status, not by guess.
+5. `eval` is not used to parse the manifest; format is flat JSON readable in a BusyBox-compatible way without Python; if `jq` is absent — deterministic parsing of a fixed format or separate flat list files.
+6. Working files are only at release paths; `/tmp/vpnmanager-test/` is staging, not the working location.
 
 ### 17.2. `tools/test-remove.sh`
 
-| № | Обязательная функция |
+| No. | Required function |
 |---|---|
-| 1 | Найти и проверить манифест |
-| 2 | Остановить тестовую службу, если она запущена |
-| 3 | Дождаться завершения `vpnmand` и принадлежащего сборке Xray |
-| 4 | Проверить отсутствие удерживаемой блокировки |
-| 5 | Не удалять бинарники, пока процессы их используют |
-| 6 | Проверить SHA-256 каждого удаляемого файла |
-| 7 | Удалять только файлы из манифеста с совпадающими суммами |
-| 8 | Не удалять изменённые и неизвестные файлы |
-| 9 | Удалять только созданные скриптом и оставшиеся пустыми каталоги |
-| 10 | Проверить отсутствие тестовых процессов, procd instances и ссылок автозапуска |
-| 11 | Сохранить отчёт об очистке на управляющей машине |
-| 12 | Удалить манифест только после подтверждённой очистки |
+| 1 | Find and verify the manifest |
+| 2 | Stop the test service if running |
+| 3 | Wait for `vpnmand` and the build’s Xray to finish |
+| 4 | Check absence of a held lock |
+| 5 | Do not delete binaries while processes use them |
+| 6 | Check SHA-256 of each file to be deleted |
+| 7 | Delete only files from the manifest with matching sums |
+| 8 | Do not delete modified and unknown files |
+| 9 | Delete only directories created by the script and left empty |
+| 10 | Check absence of test processes, procd instances and autostart links |
+| 11 | Keep a cleanup report on the controlling machine |
+| 12 | Delete the manifest only after confirmed cleanup |
 
-Правила:
+Rules:
 
-1. Изменённый после установки файл автоматически не удаляется: остановиться, сохранить файл, сообщить владельцу.
-2. Осиротевший Xray или занятая блокировка — очистка бинарника прекращается, действует Q-8 (Refuse).
-3. Запрещено: `rm -rf /etc/vpnmanager`, общий сброс `/tmp`, общий сброс nftables, массовое удаление по маске `vpn*`, удаление файлов с неподтверждённым владельцем.
+1. A file modified after installation is not deleted automatically: stop, preserve the file, report to the owner.
+2. An orphaned Xray or held lock stops binary cleanup; Q-8 (Refuse) applies.
+3. Forbidden: `rm -rf /etc/vpnmanager`, general reset of `/tmp`, general reset of nftables, mass deletion by mask `vpn*`, deletion of files with unconfirmed owner.
 
-### 17.3. Защита постоянных данных
+### 17.3. Protection of persistent data
 
-`test-remove.sh` не удаляет `settings.json`, подписки, серверы, профили, назначения устройств, audit, `last-good/`, `backup/`. `test-install.sh` их не перезаписывает. Если интеграционный тест предполагает изменение постоянных данных, нужен отдельный контролируемый сценарий с резервированием и восстановлением: файлы `/etc/vpnmanager` не являются временными.
+`test-remove.sh` does not delete `settings.json`, subscriptions, servers, profiles, device assignments, audit, `last-good/`, `backup/`. `test-install.sh` does not overwrite them. If an integration test implies changing persistent data, a separate controlled scenario with backup and restore is needed: files in `/etc/vpnmanager` are not temporary.
 
-### 17.4. Общий install manifest
+### 17.4. Common install manifest
 
-Список файлов, абсолютные пути, права и владельцы имеют **один** источник. Test Build и упаковка APK не содержат двух независимо поддерживаемых копий списка.
+File list, absolute paths, permissions and owners have **one** source. Test Build and APK packaging do not contain two independently maintained copies of the list.
 
-Предлагаемый формат `[П]`: плоский построчный файл `packaging/install-manifest.txt` (путь, режим, владелец, источник в staging), из которого:
+Proposed format `[П]`: a flat line-by-line file `packaging/install-manifest.txt` (path, mode, owner, source in staging), from which:
 
-- `tools/test-install.sh` читает строки для копирования и проверок;
-- сборка пакета формирует состав и права;
-- проверочный шаг сравнивает фактическое состояние с манифестом.
+- `tools/test-install.sh` reads lines for copying and checks;
+- package build forms contents and permissions;
+- a verification step compares actual state with the manifest.
 
-Требования: читается без Python и без сложного parser на роутере; позволяет проверять состав и права; обеспечивает одинаковый результат Test Build и Release APK. Полноценная система управления пакетами поверх APK не создаётся.
+Requirements: readable without Python and without a complex parser on the router; allows checking contents and permissions; ensures the same result for Test Build and Release APK. A full package management system on top of APK is not created.
 
-### 17.5. Защита от перезаписи пакетных файлов
+### 17.5. Protection from overwriting package files
 
-1. Перед копированием каждого файла проверяется владелец через APK (`apk info -W <path>` или эквивалент `[Т]`).
-2. Файл, принадлежащий установленному APK, не перезаписывается и не удаляется; установка останавливается с сообщением о конфликте.
-3. Существующий файл без владельца также не перезаписывается автоматически.
-4. Исключение — предыдущая тестовая сборка с действительным манифестом и совпадающими SHA.
-5. Test Build никогда не устанавливается поверх принятого эксплуатационного пакета.
+1. Before copying each file the owner is checked via APK (`apk info -W <path>` or equivalent `[Т]`).
+2. A file belonging to an installed APK is not overwritten or deleted; installation stops with a conflict message.
+3. An existing file without an owner is also not overwritten automatically.
+4. Exception — a previous test build with a valid manifest and matching SHA.
+5. Test Build is never installed over an accepted operational package.
 
-### 17.6. Очистка перед Release Candidate
+### 17.6. Cleanup before Release Candidate
 
-Перед RC: `test-remove.sh` → свежая инвентаризация → проверка APK ownership → проверка процессов, procd, `rc.d`, runtime и `flock` → проверка отсутствия следов Test Build и конфликтующих Xray/VPN-компонентов → резервная копия → только затем установка APK. При незавершённой очистке RC не устанавливается (§16.3).
+Before RC: `test-remove.sh` → fresh inventory → APK ownership check → check of processes, procd, `rc.d`, runtime and `flock` → check of absence of Test Build traces and conflicting Xray/VPN components → backup → only then APK installation. With incomplete cleanup RC is not installed (§16.3).
 
-Требования §17 зафиксированы как `[У]` в части обязательных свойств (релизные пути, запрет автозапуска, защита данных, очистка перед RC) и как `[П]` в части конкретного формата манифеста и реализации. Ни один скрипт в №57 не создавался, ни один уровень поставки не проходил.
+Requirements in §17 are fixed as `[У]` regarding mandatory properties (release paths, prohibition of autostart, data protection, cleanup before RC) and as `[П]` regarding the specific manifest format and implementation. In No. 57 no script was created and no delivery level was executed.
 
 ---
 
-## Приложение A. Ссылки на использованные источники
+## Appendix A. References to used sources
 
-| Источник | Что взято |
+| Source | What was taken |
 |---|---|
-| openwrt/ubus `libubus.h` | `struct ubus_request_data`, `ubus_acl_key`, сигнатуры обработчиков |
-| openwrt/ubus `libubus-obj.c` | заполнение `req.acl` из `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` |
-| openwrt/ubus `ubusd_proto.c` | `ubusd_forward_invoke()`: атрибуты user/group ставит брокер |
+| openwrt/ubus `libubus.h` | `struct ubus_request_data`, `ubus_acl_key`, handler signatures |
+| openwrt/ubus `libubus-obj.c` | filling `req.acl` from `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` |
+| openwrt/ubus `ubusd_proto.c` | `ubusd_forward_invoke()`: user/group attributes set by the broker |
 | openwrt/rpcd `session.c` | `session.access`, `session.get`, `rpc_session_access`, `rpc_session_pre_invoke` (master) |
 | openwrt/uhttpd `ubus.c` | `uh_ubus_allowed()` → `session.access`; JSON-RPC `list`/`call` |
-| openwrt/rpcd `ucode.c`, `plugin.c`, `examples/ucode/example-plugin.uc` | регистрация ubus-объектов ucode-плагином в процессе rpcd |
-| ucode `lib/ubus.c`, документация модуля `ubus` | `connect`, `publish`, `listener` |
-| openwrt/openwrt `package/system/ubus/Makefile`, `package/libs/libubox/Makefile` | имена пакетов и ABI: `libubus`, `libubox`, `libblobmsg-json` |
+| openwrt/rpcd `ucode.c`, `plugin.c`, `examples/ucode/example-plugin.uc` | registration of ubus objects by ucode plugin in rpcd process |
+| ucode `lib/ubus.c`, module documentation `ubus` | `connect`, `publish`, `listener` |
+| openwrt/openwrt `package/system/ubus/Makefile`, `package/libs/libubox/Makefile` | package names and ABI: `libubus`, `libubox`, `libblobmsg-json` |
 | openwrt/packages `lang/golang/golang-package.mk`, `golang/Makefile` | `GO_PKG_*`, `CGO_ENABLED=1`, `-linkmode external`, `-trimpath`, `-buildvcs=false` |
-| OpenWrt wiki «Procd Init Scripts», `procd.sh` | `respawn` semantics, `procd_set_param file`, reload triggers |
-| downloads.openwrt.org 25.12.6 `mediatek/filogic` | SDK/ImageBuilder/toolchain и sha256 |
-| XTLS/Xray-core `app/observatory/command/command.proto`, `app/observatory/config.proto` | `ObservatoryService.GetOutboundStatus`, поля `OutboundStatus` |
-| XTLS документация «Command Line Parameters» | `xray run [-c] [-test] [-dump]` |
-| openwrt/luci `rpc.js` | `rpc.declare`, `list`, отсутствие подписки на события |
+| OpenWrt wiki “Procd Init Scripts”, `procd.sh` | `respawn` semantics, `procd_set_param file`, reload triggers |
+| downloads.openwrt.org 25.12.6 `mediatek/filogic` | SDK/ImageBuilder/toolchain and sha256 |
+| XTLS/Xray-core `app/observatory/command/command.proto`, `app/observatory/config.proto` | `ObservatoryService.GetOutboundStatus`, fields of `OutboundStatus` |
+| XTLS documentation “Command Line Parameters” | `xray run [-c] [-test] [-dump]` |
+| openwrt/luci `rpc.js` | `rpc.declare`, `list`, absence of event subscription |
 
-## Приложение B. Что этот документ **не** доказывает
+## Appendix B. What this document **does not** prove
 
-1. Что помимо E2 остальные компоненты runtime работают на 25.12.6: E2 собран и проверен на устройстве (№67/№69), Storage/procd/Xray/политика — нет.
-2. Что W-11 проходим: **проверено — PASSED 12/12** (№69 §17.4); остаточная L-2 не покрыта.
-3. Что собственная сборка Xray содержит `ObservatoryService` нужной версии и проходит `xray run -test` на целевой сборке.
-4. Что размер бинарника и RSS укладываются в цели Q-6.
-5. Что `flock`, `FD_CLOEXEC`, `respawn`, `reload` ведут себя как описано — на целевой прошивке.
-6. Что пути Q-4/Q-10 проверены на устройстве (они утверждены как решение, а не как измерение).
-7. Что конфиг Xray в `/tmp` быстрее восстанавливается после перезагрузки: до измерения Q-3 (§9.4.1) это неизвестно.
-8. Что скрипты `test-install.sh`/`test-remove.sh` и общий манифест существуют или проверены — в №57 они не реализовывались.
-9. Что Test Build, procd Integration Test и Release Candidate APK проводились на AX3000T — ни один уровень не выполнялся.
+1. That besides E2 the rest of the runtime works on 25.12.6: E2 is built and verified on the device (No. 67/No. 69), Storage/procd/Xray/policy are not.
+2. That W-11 is passable: **verified — PASSED 12/12** (No. 69 §17.4); residual L-2 not covered.
+3. That the own Xray build contains `ObservatoryService` of the needed version and passes `xray run -test` on the target build.
+4. That binary size and RSS fit the Q-6 goals.
+5. That `flock`, `FD_CLOEXEC`, `respawn`, `reload` behave as described — on the target firmware.
+6. That paths Q-4/Q-10 are verified on the device (they are approved as a decision, not as a measurement).
+7. That the Xray config in `/tmp` restores faster after reboot: until measurement Q-3 (§9.4.1) this is unknown.
+8. That scripts `test-install.sh`/`test-remove.sh` and the common manifest exist or are verified — in No. 57 they were not implemented.
+9. That Test Build, procd Integration Test and Release Candidate APK were conducted on AX3000T — no level was executed.

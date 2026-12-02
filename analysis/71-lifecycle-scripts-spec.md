@@ -1,165 +1,166 @@
-# Задание №71 — Спецификация lifecycle-скриптов VPN Manager
+# Task No. 71 — VPN Manager Lifecycle Scripts Specification
 
-Дата: 30.11.2026. Ветка: `task-71-lifecycle-scripts-spec`. База: `69d5ca889f23b56ca9389aa8d2591bb6fb1da82f` (`origin/main` после интеграции №70).
+**Date:** 30.11.2026. Branch: `task-71-lifecycle-scripts-spec`. Base: `69d5ca889f23b56ca9389aa8d2591bb6fb1da82f` (`origin/main` after integration of No. 70).
 
-**Статус документа.** Это техническая спецификация, а не реализация. Код, init-скрипт, APK, Test Build, LuCI, ACL, defaults и пакетные скрипты в №71 не изменялись; на роутере ничего не выполнялось. Реализация — отдельное задание №72 после приёмки владельцем.
+**Document status.** This is a technical specification, not an implementation. In No. 71 no code, init script, APK, Test Build, LuCI, ACL, defaults or package scripts were changed; nothing was executed on the router. Implementation is a separate task No. 72 after owner acceptance.
 
-**Обозначения статусов.**
+**Status markers.**
 
-| Метка | Значение |
+| Marker | Meaning |
 |---|---|
-| `[Р]` | Установлено по фактическим исходникам или по уже выполненным проверкам репозитория; не является утверждением о поведении на целевом роутере, если это отдельно не оговорено |
-| `[У]` | Утверждено владельцем в `AGENTS.md`, №14, №52 или предыдущих решениях |
-| `[П]` | Предложение №71; требует утверждения владельцем до реализации |
-| `[Т]` | Требует проверки на целевом OpenWrt 25.12.6 / SDK / AX3000T; не выдаётся за факт |
-| `[О]` | Открытый вопрос, который нельзя закрыть без решения владельца |
+| `[Р]` | Established from actual source files or from checks already performed in the repository; not a claim about behaviour on the target router unless stated separately |
+| `[У]` | Approved by owner in `AGENTS.md`, No. 14, No. 52 or earlier decisions |
+| `[П]` | Proposal of No. 71; requires owner approval before implementation |
+| `[Т]` | Requires verification on target OpenWrt 25.12.6 / SDK / AX3000T; must not be presented as fact |
+| `[О]` | Open question that cannot be closed without an owner decision |
 
-## 1. Цель, границы и исходные решения
+## 1. Purpose, boundaries and source decisions
 
-### 1.1. Цель
+### 1.1. Purpose
 
-Описать единый жизненный цикл VPN Manager для OpenWrt:
+Describe a single lifecycle of VPN Manager for OpenWrt:
 
-1. штатный сервис `/etc/init.d/vpnmanager` под управлением procd;
-2. тестовую установку Test Build без APK через `tools/test-install.sh`;
+1. standard service `/etc/init.d/vpnmanager` under procd;
+2. test installation Test Build without APK via `tools/test-install.sh`;
 3. install manifest `/etc/vpnmanager-test/manifest.json`;
-4. удаление Test Build через `tools/test-remove.sh` в двух режимах — с сохранением данных и с полной очисткой `--all`;
-5. первую установку, обновление, удаление и повторную установку APK;
-6. сохранение `/etc/vpnmanager/` при `sysupgrade`.
+4. removal of Test Build via `tools/test-remove.sh` in two modes — preserving data and full cleanup `--all`;
+5. first installation, upgrade, removal and reinstallation of APK;
+6. preservation of `/etc/vpnmanager/` on `sysupgrade`.
 
-Спецификация должна дать №72 однозначные контракты, проверяемые предусловия, коды завершения, поведение при сбоях и матрицу испытаний.
+The specification must give No. 72 unambiguous contracts, verifiable preconditions, exit codes, failure behaviour and a test matrix.
 
-### 1.2. Границы
+### 1.2. Boundaries
 
-В №71 разрешено только чтение исходников, документации и SDK-материалов и изменение согласованных Markdown-файлов. Запрещено менять:
+In No. 71 only reading sources, documentation and SDK materials and modifying agreed Markdown files is allowed. It is forbidden to change:
 
-- `files/init.d/vpnmanager`, Go-код, ACL, LuCI, package Makefile, APK metadata, defaults;
-- создавать `tools/test-install.sh`, `tools/test-remove.sh` или иные исполняемые файлы;
-- создавать APK/IPK/Test Build/RC;
-- выполнять `apk`, `sysupgrade`, UCI, firewall, nftables, сетевые или файловые изменения на роутере;
-- подключаться к роутеру по SSH;
-- запускать, останавливать или перезапускать реальные сервисы, включать автозапуск;
-- удалять данные или runtime-файлы;
-- переходить к №72.
+- `files/init.d/vpnmanager`, Go code, ACL, LuCI, package Makefile, APK metadata, defaults;
+- create `tools/test-install.sh`, `tools/test-remove.sh` or other executable files;
+- create APK/IPK/Test Build/RC;
+- execute `apk`, `sysupgrade`, UCI, firewall, nftables, network or file changes on the router;
+- connect to the router over SSH;
+- start, stop or restart real services, enable autostart;
+- delete data or runtime files;
+- move on to No. 72.
 
-### 1.3. Исходные решения
+### 1.3. Source decisions
 
-Спецификация опирается на:
+The specification relies on:
 
 - `AGENTS.md` §§1–2 and 5–9, especially §5 (lifecycle ownership, storage boundaries, release gates) and §7 (device safety), together with this specification and `analysis/52` §§7–9.7;
-- №52 §§7–9.7 (procd, singleton, пути, defaults), 11.4 (раскладка пакета), 11.6 (способ поставки), 16 (три уровня) и 17 (Test Build, скрипты, манифест);
-- №12 (реестр ubus API), №13 (модели и файлы), №14 (решения этапа 2), №17 (требования), №23 (тест-план);
-- отчёт №70 и фактическое состояние `files/init.d/vpnmanager`, `cmd/vpnmand/main.go`, `internal/storage/storage.go`, `internal/xray/xray.go`.
+- No. 52 §§7–9.7 (procd, singleton, paths, defaults), 11.4 (package layout), 11.6 (delivery method), 16 (three levels) and 17 (Test Build, scripts, manifest);
+- No. 12 (ubus API registry), No. 13 (models and files), No. 14 (stage 2 decisions), No. 17 (requirements), No. 23 (test plan);
+- report No. 70 and the actual state of `files/init.d/vpnmanager`, `cmd/vpnmand/main.go`, `internal/storage/storage.go`, `internal/xray/xray.go`.
 
-При противоречии приоритет имеет последнее явное решение владельца, затем утверждённые нормативные документы, затем требования и контракты, затем история.
+On contradiction, priority is the latest explicit owner decision, then approved normative documents, then requirements and contracts, then history.
 
-### 1.4. Главные инварианты
+### 1.4. Main invariants
 
-1. `procd` управляет **только** `vpnmand`. Отдельного init-скрипта, procd-сервиса, cron-строки или UCI-переключателя для Xray нет.
-2. Цепочка владения Xray: `procd → vpnmand → Xray Manager → launcher → xray`.
-3. `intent=disabled` означает работающий `vpnmand` без включённого VPN, а не остановленный демон. Автозапуск, intent, состояние процесса Xray и подтверждённое состояние VPN — разные сущности.
-4. `/etc/vpnmanager/` — выделенный постоянный каталог пользовательских данных. Обычное удаление Test Build и обычное удаление APK его не очищают.
-5. `test-remove.sh --all` — единственная документированная операция, которая очищает `/etc/vpnmanager/`; она необратима и требует явного подтверждения.
-6. `test-install.sh` и `test-remove.sh` не используют `apk add`/`apk del`, не меняют базу APK, не включают автозапуск и не создают независимую службу.
-7. Нельзя удалять или перезаписывать файлы, принадлежащие APK, и нельзя автоматически удалять неизвестные файлы.
-8. `/etc/config/vpnmanager` не создаётся и не поставляется.
-9. `/var/lib/vpnmanager` не используется.
-10. Непроверенные свойства APK/OpenWrt помечаются `[Т]`, а не выдаются за факт.
+1. `procd` manages **only** `vpnmand`. There is no separate init script, procd service, cron line or UCI switch for Xray.
+2. Xray ownership chain: `procd → vpnmand → Xray Manager → launcher → xray`.
+3. `intent=disabled` means a running `vpnmand` without VPN enabled, not a stopped daemon. Autostart, intent, Xray process state and confirmed VPN state are different entities.
+4. `/etc/vpnmanager/` is a dedicated persistent directory of user data. Ordinary removal of Test Build and ordinary removal of APK do not clear it.
+5. `test-remove.sh --all` is the only documented operation that clears `/etc/vpnmanager/`; it is irreversible and requires explicit confirmation.
+6. `test-install.sh` and `test-remove.sh` do not use `apk add`/`apk del`, do not change the APK database, do not enable autostart and do not create an independent service.
+7. Files belonging to an APK may not be deleted or overwritten, and unknown files may not be deleted automatically.
+8. `/etc/config/vpnmanager` is not created and not shipped.
+9. `/var/lib/vpnmanager` is not used.
+10. Unverified properties of APK/OpenWrt are marked `[Т]`, not presented as fact.
 
-## 2. Инвентаризация фактического состояния
+## 2. Inventory of actual state
 
-### 2.1. Сводная таблица
+### 2.1. Summary table
 
-| Компонент | Фактическое состояние | Статус | Что из этого следует |
+| Component | Actual state | Status | Consequence |
 |---|---|---|---|
-| `files/init.d/vpnmanager` | Исторический срез до R3: `-config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager`, без `term_timeout`, с reload-триггером `vpnmanager`. **Факт после R3 (№75; №52 §7.1):** `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `term_timeout 20`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI-триггер удалён | `[Р]` | Исторические расхождения (пути, `term_timeout`, триггер) закрыты в R3. E-05 остаётся BLOCKED: поведение под procd не проверено, `term_timeout 20` не доказан |
-| `cmd/vpnmand/main.go` | Работает в foreground; `SIGINT`/`SIGTERM` завершают через `signal.NotifyContext`; `SIGHUP` журналируется и игнорируется; `Core.Stop` с таймаутом 10 с; затем ожидание ubus до 5 с; флаги `-config`, `-runtime-dir`, `-log-level`, `-ubus-socket`, `-version` (после R3; флаг `-state-dir` заменён) | `[Р]` | Штатное завершение возможно, но суммарное время до 15 с; поэтому init задаёт `term_timeout 20` с запасом. Фактическая остановка под целевым procd — E-05, BLOCKED |
-| `internal/xray/xray.go` | Только заглушка | `[Р]` | Xray Manager, launcher, `flock`, реальный дочерний процесс и обработка осиротевшего Xray не реализованы |
-| `internal/storage/storage.go` | `New` не создаёт каталог; `WriteAtomic` пишет `tmp → fsync → rename → fsync каталога`, создаёт родительские каталоги с `0755` | `[Р]` | `settings.json` пишется с `0600`, постоянный каталог — `0700`; и каталог, и файл создаёт Bootstrap/Storage, init готовит только runtime-, lock- и log-каталоги |
-| `internal/config/config.go` | Читает JSON с `schema_version`, `intent`, `strategy`, `direct_on_failure`, `udp_allowlist`; отсутствие файла — штатный первый запуск с defaults в памяти; невалидный JSON не завершает демон | `[Р]` | после R3 (`internal/bootstrap`, `internal/config`) код читает и создаёт `/etc/vpnmanager/settings.json`, `config.json` мигрируется однократно с резервной копией; создание выполняет Bootstrap/Storage, а не init-скрипт |
-| `files/vpnmanager.config` | Старый UCI-файл | `[Р]` | В v1 не поставляется; не должен попасть в Test Build или APK |
-| `tools/` | Каталог отсутствует | `[Р]` | `test-install.sh`, `test-remove.sh`, manifest и общие библиотеки ещё не реализованы |
-| defaults | Исторически отсутствовал; после R3 поставляется `files/usr/share/vpnmanager/defaults/settings.json` | `[Р]` | Утверждённый defaults существует; ранняя инициализация `settings.json` выполняется Bootstrap/Storage (см. §4.3) |
-| APK/Makefile | Пакетного `Makefile` и APK нет | `[Р]` | Порядок APK hooks и владение файлами описываются как проект `[П]`/`[Т]`, а не как проверенный факт |
-| `flock`, gRPC, сеть | В коде отсутствуют | `[Р]` | Спецификация задаёт контракт, но не подтверждает его реализацию |
+| `files/init.d/vpnmanager` | Historical snapshot before R3: `-config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager`, without `term_timeout`, with reload trigger `vpnmanager`. **Fact after R3 (No. 75; No. 52 §7.1):** `START=95`, `STOP=10`, `USE_PROCD=1`, one `procd_open_instance`, `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `term_timeout 20`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI trigger removed | `[Р]` | Historical discrepancies (paths, `term_timeout`, trigger) closed in R3. E-05 remains BLOCKED: behaviour under procd not verified, `term_timeout 20` not proven |
+| `cmd/vpnmand/main.go` | Runs in foreground; `SIGINT`/`SIGTERM` terminate via `signal.NotifyContext`; `SIGHUP` logged and ignored; `Core.Stop` with 10 s timeout; then wait for ubus up to 5 s; flags `-config`, `-runtime-dir`, `-log-level`, `-ubus-socket`, `-version` (after R3; flag `-state-dir` replaced) | `[Р]` | Graceful shutdown possible, but total time up to 15 s; therefore init sets `term_timeout 20` with margin. Actual stop under target procd — E-05, BLOCKED |
+| `internal/xray/xray.go` | Stub only | `[Р]` | Xray Manager, launcher, `flock`, real child process and handling of orphaned Xray are not implemented |
+| `internal/storage/storage.go` | `New` does not create the directory; `WriteAtomic` writes `tmp → fsync → rename → fsync directory`, creates parent directories with `0755` | `[Р]` | `settings.json` written with `0600`, persistent directory — `0700`; both directory and file are created by Bootstrap/Storage, init prepares only runtime, lock and log directories |
+| `internal/config/config.go` | Reads JSON with `schema_version`, `intent`, `strategy`, `direct_on_failure`, `udp_allowlist`; absent file is a normal first start with defaults in memory; invalid JSON does not terminate the daemon | `[Р]` | after R3 (`internal/bootstrap`, `internal/config`) code reads and creates `/etc/vpnmanager/settings.json`, `config.json` migrated once with backup; creation performed by Bootstrap/Storage, not by init script |
+| `files/vpnmanager.config` | Old UCI file | `[Р]` | Not shipped in v1; must not reach Test Build or APK |
+| `tools/` | Directory absent | `[Р]` | `test-install.sh`, `test-remove.sh`, manifest and common libraries not yet implemented |
+| defaults | Historically absent; after R3 ships `files/usr/share/vpnmanager/defaults/settings.json` | `[Р]` | Approved defaults exist; early initialization of `settings.json` is performed by Bootstrap/Storage (see §4.3) |
+| APK/Makefile | No package `Makefile` and no APK | `[Р]` | APK hook order and file ownership are described as project `[П]`/`[Т]`, not as a verified fact |
+| `flock`, gRPC, network | Absent from code | `[Р]` | Specification defines the contract but does not confirm its implementation |
 
-### 2.2. Расхождения, которые нельзя молча переносить в №72
+### 2.2. Discrepancies that must not be silently carried into No. 72
 
-1. **Пути init-скрипта.** Историческое расхождение (`-config /etc/vpnmanager/config.json`, `-state-dir /var/lib/vpnmanager`) **закрыто в R3 (№75)**: init и CLI используют `/etc/vpnmanager/settings.json` и `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не используется; legacy `config.json` мигрируется однократно с резервной копией.
-2. **Таймаут завершения.** `Core.Stop` — до 10 с, затем ожидание ubus — до 5 с. Явный `procd_set_param term_timeout 20` **добавлен** (решение владельца). Фактическое поведение под procd — E-05, остается `[Т]`/BLOCKED.
-3. **Reload-триггер.** UCI-триггер **удалён**; reload опирается только на `procd_set_param file` для `settings.json`.
-4. **Defaults.** Файл defaults создан и поставляется; рабочую настройку из него создаёт Bootstrap/Storage при ранней инициализации демона, не init-скрипт.
-5. **`settings.json` vs `config.json`.** Переименование выполнено согласованно: init, CLI, defaults и документация используют `settings.json`; миграция однократная, с резервной копией.
+1. **Init script paths.** The historical discrepancy (`-config /etc/vpnmanager/config.json`, `-state-dir /var/lib/vpnmanager`) is **closed in R3 (No. 75)**: init and CLI use `/etc/vpnmanager/settings.json` and `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` is not used; legacy `config.json` migrated once with backup.
+2. **Shutdown timeout.** `Core.Stop` — up to 10 s, then wait for ubus — up to 5 s. Explicit `procd_set_param term_timeout 20` **added** (owner decision). Actual behaviour under procd — E-05, remains `[Т]`/BLOCKED.
+3. **Reload trigger.** UCI trigger **removed**; reload relies only on `procd_set_param file` for `settings.json`.
+4. **Defaults.** Defaults file created and shipped; working settings created from it by Bootstrap/Storage during early daemon initialization, not by init script.
+5. **`settings.json` vs `config.json`.** Rename performed consistently: init, CLI, defaults and documentation use `settings.json`; migration is one-time with backup.
 
-## 3. Компоненты и ответственность
+## 3. Components and responsibility
 
-### 3.1. Схема
+### 3.1. Scheme
 
 ```text
 APK vpnmanager / Test Build
-        │  файлы, defaults, keep.d, init.d
+        │  files, defaults, keep.d, init.d
         ▼
-/etc/init.d/vpnmanager  ──enable/disable──▶  /etc/rc.d (только автозапуск)
+/etc/init.d/vpnmanager  ──enable/disable──▶  /etc/rc.d (autostart only)
         │ start/stop/restart/reload/status
         ▼
-      procd  (единственный instance)
+      procd  (single instance)
         │ SIGTERM / SIGKILL / respawn
         ▼
-     vpnmand  ── intent=disabled ──▶ API работает, Xray не запускается
+     vpnmand  ── intent=disabled ──▶ API works, Xray not started
         │
-        │ Xray Manager (единственный владелец lifecycle Xray)
+        │ Xray Manager (sole owner of Xray lifecycle)
         ▼
      launcher  ── flock /var/run/vpn-manager/xray.lock
         │
         ▼
-      xray  (дочерний процесс; отдельной procd-службы нет)
+      xray  (child process; no separate procd service)
 ```
 
-Test Build scripts находятся вне runtime-цепочки: они только копируют/удаляют файлы, читают manifest и проверяют ownership. Они не запускают сервис и не включают автозапуск.
+Test Build scripts are outside the runtime chain: they only copy/delete files, read the manifest and verify ownership. They do not start the service and do not enable autostart.
 
-### 3.2. Матрица ответственности
+### 3.2. Responsibility matrix
 
-| Компонент | Отвечает | Не отвечает |
+| Component | Responsible for | Not responsible for |
 |---|---|---|
-| APK `vpnmanager` | Доставка файлов, defaults, keep.d, package hooks, первоначальный `enable`/`start` через штатный `default_postinst`, остановка при удалении через `default_prerm` | Не создаёт пользовательские данные, не перезаписывает `settings.json`, не удаляет `/etc/vpnmanager/` |
-| `/etc/init.d/vpnmanager` | Создание runtime-, lock- и log-каталогов (`/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`), запуск одного procd instance, `term_timeout`, `file`-триггер, отсутствие UCI | Не создаёт, не проверяет и не изменяет `/etc/vpnmanager`, `settings.json` и defaults — это Bootstrap/Storage; не управляет Xray напрямую, не выполняет `enable` сам, не запускает второй сервис |
-| procd | Единственный instance `vpnmand`, respawn, stdout/stderr, SIGTERM/SIGKILL, reload по hash файла | Не управляет Xray, не читает `settings.json`, не реализует бизнес-логику |
-| `vpnmand` | Чтение/валидация `settings.json`, intent, Core, API, вызов Xray Manager, корректное завершение | Не является менеджером пакетов и не удаляет свои файлы |
-| Xray Manager/launcher | Генерация `xray/config.json`, запуск/остановка Xray, `flock`, отказ при занятой блокировке или осиротевшем процессе | Не создаёт отдельный procd-сервис, не убивает чужой процесс, не выполняет `apk` |
-| `test-install.sh` | Preflight, staging, атомарная установка payload, manifest, dry-run, откат/возобновление | Не вызывает `apk add`, не включает автозапуск, не создаёт `settings.json`, не запускает сервис |
-| `test-remove.sh` | Обычное удаление payload и `--all` с подтверждением, проверка ownership, остановка тестового сервиса, manifest last | Не удаляет APK-owned и неизвестные файлы, не обходит APK, не убивает процессы без доказанного владения |
-| Storage / Bootstrap | Атомарная запись файлов; создание `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` и `settings.json` из defaults либо однократная миграция legacy `config.json` | Не создаёт runtime-, lock- и log-каталоги init и не управляет правами всей системы |
+| APK `vpnmanager` | Delivery of files, defaults, keep.d, package hooks, initial `enable`/`start` through standard `default_postinst`, stop on removal through `default_prerm` | Does not create user data, does not overwrite `settings.json`, does not remove `/etc/vpnmanager/` |
+| `/etc/init.d/vpnmanager` | Creation of runtime, lock and log directories (`/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`), start of one procd instance, `term_timeout`, `file` trigger, absence of UCI | Does not create, verify or change `/etc/vpnmanager`, `settings.json` and defaults — that is Bootstrap/Storage; does not manage Xray directly, does not perform `enable` itself, does not start a second service |
+| procd | Single instance `vpnmand`, respawn, stdout/stderr, SIGTERM/SIGKILL, reload by file hash | Does not manage Xray, does not read `settings.json`, does not implement business logic |
+| `vpnmand` | Read/validation of `settings.json`, intent, Core, API, invocation of Xray Manager, graceful shutdown | Is not a package manager and does not delete its own files |
+| Xray Manager/launcher | Generation of `xray/config.json`, start/stop of Xray, `flock`, refusal when lock held or process orphaned | Does not create a separate procd service, does not kill a foreign process, does not execute `apk` |
+| `test-install.sh` | Preflight, staging, atomic installation of payload, manifest, dry-run, rollback/resume | Does not call `apk add`, does not enable autostart, does not create `settings.json`, does not start the service |
+| `test-remove.sh` | Normal payload removal and `--all` with confirmation, ownership verification, stop of test service, manifest last | Does not delete APK-owned and unknown files, does not bypass APK, does not kill processes without proven ownership |
+| Storage / Bootstrap | Atomic file writes; creation of `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` and `settings.json` from defaults or one-time migration of legacy `config.json` | Does not create runtime, lock and log directories for init and does not manage rights of the whole system |
 
-### 3.3. Три независимых состояния
+### 3.3. Three independent states
 
-| Состояние | Источник | Как проверяется |
+| State | Source | How verified |
 |---|---|---|
-| Автозапуск демона | наличие `/etc/rc.d/S95vpnmanager` (или фактическое имя ссылки) | `ls -l /etc/rc.d`, `enabled` |
-| VPN intent | `settings.json`, поле `intent` | `vpnmand`/API Snapshot |
-| Процесс Xray и VPN | Xray Manager, launcher, фактический процесс, правила | диагностика и API; не выводится из autostart или intent |
+| Daemon autostart | presence of `/etc/rc.d/S95vpnmanager` (or the actual link name) | `ls -l /etc/rc.d`, `enabled` |
+| VPN intent | `settings.json`, field `intent` | `vpnmand`/API Snapshot |
+| Xray process and VPN | Xray Manager, launcher, actual process, rules | diagnostics and API; not derived from autostart or intent |
 
-`intent=disabled` **не** означает `stop` демона. Демон должен работать и предоставлять API; Xray не запускается, VPN-туннель не включается. Остановка демона — отдельное действие администратора или package lifecycle.
+`intent=disabled` **does not** mean `stop` of the daemon. The daemon must run and provide the API; Xray is not started, the VPN tunnel is not enabled. Stopping the daemon is a separate administrator or package lifecycle action.
+## 4. init.d/procd lifecycle contract
 
-## 4. Контракт init.d/procd lifecycle
+### 4.1. Actions
 
-### 4.1. Действия
-
-| Действие | Поддерживается | Контракт | Статус |
+| Action | Supported | Contract | Status |
 |---|---|---|---|
-| `start` | Да, `rc.common` + procd | Проверить root, создать runtime-, lock- и log-каталоги, открыть ровно один instance, передать утверждённые пути, закрыть instance; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage при ранней инициализации демона | `[У]`/`[П]` |
-| `stop` | Да | Отправить SIGTERM через procd, дождаться завершения в пределах `term_timeout`, не удалять данные | `[У]` |
-| `restart` | Да | Штатный stop + start; используется после изменения настроек и в APK `post-upgrade` | `[У]`/`[П]` |
-| `reload` | Да, с ограничением | Перезапуск только если изменился hash `settings.json`, отслеживаемого `procd_set_param file`; если файл не изменился — no-op | `[П]` |
-| `status` | Да, `USE_PROCD=1` | Человекочитаемый вывод procd/ubus; не использовать для машинных решений | `[Р]` |
-| `running` | Да, `USE_PROCD=1` | Exit 0, если instance запущен; ненулевой — если нет | `[Р]`/`[Т]` |
-| `enable` | Да, `rc.common` | Создать ссылку автозапуска; **не** запускать сервис | `[У]` |
-| `disable` | Да, `rc.common` | Удалить ссылку автозапуска; **не** останавливать работающий сервис | `[У]` |
-| `enabled` | Да, `rc.common` | Exit 0, если автозапуск включён | `[Р]` |
-| `info`, `trace` | Да, диагностика procd | Не являются контрактом для скриптов; могут использоваться при испытаниях | `[Р]` |
+| `start` | Yes, `rc.common` + procd | Check root, create runtime, lock and log directories, open exactly one instance, pass approved paths, close instance; `/etc/vpnmanager` and `settings.json` are created by Bootstrap/Storage during early daemon initialization | `[У]`/`[П]` |
+| `stop` | Yes | Send SIGTERM via procd, wait for completion within `term_timeout`, do not delete data | `[У]` |
+| `restart` | Yes | Standard stop + start; used after settings changes and in APK `post-upgrade` | `[У]`/`[П]` |
+| `reload` | Yes, with limitation | Restart only if hash of `settings.json` tracked by `procd_set_param file` changed; if file unchanged — no-op | `[П]` |
+| `status` | Yes, `USE_PROCD=1` | Human-readable procd/ubus output; not for machine decisions | `[Р]` |
+| `running` | Yes, `USE_PROCD=1` | Exit 0 if instance running; nonzero if not | `[Р]`/`[Т]` |
+| `enable` | Yes, `rc.common` | Create autostart link; **do not** start the service | `[У]` |
+| `disable` | Yes, `rc.common` | Remove autostart link; **do not** stop the running service | `[У]` |
+| `enabled` | Yes, `rc.common` | Exit 0 if autostart enabled | `[Р]` |
+| `info`, `trace` | Yes, procd diagnostics | Not a contract for scripts; may be used in tests | `[Р]` |
 
-Не добавлять фиктивные действия (`force-reload`, `condrestart`, `reload-config`, `xray-start` и т. п.).
+Do not add fake actions (`force-reload`, `condrestart`, `reload-config`, `xray-start`, etc.).
 
-### 4.2. Предлагаемая конфигурация procd `[П]`
+.Do not add fake actions (`force-reload`, `condrestart`, `reload-config`, `xray-start`, etc.).
+
+### 4.2. Proposed procd configuration `[П]`
 
 ```text
 START=95
@@ -183,158 +184,159 @@ procd_set_param stderr 1
 procd_set_param file "$CONFIG"
 ```
 
-Это проект, а не изменённый файл. Реализация R3 (№75) закрепила ровно эти флаги: `-config /etc/vpnmanager/settings.json` и `-runtime-dir /tmp/vpnmanager`; `-state-dir` и `/var/lib/vpnmanager` не используются. Постоянные данные адресует `-config` (файл), runtime — `-runtime-dir`; второго каталога постоянного состояния нет (`DATA_DIR` в скрипте не нужен).
+This is a proposal, not a changed file. Implementation R3 (No. 75) fixed exactly these flags: `-config /etc/vpnmanager/settings.json` and `-runtime-dir /tmp/vpnmanager`; `-state-dir` and `/var/lib/vpnmanager` are not used. Persistent data is addressed by `-config` (file), runtime by `-runtime-dir`; there is no second persistent state directory (`DATA_DIR` is not needed in the script).
 
-`term_timeout 20` `[П]` покрывает:
+`term_timeout 20` `[П]` covers:
 
-- до 10 с на `Core.Stop`;
-- до 5 с на ожидание завершения ubus;
-- запас на планировщик, файловые операции и отправку сигнала.
+- up to 10 s for `Core.Stop`;
+- up to 5 s for waiting for ubus completion;
+- margin for scheduler, file operations and signal delivery.
 
-Без явного `term_timeout` значение procd по умолчанию (5 с) меньше фактического худшего случая; это приводит к `SIGKILL` и возможному осиротевшему Xray. Проверить фактическое поведение и значение на целевой системе — `[Т]`.
+Without an explicit `term_timeout` the procd default (5 s) is less than the actual worst case; this leads to `SIGKILL` and a possible orphaned Xray. Verify actual behaviour and value on the target system — `[Т]`.
 
-### 4.3. Последовательность `start`
+### 4.3. `start` sequence
 
-1. Проверить, что скрипт запущен от root; иначе завершиться с диагностикой, не создавая файлов.
-2. Создать runtime-, lock- и log-каталоги, если отсутствуют: `/tmp/vpnmanager` и `/tmp/vpnmanager/tx` `0700`, `/var/run/vpn-manager` `0700`, `/var/log/vpnmanager` `0755`; конечный компонент каждого пути не должен быть symlink. Не очищать их рекурсивно. Ошибка создания — `start` завершается до запуска демона.
-3. Не создавать и не изменять `/etc/vpnmanager`, `settings.json` и defaults: это граница Bootstrap/Storage. Init не читает пользовательскую настройку и не проверяет packaged defaults.
-4. Открыть один procd instance и передать команду с утверждёнными путями `-config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`.
-5. Закрыть instance. Если procd вернул ошибку — не считать сервис запущенным; сообщить diagnostics.
+1. Check that the script is run as root; otherwise exit with diagnostics without creating files.
+2. Create runtime, lock and log directories if absent: `/tmp/vpnmanager` and `/tmp/vpnmanager/tx` `0700`, `/var/run/vpn-manager` `0700`, `/var/log/vpnmanager` `0755`; the final component of each path must not be a symlink. Do not clear them recursively. Failure to create — `start` exits before launching the daemon.
+3. Do not create or modify `/etc/vpnmanager`, `settings.json` or defaults: this is the Bootstrap/Storage boundary. Init does not read user settings and does not check packaged defaults.
+4. Open one procd instance and pass the command with approved paths `-config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`.
+5. Close the instance. If procd returned an error — do not consider the service started; report diagnostics.
 
-**Постоянные данные — Bootstrap/Storage, а не init.** После запуска `vpnmand` и до открытия ubus API `Bootstrap.InitPersistent` создаёт `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` и рабочий `settings.json` из packaged defaults либо выполняет однократную миграцию legacy `config.json`; Storage выполняет соответствующие файловые операции. На этой же границе действуют защиты: отказ при symlink, невалидном JSON, повреждённых или непригодных defaults и небезопасных путях. При ошибке Bootstrap демон **не завершается**: он остаётся в диагностическом режиме — `config=Invalid`, readiness false, API доступен, VPN не включается; пустой или частичный `settings.json` не создаётся. Init при этом не отказывает в запуске: он не валидирует defaults и не знает о состоянии persistent-данных.
+**Persistent data — Bootstrap/Storage, not init.** After `vpnmand` starts and before the ubus API opens, `Bootstrap.InitPersistent` creates `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` and the working `settings.json` from packaged defaults or performs a one-time migration of legacy `config.json`; Storage performs the corresponding file operations. On the same boundary the protections apply: refusal on symlink, invalid JSON, damaged or unsuitable defaults and unsafe paths. On Bootstrap error the daemon **does not terminate**: it remains in diagnostic mode — `config=Invalid`, readiness false, API available, VPN not enabled; an empty or partial `settings.json` is not created. Init does not refuse to start: it does not validate defaults and does not know the state of persistent data.
 
-**Кто создаёт `settings.json` (OQ-71-13, закрыт).** Каталог `/etc/vpnmanager` и `settings.json` создаёт **Bootstrap/Storage** при ранней инициализации `vpnmand` — до открытия ubus API. Init их не создаёт, не проверяет и не перезаписывает; он готовит только runtime-, lock- и log-каталоги. Это соответствует утверждённой модели: Storage — единственный писатель, defaults принадлежат пакету, второго источника defaults нет. Реализация — R3 (№75); install hook и порядок procd на SDK остаются `[Т]`.
+**Who creates `settings.json` (OQ-71-13, closed).** Directory `/etc/vpnmanager` and `settings.json` are created by **Bootstrap/Storage** during early initialization of `vpnmand` — before the ubus API opens. Init does not create, check or overwrite them; it prepares only runtime, lock and log directories. This matches the approved model: Storage is the sole writer, defaults belong to the package, there is no second source of defaults. Implementation — R3 (No. 75); install hook and procd ordering on SDK remain `[Т]`.
 
-### 4.4. Сигналы и завершение
+### 4.4. Signals and termination
 
-| Сигнал/событие | Фактическое поведение `[Р]` | Контракт `[П]` |
+| Signal/event | Actual behaviour `[Р]` | Contract `[П]` |
 |---|---|---|
-| `SIGTERM` | `signal.NotifyContext` отменяет контекст; `Core.Stop` до 10 с; затем ubus до 5 с; exit 0 при успехе | procd отправляет SIGTERM; ждать до `term_timeout`; после — SIGKILL |
-| `SIGINT` | Тот же механизм, что SIGTERM | Используется при ручном foreground-запуске и тестами; не является штатным способом остановки под procd |
-| `SIGHUP` | Журналируется и игнорируется; конфигурация не перезагружается | Не использовать SIGHUP для reload; reload — только через procd |
-| `SIGKILL` | Не обрабатывается | procd применяет после `term_timeout`; возможен осиротевший Xray; launcher обязан обнаружить это при следующем старте и отказаться от второго экземпляра |
-| Нормальный exit 0 | procd может выполнить respawn в зависимости от состояния instance | Если это не остановка, procd считает выход падением и применяет `respawn` |
-| Падение/ненулевой exit | `respawn 3600 5 5` | До 5 retry в пределах 3600 с; после — instance остаётся failed, без бесконечного цикла |
+| `SIGTERM` | `signal.NotifyContext` cancels the context; `Core.Stop` up to 10 s; then ubus up to 5 s; exit 0 on success | procd sends SIGTERM; wait up to `term_timeout`; then SIGKILL |
+| `SIGINT` | Same mechanism as SIGTERM | Used for manual foreground start and tests; not the standard stop method under procd |
+| `SIGHUP` | Logged and ignored; configuration not reloaded | Do not use SIGHUP for reload; reload only through procd |
+| `SIGKILL` | Not handled | procd applies after `term_timeout`; orphaned Xray possible; launcher must detect it on next start and refuse a second instance |
+| Normal exit 0 | procd may perform respawn depending on instance state | If this is not a stop, procd treats the exit as a crash and applies `respawn` |
+| Crash/nonzero exit | `respawn 3600 5 5` | Up to 5 retries within 3600 s; after that the instance remains failed, no infinite loop |
 
-`Core.Stop` идемпотентен по тестам `internal/core`; повторный `stop` не должен приводить к повторному освобождению ресурсов с ошибкой. Это свойство ядра, а не доказательство корректного завершения Xray.
+`Core.Stop` is idempotent per tests in `internal/core`; a repeated `stop` must not lead to repeated resource release with an error. This is a property of the core, not proof of correct Xray shutdown.
 
 ### 4.5. `respawn 3600 5 5`
 
-Семантика, на которую опирается контракт:
+Semantics the contract relies on:
 
-- `3600` — окно наблюдения;
-- второй параметр — задержка/таймаут retry (в терминах procd);
-- третий параметр — число попыток.
+- `3600` — observation window;
+- second parameter — retry delay/timeout (in procd terms);
+- third parameter — number of attempts.
 
-Если `vpnmand` падает чаще, чем допускает окно, procd прекращает перезапуски. Это защита от бесконечного crash-loop. После стабильной работы счётчик сбрасывается. Точные значения и поведение на OpenWrt 25.12.6 — `[Т]`.
+If `vpnmand` crashes more often than the window allows, procd stops restarting. This protects against an infinite crash-loop. After stable operation the counter resets. Exact values and behaviour on OpenWrt 25.12.6 — `[Т]`.
 
-Не добавлять собственный watchdog, таймерный оркестратор или второй менеджер здоровья. Восстановление процесса — только procd; восстановление Xray — только Xray Manager при следующем старте/операции, без собственного периодического цикла.
+Do not add an own watchdog, timer orchestrator or second health manager. Process recovery is procd only; Xray recovery is Xray Manager on the next start/operation, without an own periodic cycle.
 
-### 4.6. `reload` и отслеживание файлов
+### 4.6. `reload` and file tracking
 
-1. `procd_set_param file /etc/vpnmanager/settings.json` заставляет procd отслеживать файл.
-2. `reload` вызывает проверку; если hash изменился, procd перезапускает instance; если нет — ничего не делает.
-3. `reload` не создаёт `settings.json`, не копирует defaults и не исправляет JSON.
-4. Если файл отсутствует или не читается, reload не должен маскировать это созданием defaults; диагностика — в лог, решение — `start` или вмешательство владельца.
-5. UCI-триггер `procd_add_reload_trigger "vpnmanager"` удаляется: `/etc/config/vpnmanager` в v1 нет. Оставлять триггер, который никогда не срабатывает, значит вводить в заблуждение.
-6. `reload` — это перезапуск демона, а не горячая перезагрузка конфигурации. Активные соединения и VPN могут прерваться; API-клиент должен переподключиться. Это ожидаемое поведение, а не ошибка.
+1. `procd_set_param file /etc/vpnmanager/settings.json` makes procd track the file.
+2. `reload` triggers a check; if the hash changed, procd restarts the instance; if not, it does nothing.
+3. `reload` does not create `settings.json`, does not copy defaults and does not repair JSON.
+4. If the file is absent or unreadable, reload must not mask this by creating defaults; diagnostics go to the log, resolution is `start` or owner intervention.
+5. UCI trigger `procd_add_reload_trigger "vpnmanager"` is removed: there is no `/etc/config/vpnmanager` in v1. Leaving a trigger that never fires misleads.
+6. `reload` is a daemon restart, not a hot reload of configuration. Active connections and VPN may be interrupted; the API client must reconnect. This is expected behaviour, not an error.
 
-### 4.7. Singleton и владение блокировкой
+### 4.7. Singleton and lock ownership
 
 #### `vpnmand`
 
-Единственный поддерживаемый экземпляр — instance procd. Отдельного lock-файла для `vpnmand` не вводится: это была бы новая инфраструктура без доказанной необходимости. Если в системе есть второй процесс `/usr/sbin/vpnmand`, он не принадлежит поддерживаемому lifecycle; `test-remove.sh` должен отказаться работать, а не убивать его.
+The only supported instance is the procd instance. No separate lock file is introduced for `vpnmand`: that would be new infrastructure without proven need. If a second process `/usr/sbin/vpnmand` exists in the system, it does not belong to the supported lifecycle; `test-remove.sh` must refuse to work rather than kill it.
 
 #### `xray`
 
-Единственный владелец — Xray Manager/launcher внутри `vpnmand`. Контракт:
+The sole owner is Xray Manager/launcher inside `vpnmand`. Contract:
 
-- lock-файл `/var/run/vpn-manager/xray.lock`, каталог `0700`, файл создаётся launcher;
-- захват — non-blocking `flock` (в коде — `syscall.Flock`, в проверках скриптов — утилита `flock`);
-- PID в lock-файле — только диагностика, не средство доказательства владения;
-- при занятой блокировке: не запускать второй Xray, не убивать держателя, опубликовать `ENGINE_DOWN`/`DEGRADED` с причиной `lock_held`; API продолжает работать;
-- при свободной блокировке, но живом процессе `/usr/bin/xray`, который не является потомком текущего `vpnmand`, — Refuse: не убивать, не перезаписывать lock «на всякий случай», сообщить о осиротевшем процессе;
-- при свободной блокировке и сохранённом PID: проверить, что PID не жив или не соответствует Xray с тем же start time; только после этого перезаписывать диагностическое содержимое;
-- при завершении `vpnmand`: остановить Xray через Manager, дождаться выхода, освободить lock; при таймауте — ошибка завершения, procd может применить SIGKILL;
-- для защиты от осиротевшего Xray после SIGKILL предлагается `Pdeathsig` для дочернего процесса `[П]`; это требует проверки на целевой Linux/OpenWrt `[Т]` и не заменяет lock.
+- lock file `/var/run/vpn-manager/xray.lock`, directory `0700`, file created by launcher;
+- acquisition — non-blocking `flock` (in code — `syscall.Flock`, in script checks — utility `flock`);
+- PID in the lock file — diagnostics only, not proof of ownership;
+- when lock is held: do not start a second Xray, do not kill the holder, publish `ENGINE_DOWN`/`DEGRADED` with reason `lock_held`; API continues to work;
+- when lock is free but a live process `/usr/bin/xray` exists that is not a child of the current `vpnmand` — Refuse: do not kill, do not overwrite the lock “just in case”, report the orphaned process;
+- when lock is free and a PID is stored: check that the PID is not alive or does not correspond to an Xray with the same start time; only then overwrite the diagnostic contents;
+- on `vpnmand` termination: stop Xray through Manager, wait for exit, release the lock; on timeout — shutdown error, procd may apply SIGKILL;
+- to protect against orphaned Xray after SIGKILL, `Pdeathsig` for the child process is proposed `[П]`; this requires verification on target Linux/OpenWrt `[Т]` and does not replace the lock.
 
-#### Осиротевший Xray
+#### Orphaned Xray
 
-Осиротевшим считается процесс `/usr/bin/xray`, который не является потомком текущего управляемого `vpnmand` и/или удерживает lock без подтверждённого владельца. Поведение — **Refuse**:
+An orphaned process is `/usr/bin/xray` that is not a child of the current managed `vpnmand` and/or holds the lock without a confirmed owner. Behaviour is **Refuse**:
 
-- не запускать новый Xray;
-- не удалять lock и не убивать процесс;
-- не считать VPN восстановленным;
-- сообщить причину в диагностике;
-- для очистки требуется отдельное вмешательство владельца (остановка процесса вручную или через подтверждённую процедуру).
+- do not start a new Xray;
+- do not remove the lock and do not kill the process;
+- do not consider VPN restored;
+- report the reason in diagnostics;
+- cleanup requires separate owner intervention (manual process stop or a confirmed procedure).
 
-`test-remove.sh` при осиротевшем Xray обязан отказаться от удаления (код 5), даже в режиме `--all`.
+`test-remove.sh` on an orphaned Xray must refuse to delete (code 5), even in `--all` mode.
 
 ### 4.8. `intent=disabled`
 
-| Аспект | Поведение |
+| Aspect | Behaviour |
 |---|---|
-| `vpnmand` | Запущен, если запущен сервис/autostart; API доступен |
-| Xray | Не запускается, если intent выключен |
-| VPN-туннель и правила | Не включаются |
-| `status` | Показывает работающий демон и выключенный VPN; это не ошибка |
-| `stop` | Останавливает демон независимо от intent |
-| Autostart | Определяется только наличием rc.d-ссылки; не выводится из intent |
+| `vpnmand` | Running if service/autostart is running; API available |
+| Xray | Not started if intent is disabled |
+| VPN tunnel and rules | Not enabled |
+| `status` | Shows running daemon and disabled VPN; this is not an error |
+| `stop` | Stops the daemon regardless of intent |
+| Autostart | Determined only by presence of rc.d link; not derived from intent |
 
-Смешивать `intent=disabled` с `disable` (autostart) запрещено. Это разные оси.
+Mixing `intent=disabled` with `disable` (autostart) is forbidden. These are different axes.
 
-### 4.9. Ошибки запуска
+### 4.9. Startup errors
 
-| Условие | Поведение init | Код/диагностика |
+| Condition | Init behaviour | Code/diagnostics |
 |---|---|---|
-| Нет root | Отказ до создания файлов | Ненулевой exit; сообщение |
-| `/etc/vpnmanager` — symlink или не root-owned | Обнаруживает Bootstrap/Storage при инициализации; каталог не создаётся и не изменяется | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается |
-| defaults отсутствуют/пусты/повреждены | Bootstrap/Storage не создаёт `settings.json`; init defaults не проверяет | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается; пустой JSON не создаётся |
-| `settings.json` — symlink/каталог | Bootstrap/Storage отказывается читать/писать | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается |
-| `settings.json` повреждён | Не заменять; демон работает в диагностическом режиме | procd start успешен; daemon `config=Invalid`, readiness false |
-| Нет места | Отказ при создании runtime-каталогов (init) или persistent-данных (Bootstrap/Storage) | Init: ненулевой exit; Bootstrap: диагностический режим |
-| procd недоступен | Ошибка start | Ненулевой exit |
-| Уже запущен | Повторный `start` не должен создавать второй instance | Штатное поведение procd; проверить `[Т]` |
+| No root | Refusal before creating files | Nonzero exit; message |
+| `/etc/vpnmanager` is symlink or not root-owned | Detected by Bootstrap/Storage during initialization; directory not created or changed | Daemon in diagnostic mode: API available, readiness false, VPN not enabled |
+| defaults absent/empty/damaged | Bootstrap/Storage does not create `settings.json`; init does not check defaults | Daemon in diagnostic mode: API available, readiness false, VPN not enabled; empty JSON not created |
+| `settings.json` is symlink/directory | Bootstrap/Storage refuses to read/write | Daemon in diagnostic mode: API available, readiness false, VPN not enabled |
+| `settings.json` damaged | Do not replace; daemon runs in diagnostic mode | procd start successful; daemon `config=Invalid`, readiness false |
+| No space | Refusal when creating runtime directories (init) or persistent data (Bootstrap/Storage) | Init: nonzero exit; Bootstrap: diagnostic mode |
+| procd unavailable | Start error | Nonzero exit |
+| Already running | Repeated `start` must not create a second instance | Standard procd behaviour; verify `[Т]` |
 
-Повреждённый или невалидный `settings.json`, недоступное persistent-хранилище и непригодные defaults — случаи, когда демон остаётся доступным в диагностическом режиме с `config=Invalid`, readiness false и без включения VPN. Это утверждённое диагностическое поведение, а не разрешение перезаписывать данные.
+Damaged or invalid `settings.json`, unavailable persistent storage and unusable defaults are cases where the daemon remains available in diagnostic mode with `config=Invalid`, readiness false and without enabling VPN. This is approved diagnostic behaviour, not permission to overwrite data.
+Any other argument is an argument error, exit 2, without changes. There are no hidden modes, `--force`, `--start`, `--enable` or `--apk`.
 
-## 5. Контракт `tools/test-install.sh`
+The script must be run as root. Otherwise — exit 3 before any changes.
 
-### 5.1. Назначение и границы
+## 5. Contract of `tools/test-install.sh`
 
-`tools/test-install.sh` устанавливает Test Build без APK, чтобы проверить сборку до уровня Release Candidate. Скрипт:
+### 5.1. Purpose and boundaries
 
-- копирует payload по тем же абсолютным путям, что и будущий APK;
-- не вызывает `apk add`, `apk del`, `apk fix` и не изменяет базу APK;
-- не выполняет `enable`, не создаёт `/etc/rc.d` и не включает автозапуск;
-- не запускает и не перезапускает сервис;
-- не создаёт UCI и не изменяет `/etc/config/`;
-- не создаёт `settings.json` и не перезаписывает пользовательские данные;
-- не создаёт отдельную procd-службу;
-- фиксирует результат в `/etc/vpnmanager-test/manifest.json`.
+`tools/test-install.sh` installs Test Build without APK, to verify the build up to Release Candidate level. The script:
 
-Установка — это копирование файлов и manifest, а не «развёртывание сервиса». Запуск Test Build выполняет администратор вручную через `/etc/init.d/vpnmanager start` после проверки manifest.
+- copies payload to the same absolute paths as the future APK;
+- does not call `apk add`, `apk del`, `apk fix` and does not change the APK database;
+- does not perform `enable`, does not create `/etc/rc.d` and does not enable autostart;
+- does not start or restart the service;
+- does not create UCI and does not change `/etc/config/`;
+- does not create `settings.json` and does not overwrite user data;
+- does not create a separate procd service;
+- records the result in `/etc/vpnmanager-test/manifest.json`.
 
-### 5.2. Интерфейс
+Installation is copying files and manifest, not “deploying a service”. Starting Test Build is performed by the administrator manually via `/etc/init.d/vpnmanager start` after manifest verification.
+
+### 5.2. Interface
 
 ```sh
 tools/test-install.sh --dry-run
 tools/test-install.sh
 ```
 
-| Аргумент | Обязательность | Поведение |
+| Argument | Required | Behaviour |
 |---|---|---|
-| `--dry-run` | Для предварительного просмотра | Полный preflight и печать плана; ни один файл, каталог, manifest или rc.d не создаётся и не изменяется |
-| без аргументов | Основной режим | Выполнить preflight, установить payload, записать manifest |
-| `--help` | Допустимо | Краткая справка; exit 0; ничего не менять |
+| `--dry-run` | For preview | Full preflight and plan printing; no file, directory, manifest or rc.d is created or changed |
+| no arguments | Main mode | Run preflight, install payload, write manifest |
+| `--help` | Allowed | Short help; exit 0; change nothing |
 
-Любой другой аргумент — ошибка аргументов, exit 2, без изменений. Скрытых режимов, `--force`, `--start`, `--enable` и `--apk` нет.
+Any other argument is an argument error, exit 2, without changes. There are no hidden modes, `--force`, `--start`, `--enable` or `--apk`.
 
-Скрипт должен запускаться от root. Иначе — exit 3 до любых изменений.
+### 5.3. Build source
 
-### 5.3. Источник сборки
-
-Предлагается `[П]` каталог `build/test/`, который создаётся сборочным заданием (не №71) и содержит:
+Proposed `[П]` directory `build/test/`, created by the build task (not No. 71) and containing:
 
 ```text
 build/test/
@@ -352,7 +354,7 @@ build/test/
     └── www/luci-static/resources/view/vpnmanager/...
 ```
 
-`BUILD` — простые `KEY=VALUE`, без `eval`:
+`BUILD` — simple `KEY=VALUE`, without `eval`:
 
 ```text
 BUILD_ID=20261130T193000Z-abcdef0
@@ -361,18 +363,18 @@ SOURCE_COMMIT=0000000000000000000000000000000000000000
 BUILT_AT=2026-11-30T19:30:00Z
 ```
 
-Требования к `BUILD`:
+Requirements for `BUILD`:
 
 - `BUILD_ID`: `^[A-Za-z0-9._-]{8,64}$`;
 - `VERSION`: `^[0-9A-Za-z.+~_-]{1,64}$`;
-- `SOURCE_COMMIT`: 40 hex, только для диагностики; не выдаётся за проверенный upstream SHA, если сборка его не подтвердила;
+- `SOURCE_COMMIT`: 40 hex, diagnostics only; not presented as a verified upstream SHA unless the build confirmed it;
 - `BUILT_AT`: UTC ISO-8601;
-- значения не содержат пробелов, кавычек, `$`, обратных кавычек и переводов строк;
-- `BUILD` не исполняется как shell-код.
+- values contain no spaces, quotes, `$`, backticks or newlines;
+- `BUILD` is not executed as shell code.
 
-`build_sha256` не хранится в `BUILD`: он вычисляется по `BUILD`, `install-manifest.txt` и файлам `root/` в детерминированном порядке и записывается в manifest. Это позволяет отличить две сборки с одинаковым `BUILD_ID`.
+`build_sha256` is not stored in `BUILD`: it is computed from `BUILD`, `install-manifest.txt` and files under `root/` in deterministic order and written into the manifest. This distinguishes two builds with the same `BUILD_ID`.
 
-`install-manifest.txt` — единый список файлов для Test Build и будущего APK. Формат:
+`install-manifest.txt` — one list of files for both Test Build and the future APK. Format:
 
 ```text
 # path|mode|uid|gid|sha256|relative_source
@@ -381,122 +383,122 @@ BUILT_AT=2026-11-30T19:30:00Z
 /usr/share/vpnmanager/defaults/settings.json|0644|0|0|<64hex>|usr/share/vpnmanager/defaults/settings.json
 ```
 
-Правила:
+Rules:
 
-- один файл — одна строка; пустые строки и строки `#` игнорируются;
-- поля разделены `|`; ровно 6 полей; пробелы вокруг не допускаются;
-- абсолютный путь без `..`, без пустых компонентов, без завершающего `/`;
-- `mode` — ровно 4 восьмеричные цифры; `uid`/`gid` — неотрицательные целые; для v1 допустимы только `0:0`;
-- `sha256` — 64 hex; `relative_source` — относительный путь без `..`, без абсолютного начала, без symlink-компонентов;
-- каждый файл `root/` должен быть перечислен ровно один раз; лишние файлы в `root/` — ошибка сборки, а не повод копировать «всё»;
-- порядок строк — `LC_ALL=C sort` по пути; проверка детерминирована;
-- `/etc/config/vpnmanager` и `/var/lib/vpnmanager` в списке запрещены;
-- данные (`settings.json`, `xray/config.json`, подписки, audit, backup) в список payload не входят.
+- one file — one line; empty lines and `#` lines ignored;
+- fields separated by `|`; exactly 6 fields; no spaces around;
+- absolute path without `..`, without empty components, without trailing `/`;
+- `mode` — exactly 4 octal digits; `uid`/`gid` — nonnegative integers; for v1 only `0:0` allowed;
+- `sha256` — 64 hex; `relative_source` — relative path without `..`, without absolute start, without symlink components;
+- every file under `root/` must be listed exactly once; extra files in `root/` are a build error, not a reason to copy “everything”;
+- line order — `LC_ALL=C sort` by path; check is deterministic;
+- `/etc/config/vpnmanager` and `/var/lib/vpnmanager` are forbidden in the list;
+- data (`settings.json`, `xray/config.json`, subscriptions, audit, backup) is not part of payload.
 
-Точный перечень LuCI-файлов определяется фактической раскладкой пакета; в таблице выше он показан как каталог, а не как выдуманный фиксированный набор. Полный список фиксируется в `install-manifest.txt` при сборке.
+The exact list of LuCI files is determined by the actual package layout; the table above shows it as a directory, not as an invented fixed set. The full list is fixed in `install-manifest.txt` at build time.
 
 ### 5.4. Preflight
 
-Preflight выполняется полностью до первого изменения. Каждый пункт либо проходит, либо даёт отказ с кодом и диагностикой.
+Preflight runs completely before the first change. Each item either passes or causes refusal with a code and diagnostics.
 
-| Проверка | Условие | Отказ |
+| Check | Condition | Refusal |
 |---|---|---|
 | Root | `id -u` = 0 | 3 |
-| Архитектура | `uname -m` соответствует сборке (`aarch64` для AX3000T) | 3 |
-| OpenWrt | `/etc/openwrt_release` существует; версия совместима с заявленной | 3 |
-| Утилиты | `cp`, `mv`, `rm`, `mkdir`, `chmod`, `chown`, `sha256sum`, `sync`, `awk`, `sed`, `grep`, `sort`, `mktemp`, `flock` доступны | 3 |
-| Источник | `build/test` существует; `BUILD`, `install-manifest.txt`, `root/` валидны | 3 |
-| BUILD | все обязательные поля, допустимые значения | 3 |
-| Manifest-список | синтаксис, уникальность, сортировка, отсутствие запрещённых путей | 3 |
-| SHA источника | каждый файл совпадает с `sha256` из списка | 3 |
-| Свободное место | достаточно для payload + manifest с запасом (предлагается 2× payload + 1 MiB) | 3 |
-| APK `vpnmanager` | `apk info -e vpnmanager` не подтверждает установку | 4 |
-| APK `xray-core` | `apk info -e xray-core` не подтверждает установку | 4 |
-| Существующая Test Build | manifest отсутствует; либо валиден и принадлежит этой же сборке (`BUILD_ID` и `build_sha256` совпадают) | 4 |
-| Целевые пути | ни один путь не принадлежит APK (`apk info -W` / `--who-owns`) | 4 |
-| Неизвестные файлы | для каждого существующего целевого пути владелец — Test Build по manifest либо путь отсутствует | 4 |
-| Symlink | ни один целевой путь и ни один родительский каталог внутри разрешённых мест не является symlink, кроме системных `/var` → `/tmp` и `/var/run` → `/tmp/run` | 4 |
-| Данные | `/etc/vpnmanager` — реальный каталог (не symlink); существующий `settings.json` не перезаписывается и не является ошибкой | 4 (symlink/чужой владелец) |
-| Активный сервис | `vpnmand` не запущен; procd instance не зарегистрирован | 5 |
-| Xray | нет живого `/usr/bin/xray`, принадлежащего Test Build/неизвестному владельцу | 5 |
-| Блокировка | `xray.lock` не удерживается | 5 |
+| Architecture | `uname -m` matches the build (`aarch64` for AX3000T) | 3 |
+| OpenWrt | `/etc/openwrt_release` exists; version compatible with the declared one | 3 |
+| Utilities | `cp`, `mv`, `rm`, `mkdir`, `chmod`, `chown`, `sha256sum`, `sync`, `awk`, `sed`, `grep`, `sort`, `mktemp`, `flock` available | 3 |
+| Source | `build/test` exists; `BUILD`, `install-manifest.txt`, `root/` valid | 3 |
+| BUILD | all required fields, allowed values | 3 |
+| Manifest list | syntax, uniqueness, sorting, absence of forbidden paths | 3 |
+| Source SHA | each file matches `sha256` from the list | 3 |
+| Free space | enough for payload + manifest with margin (proposed 2× payload + 1 MiB) | 3 |
+| APK `vpnmanager` | `apk info -e vpnmanager` does not confirm installation | 4 |
+| APK `xray-core` | `apk info -e xray-core` does not confirm installation | 4 |
+| Existing Test Build | manifest absent; or valid and belongs to the same build (`BUILD_ID` and `build_sha256` match) | 4 |
+| Target paths | no path belongs to an APK (`apk info -W` / `--who-owns`) | 4 |
+| Unknown files | for each existing target path owner is Test Build per manifest or path absent | 4 |
+| Symlink | no target path and no parent directory within allowed locations is a symlink, except system `/var` → `/tmp` and `/var/run` → `/tmp/run` | 4 |
+| Data | `/etc/vpnmanager` is a real directory (not symlink); existing `settings.json` is not overwritten and is not an error | 4 (symlink/alien owner) |
+| Active service | `vpnmand` not running; procd instance not registered | 5 |
+| Xray | no live `/usr/bin/xray` belonging to Test Build/unknown owner | 5 |
+| Lock | `xray.lock` not held | 5 |
 
-Точный синтаксис `apk info -W`/`--who-owns` для 25.12.6 — `[Т]`. Если ownership нельзя определить достоверно, это не «нет владельца», а отказ 4: неизвестность трактуется в пользу сохранения файла.
+Exact syntax of `apk info -W`/`--who-owns` for 25.12.6 — `[Т]`. If ownership cannot be determined reliably, this is not “no owner”; it is refusal 4: uncertainty is interpreted in favour of preserving the file.
 
-### 5.5. Последовательность установки
+### 5.5. Installation sequence
 
-1. Выполнить preflight и построить план: список файлов, каталогов, прав, владельцев, SHA.
-2. В `--dry-run` напечатать план и завершиться с exit 0; ничего не создавать.
-3. Создать staging `/tmp/vpnmanager-test/` с `umask 077`; проверить, что это реальный каталог, не symlink.
-4. Скопировать payload в staging, сохраняя относительную структуру; проверить SHA каждого файла после копирования; выставить режимы и владельцев.
-5. Создать `manifest.json` в staging со статусом `installing` и `files[].state = "pending"`.
-6. Атомарно записать staging-manifest во временный файл в `/etc/vpnmanager-test/`, синхронизировать, переименовать в `manifest.json`; каталог `0700`, файл `0600`. Это журнал намерения: при прерывании он позволит восстановить/откатить операцию.
-7. Для каждого файла плана:
-   - повторно проверить, что путь не появился и не стал APK-owned с момента preflight;
-   - если путь отсутствует — создать родительские каталоги с утверждёнными правами и скопировать staging-файл через временный файл в том же каталоге;
-   - `chmod`, `chown`, `sync` файла; `rename` временного файла в целевой;
-   - обновить `files[].state = "installed"` в manifest (атомарная перезапись).
-8. Установить `install-manifest.txt`/`BUILD`-метаданные в `/etc/vpnmanager-test/` как справочные файлы (если решено их хранить; основной контракт — `manifest.json`).
-9. Записать финальный manifest: `status = "installed"`, `installed_at`, все `files[].state = "installed"`; атомарно заменить.
-10. Удалить staging; выполнить `sync`; напечатать сводку и exit 0.
+1. Run preflight and build the plan: list of files, directories, permissions, owners, SHA.
+2. In `--dry-run` print the plan and exit 0; create nothing.
+3. Create staging `/tmp/vpnmanager-test/` with `umask 077`; verify it is a real directory, not a symlink.
+4. Copy payload into staging, preserving relative structure; verify SHA of each file after copying; set modes and owners.
+5. Create `manifest.json` in staging with status `installing` and `files[].state = "pending"`.
+6. Atomically write staging-manifest to a temporary file in `/etc/vpnmanager-test/`, sync, rename to `manifest.json`; directory `0700`, file `0600`. This is the intent log: on interruption it allows recovery/rollback.
+7. For each file in the plan:
+   - re-check that the path did not appear and did not become APK-owned since preflight;
+   - if path is absent — create parent directories with approved permissions and copy staging file via a temporary file in the same directory;
+   - `chmod`, `chown`, `sync` the file; `rename` temporary file to target;
+   - update `files[].state = "installed"` in manifest (atomic rewrite).
+8. Install `install-manifest.txt`/`BUILD` metadata in `/etc/vpnmanager-test/` as reference files (if decided to store them; main contract is `manifest.json`).
+9. Write the final manifest: `status = "installed"`, `installed_at`, all `files[].state = "installed"`; atomically replace.
+10. Remove staging; `sync`; print summary and exit 0.
 
-Порядок копирования: сначала данные каталогов и вспомогательные файлы, затем init-скрипт и бинарники последними, чтобы прерывание не оставило работающий init-скрипт без `vpnmand`. В любом случае установка не запускает сервис, поэтому порядок не создаёт активного состояния.
+Copy order: first data directories and auxiliary files, then init script and binaries last, so an interruption does not leave a working init script without `vpnmand`. In any case installation does not start the service, so the order creates no active state.
 
-Атомарность отдельного файла: `tmp` в том же каталоге → `chmod`/`chown` → `fsync` → `rename` → `fsync` каталога. Нельзя писать напрямую в целевой файл: прерывание оставит частичный бинарник.
+Atomicity of a single file: `tmp` in the same directory → `chmod`/`chown` → `fsync` → `rename` → `fsync` directory. Do not write directly to the target file: interruption leaves a partial binary.
 
-### 5.6. Повторная установка
+### 5.6. Reinstallation
 
-| Ситуация | Поведение |
+| Situation | Behaviour |
 |---|---|
-| Тот же `BUILD_ID` + `build_sha256`, manifest `installed`, файлы совпадают | No-op: ничего не копировать, exit 0, сообщить «already installed» |
-| Тот же `BUILD_ID`, но файлы изменены | Отказ 4: это не чистая повторная установка; требуется `test-remove.sh` или ручное решение |
-| Другая версия, manifest валиден | Отказ 4: сначала `test-remove.sh` (с сохранением данных) или `--all`; автоматический overlay запрещён |
-| Manifest отсутствует, но целевые файлы существуют | Отказ 4: владелец не доказан |
-| Manifest повреждён | Отказ 6: не угадывать владельца |
-| Предыдущая установка `partial-install` | Разрешить восстановление только если manifest валиден и все записи `pending`/`installed`, а источник совпадает; иначе отказ 6/4 |
-| Manifest `partial-remove`/`preserved` | Отказ 4/6: сначала владелец решает судьбу сохранённых файлов; не устанавливать поверх |
+| Same `BUILD_ID` + `build_sha256`, manifest `installed`, files match | No-op: do not copy, exit 0, report “already installed” |
+| Same `BUILD_ID`, but files changed | Refusal 4: this is not a clean reinstall; requires `test-remove.sh` or manual decision |
+| Different version, valid manifest | Refusal 4: first `test-remove.sh` (preserving data) or `--all`; automatic overlay forbidden |
+| Manifest absent, but target files exist | Refusal 4: owner not proven |
+| Manifest damaged | Refusal 6: do not guess the owner |
+| Previous installation `partial-install` | Allow recovery only if manifest is valid and all records are `pending`/`installed`, and source matches; otherwise refusal 6/4 |
+| Manifest `partial-remove`/`preserved` | Refusal 4/6: owner first decides fate of preserved files; do not install over them |
 
-«Повторная установка той же сборки» идемпотентна: не перезаписывает файлы и не меняет manifest. «Установка другой версии» требует явного удаления; это защищает от смеси файлов разных сборок.
+“Reinstallation of the same build” is idempotent: it does not overwrite files and does not change the manifest. “Installation of a different version” requires explicit removal; this protects against mixing files from different builds.
 
-### 5.7. Прерывание установки
+### 5.7. Interruption of installation
 
-| Момент | Состояние | Восстановление |
+| Moment | State | Recovery |
 |---|---|---|
-| До создания manifest | Система не изменена | Повторный запуск безопасен |
-| Manifest `installing`, часть файлов `pending` | Есть журнал намерения; целевые файлы могли быть созданы | Повторный запуск: проверить каждый `installed` по SHA; `pending` с существующим целевым файлом, совпадающим по SHA, пометить installed; иначе откатить созданные этой операцией файлы и продолжить/отказаться |
-| Файл скопирован, manifest не обновлён | Целевой файл совпадает с источником | Принять как installed после проверки SHA; если не совпадает — откат |
-| Manifest `partial-install` | Часть файлов установлена | Только безопасное завершение/откат по manifest; не «доустанавливать наугад» |
-| Питание потеряно | Возможен частичный файл | Целевой файл пишется через temp+rename, поэтому частичного целевого файла быть не должно; temp-файлы удаляются при восстановлении |
+| Before manifest creation | System unchanged | Re-run safe |
+| Manifest `installing`, some files `pending` | Intent log exists; target files may have been created | Re-run: verify each `installed` by SHA; `pending` with an existing target file matching by SHA mark installed; otherwise roll back files created by this operation and continue/refuse |
+| File copied, manifest not updated | Target file matches source | Accept as installed after SHA check; if not matching — rollback |
+| Manifest `partial-install` | Some files installed | Only safe completion/rollback per manifest; do not “finish blindly” |
+| Power lost | Partial file possible | Target file is written via temp+rename, so partial target should not exist; temp files removed during recovery |
 
-При откате удаляются только пути, созданные этой операцией и подтверждённые manifest; существовавшие до установки файлы не трогаются. Manifest при откате переводится в `partial-install` или удаляется последним, если откат полный.
+On rollback, only paths created by this operation and confirmed by manifest are removed; files that existed before installation are untouched. Manifest on rollback becomes `partial-install` or is deleted last if rollback is complete.
 
-### 5.8. Ошибки установки
+### 5.8. Installation errors
 
-| Условие | Код | Изменения |
+| Condition | Code | Changes |
 |---|---|---|
-| Неверные аргументы | 2 | Нет |
-| Нет root/архитектура/утилиты/место/источник | 3 | Нет |
-| APK-owned конфликт, неизвестный файл, другая версия | 4 | Нет |
-| Активный сервис, Xray, lock | 5 | Нет |
-| Некорректный существующий `manifest.json` | 6 | Нет |
-| Некорректный `install-manifest.txt` (источник сборки) | 3 | Нет |
-| Ошибка копирования/IO после начала | 8 | Manifest `partial-install`; откат или инструкция |
+| Invalid arguments | 2 | None |
+| No root/architecture/utilities/space/source | 3 | None |
+| APK-owned conflict, unknown file, different version | 4 | None |
+| Active service, Xray, lock | 5 | None |
+| Invalid existing `manifest.json` | 6 | None |
+| Invalid `install-manifest.txt` (build source) | 3 | None |
+| Copy/IO error after start | 8 | Manifest `partial-install`; rollback or instructions |
 
-Ошибка не маскируется успешным кодом. Если откат не удался, exit 8 и явный список оставшихся файлов; повторный запуск не должен считать это чистой установкой.
+Error is not masked by a success code. If rollback fails, exit 8 and an explicit list of remaining files; re-run must not treat this as a clean installation.
 
-## 6. Контракт install manifest
+## 6. Install manifest contract
 
-### 6.1. Путь и права
+### 6.1. Path and permissions
 
-- Каталог: `/etc/vpnmanager-test/`, `0700 root:root`.
+- Directory: `/etc/vpnmanager-test/`, `0700 root:root`.
 - Manifest: `/etc/vpnmanager-test/manifest.json`, `0600 root:root`.
-- Каталог и файл переживают перезагрузку; `/etc` не является tmpfs.
-- `manifest.json` не является пользовательскими данными и не входит в `/etc/vpnmanager/`.
-- При обычном удалении Test Build manifest удаляется последним; при `--all` — также последним, после удаления данных и проверки процессов.
+- Directory and file survive reboot; `/etc` is not tmpfs.
+- `manifest.json` is not user data and is not part of `/etc/vpnmanager/`.
+- On normal removal of Test Build manifest is removed last; on `--all` also last, after data removal and process checks.
 
-### 6.2. Формат
+### 6.2. Format
 
-JSON-объект UTF-8, без комментариев, без trailing comma, с фиксированным набором полей. Пример (значения условные; SHA — нулевые заполнители, не настоящие контрольные суммы):
+UTF-8 JSON object, no comments, no trailing comma, fixed field set. Example (values illustrative; SHA are zero placeholders, not real checksums):
 
 ```json
 {
@@ -517,775 +519,773 @@ JSON-объект UTF-8, без комментариев, без trailing comma,
 }
 ```
 
-### 6.3. Поля
 
-| Поле | Тип | Ограничения |
+### 6.3. Fields
+
+| Field | Type | Constraints |
 |---|---|---|
-| `manifest_version` | integer | ровно 1 для этой спецификации |
-| `build_id` | string | `^[A-Za-z0-9._-]{8,64}$`; совпадает с `BUILD` |
-| `build_sha256` | string | 64 lowercase hex; SHA сборки |
+| `manifest_version` | integer | exactly 1 for this specification |
+| `build_id` | string | `^[A-Za-z0-9._-]{8,64}$`; matches `BUILD` |
+| `build_sha256` | string | 64 lowercase hex; build SHA |
 | `version` | string | `^[0-9A-Za-z.+~_-]{1,64}$` |
-| `installed_at` | string | UTC `YYYY-MM-DDTHH:MM:SSZ`; время начала успешной установки/последнего обновления manifest |
+| `installed_at` | string | UTC `YYYY-MM-DDTHH:MM:SSZ`; time of start of successful installation/last manifest update |
 | `status` | string | `installing`, `installed`, `partial-install`, `removing`, `partial-remove` |
-| `created_dirs` | array | каталоги, созданные этой установкой; путь, mode, uid, gid; без дублей |
-| `files` | array | файлы payload; путь, sha256, mode, uid, gid, state |
+| `created_dirs` | array | directories created by this installation; path, mode, uid, gid; no duplicates |
+| `files` | array | payload files; path, sha256, mode, uid, gid, state |
 | `files[].state` | string | `pending`, `installed`, `removed`, `preserved` |
 
-Инварианты:
+Invariants:
 
-- все пути абсолютные, нормализованные, без `..`, без завершающего `/`;
-- `files[].path` уникальны; `created_dirs[].path` уникальны;
+- all paths absolute, normalized, without `..`, without trailing `/`;
+- `files[].path` unique; `created_dirs[].path` unique;
 - `files[].sha256` — 64 lowercase hex;
-- `mode` — строка из 4 восьмеричных цифр; `uid`/`gid` — целые ≥ 0; в v1 только 0;
-- `status = installed` требует, чтобы все `files[].state` были `installed` или `preserved`; `pending` запрещён;
-- `status = installing`/`partial-install` может содержать `pending`/`installed`;
-- `status = removing`/`partial-remove` может содержать `installed`/`removed`/`preserved`;
-- `files` не содержит `/etc/vpnmanager/settings.json`, `/etc/vpnmanager/xray/config.json`, подписки, audit, backup, логи, runtime или lock-файлы;
-- `created_dirs` не содержит `/etc/vpnmanager`, `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`;
-- manifest не содержит произвольных пользовательских путей вне разрешённых каталогов.
+- `mode` — string of 4 octal digits; `uid`/`gid` — integers ≥ 0; in v1 only 0;
+- `status = installed` requires all `files[].state` to be `installed` or `preserved`; `pending` forbidden;
+- `status = installing`/`partial-install` may contain `pending`/`installed`;
+- `status = removing`/`partial-remove` may contain `installed`/`removed`/`preserved`;
+- `files` does not contain `/etc/vpnmanager/settings.json`, `/etc/vpnmanager/xray/config.json`, subscriptions, audit, backup, logs, runtime or lock files;
+- `created_dirs` does not contain `/etc/vpnmanager`, `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`;
+- manifest does not contain arbitrary user paths outside allowed directories.
 
-### 6.4. Разбор без Python/jq/eval
+### 6.4. Parsing without Python/jq/eval
 
-Требование `[У]`: не требовать Python и обязательного `jq`. Предлагается `[П]` детерминированный line-oriented разбор в shell/awk:
+Requirement `[У]`: do not require Python or mandatory `jq`. Proposed `[П]` deterministic line-oriented parsing in shell/awk:
 
-- manifest записывается в каноническом виде: один JSON-токен на строку, фиксированный порядок полей, без вложенных объектов глубже одного уровня;
-- строки распознаются по префиксу `"key":`; значения строк — только из безопасного алфавита; массивы `created_dirs`/`files` — по одной записи на строку;
-- никакого `source`, `eval`, `sh -c` над содержимым manifest;
-- числа и hex проверяются регулярными выражениями `grep`/`awk`;
-- при любой неоднозначности (дубликат ключа, лишняя запятая, неизвестное поле, вложенность) — manifest недействителен, код 6.
+- manifest is written in canonical form: one JSON token per line, fixed field order, no nested objects deeper than one level;
+- lines recognized by prefix `"key":`; string values only from a safe alphabet; arrays `created_dirs`/`files` — one record per line;
+- no `source`, `eval`, `sh -c` over manifest contents;
+- numbers and hex validated by `grep`/`awk` regular expressions;
+- on any ambiguity (duplicate key, extra comma, unknown field, nesting) — manifest invalid, code 6.
 
-Если в среде есть `jq`, он может использоваться как дополнительная проверка, но не как обязательная зависимость. Запись manifest выполняет сам скрипт, а не `jq`, чтобы не зависеть от его наличия.
+If `jq` is available in the environment, it may be used as an additional check, but not as a mandatory dependency. Manifest writing is performed by the script itself, not `jq`, to avoid depending on its presence.
 
-Это осознанное ограничение: полноценный JSON-парсер на shell не пишется. Канонический формат и строгая проверка достаточны для доверенного файла, созданного `test-install.sh`. Файл не является внешним API и не должен редактироваться вручную.
+This is a deliberate limitation: a full JSON parser is not written in shell. Canonical format and strict validation suffice for a trusted file created by `test-install.sh`. The file is not an external API and must not be edited manually.
 
-### 6.5. Атомарная запись
+### 6.5. Atomic write
 
-1. Записать новый manifest во временный файл в `/etc/vpnmanager-test/` с `umask 077`.
-2. `chmod 0600`, `chown 0:0`, `sync` файла.
-3. `rename` временного файла в `manifest.json`.
-4. `sync` каталога.
+1. Write the new manifest to a temporary file in `/etc/vpnmanager-test/` with `umask 077`.
+2. `chmod 0600`, `chown 0:0`, `sync` the file.
+3. `rename` temporary file to `manifest.json`.
+4. `sync` the directory.
 
-При обновлении статуса файла используется та же процедура. Старый manifest остаётся до успешного rename; частично записанный manifest не становится действующим.
+The same procedure is used when updating file status. The old manifest remains until successful rename; a partially written manifest does not become active.
 
-### 6.6. Достоверность
+### 6.6. Trustworthiness
 
-Наличие manifest **не** доказывает целостность файлов. Перед удалением/повторной установкой:
+Presence of a manifest **does not** prove file integrity. Before removal/reinstallation:
 
-- проверить схему и инварианты;
-- проверить, что каждый путь из manifest находится в разрешённом месте;
-- проверить фактический SHA каждого существующего файла;
-- проверить ownership (APK, symlink, каталог);
-- проверить, что manifest не ссылается на `/etc/vpnmanager/settings.json` и другие данные как на payload;
-- при несовпадении SHA в обычном удалении — сохранить файл и сообщить; в `--all` — удалить, если файл в разрешённом каталоге и не APK-owned, но явно показать это в dry-run.
+- validate schema and invariants;
+- verify that each path in the manifest is in an allowed location;
+- verify actual SHA of each existing file;
+- verify ownership (APK, symlink, directory);
+- verify that the manifest does not reference `/etc/vpnmanager/settings.json` and other data as payload;
+- on SHA mismatch during normal removal — preserve the file and report; in `--all` — delete if the file is in an allowed directory and not APK-owned, but show this explicitly in dry-run.
 
-Manifest не является доверенным вводом: он мог быть повреждён, скопирован или подменён. Поэтому проверки ownership и путей обязательны, а не «manifest сказал — можно удалять».
+Manifest is not trusted input: it may be damaged, copied or tampered with. Therefore ownership and path checks are mandatory, not “manifest said — can delete”.
 
-### 6.7. Если формат №52 требует уточнения
+### 6.7. If No. 52 format requires clarification
 
-№52 §17.3 задаёт назначение manifest, но не фиксирует точную схему. Уточнение предлагается `[П]` и не меняет утверждённые требования:
+No. 52 §17.3 sets the purpose of the manifest but does not fix the exact schema. The clarification is proposed `[П]` and does not change approved requirements:
 
-- добавляются `status`, `created_dirs`, `files[].state`, `build_sha256`, `manifest_version`;
-- формат канонизируется для разбора без jq/Python;
-- `installed_at` трактуется как время установки, а не как timestamp каждого файла;
-- `manifest.json` не входит в `/etc/vpnmanager/` и не является пользовательскими данными.
+- added `status`, `created_dirs`, `files[].state`, `build_sha256`, `manifest_version`;
+- format canonicalized for parsing without jq/Python;
+- `installed_at` interpreted as installation time, not timestamp of each file;
+- `manifest.json` is not in `/etc/vpnmanager/` and is not user data.
 
-Если владелец требует другой формат, это должно быть отдельным решением до №72; молча менять контракт нельзя.
+If the owner requires a different format, this must be a separate decision before No. 72; the contract must not be changed silently.
 
-## 7. Контракт `tools/test-remove.sh`
+## 7. Contract of `tools/test-remove.sh`
 
-### 7.1. Режимы
+### 7.1. Modes
 
 ```sh
-# Обычное удаление Test Build с сохранением данных
+# Normal removal of Test Build preserving data
 tools/test-remove.sh
 
-# Предварительный просмотр обычного удаления
+# Preview of normal removal
 tools/test-remove.sh --dry-run
 
-# Полная очистка Test Build и данных приложения
+# Full cleanup of Test Build and application data
 tools/test-remove.sh --all
 
-# Предварительный просмотр полной очистки
+# Preview of full cleanup
 tools/test-remove.sh --all --dry-run
 
-# Явно подтверждённая полная очистка в неинтерактивном запуске
+# Explicitly confirmed full cleanup in non-interactive run
 tools/test-remove.sh --all --confirm-delete-data
 ```
 
-| Режим | Данные `/etc/vpnmanager/` | Payload Test Build | Логи | Runtime/locks | Manifest | Подтверждение |
+| Mode | Data `/etc/vpnmanager/` | Test Build payload | Logs | Runtime/locks | Manifest | Confirmation |
 |---|---|---|---|---|---|---|
-| обычный | Сохраняются | Удаляются | Сохраняются | Не удаляются скриптом; сервис останавливается | Удаляется последним | Не требуется |
-| `--dry-run` | Показываются как сохраняемые | Показываются как удаляемые | Сохраняются | Не удаляются | Показывается | Не требуется |
-| `--all` | **Удаляются полностью** | Удаляются | Удаляются | Удаляются после остановки и освобождения lock | Удаляется последним | Обязательно |
-| `--all --dry-run` | Показываются как удаляемые | Показываются | Показываются | Показываются | Показывается | Не требуется; ничего не удаляется |
-| `--all --confirm-delete-data` | Удаляются полностью | Удаляются | Удаляются | Удаляются после проверки | Удаляется последним | Явный флаг |
+| normal | Preserved | Removed | Preserved | Not removed by script; service stopped | Removed last | Not required |
+| `--dry-run` | Shown as preserved | Shown as removable | Preserved | Not removed | Shown | Not required |
+| `--all` | **Removed entirely** | Removed | Removed | Removed after stop and lock release | Removed last | Required |
+| `--all --dry-run` | Shown as removable | Shown | Shown | Shown | Shown | Not required; nothing removed |
+| `--all --confirm-delete-data` | Removed entirely | Removed | Removed | Removed after checks | Removed last | Explicit flag |
 
-Обычный режим — это удаление **программы**, а не данных. `--all` — это необратимая очистка **приложения и данных**. Они не должны смешиваться, и обычный режим не может «незаметно» перейти в `--all`.
+Normal mode is removal of the **program**, not data. `--all` is irreversible cleanup of the **application and data**. They must not be mixed, and normal mode cannot “silently” become `--all`.
 
-Интерфейс признаётся безопасным для OpenWrt: он не требует дополнительных пакетов, не использует `eval`, а необратимость закрыта точной фразой и отдельным флагом для неинтерактивного запуска. Дополнительные режимы не добавляются. `--all` — специальная подготовка чистой установки, а не замена проверке штатного APK upgrade: APK upgrade обязан сохранять данные без `--all`.
+The interface is considered safe for OpenWrt: it requires no extra packages, uses no `eval`, and irreversibility is closed by an exact phrase and a separate flag for non-interactive runs. No additional modes are added. `--all` is a special preparation of a clean installation, not a replacement for verifying a standard APK upgrade: APK upgrade must preserve data without `--all`.
 
-### 7.2. Общие предусловия
+### 7.2. Common preconditions
 
 1. Root.
-2. `/etc/vpnmanager-test/manifest.json` существует, является регулярным файлом, не symlink, `0600 root:root` (или исправимые права при root-owned файле).
-3. Manifest валиден по разделу 6; `manifest_version = 1`; `status` не `removing`/`partial-remove` без специального восстановления. `partial-remove` с сохранёнными `preserved` допускает только повторный отчёт 8 и не считается установленной сборкой.
-4. `build_id`/`version` читаются; manifest не ссылается на запрещённые пути.
-5. Пакет `vpnmanager` не установлен через APK. Если установлен — отказ 4 с инструкцией использовать `apk del`/APK lifecycle; не удалять package-owned файлы.
-6. Ни один целевой файл не принадлежит APK. Проверка ownership — до любых удалений.
-7. Нет неизвестного/осиротевшего Xray, блокировка не удерживается неизвестным владельцем.
-8. Нет второго `/usr/sbin/vpnmand`, не принадлежащего тестовому procd instance.
-9. Достаточно прав на удаление; symlink-компоненты путей не позволяют выйти за разрешённые каталоги.
+2. `/etc/vpnmanager-test/manifest.json` exists, is a regular file, not a symlink, `0600 root:root` (or fixable permissions on a root-owned file).
+3. Manifest valid per section 6; `manifest_version = 1`; `status` not `removing`/`partial-remove` without special recovery. `partial-remove` with preserved `preserved` allows only reporting 8 and is not considered an installed build.
+4. `build_id`/`version` readable; manifest does not reference forbidden paths.
+5. Package `vpnmanager` not installed via APK. If installed — refusal 4 with instruction to use `apk del`/APK lifecycle; do not delete package-owned files.
+6. No target file belongs to APK. Ownership check — before any deletions.
+7. No unknown/orphaned Xray, lock not held by unknown owner.
+8. No second `/usr/sbin/vpnmand` not belonging to the test procd instance.
+9. Sufficient rights to delete; symlink components of paths must not allow exiting allowed directories.
 
-Если manifest отсутствует — обычное удаление не может достоверно определить payload. Это не повод удалять «по именам»: отказ 6. Исключение только для `--all` в полностью чистом состоянии: если `/etc/vpnmanager`, `/etc/vpnmanager-test`, логи, runtime и locks отсутствуют, допустим идемпотентный no-op с exit 0; если данные есть — отказ 6.
+If manifest is absent — normal removal cannot reliably determine payload. This is not a reason to delete “by names”: refusal 6. Exception only for `--all` in a completely clean state: if `/etc/vpnmanager`, `/etc/vpnmanager-test`, logs, runtime and locks are absent, an idempotent no-op with exit 0 is allowed; if data exists — refusal 6.
 
-### 7.3. Обычное удаление: последовательность
+### 7.3. Normal removal: sequence
 
-1. Preflight и проверка manifest.
-2. Построить план: только `files[]` со `state = installed`/`pending`; для каждого — фактический SHA, ownership, symlink.
-3. Если файл изменён после установки (SHA ≠ manifest):
+1. Preflight and manifest check.
+2. Build the plan: only `files[]` with `state = installed`/`pending`; for each — actual SHA, ownership, symlink.
+3. If a file changed after installation (SHA ≠ manifest):
+   - **do not delete**;
+   - preserve;
+   - mark `preserved` in the report and manifest;
+   - result — exit 8 (partial), even if other files removed;
+   - manifest **not removed**: it remains proof of which file was preserved and why;
+   - report must state that the owner should compare/preserve the file and delete it manually or confirm `--all` (if allowed), then repeat removal.
+4. If a file is absent — treat as already removed, not an error.
+5. If a file is APK-owned or path became symlink/directory — refuse the operation before deletion (code 4), do not delete partially.
+6. Stop the test service if running:
+   - if `/etc/init.d/vpnmanager` itself changed relative to manifest, do not execute it; Refuse 4 before stop/removal (owner must restore standard init or confirm manual stop);
+   - determine that the procd instance belongs to Test Build (init script from manifest, command `vpnmand`, no APK);
+   - call `/etc/init.d/vpnmanager stop`;
+   - verify actual termination of `vpnmand` (not only `stop` code) within 20 s;
+   - verify absence of Xray started by this instance and lock release;
+   - on failure — Refuse 5, delete nothing.
+7. Delete payload files in reverse installation order: binaries/init/LuCI/ACL/defaults/keep.d/logrotate; each only if path is not a symlink and ownership confirmed.
+8. Delete empty `created_dirs` created by installation if empty; do not delete non-empty ones and do not delete system directories.
+9. Delete rc.d autostart links if they point exactly to Test Build init `/etc/init.d/vpnmanager`; do not delete foreign links and do not use a mask.
+10. If all payload files removed/absent, rc.d links removed and no `preserved` — delete manifest last; delete `/etc/vpnmanager-test/` and `/tmp/vpnmanager-test/` if empty. If there are `preserved`/undeleted targets — set manifest to `partial-remove`, keep it and exit 8.
+11. `sync`; print report: removed, preserved (changed), skipped, errors; exit 0 or 8.
 
-   - **не удалять**;
-   - сохранить;
-   - пометить `preserved` в отчёте и в manifest;
-   - итог — exit 8 (частично), даже если остальные файлы удалены;
-   - manifest **не удалять**: он остаётся доказательством, какой файл сохранён и почему;
-   - в отчёте указать, что владелец должен сравнить/сохранить файл и удалить его вручную либо подтвердить `--all` (если это допустимо), после чего повторить удаление.
+Normal removal **does not** delete `/etc/vpnmanager/`, `settings.json`, `xray/config.json`, subscriptions, profiles, devices, audit, `last-good/`, `backup/`, logs, runtime and lock files. If runtime files remain after service stop, this is not a removal error; they will be overwritten/cleared on next start. `--all` deletes them separately.
 
-4. Если файл отсутствует — считать уже удалённым, не ошибка.
-5. Если файл APK-owned или путь стал symlink/каталогом — отказаться от операции до удаления (код 4), не удалять частично.
-6. Остановить тестовый сервис, если он запущен:
-   - если сам `/etc/init.d/vpnmanager` изменён относительно manifest, не исполнять его; Refuse 4 до остановки/удаления (владелец должен восстановить штатный init или подтвердить ручную остановку);
-   - определить, что procd instance принадлежит Test Build (init-скрипт из manifest, команда `vpnmand`, отсутствие APK);
-   - вызвать `/etc/init.d/vpnmanager stop`;
-   - проверить фактическое завершение `vpnmand` (не только код `stop`) в пределах 20 с;
-   - проверить отсутствие Xray, запущенного этим экземпляром, и освобождение lock;
-   - при неудаче — Refuse 5, ничего не удалять.
-7. Удалять файлы payload в обратном порядке установки: бинарники/init/LuCI/ACL/defaults/keep.d/logrotate; каждый — только если путь не symlink и ownership подтверждён.
-8. Удалить пустые `created_dirs`, созданные установкой, если они пусты; не удалять непустые и не удалять системные каталоги.
-9. Удалить rc.d-ссылки автозапуска, если они указывают именно на Test Build init `/etc/init.d/vpnmanager`; не удалять чужие ссылки и не использовать маску.
-10. Если все payload-файлы удалены/отсутствуют, rc.d-ссылки сняты и нет `preserved` — удалить manifest последним; удалить `/etc/vpnmanager-test/` и `/tmp/vpnmanager-test/`, если пусты. Если есть `preserved`/неудалённые цели — перевести manifest в `partial-remove`, сохранить его и exit 8.
-11. `sync`; напечатать отчёт: удалено, сохранено (изменённые), пропущено, ошибки; exit 0 или 8.
+Normal removal deletes `/lib/upgrade/keep.d/vpnmanager` as Test Build payload. Data remains on disk, but after that `sysupgrade` may not preserve it. The script must warn about this in the final report; to preserve data on the next `sysupgrade` an APK/Test Build with keep.d or a separate backup is needed.
 
-Обычное удаление **не** удаляет `/etc/vpnmanager/`, `settings.json`, `xray/config.json`, подписки, профили, устройства, audit, `last-good/`, `backup/`, логи, runtime и lock-файлы. Если после остановки сервиса остались runtime-файлы, это не ошибка удаления; они будут перезаписаны/очищены при следующем запуске. `--all` удаляет их отдельно.
+### 7.4. `--all`: what is deleted
 
-Обычное удаление удаляет `/lib/upgrade/keep.d/vpnmanager` как payload Test Build. Данные остаются на диске, но после этого `sysupgrade` может их не сохранить. Скрипт обязан предупредить об этом в итоговом отчёте; для сохранения данных при следующем `sysupgrade` нужен APK/Test Build с keep.d либо отдельная резервная копия.
+`--all` deletes:
 
-### 7.4. `--all`: что удаляется
-
-`--all` удаляет:
-
-1. Все файлы payload из действительного manifest Test Build, независимо от того, изменены ли они после установки, если файл находится в разрешённом месте и не принадлежит APK.
-2. Всё содержимое `/etc/vpnmanager/`, включая:
+1. All payload files from a valid Test Build manifest, regardless of whether they changed after installation, if the file is in an allowed location and not APK-owned.
+2. All contents of `/etc/vpnmanager/`, including:
    - `settings.json`;
-   - подписки, серверы, профили и назначения устройств;
-   - данные устройств;
+   - subscriptions, servers, profiles and device assignments;
+   - device data;
    - audit;
    - `last-good/`;
    - `backup/`;
    - `xray/config.json`;
-   - любые другие файлы и каталоги приложения.
-3. `/etc/vpnmanager-test/` (manifest и метаданные Test Build) и `/tmp/vpnmanager-test/` (staging, если остался после прерывания).
-4. `/var/log/vpnmanager/` — сгенерированные приложением логи.
-5. `/tmp/vpnmanager/` — runtime приложения.
-6. `/var/run/vpn-manager/` — locks и временное состояние, только после подтверждённой остановки процессов и освобождения lock.
-7. rc.d-ссылки автозапуска, если они указывают именно на Test Build init `/etc/init.d/vpnmanager`; чужие ссылки не удаляются.
-8. Другие файлы приложения вне перечисленных каталогов — только если они есть в действительном manifest и принадлежность Test Build подтверждена.
+   - any other application files and directories.
+3. `/etc/vpnmanager-test/` (Test Build manifest and metadata) and `/tmp/vpnmanager-test/` (staging, if left after interruption).
+4. `/var/log/vpnmanager/` — application-generated logs.
+5. `/tmp/vpnmanager/` — application runtime.
+6. `/var/run/vpn-manager/` — locks and temporary state, only after confirmed process stop and lock release.
+7. rc.d autostart links, if they point exactly to Test Build init `/etc/init.d/vpnmanager`; foreign links are not deleted.
+8. Other application files outside the listed directories — only if they are in a valid manifest and Test Build ownership is confirmed.
 
-`--all` **не** удаляет:
+`--all` **does not** delete:
 
-- файлы, принадлежащие APK;
-- неизвестные файлы вне `/etc/vpnmanager/`, `/etc/vpnmanager-test/`, `/tmp/vpnmanager-test/`, `/var/log/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, если они не в manifest;
-- содержимое внешних путей, на которые указывают symlink;
-- системные каталоги, `/tmp` целиком, nftables-правила, сетевые настройки;
-- пользовательские данные вне `/etc/vpnmanager/` (например, сторонние backup-копии).
+- files belonging to an APK;
+- unknown files outside `/etc/vpnmanager/`, `/etc/vpnmanager-test/`, `/tmp/vpnmanager-test/`, `/var/log/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, if they are not in the manifest;
+- contents of external paths pointed to by symlinks;
+- system directories, all of `/tmp`, nftables rules, network settings;
+- user data outside `/etc/vpnmanager/` (for example third-party backup copies).
 
-Внутри `/etc/vpnmanager/` удаляется всё, потому что это выделенный постоянный каталог приложения. Это не «широкая маска»: путь фиксирован, symlink не разыменовывается, внешние каталоги не затрагиваются.
+Inside `/etc/vpnmanager/` everything is deleted, because it is a dedicated persistent application directory. This is not a “broad mask”: the path is fixed, symlinks are not dereferenced, external directories are untouched.
 
-### 7.5. `--all`: подтверждение
+### 7.5. `--all`: confirmation
 
-1. Перед подтверждением вывести полный план: каждый файл, каждый каталог, логи, runtime, locks, manifest; для изменённых payload-файлов — отдельная пометка «изменён, будет удалён в `--all`»; отдельно — что будет сохранено (APK-owned, неизвестное, symlink-цели).
-2. Явно предупредить: «`/etc/vpnmanager/` будет удалён полностью, включая настройки, подписки, профили, устройства, audit, резервные копии и конфигурацию Xray. Изменённые файлы Test Build, перечисленные в manifest, также будут удалены. Это необратимо.»
-3. Интерактивный режим (`stdin` — TTY, `--confirm-delete-data` не задан): запросить точную фразу `DELETE /etc/vpnmanager`. Сравнение — после удаления только завершающего перевода строки; без приведения регистра, без обрезки пробелов, без частичного совпадения. Неверная фраза, пустой ввод, EOF — отказ 7, никаких изменений. Одна попытка, без цикла «попробуйте ещё».
-4. Неинтерактивный режим (`stdin` не TTY) без `--confirm-delete-data` — отказ 7 до любых изменений. Не читать подтверждение из pipe и не считать `yes` подтверждением.
-5. `--confirm-delete-data` — единственный способ неинтерактивного подтверждения; флаг не отменяет preflight и не разрешает APK-owned/неизвестные файлы.
-6. `--dry-run` не требует подтверждения и никогда не удаляет. `--all --dry-run` показывает полный список; `--confirm-delete-data` при dry-run не обязателен.
-7. Нет скрытого перехода: обычный режим не спрашивает фразу и не вызывает `--all`; `--all` не выполняется при отсутствии подтверждения.
+1. Before confirmation, print the full plan: each file, each directory, logs, runtime, locks, manifest; changed payload files marked separately as “changed, will be deleted in `--all`”; separately — what will be preserved (APK-owned, unknown, symlink targets).
+2. Explicitly warn: “`/etc/vpnmanager/` will be deleted entirely, including settings, subscriptions, profiles, devices, audit, backups and Xray configuration. Changed Test Build files listed in the manifest will also be deleted. This is irreversible.”
+3. Interactive mode (`stdin` is TTY, `--confirm-delete-data` not given): request the exact phrase `DELETE /etc/vpnmanager`. Comparison — after removing only the trailing newline; no case folding, no trimming spaces, no partial match. Wrong phrase, empty input, EOF — refusal 7, no changes. One attempt, no “try again” loop.
+4. Non-interactive mode (`stdin` not TTY) without `--confirm-delete-data` — refusal 7 before any changes. Do not read confirmation from a pipe and do not treat `yes` as confirmation.
+5. `--confirm-delete-data` — the only way to confirm non-interactively; the flag does not cancel preflight and does not allow APK-owned/unknown files.
+6. After successful confirmation — do not ask again. Dry-run never requires confirmation.
+7. Any preflight error — before confirmation; confirmation is not “consent to everything”, it does not cancel checks.
+8. Confirmation is not permission to delete unknown files, APK-owned files, symlink targets or paths outside allowed directories.
 
-### 7.6. `--all`: последовательность
 
-1. Preflight, проверка manifest, APK ownership, активного состояния, lock.
-2. Построить **полный** план, включая данные и runtime; проверить, что каждый путь в разрешённом месте; symlink-цели не разыменовывать.
-3. В `--dry-run` напечатать план и exit 0; ничего не удалять.
-4. Запросить подтверждение (раздел 7.5); при отказе — exit 7.
-5. Остановить тестовый сервис и подтвердить завершение `vpnmand`; остановить Xray только через подтверждённый lifecycle приложения; проверить освобождение lock. Если процесс осиротевший/владелец неизвестен/ lock занят — Refuse 5 до удаления.
-6. Перевести manifest в `status = removing`; атомарно записать.
-7. Удалить данные приложения в `/etc/vpnmanager/` (содержимое, затем каталог), не следуя symlink; удалить `xray/config.json` вместе с каталогом.
-8. Удалить логи, runtime, locks (каталоги и содержимое) — только после шага 5; если lock-файл исчез/освобождён, удалить каталог.
-9. Удалить payload Test Build по manifest (включая изменённые файлы, если ownership подтверждён).
-10. Удалить rc.d-ссылки, указывающие на Test Build init, manifest и `/etc/vpnmanager-test/` последними; удалить `/tmp/vpnmanager-test/`.
-11. `sync`; проверить, что план выполнен; exit 0. Если что-то осталось — exit 8, manifest (если ещё существует) перевести в `partial-remove`, перечислить остатки.
+### 7.6. `--all`: sequence
 
-Порядок «данные → логи/runtime → payload → manifest» гарантирует, что при прерывании manifest ещё существует и позволяет диагностировать/продолжить. Удаление manifest первым запрещено.
+1. Preflight per section 7.2.
+2. Show the plan and obtain confirmation (section 7.5).
+3. Write `status = "removing"` into manifest (atomically) — intent log.
+4. Stop the service per section 7.3.6. If stop fails — Refuse 5 before data deletion.
+5. Verify that Xray stopped and lock released; if not — refusal 5, do not touch data.
+6. Delete Test Build payload per section 7.3.7 (even changed ones — in `--all` they are deleted).
+7. Delete `/etc/vpnmanager/` entirely after checks:
+   - path is a real directory, not a symlink;
+   - owners of directory and all components are root:root (or an owner allowed by policy);
+   - does not go beyond `/etc/vpnmanager/`;
+   - no mount-point/external links.
+   Delete recursively only after these checks; on error — stop deletion and report the list of remaining items.
+8. Delete `/etc/vpnmanager-test/`, `/tmp/vpnmanager-test/`, `/var/log/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/` with the same checks: real directory, ownership, no symlink exit.
+9. Delete rc.d autostart links, only if they point to Test Build init.
+10. Delete `created_dirs` if empty.
+11. Delete manifest last; if `/etc/vpnmanager-test/` is empty — delete it.
+12. `sync`; print full report: what deleted, what preserved, which errors.
+13. Exit 0 on full success; 8 on partial deletion; 5 on stop error; 4 on ownership/APK/symlink conflict before deletion.
 
-### 7.7. Границы владения и symlink
+`--all` must not leave a manifest if application directories are deleted: manifest is deleted last so that on interruption a log remains. On interruption after data deletion but before manifest deletion — status `partial-remove`, and re-run must safely recover/complete the operation.
 
-- Проверка ownership: путь + APK ownership + manifest + фактический тип файла. Одного manifest недостаточно.
-- Если `apk info -W <path>` показывает владельца — файл APK-owned; не удалять. Если утилита недоступна/не поддерживает синтаксис — `[Т]`; при неуверенности Refuse 4.
-- Если `vpnmanager` установлен как APK — Refuse 4 целиком, даже если manifest существует. Нельзя отличить «Test Build поверх APK» безопасно; сначала штатное удаление APK.
-- Если файл в manifest, но путь находится вне разрешённых каталогов и ownership Test Build не доказан — Refuse 4; не удалять «по манифесту».
-- Если целевой путь — symlink: не следовать; для payload symlink означает конфликт (Refuse 4); для данных внутри `/etc/vpnmanager/` — удалить саму ссылку, не цель.
-- Если родительский каталог — symlink вне известных системных (`/var` → `/tmp`, `/var/run` → `/tmp/run`), Refuse 4: путь может вести наружу.
-- Не использовать `rm -rf /etc/vpnmanager/*`, `rm -rf /tmp/*`, `find / -name 'vpn*' -delete`, `pkill -f xray`, `killall xray`. Только явные пути из плана.
-- rc.d-ссылка удаляется только если `readlink` указывает ровно на `/etc/init.d/vpnmanager` и этот init принадлежит Test Build; иначе ссылка сохраняется и отражается в отчёте.
-- Не убивать процессы по имени. Остановка — только через проверенный init/procd или подтверждённый lifecycle приложения.
+### 7.7. Ownership boundaries and symlinks
 
-### 7.8. Изменённые файлы
+- Ownership check: path + APK ownership + manifest + actual file type. A manifest alone is insufficient.
+- If `apk info -W <path>` shows an owner — the file is APK-owned; do not delete it. If the utility is unavailable/does not support the syntax — `[Т]`; when in doubt — Refuse 4.
+- If `vpnmanager` is installed as an APK — Refuse 4 entirely, even if a manifest exists. One cannot safely distinguish “Test Build over APK”; first remove the APK normally.
+- If a file is in the manifest but the path is outside allowed directories and Test Build ownership is not proven — Refuse 4; do not delete “by manifest”.
+- If the target path is a symlink: do not follow it; for payload a symlink means a conflict (Refuse 4); for data inside `/etc/vpnmanager/` — delete the link itself, not its target.
+- If a parent directory is a symlink outside known system ones (`/var` → `/tmp`, `/var/run` → `/tmp/run`) — Refuse 4: the path may lead outside.
+- Do not use `rm -rf /etc/vpnmanager/*`, `rm -rf /tmp/*`, `find / -name 'vpn*' -delete`, `pkill -f xray`, `killall xray`. Only explicit paths from the plan.
+- An rc.d link is deleted only if `readlink` points exactly to `/etc/init.d/vpnmanager` and this init belongs to the Test Build; otherwise the link is preserved and reported.
+- Do not kill processes by name. Stopping is only via verified init/procd or the confirmed application lifecycle.
 
-| Режим | Файл payload изменён | Файл данных изменён |
+### 7.8. Changed files
+
+| Mode | Payload file changed | Data file changed |
 |---|---|---|
-| обычный | Сохранить, сообщить, exit 8 | Не трогать (данные) |
-| `--all` | Удалить, если в действительном manifest, путь разрешён, не APK-owned; показать в dry-run | Удалить вместе со всем `/etc/vpnmanager/`; показать в dry-run |
+| normal | Preserve, report, exit 8 | Do not touch (data) |
+| `--all` | Delete if in a valid manifest, path allowed, not APK-owned; show in dry-run | Delete together with all of `/etc/vpnmanager/`; show in dry-run |
 
-«Изменён» означает фактический SHA ≠ manifest SHA. Для `--all` изменение не является запретом, но не отменяет проверку ownership. Для обычного режима изменение — сигнал, что файл мог быть настроен вручную; автоматическое удаление запрещено. Исключение — изменённый `/etc/init.d/vpnmanager`: его нельзя безопасно исполнить для остановки, поэтому операция отказывает 4 до удаления, а не пытается удалить остальные файлы.
+“Changed” means actual SHA ≠ manifest SHA. For `--all` the change is not a prohibition, but it does not cancel the ownership check. For normal mode the change is a signal that the file may have been configured manually; automatic deletion is forbidden. Exception — a changed `/etc/init.d/vpnmanager`: it cannot be safely executed to stop the service, so the operation refuses with 4 before deletion instead of trying to delete the other files.
 
-### 7.9. Активное состояние
+### 7.9. Active state
 
-До удаления определить:
+Before deletion determine:
 
-- запущен ли `vpnmand` (фактический процесс и procd instance);
-- зарегистрирован ли тестовый procd instance и совпадает ли команда/пути с manifest;
-- существует ли Xray, запущенный этим экземпляром, и кто держит lock;
-- не используется ли удаляемый бинарник процессом (`/proc/*/exe`, `fuser`/`lsof`, если доступны);
-- нет ли APK ownership или признаков эксплуатационной установки.
+- whether `vpnmand` is running (actual process and procd instance);
+- whether the test procd instance is registered and whether its command/paths match the manifest;
+- whether Xray exists started by this instance and who holds the lock;
+- whether the binary being removed is used by a process (`/proc/*/exe`, `fuser`/`lsof` if available);
+- whether there is APK ownership or signs of an operational installation.
 
-Если сервис зарегистрирован в procd, остановка — `/etc/init.d/vpnmanager stop` с последующей проверкой процесса. Успешный exit кода `stop` не доказывает завершение: проверять PID/состояние. Если процесс не завершился за 20 с — Refuse 5, не удалять. Xray останавливать только через подтверждённый lifecycle приложения; осиротевший Xray — Refuse 5, не убивать.
+If the service is registered in procd, stopping is `/etc/init.d/vpnmanager stop` followed by process verification. A successful `stop` exit code does not prove termination: check PID/state. If the process did not terminate within 20 s — Refuse 5, delete nothing. Xray is stopped only through the confirmed application lifecycle; an orphaned Xray — Refuse 5, do not kill.
 
-### 7.10. Прерывание и повторный запуск
+### 7.10. Interruption and re-run
 
-| Момент | Состояние | Поведение |
+| Moment | State | Behaviour |
 |---|---|---|
-| До подтверждения | Ничего не изменено | Повтор безопасен |
-| После `removing`, до удаления данных | Manifest `removing`; данные целы | Повтор: preflight, подтверждение снова (для `--all`), продолжить по плану |
-| Во время удаления данных | Часть `/etc/vpnmanager` удалена | Manifest `removing`/`partial-remove`; повтор доудаляет только разрешённые пути, не следует symlink |
-| После данных, до payload | Данные удалены; payload цел | Повтор удаляет payload и manifest |
-| После payload, до manifest | Payload удалён; manifest есть | Повтор безопасно завершает удаление manifest |
-| Есть `preserved` (изменённый payload) | Manifest `partial-remove`; изменённый файл на месте | Повтор: не удалять `preserved`, сообщить 8 и оставить manifest; владелец решает судьбу файла |
-| После manifest | Приложение отсутствует | Повторный запуск: manifest отсутствует; обычный режим — no-op/отказ 6; `--all` — no-op с сообщением «clean» (не ошибка) |
-| Питание потеряно | Возможны остатки | Manifest last гарантирует диагностируемость; повторный запуск не должен считать частичное состояние полным успехом |
+| Before confirmation | Nothing changed | Re-run is safe |
+| After `removing`, before data deletion | Manifest `removing`; data intact | Re-run: preflight, confirmation again (for `--all`), continue per plan |
+| During data deletion | Part of `/etc/vpnmanager` deleted | Manifest `removing`/`partial-remove`; re-run deletes only allowed paths, does not follow symlinks |
+| After data, before payload | Data deleted; payload intact | Re-run deletes payload and manifest |
+| After payload, before manifest | Payload deleted; manifest present | Re-run safely finishes manifest deletion |
+| `preserved` present (changed payload) | Manifest `partial-remove`; changed file in place | Re-run: do not delete `preserved`, report 8 and keep manifest; owner decides the file's fate |
+| After manifest | Application absent | Re-run: manifest absent; normal mode — no-op/refusal 6; `--all` — no-op with “clean” message (not an error) |
+| Power loss | Leftovers possible | Manifest last guarantees diagnosability; re-run must not treat partial state as full success |
 
-Повторный `--all` после успешной очистки: если manifest и данные отсутствуют, это идемпотентный no-op с exit 0 и сообщением, что очищать нечего. Если manifest отсутствует, но данные есть — Refuse 6, не удалять «на всякий случай».
+Re-running `--all` after successful cleanup: if manifest and data are absent, this is an idempotent no-op with exit 0 and a message that there is nothing to clean. If the manifest is absent but data exists — Refuse 6, do not delete “just in case”.
 
-### 7.11. Ошибки удаления
+### 7.11. Removal errors
 
-| Условие | Код | Изменения |
+| Condition | Code | Changes |
 |---|---|---|
-| Неверные аргументы/комбинация | 2 | Нет |
-| Нет root, нет утилит, нет места | 3 | Нет |
-| APK установлен, APK-owned путь, неизвестный владелец | 4 | Нет |
-| Активный процесс, lock, осиротевший Xray, stop timeout | 5 | Нет |
-| Manifest отсутствует/невалиден/противоречив | 6 | Нет |
-| Нет подтверждения `--all` | 7 | Нет |
-| Изменённый файл сохранён (обычный режим) | 8 | Payload частично удалён; данные целы |
-| Сбой IO/частичное удаление | 8 | Manifest `partial-remove`; список остатков |
+| Invalid arguments/combination | 2 | None |
+| No root, no utilities, no space | 3 | None |
+| APK installed, APK-owned path, unknown owner | 4 | None |
+| Active process, lock, orphaned Xray, stop timeout | 5 | None |
+| Manifest absent/invalid/inconsistent | 6 | None |
+| No confirmation for `--all` | 7 | None |
+| Changed file preserved (normal mode) | 8 | Payload partially removed; data intact |
+| IO failure/partial removal | 8 | Manifest `partial-remove`; list of leftovers |
 
-## 8. Жизненный цикл APK
+## 8. APK lifecycle
 
-### 8.1. Общая модель
+### 8.1. Purpose and boundaries
 
-APK `vpnmanager` поставляет:
+APK lifecycle describes standard delivery of package `vpnmanager` with the project build of Xray. This is not Test Build; it uses standard APK hooks and the package database. The specification sets a **project** `[П]`/`[Т]`, not a confirmed fact, until Test Build and SDK verification are performed.
 
-- `/usr/sbin/vpnmand`, `/usr/bin/xray`;
+Contract:
+
+- one package `vpnmanager`, containing `vpnmand` and the project build of standard upstream Xray;
+- hard conflict with external package `xray-core`;
+- **does not** remove a foreign package automatically;
+- APK does not install or run a second Xray service;
+- procd controls only `vpnmand`.
+
+### 8.2. Package files and ownership
+
+The package ships at minimum:
+
+- `/usr/sbin/vpnmand`;
+- `/usr/bin/xray` (project build; conflicts with `xray-core`);
 - `/etc/init.d/vpnmanager`;
-- `/usr/share/vpnmanager/defaults/settings.json`;
-- ACL и LuCI-файлы;
+- `/etc/logrotate.d/vpnmanager`;
 - `/lib/upgrade/keep.d/vpnmanager`;
-- `/etc/logrotate.d/vpnmanager`, если решение W-15 принято к реализации;
-- package hooks, если они нужны.
+- `/usr/share/vpnmanager/defaults/settings.json`;
+- ACL/LuCI/menu/www (if included in the current build).
 
-APK **не** поставляет `/etc/vpnmanager/settings.json`, `/etc/vpnmanager/xray/config.json`, подписки, audit, backup, логи и runtime. Эти файлы создаются приложением.
+APK **does not** ship:
 
-### 8.2. Первая установка
+- `/etc/vpnmanager/settings.json` (user data);
+- `/etc/vpnmanager-test/manifest.json`;
+- runtime, locks, logs;
+- `/etc/config/vpnmanager`.
 
-**Ожидаемый результат:** файлы установлены; автозапуск включён по Q-1; `settings.json` создан Bootstrap/Storage при первой инициализации; сервис запущен; данные отсутствуют, кроме созданных defaults/первого запуска.
+File ownership is fixed by the APK database. Test Build must not overwrite APK-owned files; on detection — refusal.
 
-**Роль APK hooks.** В OpenWrt 25.12.6 `package-pack.mk` генерирует `post-install`, который вызывает `default_postinst`, затем пользовательский `postinst-pkg` (если он есть). `default_postinst` для не-offline установки:
+### 8.3. Installation (`postinst`)
 
-1. создаёт пользователя/группу пакета;
-2. выполняет `enable` для init-скриптов (если не upgrade);
-3. выполняет `start` для init-скриптов.
+1. Create runtime, lock and log directories if absent: `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager` with approved permissions. Do not delete them recursively. On error — installation error.
+2. Do not create `/etc/vpnmanager` and `settings.json`: that is Bootstrap/Storage on first daemon start.
+3. Enable autostart through standard `default_postinst` (`/etc/rc.d/S95vpnmanager` or actual name).
+4. Do not start the service automatically unless standard `default_postinst` and an explicit owner decision provide for it. If started, it must be standard and must not create a second instance.
+5. Do not execute `apk add xray-core` and do not remove a foreign package.
+6. Do not change UCI, firewall, nftables, DNS, routing, IPv6.
+7. Run `default_postinst`; hook errors are installation errors, without partial success.
 
-Пользовательский `postinst-pkg` в этой схеме выполняется **после** `default_postinst`, то есть после `enable`/`start`; на upgrade — после `start`, с `PKG_UPGRADE=1`.
+### 8.4. Upgrade (`pre-upgrade` / `post-upgrade`)
 
-**Роль init.d.** `start` готовит только runtime-, lock- и log-каталоги и запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage при ранней инициализации демона, поэтому демон всегда видит настройку. Init не создаёт `/etc/vpnmanager`, не создаёт и не валидирует `settings.json` или packaged defaults и не отказывает в запуске из-за непригодных defaults. Если defaults отсутствуют/повреждены, Bootstrap сообщает ошибку, а демон остаётся в диагностическом режиме: `config=Invalid`, readiness false, API доступен, VPN не включается. Это диагностируемое состояние, а не повод создавать пустой JSON.
+1. `pre-upgrade`: stop the service normally via init (if running), wait for actual termination of `vpnmand` and Xray/lock, do not delete data.
+2. `post-upgrade`: write new package files (APK), create runtime directories if lost, preserve `/etc/vpnmanager/` and `settings.json`.
+3. `post-upgrade` may perform `restart` via init; this is a daemon restart, not a hot reload. Active connections may be interrupted.
+4. If the new version requires migration of `settings.json` schema, migration is performed by Bootstrap/Storage on first start, not by a hook.
+5. If upgrade fails, APK rolls back package files; data in `/etc/vpnmanager/` is not rolled back automatically and is not deleted. Data recovery is a separate owner procedure.
+6. Upgrade does not execute `apk del xray-core`; package conflict remains and requires explicit owner intervention.
+7. Upgrade must not overwrite `settings.json` even if package defaults changed; defaults are applied only when the file is absent or through explicit migration.
 
-**Порядок:**
+### 8.5. Removal (`prerm` / `postrm`)
 
-1. APK распаковывает файлы (defaults, init, бинарники).
-2. `default_postinst` выполняет `enable` (создаёт rc.d-ссылку) и `start`.
-3. `start` готовит runtime-, lock- и log-каталоги и запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage до открытия API.
-4. `vpnmand` читает настройку, поднимает API; Xray запускается только при `intent != disabled`.
-5. Пользовательский `postinst-pkg`, если он есть, проверяет результат и не перезаписывает данные.
+1. `prerm`: stop the service normally, wait for termination of `vpnmand` and Xray/lock; on failure — removal error, do not delete files.
+2. `postrm`: delete package files, including init, binaries, LuCI, ACL, defaults, keep.d, logrotate.
+3. `/etc/vpnmanager/` **is not deleted** on removal or on `--purge` (APK must not use purge for user data).
+4. `/etc/vpnmanager-test/` and Test Build manifest are not part of APK and are not deleted by APK lifecycle.
+5. rc.d links are deleted by standard `default_prerm`.
+6. After package removal data remains for possible reinstallation; owner may delete it manually or through a separate procedure (not via APK).
+7. APK does not remove a foreign `xray-core`; conflict remains.
 
-Точный порядок и фактическое выполнение на 25.12.6 — `[Т]`; контракт не должен зависеть от того, вызывается ли hook до или после `start`: init-скрипт самодостаточен, а hook не создаёт пользовательские данные.
+### 8.6. Hook order and safe contract
 
-### 8.3. Обновление
-
-**Ожидаемый результат:** файлы пакета обновлены; `/etc/vpnmanager/` сохранён; `settings.json` не перезаписан; автозапуск сохранён; сервис работает в согласованном состоянии.
-
-**Роль APK hooks.** На upgrade `default_postinst` не выполняет `enable` (состояние автозапуска сохраняется), но выполняет `start`. Пользовательский `postinst-pkg` получает `PKG_UPGRADE=1` и выполняется после `start`. Предлагается `[П]`: в `postinst-pkg` при `PKG_UPGRADE=1` выполнить `restart`, чтобы гарантировать запуск нового бинарника, и проверить `running`; при неудаче — диагностика и ненулевой exit (пакет уже обновлён, но сервис не работает).
-
-**Роль init.d.** `start` не перезаписывает существующий `settings.json`; если файл повреждён — не заменяет defaults, демон сообщает `ConfigInvalid`. Схема настроек версионируется; миграция данных — отдельная задача, не №71.
-
-**Работающий сервис.** Во время распаковки APK старый `vpnmand` и его дочерний Xray продолжают работать со старыми inode; замена файлов на диске не меняет уже запущенные процессы. `start` во время upgrade может увидеть уже запущенный instance и не заменить процесс. Поэтому явный `restart` в `post-upgrade`/`postinst-pkg` обязателен для применения нового бинарника. Точное поведение procd при `start` поверх работающего instance — `[Т]`.
-
-**Если сервис был выключен автозапуском.** `default_postinst` всё равно выполнит `start` (так устроен OpenWrt), поэтому после upgrade сервис будет работать до перезагрузки, но autostart останется выключенным. Это не «включение автозапуска»; это штатное поведение пакета. Если владелец хочет иное, нужно отдельное решение; №71 не меняет `default_postinst`.
-
-### 8.4. Обычное удаление APK
-
-**Ожидаемый результат:** сервис остановлен и отключён; файлы пакета удалены; `/etc/vpnmanager/` сохранён; логи/runtime не являются постоянными данными.
-
-**Роль APK hooks.** В 25.12.6 `pre-deinstall` вызывает `default_prerm`, затем пользовательский `prerm-pkg`. `default_prerm`:
-
-- выполняет `disable` для init-скриптов (при обычном удалении, не upgrade);
-- выполняет `stop` для запущенных сервисов.
-
-Пользовательский `prerm-pkg` выполняется после этого; предлагается `[П]`: проверить, что `vpnmand` завершился, и при необходимости повторить `stop`; если процесс остался — exit 1, чтобы APK removal не считался успешным. Не удалять данные в `prerm`/`postrm`.
-
-**Роль init.d.** `stop` завершает `vpnmand`; `disable` только убирает rc.d-ссылку, не останавливает процесс. После удаления пакета init-скрипта нет; `vpnmand` не должен остаться запущенным. Если `stop` не сработал, `prerm-pkg` обязан это обнаружить.
-
-**Данные.** `/etc/vpnmanager/` и `settings.json` не входят в APK conffiles и не удаляются пакетным менеджером. Пакет не должен объявлять их как conffiles или payload. Удаление данных — отдельная явно подтверждённая административная операция; в v1 отдельного инструмента для APK не проектируется (`[О]`).
-
-### 8.5. Повторная установка APK
-
-**Ожидаемый результат:** существующие `/etc/vpnmanager/` и `settings.json` используются; данные не считаются «пустой установкой»; автозапуск включается по Q-1; сервис запускается.
-
-**Поведение.** После `apk del` данные остались. Новый `apk add` — это первая установка для пакетного менеджера: `default_postinst` выполнит `enable` и `start`. Init увидит существующий `settings.json` и не перезапишет его. Демон прочитает данные; если JSON повреждён — `ConfigInvalid`, без автоматического defaults.
-
-**Autostart.** Предыдущее состояние autostart было потеряно вместе с rc.d-ссылкой при удалении. Новая установка включает автозапуск по Q-1. Это согласовано с «первой установкой», но не сохраняет прежний `disable`. Если владелец требует сохранять autostart между удалением и установкой, нужно отдельное решение `[О]`.
-
-### 8.6. Порядок hooks и безопасный контракт
-
-| Hook | Генерация 25.12.6 | Действие проекта | Статус |
+| Hook | Generation in 25.12.6 | Project action | Status |
 |---|---|---|---|
-| `pre-install` | только если есть `preinst` | не нужен | `[Т]` |
-| `post-install` | `default_postinst` + `postinst-pkg` | `postinst-pkg`: проверка/restart на upgrade; не создавать данные | `[П]` |
-| `pre-upgrade` | только если есть `preinst` | не нужен | `[Т]` |
-| `post-upgrade` | `PKG_UPGRADE=1` + `post-install` | restart нового бинарника, проверка running | `[П]` |
-| `pre-deinstall` | `default_prerm` + `prerm-pkg` | проверка остановки, отказ при живом процессе | `[П]` |
-| `post-deinstall` | `postrm` | ничего не удалять | `[П]` |
+| `pre-install` | only if `preinst` exists | not needed | `[Т]` |
+| `post-install` | `default_postinst` + `postinst-pkg` | `postinst-pkg`: check/restart on upgrade; do not create data | `[П]` |
+| `pre-upgrade` | only if `preinst` exists | not needed | `[Т]` |
+| `post-upgrade` | `PKG_UPGRADE=1` + `post-install` | restart the new binary, check `running` | `[П]` |
+| `pre-deinstall` | `default_prerm` + `prerm-pkg` | check stop, refuse on a live process | `[П]` |
+| `post-deinstall` | `postrm` | delete nothing | `[П]` |
 
-Фактический порядок и поведение APK на 25.12.6 — `[Т]`. Безопасный контракт не зависит от точного порядка:
+Actual order and behaviour of APK on 25.12.6 is `[Т]`. The safe contract does not depend on the exact order:
 
-- init-скрипт готовит runtime-каталоги и запускает демон; постоянные данные создаёт Bootstrap/Storage;
-- hooks не создают и не перезаписывают пользовательские данные;
-- hooks не удаляют `/etc/vpnmanager/`;
-- `prerm` проверяет остановку, но не удаляет данные;
-- если hook не выполнился, сервис всё равно управляем через init.d.
+- the init script prepares runtime directories and starts the daemon; persistent data is created by Bootstrap/Storage;
+- hooks do not create or overwrite user data;
+- hooks do not delete `/etc/vpnmanager/`;
+- `prerm` checks stop but does not delete data;
+- if a hook did not run, the service is still manageable through init.d.
 
-| Сценарий | Роль APK hooks | Роль init.d |
+| Scenario | Role of APK hooks | Role of init.d |
 |---|---|---|
-| Первая установка | `post-install`/`default_postinst`: `enable` + `start`; `postinst-pkg` проверяет | Готовит runtime-каталоги, запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage |
-| Обновление | `post-upgrade`/`default_postinst`: `start` без `enable`; `postinst-pkg` делает `restart` | Не перезаписывает settings, запускает новый бинарник после restart |
-| Обычное удаление | `pre-deinstall`/`default_prerm`: `disable` + `stop`; `prerm-pkg` проверяет | `stop` завершает `vpnmand`; после удаления init отсутствует |
-| Повторная установка | Как первая: `enable` + `start`; данные не трогаются | Использует существующий settings, не заменяет defaults |
+| First installation | `post-install`/`default_postinst`: `enable` + `start`; `postinst-pkg` checks | Prepares runtime directories, starts `vpnmand`; `/etc/vpnmanager` and `settings.json` created by Bootstrap/Storage |
+| Upgrade | `post-upgrade`/`default_postinst`: `start` without `enable`; `postinst-pkg` performs `restart` | Does not overwrite settings, starts the new binary after restart |
+| Normal removal | `pre-deinstall`/`default_prerm`: `disable` + `stop`; `prerm-pkg` checks | `stop` terminates `vpnmand`; after removal init is absent |
+| Reinstallation | As first: `enable` + `start`; data untouched | Uses existing settings, does not replace defaults |
 
-В №72 фактический порядок проверяется на целевой системе: `apk add`, `apk upgrade` (autostart on/off), `apk del`, `apk add` повторно; фиксируются `logread`, состояние `running`, PID/версия бинарника, наличие rc.d-ссылки и неизменность SHA `settings.json`. Проверка не должна ограничиваться чтением `package-pack.mk`: нужен фактический пакет 25.12.6.
+In No. 72 the actual order is verified on the target system: `apk add`, `apk upgrade` (autostart on/off), `apk del`, `apk add` again; `logread`, `running` state, PID/binary version, presence of the rc.d link and unchanged SHA of `settings.json` are recorded. Verification must not be limited to reading `package-pack.mk`: an actual 25.12.6 package is needed.
 
-### 8.7. APK hooks: технические ограничения
+### 8.7. APK hooks: technical limitations
 
-- `postinst-pkg`/`prerm-pkg` — shell-фрагменты, встраиваемые в сгенерированный скрипт; не полагаться на `return` вне функции и на аргументы, которых нет.
-- Не использовать `eval`, не читать пользовательский JSON в hook, не выполнять сетевые операции.
-- Не вызывать `apk` из hook.
-- Не удалять данные и не выполнять `sysupgrade`.
-- Ошибка hook не должна маскироваться; но и не должна приводить к удалению данных.
-- Точный механизм `PKG_UPGRADE` и доступность функций `default_postinst`/`default_prerm` — `[Т]`.
+- `postinst-pkg`/`prerm-pkg` are shell fragments embedded into the generated script; do not rely on `return` outside a function or on arguments that do not exist.
+- Do not use `eval`, do not read user JSON in a hook, do not perform network operations.
+- Do not call `apk` from a hook.
+- Do not delete data and do not perform `sysupgrade`.
+- A hook error must not be masked; but it must not lead to data deletion either.
+- The exact mechanism of `PKG_UPGRADE` and availability of `default_postinst`/`default_prerm` functions — `[Т]`.
 
-## 9. `sysupgrade` и постоянные данные
+## 9. `sysupgrade` and persistent data
 
-### 9.1. Утверждённое решение
+### 9.1. Approved decision
 
-- `/etc/vpnmanager/` сохраняется при штатном `sysupgrade`.
-- Целевой файл: `/lib/upgrade/keep.d/vpnmanager`.
-- Содержимое: `/etc/vpnmanager/`.
-- Обновление и обычное удаление APK не очищают пользовательские данные.
-- `/tmp/vpnmanager/` — runtime, не постоянные данные.
-- Блокировки и временные файлы не должны переноситься как действующее runtime-состояние.
+- `/etc/vpnmanager/` is preserved on a normal `sysupgrade`.
+- Target file: `/lib/upgrade/keep.d/vpnmanager`.
+- Contents: `/etc/vpnmanager/`.
+- APK upgrade and normal APK removal do not clear user data.
+- `/tmp/vpnmanager/` is runtime, not persistent data.
+- Locks and temporary files must not be carried over as active runtime state.
 
-### 9.2. Механизм
+### 9.2. Mechanism
 
-`sysupgrade` читает `/etc/sysupgrade.conf` и файлы `/lib/upgrade/keep.d/*`; строки — пути, которые нужно сохранить. Точная обработка в 25.12.6 (включая conffiles/APK и порядок) — `[Т]`.
+`sysupgrade` reads `/etc/sysupgrade.conf` and files `/lib/upgrade/keep.d/*`; lines are paths to preserve. Exact handling in 25.12.6 (including conffiles/APK and ordering) — `[Т]`.
 
-`/lib/upgrade/keep.d/vpnmanager` содержит ровно:
+`/lib/upgrade/keep.d/vpnmanager` contains exactly:
 
 ```text
 /etc/vpnmanager/
 ```
 
-Файл принадлежит APK, `0644 root:root`. Test Build включает его в manifest. При удалении APK файл удаляется; после этого данные могут не сохраняться при следующем sysupgrade — это ожидаемое следствие удаления пакета, но должно быть проверено `[Т]`. То же происходит после обычного `test-remove.sh`: keep.d удаляется как payload, данные остаются, но защита `sysupgrade` исчезает; это должно быть явно в отчёте скрипта.
+File belongs to APK, `0644 root:root`. Test Build includes it in the manifest. On APK removal the file is removed; after that data may not be preserved on the next sysupgrade — this is an expected consequence of removing the package, but must be verified `[Т]`. The same happens after normal `test-remove.sh`: keep.d is removed as payload, data remains, but `sysupgrade` protection disappears; this must be stated explicitly in the script report.
 
-### 9.3. Что сохраняется и что нет
+### 9.3. What is preserved and what is not
 
-| Путь | Сохраняется | Комментарий |
+| Path | Preserved | Comment |
 |---|---|---|
-| `/etc/vpnmanager/settings.json` | Да | Постоянные настройки |
-| `/etc/vpnmanager/xray/config.json` | Да | Постоянная конфигурация Xray |
-| подписки, серверы, профили, устройства | Да | Внутри `/etc/vpnmanager/` |
-| audit, `last-good/`, `backup/` | Да | Внутри `/etc/vpnmanager/` |
-| `/etc/vpnmanager-test/` | Нет | Test Build metadata; не пользовательские данные |
-| `/tmp/vpnmanager/` | Нет | Runtime |
-| `/var/run/vpn-manager/` | Нет | Locks/runtime |
-| `/var/log/vpnmanager/` | Нет (по умолчанию) | Логи не постоянные данные; `sysupgrade` не обязан их сохранять |
-| `/usr/share/vpnmanager/defaults/settings.json` | Нет | Поставляется APK заново |
-| `/etc/init.d/vpnmanager` | Нет | Поставляется APK заново |
-| `/lib/upgrade/keep.d/vpnmanager` | Нет | Поставляется APK заново |
+| `/etc/vpnmanager/settings.json` | Yes | Persistent settings |
+| `/etc/vpnmanager/xray/config.json` | Yes | Persistent Xray configuration |
+| subscriptions, servers, profiles, devices | Yes | Inside `/etc/vpnmanager/` |
+| audit, `last-good/`, `backup/` | Yes | Inside `/etc/vpnmanager/` |
+| `/etc/vpnmanager-test/` | No | Test Build metadata; not user data |
+| `/tmp/vpnmanager/` | No | Runtime |
+| `/var/run/vpn-manager/` | No | Locks/runtime |
+| `/var/log/vpnmanager/` | No (by default) | Logs are not persistent data; `sysupgrade` need not preserve them |
+| `/usr/share/vpnmanager/defaults/settings.json` | No | Shipped again by APK |
+| `/etc/init.d/vpnmanager` | No | Shipped again by APK |
+| `/lib/upgrade/keep.d/vpnmanager` | No | Shipped again by APK |
 
-### 9.4. Проверяемые условия
+### 9.4. Verifiable conditions
 
-1. После `sysupgrade` файл `/lib/upgrade/keep.d/vpnmanager` присутствует и содержит `/etc/vpnmanager/`.
-2. Backup, созданный `sysupgrade -b`, содержит `/etc/vpnmanager/` и не содержит runtime/locks.
-3. После восстановления `settings.json` и `xray/config.json` сохранили содержимое и права.
-4. Сервис после загрузки использует сохранённые данные, а не defaults.
-5. Если `/etc/vpnmanager/` отсутствует в backup, это FAIL, а не «нормально для теста».
-6. Проверка не ограничивается наличием `keep.d`: она включает фактический backup и восстановление на целевой системе.
+1. After `sysupgrade` file `/lib/upgrade/keep.d/vpnmanager` is present and contains `/etc/vpnmanager/`.
+2. Backup created by `sysupgrade -b` contains `/etc/vpnmanager/` and does not contain runtime/locks.
+3. After restore `settings.json` and `xray/config.json` retained content and permissions.
+4. Service after boot uses preserved data, not defaults.
+5. If `/etc/vpnmanager/` is absent from backup, this is FAIL, not “normal for a test”.
+6. Verification is not limited to presence of `keep.d`: it includes actual backup and restore on the target system.
 
-### 9.5. Ограничения
+### 9.5. Limitations
 
-- Наличие `keep.d` не гарантирует сохранение: `sysupgrade` может учитывать conffiles/APK и параметры образа. Проверка на 25.12.6 обязательна `[Т]`.
-- Не добавлять `/tmp/vpnmanager/` или `/var/run/vpn-manager/` в keep.d.
-- Не сохранять lock-файлы как «состояние»: после загрузки они должны быть созданы заново.
-- Не переносить audit/backup в отдельные пути вне `/etc/vpnmanager/`; это нарушило бы утверждённую раскладку.
+- Presence of `keep.d` does not guarantee preservation: `sysupgrade` may account for conffiles/APK and image parameters. Verification on 25.12.6 is mandatory `[Т]`.
+- Do not add `/tmp/vpnmanager/` or `/var/run/vpn-manager/` to keep.d.
+- Do not preserve lock files as “state”: after boot they must be created anew.
+- Do not move audit/backup to separate paths outside `/etc/vpnmanager/`; this would violate the approved layout.
 
-## 10. Ошибки, exit codes и идемпотентность
+## 10. Errors, exit codes and idempotency
 
-### 10.1. Единые коды завершения
+### 10.1. Unified exit codes
 
-Коды едины для `tools/test-install.sh` и `tools/test-remove.sh`.
+Codes are unified for `tools/test-install.sh` and `tools/test-remove.sh`.
 
-| Код | Имя | Значение | Разрушительные действия |
+| Code | Name | Meaning | Destructive actions |
 |---|---|---|---|
-| 0 | `OK` | Успех или идемпотентный no-op | Выполнены только разрешённые |
-| 1 | `UNEXPECTED` | Непредвиденная ошибка, не классифицированная ниже | Операция остановлена; при возможности — откат; не повторять вслепую |
-| 2 | `USAGE` | Неверные аргументы/комбинация режимов | Нет |
-| 3 | `PRECONDITION` | Нет root, неверная архитектура/ОС, нет утилит/места, невалидный источник сборки | Нет |
-| 4 | `OWNERSHIP_CONFLICT` | APK-owned файл, установленный APK `vpnmanager`, неизвестный владелец, конфликт версии/пути | Нет |
-| 5 | `ACTIVE_STATE` | Работает `vpnmand`/Xray, занята блокировка, осиротевший процесс, stop timeout | Нет |
-| 6 | `MANIFEST_INVALID` | Manifest отсутствует, повреждён, противоречив, не соответствует схеме | Нет |
-| 7 | `NOT_CONFIRMED` | `--all` без подтверждения/с неверной фразой/неинтерактивно без флага | Нет |
-| 8 | `PARTIAL` | Операция выполнена частично; изменённый файл сохранён; остатки после сбоя | Только уже выполненные разрешённые шаги; manifest сохранён |
+| 0 | `OK` | Success or idempotent no-op | Only allowed ones performed |
+| 1 | `UNEXPECTED` | Unforeseen error not classified below | Operation stopped; rollback if possible; do not blindly retry |
+| 2 | `USAGE` | Invalid arguments/mode combination | None |
+| 3 | `PRECONDITION` | No root, wrong architecture/OS, missing utilities/space, invalid build source | None |
+| 4 | `OWNERSHIP_CONFLICT` | APK-owned file, installed APK `vpnmanager`, unknown owner, version/path conflict | None |
+| 5 | `ACTIVE_STATE` | `vpnmand`/Xray running, lock held, orphaned process, stop timeout | None |
+| 6 | `MANIFEST_INVALID` | Manifest absent, damaged, inconsistent, non-conforming to schema | None |
+| 7 | `NOT_CONFIRMED` | `--all` without confirmation/wrong phrase/non-interactive without flag | None |
+| 8 | `PARTIAL` | Operation performed partially; changed file preserved; leftovers after failure | Only already performed allowed steps; manifest preserved |
 
-Правила:
+Rules:
 
-- код 0 никогда не возвращается, если остался процесс, файл или блокировка, которые план требовал удалить/остановить;
-- код 4/5/6/7 всегда означают «ничего не изменено» (кроме диагностических сообщений);
-- код 8 обязательно сопровождается списком выполненных/невыполненных шагов;
-- код 1 не используется вместо более точного кода; это последний резерв;
-- сообщения — в stderr, краткие, с префиксом `vpnmanager-test:`; без секретов и содержимого настроек.
+- code 0 is never returned if a process, file or lock that the plan required to stop/remove remains;
+- codes 4/5/6/7 always mean “nothing changed” (except diagnostic messages);
+- code 8 must be accompanied by a list of completed/uncompleted steps;
+- code 1 is not used instead of a more precise code; it is the last resort;
+- messages go to stderr, concise, prefixed `vpnmanager-test:`; no secrets or settings contents.
 
-### 10.2. Формат диагностики
+### 10.2. Diagnostic format
 
 ```text
-vpnmanager-test: <ERROR|WARN|INFO>: <код>: <краткое сообщение>
-vpnmanager-test: action: <что сделано/не сделано>
-vpnmanager-test: next: <безопасное следующее действие>
+vpnmanager-test: <ERROR|WARN|INFO>: <code>: <short message>
+vpnmanager-test: action: <what done/not done>
+vpnmanager-test: next: <safe next action>
 ```
 
-Не печатать полный `settings.json`, токены подписок, SID, ключи, URL с credentials. Пути и SHA печатать можно.
+Do not print full `settings.json`, subscription tokens, SIDs, keys, URLs with credentials. Paths and SHA may be printed.
 
-### 10.3. Обязательные ситуации
+### 10.3. Mandatory situations
 
-| Ситуация | Код | Поведение |
+| Situation | Code | Behaviour |
 |---|---|---|
-| Отсутствующий manifest | 6 | Отказ; не угадывать payload; данные не трогать |
-| Некорректный JSON/схема/дубликаты/лишние поля | 6 | Отказ до изменений |
-| Противоречивый manifest (`installed` + `pending`, путь-данные, дубликат) | 6 | Отказ |
-| Несовпадение SHA файла payload | 8 (обычное удаление: сохранить) / 0 при `--all` после удаления / 3 при установке источника | Не маскировать; для обычного — `preserved`; для `--all` — явно в dry-run |
-| APK-owned целевой файл | 4 | Не удалять/не перезаписывать; инструкция `apk` |
-| Установлен APK `vpnmanager` | 4 | Отказ целиком; штатный APK lifecycle |
-| Установлен `xray-core` | 4 при установке Test Build | Не устанавливать поверх; конфликт |
-| Нехватка места до операции | 3 | Нет изменений |
-| Нехватка места во время операции | 8 | Откат/partial; manifest сохранить |
-| Нет обязательной утилиты | 3 | Нет изменений; перечислить отсутствующие |
-| Активный `vpnmand`/Xray | 5 | Остановить только подтверждённый тестовый экземпляр; иначе Refuse |
-| Занятая блокировка | 5 | Не убивать держателя; Refuse |
-| Осиротевший Xray | 5 | Refuse, даже `--all` |
-| Повреждённый `settings.json` | Не код скрипта | Демон: `ConfigInvalid`; скрипты не перезаписывают; `--all` удаляет только после остановки |
-| Ошибка подготовки defaults | Init start: ненулевой exit | Не создавать пустой settings; пакет остаётся установленным |
-| Сбой остановки procd | 5 | Refuse; не удалять файлы |
-| Прерывание питания/процесса | 8/нет кода | Manifest last; при следующем запуске — восстановление/отказ |
-| `--all` без подтверждения | 7 | Нет изменений |
-| `--all` при неизвестном владельце | 4 | Нет изменений |
-| `--all` при осиротевшем Xray | 5 | Нет изменений |
-| `--all` при APK | 4 | Нет изменений |
-| Повторный `--all` после очистки | 0 | No-op, сообщить «clean» |
-| Повторное обычное удаление после очистки | 6 | Manifest отсутствует; безопасный отказ, без изменений |
+| Missing manifest | 6 | Refuse; do not guess payload; do not touch data |
+| Invalid JSON/schema/duplicates/extra fields | 6 | Refuse before changes |
+| Inconsistent manifest (`installed` + `pending`, data path, duplicate) | 6 | Refuse |
+| SHA mismatch of payload file | 8 (normal removal: preserve) / 0 after `--all` removal / 3 for build source | Do not mask; normal — `preserved`; `--all` — explicitly in dry-run |
+| APK-owned target file | 4 | Do not delete/overwrite; `apk` instructions |
+| Installed APK `vpnmanager` | 4 | Refuse entirely; standard APK lifecycle |
+| Installed `xray-core` | 4 during Test Build install | Do not install over; conflict |
+| Insufficient space before operation | 3 | No changes |
+| Insufficient space during operation | 8 | Rollback/partial; keep manifest |
+| Missing required utility | 3 | No changes; list missing |
+| Active `vpnmand`/Xray | 5 | Stop only confirmed test instance; otherwise Refuse |
+| Held lock | 5 | Do not kill holder; Refuse |
+| Orphaned Xray | 5 | Refuse, even `--all` |
+| Damaged `settings.json` | Not a script code | Daemon: `ConfigInvalid`; scripts do not overwrite; `--all` deletes only after stop |
+| Defaults preparation failure | Init start: nonzero exit | Do not create empty settings; package remains installed |
+| procd stop failure | 5 | Refuse; do not delete files |
+| Power/process interruption | 8/no code | Manifest last; on next run — recovery/refusal |
+| `--all` without confirmation | 7 | No changes |
+| `--all` with unknown owner | 4 | No changes |
+| `--all` with orphaned Xray | 5 | No changes |
+| `--all` with APK | 4 | No changes |
+| Repeated `--all` after cleanup | 0 | No-op, report “clean” |
+| Repeated normal removal after cleanup | 6 | Manifest absent; safe refusal, no changes |
 
-### 10.4. Идемпотентность
+### 10.4. Idempotency
 
-| Операция | Повторный запуск | Результат |
+| Operation | Re-run | Result |
 |---|---|---|
-| `test-install.sh` та же сборка, всё совпадает | No-op | 0; файлы/manifest не меняются |
-| `test-install.sh` та же сборка, файлы изменены | Отказ | 4; ничего не перезаписывать |
-| `test-install.sh` другая версия | Отказ | 4; сначала remove |
-| `test-install.sh` после `partial-install` | Восстановление только по валидному manifest | 0/8; без угадывания |
-| `test-remove.sh` обычный после успеха | Manifest отсутствует | 6; безопасный отказ |
-| `test-remove.sh` обычный после `partial-remove` с preserved | Manifest есть; изменённый файл сохранён | 8; без удаления preserved; manifest остаётся |
-| `test-remove.sh --all` после успеха | Всё отсутствует | 0; no-op |
-| `test-remove.sh --all` при остатках и валидном manifest | Продолжение | 0/8; только разрешённые пути |
-| `init start` при работающем instance | Штатное поведение procd | Не создавать второй instance; проверить `[Т]` |
-| `init stop` при остановленном | Штатное поведение | Не считать ошибкой удаления; проверить `[Т]` |
-| `init reload` без изменений | No-op | 0; без restart |
-| `apk add` после `apk del` | Новая установка | Данные сохраняются; autostart включается |
-| `apk upgrade` повторно | Штатный package manager | Данные сохраняются; restart |
+| `test-install.sh` same build, all matches | No-op | 0; files/manifest unchanged |
+| `test-install.sh` same build, files changed | Refusal | 4; do not overwrite |
+| `test-install.sh` different version | Refusal | 4; remove first |
+| `test-install.sh` after `partial-install` | Recovery only by valid manifest | 0/8; no guessing |
+| `test-remove.sh` normal after success | Manifest absent | 6; safe refusal |
+| `test-remove.sh` normal after `partial-remove` with preserved | Manifest present; changed file preserved | 8; do not remove preserved; manifest remains |
+| `test-remove.sh --all` after success | All absent | 0; no-op |
+| `test-remove.sh --all` with leftovers and valid manifest | Continue | 0/8; only allowed paths |
+| `init start` with running instance | Standard procd behaviour | Do not create second instance; verify `[Т]` |
+| `init stop` when stopped | Standard behaviour | Not an error for removal; verify `[Т]` |
+| `init reload` without changes | No-op | 0; no restart |
+| `apk add` after `apk del` | New installation | Data preserved; autostart enabled |
+| `apk upgrade` repeated | Standard package manager | Data preserved; restart |
 
-### 10.5. Частичное выполнение
+### 10.5. Partial execution
 
-1. Любая частичная операция оставляет manifest в состоянии `partial-install`/`partial-remove` (если manifest ещё существует) и печатает список остатков.
-2. Нельзя возвращать 0, если план выполнен не полностью.
-3. Повторный запуск использует manifest как журнал, но проверяет фактическое состояние; manifest не является безусловным разрешением.
-4. Если ownership/состояние изменились с момента плана, операция останавливается до следующего разрушительного шага и возвращает 4/5/6.
-5. Автоматический откат допускается только для файлов, созданных этой операцией и подтверждённых manifest. Откат пользовательских данных не выполняется.
+1. Any partial operation leaves manifest in `partial-install`/`partial-remove` (if manifest still exists) and prints a list of leftovers.
+2. Code 0 must not be returned if the plan was not completed.
+3. Re-run uses manifest as a log but checks actual state; manifest is not an unconditional permission.
+4. If ownership/state changed since the plan, operation stops before the next destructive step and returns 4/5/6.
+5. Automatic rollback is allowed only for files created by this operation and confirmed by manifest. Rollback of user data is not performed.
 
-### 10.6. Автоматически исправимо и требует вмешательства
+### 10.6. Automatically fixable vs requires intervention
 
-| Ситуация | Автоматически | Только владелец |
+| Situation | Automatic | Owner only |
 |---|---|---|
-| Права `0700`/`0600` у root-owned каталога/файла | Да, `chmod` | — |
-| Отсутствующий `settings.json` при наличии defaults | Да, Bootstrap/Storage создаёт атомарно при первой инициализации | — |
-| Пустые `created_dirs` после удаления | Да, удалить | — |
-| Повреждённый `settings.json` | Нет | Да, восстановить/удалить вручную или `--all` |
-| APK-owned конфликт | Нет | Да, `apk del`/APK lifecycle |
-| Осиротевший Xray | Нет | Да, остановить вручную/подтверждённой процедурой |
-| Неизвестный файл | Нет | Да, классифицировать |
-| Невалидный manifest | Нет | Да, переустановить/восстановить |
-| Ошибка procd stop | Нет | Да, диагностика |
-| Потеря питания | Частично: повтор по manifest | Если ownership неясен — владелец |
+| Permissions `0700`/`0600` on root-owned directory/file | Yes, `chmod` | — |
+| Missing `settings.json` with defaults present | Yes, Bootstrap/Storage creates atomically on first init | — |
+| Empty `created_dirs` after removal | Yes, delete | — |
+| Damaged `settings.json` | No | Yes, restore/delete manually or `--all` |
+| APK-owned conflict | No | Yes, `apk del`/APK lifecycle |
+| Orphaned Xray | No | Yes, stop manually/confirmed procedure |
+| Unknown file | No | Yes, classify |
+| Invalid manifest | No | Yes, reinstall/restore |
+| procd stop failure | No | Yes, diagnostics |
+| Power loss | Partly: re-run per manifest | If ownership unclear — owner |
 
-## 11. Матрица сценариев и критериев
+## 11. Scenario matrix and criteria
 
-Каждый сценарий должен быть выполнен в №72 на целевой системе или в контролируемой среде с фиксацией предусловий, действий, результата и доказательства. Сценарии 1–13 и 21–30 относятся к Test Build; 14–17 — APK; 18 — sysupgrade; 19–20 — сервис.
+Each scenario must be executed in No. 72 on the target system or in a controlled environment with recorded preconditions, actions, results and evidence. Scenarios 1–13 and 21–30 relate to Test Build; 14–17 to APK; 18 to sysupgrade; 19–20 to service.
 
-| № | Сценарий | Предусловия | Действия | Ожидаемый результат | Доказательство |
+| No. | Scenario | Preconditions | Actions | Expected result | Evidence |
 |---|---|---|---|---|---|
-| 1 | Чистая Test Build установка | Нет APK `vpnmanager`/`xray-core`, нет manifest, нет Test Build файлов, нет `/etc/vpnmanager` | `test-install.sh`; затем `start` вручную | Payload установлен по утверждённым путям; manifest `installed`; autostart не включён; сервис после ручного start работает; `settings.json` создан из defaults | `sha256sum`, manifest, `ls -l /etc/rc.d`, `running`, лог |
-| 2 | Test Build `--dry-run` | Есть валидный источник; система без Test Build | `test-install.sh --dry-run` | План напечатан; ни один файл/каталог/manifest/rc.d не создан; exit 0 | Снимок `find`/`stat` до и после; diff пуст |
-| 3 | Повторная установка той же версии | Установлена та же сборка; manifest `installed`; файлы совпадают | `test-install.sh` | No-op; exit 0; файлы и manifest не изменены | SHA до/после; mtime manifest |
-| 4 | Установка другой версии без удаления | Установлена версия A; источник B | `test-install.sh` | Отказ 4; файлы A не изменены; данные целы | Exit code; SHA; manifest A |
-| 5 | Установка после успешного `test-remove.sh` | Выполнено обычное удаление; `/etc/vpnmanager` сохранён | `test-install.sh`; `start` | Payload восстановлен; данные и настройки сохранены; manifest новый | Сравнение `settings.json`; manifest; running |
-| 6 | Конфликт с APK-owned файлом | Установлен APK, либо целевой путь принадлежит APK | `test-install.sh` | Отказ 4 до изменений; APK-файлы не тронуты | `apk info -W`; SHA; exit |
-| 7 | Конфликт с неизвестным существующим файлом | Целевой путь существует, не в manifest, APK ownership не подтверждён | `test-install.sh` | Отказ 4; файл сохранён; понятная инструкция | Exit; SHA файла; отсутствие manifest |
-| 8 | Изменённый после установки файл | Test Build установлена; payload-файл изменён вручную | `test-remove.sh` | Изменённый файл сохранён; остальные удалены; exit 8; manifest `partial-remove` сохранён; отчёт `preserved`; данные целы | SHA; файл на месте; manifest/отчёт |
-| 9 | Отсутствующий или некорректный manifest | Данные/Test Build есть; нет manifest / битый JSON / противоречие | `test-remove.sh` (обычный и `--all`) | Отказ 6; ничего не удалено; данные целы | Exit; снимок файлов |
-| 10 | Прерванная установка и восстановление | Обрыв после manifest `installing`/части файлов | Повторный `test-install.sh` | Восстановление/откат по manifest; нет частичного целевого файла; exit 0/8 с отчётом | Manifest states; SHA; лог |
-| 11 | Обычное удаление с сохранением данных | Test Build установлена; есть settings/подписки/audit/backup; autostart не включён | `test-remove.sh` | Payload и manifest удалены; `/etc/vpnmanager/` полностью сохранён; сервис остановлен; rc.d-ссылок Test Build нет | Снимок данных до/после; exit; manifest отсутствует |
-| 12 | Обычное удаление при работающем демоне/Xray | Сервис запущен, Xray активен | `test-remove.sh` | Сервис остановлен, Xray завершён, payload удалён, данные целы; при сбое — Refuse 5 | `running`; PID; lock; exit |
-| 13 | Удаление при занятой блокировке | `xray.lock` удерживается | `test-remove.sh` | Refuse 5; ничего не удалено; lock/процесс не тронуты | `flock`/PID; exit; файлы |
-| 14 | Первая установка APK | Чистая система, нет данных | `apk add` | Файлы установлены; autostart включён; settings создан из defaults; сервис запущен; данные только первичные | `apk info`; rc.d; settings; running |
-| 15 | Обновление APK при включённом и выключенном autostart | Версия A; данные есть; два прогона: enable/disable | `apk upgrade` | Данные сохранены; settings не перезаписан; autostart не изменён; новый бинарник работает; сервис в согласованном состоянии | SHA данных; rc.d; `vpnmand -version`; running |
-| 16 | Удаление APK с сохранением данных | APK установлен; данные есть | `apk del` | Сервис остановлен/отключён; файлы пакета удалены; `/etc/vpnmanager/` сохранён | `apk info`; снимок данных; rc.d |
-| 17 | Повторная установка APK с существующими данными | После `apk del` данные остались | `apk add` | Данные использованы; settings не перезаписан; autostart включён; сервис запущен | Снимок данных; rc.d; running; лог |
-| 18 | `sysupgrade` и состав backup | Данные есть; keep.d установлен | `sysupgrade -b` (без прошивки — в контролируемой среде) | Backup содержит `/etc/vpnmanager/`, не содержит runtime/locks; после восстановления данные целы | Список архива; SHA; содержимое |
-| 19 | Запуск при `intent=disabled` | Сервис запущен; intent disabled | `start`/`status` | `vpnmand` работает, API доступен, Xray не запущен, VPN не включён | `running`; PID Xray отсутствует; API Snapshot |
-| 20 | Падение `vpnmand`, respawn, отсутствие второго Xray | Сервис запущен, Xray активен | Убить `vpnmand` (SIGKILL) | procd respawn; старый Xray не остаётся вторым экземпляром; при осиротевшем Xray — `ENGINE_DOWN`, без второго процесса; после 5 падений — останов | PID; procd log; `pgrep`; lock |
-| 21 | `--all --dry-run` | Данные и Test Build есть | `test-remove.sh --all --dry-run` | Полный список файлов/каталогов/логов/runtime/locks; ничего не удалено; exit 0 | Вывод; снимок файлов |
-| 22 | `--all` полная очистка | Данные и Test Build есть; подтверждение | `test-remove.sh --all` + фраза | `/etc/vpnmanager/`, логи, runtime, locks, payload, manifest, rc.d-ссылки Test Build удалены; сервис остановлен; чистое состояние | `find`; exit; manifest отсутствует |
-| 23 | `--all` без подтверждения (интерактивно) | TTY; данные есть | `test-remove.sh --all`; неверная/пустая фраза | Запрос фразы; отказ 7; ничего не удалено | Вывод; снимок; exit |
-| 24 | `--all` без `--confirm-delete-data` (неинтерактивно) | stdin не TTY; данные есть | `test-remove.sh --all` | Отказ 7 до изменений; ничего не удалено | Exit; снимок |
-| 25 | `--all` при установленном APK | APK `vpnmanager` установлен | `test-remove.sh --all` | Refuse 4; package-owned файлы и данные не тронуты | Exit; `apk info`; SHA |
-| 26 | `--all` при изменённом файле Test Build в manifest | Payload-файл изменён; manifest валиден | `test-remove.sh --all` | Файл удалён, если не APK-owned; в dry-run показан; exit 0 | Dry-run вывод; SHA; отсутствие файла |
-| 27 | `--all` при неизвестном файле вне `/etc/vpnmanager/` | Файл вне разрешённых каталогов, не в manifest | `test-remove.sh --all` | Файл сохранён; конфликт отражён; удалены только разрешённые цели; exit 0/8 по политике | Снимок файла; отчёт |
-| 28 | `--all` при некорректном manifest | Manifest битый/отсутствует, данные есть | `test-remove.sh --all` | Refuse 6; ничего не удалено; данные целы | Exit; снимок |
-| 29 | Повторный `--all` после очистки | `/etc/vpnmanager`, manifest, logs, runtime отсутствуют | `test-remove.sh --all` | No-op 0 «clean»; ничего не создано/удалено | Exit; снимок |
-| 30 | Прерывание полной очистки и повтор | Обрыв после `removing`/части данных | Повторный `--all` | Продолжение только по разрешённым путям; нет symlink-эскалации; exit 0/8; отчёт | Manifest state; снимок; лог |
-| 31 | Неожиданный выход дочернего Xray при живом `vpnmand` (D-16) | `vpnmand` работает, API/ubus доступен, Xray запущен и управляется Xray Manager, VPN-политика применена, зафиксированы исходные PID, состояние и сетевые правила | Принудительно завершить только дочерний Xray, не завершая `vpnmand` | 1) `vpnmand` продолжает работать с тем же PID. 2) procd instance `vpnmanager` остаётся запущенным. 3) API/ubus отвечает. 4) Xray Manager фиксирует факт неожиданного завершения. 5) Core отображает `DEGRADED/ENGINE_DOWN`. 6) Причина и код завершения доступны для диагностики в предусмотренном контрактом объёме. 7) Автоматически новый Xray не появляется. 8) Не выполняется скрытый retry, timer-based restart или recovery-triggered Start. 9) Защитная политика маршрутизации сохраняется. 10) VPN-предназначенный трафик не переводится автоматически в DIRECT. 11) `intent` не меняется на `disabled`. 12) После явного административного действия новый запуск проходит нормальные проверки. 13) Второй Xray не создаётся, singleton/lock соблюдается. | PID `vpnmand`; procd log; API snapshot; lock; `pgrep`; сетевые правила |
+| 1 | Clean Test Build installation | No APK `vpnmanager`/`xray-core`, no manifest, no Test Build files, no `/etc/vpnmanager` | `test-install.sh`; then manual `start` | Payload installed to approved paths; manifest `installed`; autostart not enabled; service works after manual start; `settings.json` created from defaults | `sha256sum`, manifest, `ls -l /etc/rc.d`, `running`, log |
+| 2 | Test Build `--dry-run` | Valid source; system without Test Build | `test-install.sh --dry-run` | Plan printed; no file/directory/manifest/rc.d created; exit 0 | Snapshot `find`/`stat` before and after; empty diff |
+| 3 | Reinstallation of same version | Same build installed; manifest `installed`; files match | `test-install.sh` | No-op; exit 0; files and manifest unchanged | SHA before/after; manifest mtime |
+| 4 | Installation of different version without removal | Version A installed; source B | `test-install.sh` | Refusal 4; files A unchanged; data intact | Exit code; SHA; manifest A |
+| 5 | Installation after successful `test-remove.sh` | Normal removal performed; `/etc/vpnmanager` preserved | `test-install.sh`; `start` | Payload restored; data and settings preserved; new manifest | Compare `settings.json`; manifest; running |
+| 6 | Conflict with APK-owned file | APK installed, or target path belongs to APK | `test-install.sh` | Refusal 4 before changes; APK files untouched | `apk info -W`; SHA; exit |
+| 7 | Conflict with unknown existing file | Target path exists, not in manifest, APK ownership not proven | `test-install.sh` | Refusal 4; file preserved; clear instructions | Exit; file SHA; no manifest |
+| 8 | File changed after installation | Test Build installed; payload file changed manually | `test-remove.sh` | Changed file preserved; others removed; exit 8; manifest `partial-remove` preserved; report `preserved`; data intact | SHA; file in place; manifest/report |
+| 9 | Missing or invalid manifest | Data/Test Build present; no manifest / broken JSON / inconsistency | `test-remove.sh` (normal and `--all`) | Refusal 6; nothing removed; data intact | Exit; file snapshot |
+| 10 | Interrupted installation and recovery | Break after manifest `installing`/some files | Re-run `test-install.sh` | Recovery/rollback per manifest; no partial target file; exit 0/8 with report | Manifest states; SHA; log |
+| 11 | Normal removal preserving data | Test Build installed; settings/subscriptions/audit/backup present; autostart not enabled | `test-remove.sh` | Payload and manifest removed; `/etc/vpnmanager/` fully preserved; service stopped; no Test Build rc.d links | Data snapshot before/after; exit; manifest absent |
+| 12 | Removal with running daemon/Xray | Service running, Xray active | `test-remove.sh` | Service stopped, Xray terminated, payload removed, data intact; on failure — Refuse 5 | `running`; PID; lock; exit |
+| 13 | Removal with held lock | `xray.lock` held | `test-remove.sh` | Refuse 5; nothing removed; lock/process untouched | `flock`/PID; exit; files |
+| 14 | First APK installation | Clean system, no data | `apk add` | Files installed; autostart enabled; settings created from defaults; service started; only initial data | `apk info`; rc.d; settings; running |
+| 15 | APK upgrade with autostart on and off | Version A; data present; two runs: enable/disable | `apk upgrade` | Data preserved; settings not overwritten; autostart unchanged; new binary running; service in consistent state | Data SHA; rc.d; `vpnmand -version`; running |
+| 16 | APK removal preserving data | APK installed; data present | `apk del` | Service stopped/disabled; package files removed; `/etc/vpnmanager/` preserved | `apk info`; data snapshot; rc.d |
+| 17 | Reinstall APK with existing data | After `apk del` data remained | `apk add` | Data used; settings not overwritten; autostart enabled; service started | Data snapshot; rc.d; running; log |
+| 18 | `sysupgrade` and backup contents | Data present; keep.d installed | `sysupgrade -b` (controlled environment, no firmware) | Backup contains `/etc/vpnmanager/`, does not contain runtime/locks; after restore data intact | Archive listing; SHA; contents |
+| 19 | Start with `intent=disabled` | Service running; intent disabled | `start`/`status` | `vpnmand` running, API available, Xray not started, VPN not enabled | `running`; Xray PID absent; API Snapshot |
+| 20 | `vpnmand` crash, respawn, no second Xray | Service running, Xray active | Kill `vpnmand` (SIGKILL) | procd respawns; old Xray not left as second instance; if orphaned Xray — `ENGINE_DOWN`, no second process; after 5 crashes — stopped | PID; procd log; `pgrep`; lock |
+| 21 | `--all --dry-run` | Data and Test Build present | `test-remove.sh --all --dry-run` | Full list of files/directories/logs/runtime/locks; nothing removed; exit 0 | Output; file snapshot |
+| 22 | `--all` full cleanup | Data and Test Build present; confirmation | `test-remove.sh --all` + phrase | `/etc/vpnmanager/`, logs, runtime, locks, payload, manifest, Test Build rc.d links removed; service stopped; clean state | `find`; exit; manifest absent |
+| 23 | `--all` without confirmation (interactive) | TTY; data present | `test-remove.sh --all`; wrong/empty phrase | Phrase requested; refusal 7; nothing removed | Output; snapshot; exit |
+| 24 | `--all` without `--confirm-delete-data` (non-interactive) | stdin not TTY; data present | `test-remove.sh --all` | Refusal 7 before changes; nothing removed | Exit; snapshot |
+| 25 | `--all` with installed APK | APK `vpnmanager` installed | `test-remove.sh --all` | Refuse 4; package-owned files and data untouched | Exit; `apk info`; SHA |
+| 26 | `--all` with changed Test Build file in manifest | Payload file changed; manifest valid | `test-remove.sh --all` | File removed if not APK-owned; shown in dry-run; exit 0 | Dry-run output; SHA; file absent |
+| 27 | `--all` with unknown file outside `/etc/vpnmanager/` | File outside allowed directories, not in manifest | `test-remove.sh --all` | File preserved; conflict reported; only allowed targets removed; exit 0/8 per policy | File snapshot; report |
+| 28 | `--all` with invalid manifest | Manifest broken/absent, data present | `test-remove.sh --all` | Refuse 6; nothing removed; data intact | Exit; snapshot |
+| 29 | Repeated `--all` after cleanup | `/etc/vpnmanager`, manifest, logs, runtime absent | `test-remove.sh --all` | No-op 0 “clean”; nothing created/removed | Exit; snapshot |
+| 30 | Interrupted full cleanup and re-run | Break after `removing`/part of data | Re-run `--all` | Continue only on allowed paths; no symlink escalation; exit 0/8; report | Manifest state; snapshot; log |
+| 31 | Unexpected Xray child termination while `vpnmand` alive (D-16) | `vpnmand` running, API/ubus available, Xray running and managed by Xray Manager, VPN policy applied, initial PIDs, state and network rules recorded | Terminate only the child Xray, not `vpnmand` | 1) `vpnmand` continues with same PID. 2) procd instance `vpnmanager` remains running. 3) API/ubus responds. 4) Xray Manager records the unexpected termination. 5) Core shows `DEGRADED`/`ENGINE_DOWN`. 6) Reason and exit code available for diagnostics in the contract-defined scope. 7) No automatic new Xray appears. 8) No hidden retry, timer-based restart or recovery-triggered Start. 9) Protective routing policy preserved. 10) VPN-intended traffic not automatically moved to DIRECT. 11) `intent` not changed to `disabled`. 12) After explicit administrative action, new start passes normal checks. 13) No second Xray created; singleton/lock observed. | `vpnmand` PID; procd log; API snapshot; lock; `pgrep`; network rules |
 
-### 11.1. Дополнительные проверки, обязательные для приёмки
+### 11.1. Additional checks mandatory for acceptance
 
-- Сценарии 1–13 и 21–31 — на копии системы/контролируемом стенде; 14–18 — на целевом OpenWrt 25.12.6/AX3000T или в SDK-совместимой среде.
-- Для `--all` отдельно проверить, что после успеха нет `/etc/vpnmanager/`, `settings.json`, `xray/config.json`, audit, backup, логов, runtime, locks и manifest.
-- Для обычного удаления — что все эти данные на месте и побайтово/по SHA совпадают (кроме логов, которые могут дописываться).
-- Для APK — что `apk del` не удалил `/etc/vpnmanager/`; для `apk upgrade` — что `settings.json` не изменился.
-- Для `sysupgrade` — что backup не содержит `/tmp/vpnmanager/` и lock-файлы.
-- Для `intent=disabled` — что процесс Xray отсутствует, а API отвечает.
-- Для respawn — что после SIGKILL нет двух Xray и lock не остаётся занятым навсегда.
+- Scenarios 1–13 and 21–31 on a system copy/controlled stand; 14–18 on target OpenWrt 25.12.6/AX3000T or SDK-compatible environment.
+- For `--all` separately verify that after success there is no `/etc/vpnmanager/`, `settings.json`, `xray/config.json`, audit, backup, logs, runtime, locks or manifest.
+- For normal removal — that all these data are present and match byte-for-byte/by SHA (except logs, which may be appended).
+- For APK — that `apk del` did not delete `/etc/vpnmanager/`; for `apk upgrade` — that `settings.json` did not change.
+- For `sysupgrade` — that backup does not contain `/tmp/vpnmanager/` and lock files.
+- For `intent=disabled` — that Xray process is absent while API responds.
+- For respawn — that after SIGKILL there are not two Xrays and the lock is not held forever.
 
-### 11.2. Критерии FAIL
+### 11.2. FAIL criteria
 
-Любое из перечисленного — FAIL, а не «частичный успех»:
+Any of the following is FAIL, not “partial success”:
 
-- `--all` удалил APK-owned или неизвестный файл вне разрешённых каталогов;
-- `--all` выполнился без подтверждения;
-- обычное удаление удалило `/etc/vpnmanager/` или его данные;
-- `test-install.sh` включил автозапуск или запустил сервис;
-- `test-install.sh`/`test-remove.sh` вызвали `apk add`/`apk del`;
-- `apk upgrade` перезаписал `settings.json`;
-- `sysupgrade` backup не содержит `/etc/vpnmanager/`;
-- `intent=disabled` привёл к запуску Xray;
-- после respawn осталось два Xray;
-- скрипт вернул 0 при оставшемся процессе/файле/блокировке;
-- ошибка замаскирована успешным кодом;
-- удаление прошло по symlink за пределы разрешённого каталога.
+- `--all` deleted an APK-owned or unknown file outside allowed directories;
+- `--all` executed without confirmation;
+- normal removal deleted `/etc/vpnmanager/` or its data;
+- `test-install.sh` enabled autostart or started the service;
+- `test-install.sh`/`test-remove.sh` called `apk add`/`apk del`;
+- `apk upgrade` overwrote `settings.json`;
+- `sysupgrade` backup does not contain `/etc/vpnmanager/`;
+- `intent=disabled` led to Xray start;
+- two Xrays remained after respawn;
+- script returned 0 with a remaining process/file/lock;
+- an error was masked by a success code;
+- deletion followed a symlink beyond the allowed directory.
 
-## 12. Утверждено / установлено по исходникам / предложение / требует проверки
+## 12. Approved / established from sources / proposal / requires verification
 
-### 12.1. Утверждено владельцем
+### 12.1. Approved by owner
 
-| Решение | Источник |
+| Decision | Source |
 |---|---|
-| Один APK `vpnmanager` со встроенным Xray; конфликт с `xray-core` | `AGENTS.md` §5; №52 |
-| `settings.json`, defaults, `xray/config.json`, `/etc/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, `/var/log/vpnmanager/` | `analysis/52` §9; №52 §7.2 |
-| `/etc/vpnmanager/` сохраняется при `sysupgrade`; keep.d | `AGENTS.md` §5; №52 §7.4 |
-| Один procd instance `vpnmand`; Xray — дочерний через Manager/launcher | `AGENTS.md` §5; №52 §§9.1–9.7 |
-| `intent=disabled` не останавливает `vpnmand` | `AGENTS.md` §5 |
-| Test Build без APK, manifest, install/remove скрипты | №52 §17 |
-| Три уровня поставки и запрет обхода | `AGENTS.md` §5 |
-| UCI `/etc/config/vpnmanager` не создаётся | `AGENTS.md`; №52 |
-| Q-1: автозапуск при первой установке APK | №52 §17.1; `AGENTS.md` |
+| One APK `vpnmanager` with built-in Xray; conflict with `xray-core` | `AGENTS.md` §5; No. 52 |
+| `settings.json`, defaults, `xray/config.json`, `/etc/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, `/var/log/vpnmanager/` | `analysis/52` §9; No. 52 §7.2 |
+| `/etc/vpnmanager/` preserved on `sysupgrade`; keep.d | `AGENTS.md` §5; No. 52 §7.4 |
+| One procd instance `vpnmand`; Xray is child via Manager/launcher | `AGENTS.md` §5; No. 52 §§9.1–9.7 |
+| `intent=disabled` does not stop `vpnmand` | `AGENTS.md` §5 |
+| Test Build without APK, manifest, install/remove scripts | No. 52 §17 |
+| Three delivery levels and prohibition of bypass | `AGENTS.md` §5 |
+| UCI `/etc/config/vpnmanager` not created | `AGENTS.md`; No. 52 |
+| Q-1: autostart on first APK installation | No. 52 §17.1; `AGENTS.md` |
 
-### 12.2. Установлено по исходникам/репозиторию
+### 12.2. Established from sources/repository
 
-| Факт | Источник | Ограничение |
+| Fact | Source | Limitation |
 |---|---|---|
-| Исторический init-скрипт использовал `config.json` и `/var/lib/vpnmanager` (снимок до R3) | `files/init.d/vpnmanager` | Устарело; факт после R3 — `settings.json` и `-runtime-dir /tmp/vpnmanager` (§2.1) |
-| `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file`, UCI reload trigger | там же | UCI trigger не нужен |
-| `SIGTERM`/`SIGINT` завершают, `SIGHUP` игнорируется | `cmd/vpnmand/main.go` | Проверено кодом, не на роутере |
-| `Core.Stop` 10 с + ubus 5 с | `cmd/vpnmand/main.go` | Нужен `term_timeout` > 15 с |
-| Атомарная запись storage | `internal/storage/storage.go` | Постоянный каталог и его режимы создаёт Bootstrap/Storage; для settings нужен `0600` |
-| Xray Manager/launcher/flock отсутствуют | `internal/xray/xray.go` | Контракт `[П]`, не факт |
-| `tools/`, manifest, defaults отсутствуют | репозиторий | Реализация в №72 |
-| `files/vpnmanager.config` — старый UCI | репозиторий | Не поставлять |
+| Historical init script used `config.json` and `/var/lib/vpnmanager` (snapshot before R3) | `files/init.d/vpnmanager` | Outdated; fact after R3 — `settings.json` and `-runtime-dir /tmp/vpnmanager` (§2.1) |
+| `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file`, UCI reload trigger | same | UCI trigger not needed |
+| `SIGTERM`/`SIGINT` terminate, `SIGHUP` ignored | `cmd/vpnmand/main.go` | Verified by code, not on router |
+| `Core.Stop` 10 s + ubus 5 s | `cmd/vpnmand/main.go` | Need `term_timeout` > 15 s |
+| Atomic storage writes | `internal/storage/storage.go` | Persistent directory and its modes created by Bootstrap/Storage; settings needs `0600` |
+| Xray Manager/launcher/flock absent | `internal/xray/xray.go` | Contract `[П]`, not fact |
+| `tools/`, manifest, defaults absent | repository | Implementation in No. 72 |
+| `files/vpnmanager.config` — old UCI | repository | Do not ship |
 
-### 12.3. Предложения №71
+### 12.3. Proposals of No. 71
 
-| Предложение | Раздел | Причина |
+| Proposal | Section | Reason |
 |---|---|---|
-| `term_timeout 20` | 4.2 | Покрыть 10+5 с и запас |
-| Убрать UCI reload trigger | 4.6 | UCI в v1 нет |
-| `test-install.sh` без `--force`, с фиксированным источником | 5.2 | Безопасность и воспроизводимость |
-| Канонический manifest v1 с `status`/`created_dirs`/`state` | 6 | Восстановление и аудит |
-| Разбор manifest без jq/Python/eval | 6.4 | Ограниченная среда OpenWrt |
-| `--all` с фразой и `--confirm-delete-data` | 7.5 | Защита от необратимого удаления |
-| Манифест удаляется последним | 7.6 | Диагностируемость и восстановление |
-| `postinst-pkg` restart на upgrade | 8.3 | Гарантировать новый бинарник |
-| `prerm-pkg` проверяет остановку | 8.4 | Не оставить работающий процесс после удаления |
-| `Pdeathsig` для Xray | 4.7 | Защита от осиротевшего Xray; проверить `[Т]` |
-| Не добавлять отдельный reset-инструмент для APK | 8.4 | Нет утверждённого требования; открытый вопрос |
+| `term_timeout 20` | 4.2 | Cover 10+5 s plus margin |
+| Remove UCI reload trigger | 4.6 | No UCI in v1 |
+| `test-install.sh` without `--force`, with fixed source | 5.2 | Security and reproducibility |
+| Canonical manifest v1 with `status`/`created_dirs`/`state` | 6 | Recovery and audit |
+| Parse manifest without jq/Python/eval | 6.4 | Constrained OpenWrt environment |
+| `--all` with phrase and `--confirm-delete-data` | 7.5 | Protection from irreversible deletion |
+| Manifest removed last | 7.6 | Diagnosability and recovery |
+| `postinst-pkg` restart on upgrade | 8.3 | Guarantee new binary |
+| `prerm-pkg` checks stop | 8.4 | Do not leave running process after removal |
+| `Pdeathsig` for Xray | 4.7 | Protection from orphaned Xray; verify `[Т]` |
+| No separate reset tool for APK | 8.4 | No approved requirement; open question |
 
-### 12.4. Требует проверки `[Т]`
+### 12.4. Requires verification `[Т]`
 
-- фактический порядок APK hooks и `PKG_UPGRADE` на 25.12.6;
-- поведение `apk info -W`/`--who-owns` и доступность `flock`;
-- `term_timeout` и фактическое время завершения `vpnmand`/Xray;
-- `respawn` после 5 падений и отсутствие второго Xray;
-- сохранение `/etc/vpnmanager/` при `sysupgrade` и состав backup;
-- `procd_set_param file` при reload и поведение при отсутствующем файле;
-- `start` поверх работающего instance;
-- `Pdeathsig` на целевой системе;
-- `apk upgrade` при выключенном autostart;
-- сохранение данных при `apk del` + `apk add`;
-- symlink-политика `/var` → `/tmp`, `/var/run` → `/tmp/run`;
-- logrotate W-15 и необходимость `/etc/logrotate.d/vpnmanager`.
+- actual order of APK hooks and `PKG_UPGRADE` on 25.12.6;
+- behaviour of `apk info -W`/`--who-owns` and availability of `flock`;
+- `term_timeout` and actual shutdown time of `vpnmand`/Xray;
+- `respawn` after 5 crashes and absence of second Xray;
+- preservation of `/etc/vpnmanager/` on `sysupgrade` and backup contents;
+- `procd_set_param file` on reload and behaviour when file absent;
+- `start` over a running instance;
+- `Pdeathsig` on target system;
+- `apk upgrade` with autostart disabled;
+- data preservation on `apk del` + `apk add`;
+- symlink policy `/var` → `/tmp`, `/var/run` → `/tmp/run`;
+- logrotate W-15 and need for `/etc/logrotate.d/vpnmanager`.
 
-## 13. Открытые вопросы
+## 13. Open questions
 
-| ID | Вопрос | Почему нельзя закрыть в №71 | Предлагаемое решение |
+| ID | Question | Why it cannot be closed in No. 71 | Proposed solution |
 |---|---|---|---|
-| OQ-71-01 | Автоматическое восстановление `partial-install` или только откат? | Нужно решение владельца о допустимости автоматического продолжения | Восстановление только при совпадении сборки и валидном manifest; иначе отказ 6 |
-| OQ-71-02 | Должен ли `postinst-pkg` возвращать ошибку, если сервис не запустился после первой установки? | Влияет на успешность `apk add`; не согласовано | Диагностика + ненулевой exit только на upgrade; на первой — warning, чтобы не ломать установку |
-| OQ-71-03 | Сохранять ли autostart между `apk del` и `apk add`? | После удаления rc.d-ссылка исчезает; восстановление потребует отдельного маркера | Не сохранять; новая установка включает autostart по Q-1 |
-| OQ-71-04 | Нужен ли инструмент полной очистки данных для APK? | В №71 есть только `test-remove.sh --all` для Test Build; для APK такого требования нет | Не проектировать в №72; административная процедура отдельно |
-| OQ-71-05 | Что делать, если `/etc/vpnmanager` — symlink? | Может быть сознательной конфигурацией пользователя, но ломает ownership | Refuse 4; не разыменовывать |
-| OQ-71-06 | Включать ли `/etc/logrotate.d/vpnmanager` в v1? | Зависит от W-15 и фактического logrotate | Решить до №72; если нет — не поставлять |
-| OQ-71-07 | `/var/run` vs `/tmp/run` и symlink-политика | На OpenWrt `/var` часто symlink на `/tmp` | Разрешить системные symlink, конечный компонент — реальный каталог; проверить `[Т]` |
-| OQ-71-08 | Точный синтаксис `apk info -W` | Не проверен на 25.12.6 | Проверить в №72; при неуверенности Refuse 4 |
-| OQ-71-09 | Нужен ли `Pdeathsig` или достаточно `flock`? | Требует проверки Linux/OpenWrt | `flock` обязателен; `Pdeathsig` — предпочтительное дополнение |
-| OQ-71-10 | Хранить ли `BUILD`/`install-manifest.txt` в `/etc/vpnmanager-test/`? | Не влияет на безопасность, но влияет на формат | Хранить как диагностические метаданные; основной контракт — manifest.json |
-| ~~OQ-71-11~~ | ~~Точные флаги `vpnmand` для runtime/state~~ | **Закрыт в R3 (№75):** `-runtime-dir` реализован, `-config` указывает на `settings.json`; флаг `-state-dir` и `/var/lib/vpnmanager` не используются | — |
-| OQ-71-12 | Допустим ли канонический line-oriented JSON без полноценного парсера? | Компромисс между зависимостями и строгостью | Принять для доверенного manifest; при сомнении — отказ 6 |
-| ~~OQ-71-13~~ | ~~Кто создаёт `settings.json` при первом старте — init или Storage?~~ | **Закрыт:** `settings.json` и каталог `/etc/vpnmanager` создаёт Bootstrap/Storage при ранней инициализации `vpnmand` до открытия ubus API; init готовит только runtime-, lock- и log-каталоги (№52 §9.3) | — |
+| OQ-71-01 | Automatic recovery of `partial-install` or only rollback? | Requires owner decision on allowing automatic continuation | Recovery only when build matches and manifest valid; otherwise refusal 6 |
+| OQ-71-02 | Should `postinst-pkg` return an error if the service did not start after first installation? | Affects success of `apk add`; not agreed | Diagnostics + nonzero exit only on upgrade; on first install — warning, so installation is not broken |
+| OQ-71-03 | Preserve autostart between `apk del` and `apk add`? | rc.d link disappears on removal; restoration requires a separate marker | Do not preserve; new installation enables autostart per Q-1 |
+| OQ-71-04 | Is a full data cleanup tool needed for APK? | No. 71 has only `test-remove.sh --all` for Test Build; no requirement for APK | Do not design in No. 72; separate administrative procedure |
+| OQ-71-05 | What if `/etc/vpnmanager` is a symlink? | May be a deliberate user configuration but breaks ownership | Refuse 4; do not dereference |
+| OQ-71-06 | Include `/etc/logrotate.d/vpnmanager` in v1? | Depends on W-15 and actual logrotate | Decide before No. 72; if no — do not ship |
+| OQ-71-07 | `/var/run` vs `/tmp/run` and symlink policy | On OpenWrt `/var` is often symlink to `/tmp` | Allow system symlinks, final component must be real directory; verify `[Т]` |
+| OQ-71-08 | Exact syntax of `apk info -W` | Not verified on 25.12.6 | Verify in No. 72; if uncertain — Refuse 4 |
+| OQ-71-09 | Is `Pdeathsig` needed or is `flock` enough? | Requires Linux/OpenWrt verification | `flock` mandatory; `Pdeathsig` preferred addition |
+| OQ-71-10 | Store `BUILD`/`install-manifest.txt` in `/etc/vpnmanager-test/`? | Does not affect security but affects format | Store as diagnostic metadata; main contract is manifest.json |
+| ~~OQ-71-11~~ | ~~Exact `vpnmand` flags for runtime/state~~ | **Closed in R3 (No. 75):** `-runtime-dir` implemented, `-config` points to `settings.json`; flag `-state-dir` and `/var/lib/vpnmanager` not used | — |
+| OQ-71-12 | Is canonical line-oriented JSON acceptable without a full parser? | Compromise between dependencies and strictness | Accept for trusted manifest; on doubt — refusal 6 |
+| ~~OQ-71-13~~ | ~~Who creates `settings.json` on first start — init or Storage?~~ | **Closed:** `settings.json` and directory `/etc/vpnmanager` created by Bootstrap/Storage during early initialization of `vpnmand` before ubus API opens; init prepares only runtime, lock and log directories (No. 52 §9.3) | — |
 
-## 14. План реализации №72
+## 14. Implementation plan for No. 72
 
-### 14.1. Предусловия
+### 14.1. Preconditions
 
-- Владелец принял №71 и отметил решения по OQ-71-01…13.
-- Ветка №72 создана от актуального `origin/main`, содержащего №71.
-- Есть целевая среда OpenWrt 25.12.6/AX3000T или согласованный стенд; есть WSL/SDK для сборки, но сборка не является частью №71.
-- Xray Manager/launcher либо реализованы, либо их отсутствие явно исключает часть сценариев из приёмки №72 (нельзя выдавать заглушку за работающий lifecycle).
+- Owner accepted No. 71 and marked decisions on OQ-71-01…13.
+- Branch No. 72 created from current `origin/main` containing No. 71.
+- Target environment OpenWrt 25.12.6/AX3000T or agreed stand exists; WSL/SDK for build, but build is not part of No. 71.
+- Xray Manager/launcher either implemented or their absence explicitly excludes part of scenarios from No. 72 acceptance (a stub must not be presented as a working lifecycle).
 
-### 14.2. Порядок работ
+### 14.2. Work order
 
-| Этап | Работа | Критерий готовности |
+| Stage | Work | Readiness criterion |
 |---|---|---|
-| 1 | Привести init-скрипт к утверждённым путям, добавить `term_timeout`, убрать UCI trigger, готовить runtime-каталоги (`settings.json` создаёт Bootstrap/Storage) | `start` готовит runtime-каталоги и запускает сервис (`settings.json` создаёт Bootstrap/Storage), `stop` завершает, `reload` работает по file hash; нет второго instance |
-| 2 | **Выполнено в R3:** флаги `-config` и `-runtime-dir` закреплены, `-state-dir` не используется; API не изменён | Демон читает `/etc/vpnmanager/settings.json`, runtime `/tmp/vpnmanager`; тесты проходят |
-| 3 | Реализовать Xray Manager/launcher/flock и обработку осиротевшего Xray | Нет второго Xray; lock; `ENGINE_DOWN` при занятой блокировке |
-| 4 | Создать defaults и `packaging/install-manifest.txt`; сборочный шаг Test Build | Single source of truth; SHA; `build/test` воспроизводим |
-| 5 | Реализовать `test-install.sh` по разделу 5–6 | Сценарии 1–10; dry-run; manifest; атомарность |
-| 6 | Реализовать `test-remove.sh` по разделу 7 | Сценарии 11–13, 21–30; подтверждение; ownership |
-| 7 | Добавить APK hooks, keep.d, logrotate (если принято) | Сценарии 14–17; hooks не удаляют данные |
-| 8 | Проверить `sysupgrade` и backup | Сценарий 18; данные в backup |
-| 9 | Прогнать матрицу, оформить протокол | Все 30 сценариев PASS или явно BLOCKED с причиной |
-| 10 | Обновить документацию/отчёт №72 | Трассировка, ограничения, SHA |
+| 1 | Bring init script to approved paths, add `term_timeout`, remove UCI trigger, prepare runtime directories (`settings.json` created by Bootstrap/Storage) | `start` prepares runtime directories and starts service (`settings.json` created by Bootstrap/Storage), `stop` terminates, `reload` works by file hash; no second instance |
+| 2 | **Done in R3:** flags `-config` and `-runtime-dir` fixed, `-state-dir` not used; API unchanged | Daemon reads `/etc/vpnmanager/settings.json`, runtime `/tmp/vpnmanager`; tests pass |
+| 3 | Implement Xray Manager/launcher/flock and handling of orphaned Xray | No second Xray; lock; `ENGINE_DOWN` when lock held |
+| 4 | Create defaults and `packaging/install-manifest.txt`; build step Test Build | Single source of truth; SHA; `build/test` reproducible |
+| 5 | Implement `test-install.sh` per sections 5–6 | Scenarios 1–10; dry-run; manifest; atomicity |
+| 6 | Implement `test-remove.sh` per section 7 | Scenarios 11–13, 21–30; confirmation; ownership |
+| 7 | Add APK hooks, keep.d, logrotate (if approved) | Scenarios 14–17; hooks do not delete data |
+| 8 | Verify `sysupgrade` and backup | Scenario 18; data in backup |
+| 9 | Run matrix, record protocol | All 30 scenarios PASS or explicitly BLOCKED with reason |
+| 10 | Update documentation/report No. 72 | Traceability, limitations, SHA |
 
-### 14.3. Критерии готовности №72
+### 14.3. Readiness criteria for No. 72
 
-1. Все 30 сценариев выполнены; FAIL отсутствуют; BLOCKED имеют причину и не выданы за PASS.
-2. `test-install.sh` не включает autostart и не запускает сервис.
-3. `test-remove.sh` по умолчанию сохраняет `/etc/vpnmanager/`.
-4. `test-remove.sh --all` удаляет настройки, подписки, профили, устройства, audit, backup, Xray config, логи, runtime, locks, payload и manifest; требует подтверждение; имеет dry-run.
-5. APK upgrade сохраняет `settings.json` и autostart; APK del сохраняет данные; reinstall использует данные.
-6. `sysupgrade` backup содержит `/etc/vpnmanager/` и не содержит runtime/locks.
-7. `intent=disabled` не запускает Xray.
-8. Нет второго procd-сервиса Xray и второго Xray-процесса.
-9. Все ошибки имеют коды; частичные операции не маскируются.
-10. Нет APK-owned/неизвестных удалений; symlink не разыменовывается.
+1. All 30 scenarios executed; no FAIL; BLOCKED have a reason and are not reported as PASS.
+2. `test-install.sh` does not enable autostart and does not start the service.
+3. `test-remove.sh` by default preserves `/etc/vpnmanager/`.
+4. `test-remove.sh --all` deletes settings, subscriptions, profiles, devices, audit, backup, Xray config, logs, runtime, locks, payload and manifest; requires confirmation; has dry-run.
+5. APK upgrade preserves `settings.json` and autostart; APK del preserves data; reinstall uses data.
+6. `sysupgrade` backup contains `/etc/vpnmanager/` and does not contain runtime/locks.
+7. `intent=disabled` does not start Xray.
+8. No second procd service for Xray and no second Xray process.
+9. All errors have codes; partial operations are not masked.
+10. No APK-owned/unknown deletions; symlinks not dereferenced.
 
-### 14.4. Что не входит в №72
+### 14.4. What is not in No. 72
 
-- Реализация DNS, сетевой политики, балансировщика и health-машины сверх уже утверждённого.
-- Новые пути, UCI, отдельный сервис Xray, собственный log daemon.
-- Изменение архитектуры U9 или API-контрактов без отдельного задания.
-- Release Candidate и публикация релиза.
+- Implementation of DNS, network policy, balancer and health machine beyond already approved.
+- New paths, UCI, separate Xray service, own log daemon.
+- Changes to U9 architecture or API contracts without a separate task.
+- Release Candidate and release publication.
 
-## Приложение A. Контракт путей
+## Appendix A. Path contract
 
-| Путь | Тип | Владелец | Режим | Создаётся | Удаляется обычным remove | Удаляется `--all` |
+| Path | Type | Owner | Mode | Created by | Removed by normal remove | Removed by `--all` |
 |---|---|---|---|---|---|---|
-| `/etc/vpnmanager/` | каталог данных | root:root | 0700 | Bootstrap/Storage | Нет | Да |
-| `/etc/vpnmanager/settings.json` | файл | root:root | 0600 | Bootstrap/Storage | Нет | Да |
-| `/usr/share/vpnmanager/defaults/settings.json` | defaults | root:root | 0644 | APK/Test Build | Да (payload) | Да (payload) |
-| `/etc/vpnmanager/xray/config.json` | файл | root:root | 0600 | Xray Manager | Нет | Да |
-| `/tmp/vpnmanager/` | runtime | root:root | 0700 | init/приложение | Нет | Да |
-| `/var/run/vpn-manager/` | locks | root:root | 0700 | init/launcher | Нет | Да, после остановки |
-| `/var/log/vpnmanager/` | логи | root:root | 0755 | init/приложение | Нет | Да |
-| `/etc/init.d/vpnmanager` | init | root:root | 0755 | APK/Test Build | Да (payload) | Да (payload) |
-| `/etc/vpnmanager-test/manifest.json` | manifest | root:root | 0600 | test-install | Да, последним | Да, последним |
-| `/lib/upgrade/keep.d/vpnmanager` | keep | root:root | 0644 | APK/Test Build | Да (payload) | Да (payload) |
+| `/etc/vpnmanager/` | data directory | root:root | 0700 | Bootstrap/Storage | No | Yes |
+| `/etc/vpnmanager/settings.json` | file | root:root | 0600 | Bootstrap/Storage | No | Yes |
+| `/usr/share/vpnmanager/defaults/settings.json` | defaults | root:root | 0644 | APK/Test Build | Yes (payload) | Yes (payload) |
+| `/etc/vpnmanager/xray/config.json` | file | root:root | 0600 | Xray Manager | No | Yes |
+| `/tmp/vpnmanager/` | runtime | root:root | 0700 | init/application | No | Yes |
+| `/var/run/vpn-manager/` | locks | root:root | 0700 | init/launcher | No | Yes, after stop |
+| `/var/log/vpnmanager/` | logs | root:root | 0755 | init/application | No | Yes |
+| `/etc/init.d/vpnmanager` | init | root:root | 0755 | APK/Test Build | Yes (payload) | Yes (payload) |
+| `/etc/vpnmanager-test/manifest.json` | manifest | root:root | 0600 | test-install | Yes, last | Yes, last |
+| `/lib/upgrade/keep.d/vpnmanager` | keep | root:root | 0644 | APK/Test Build | Yes (payload) | Yes (payload) |
 
-`/etc/config/vpnmanager` и `/var/lib/vpnmanager` в этой таблице отсутствуют намеренно: они запрещены.
+`/etc/config/vpnmanager` and `/var/lib/vpnmanager` are intentionally absent from this table: they are forbidden.
 
-## Приложение B. Ссылки
+## Appendix B. References
 
 - [AGENTS.md](../AGENTS.md)
-- [№52 — runtime integration plan](52-runtime-integration-plan.md)
-- [№12 — ubus API](12-stage2-ubus-api.md)
-- [№13 — data models](13-stage2-data-models.md)
-- [№14 — decisions](14-stage2-decisions.md)
-- [№17 — requirements matrix](17-requirements-matrix.md)
-- [№23 — test plan](23-test-plan.md)
-- [№69 — W-11 report](69-w11-device-validation-report.md)
-- [№70 — release rules report](70-documentation-release-git-report.md)
-- [Навигация analysis](00-README.md)
+- [No. 52 — runtime integration plan](52-runtime-integration-plan.md)
+- [No. 12 — ubus API](12-stage2-ubus-api.md)
+- [No. 13 — data models](13-stage2-data-models.md)
+- [No. 14 — decisions](14-stage2-decisions.md)
+- [No. 17 — requirements matrix](17-requirements-matrix.md)
+- [No. 23 — test plan](23-test-plan.md)
+- [No. 69 — W-11 report](69-w11-device-validation-report.md)
+- [No. 70 — release rules report](70-documentation-release-git-report.md)
+- [analysis navigation](00-README.md)
 
-## Приложение C. Проверки №71
+## Appendix C. Checks for No. 71
 
-- документ не содержит исполняемых скриптов, APK, UCI и сетевых команд;
-- все пути совпадают с `AGENTS.md`/№52;
-- `--all` нигде не описан как обычное удаление с сохранением данных;
-- `--all` не удаляет APK-owned и неизвестные файлы вне разрешённых каталогов;
-- `--all` не выполняется без подтверждения;
-- `test-install.sh` не включает автозапуск и не запускает сервис;
-- обычное удаление сохраняет `/etc/vpnmanager/`;
-- APK upgrade не перезаписывает `settings.json`;
-- `sysupgrade` сохраняет данные и не сохраняет runtime/locks;
-- все неутверждённые решения помечены `[П]`/`[Т]`/`[О]`.
+- document contains no executable scripts, APK, UCI or network commands;
+- all paths match `AGENTS.md`/No. 52;
+- `--all` nowhere described as normal removal preserving data;
+- `--all` does not delete APK-owned or unknown files outside allowed directories;
+- `--all` not executed without confirmation;
+- `test-install.sh` does not enable autostart or start service;
+- normal removal preserves `/etc/vpnmanager/`;
+- APK upgrade does not overwrite `settings.json`;
+- `sysupgrade` preserves data and does not preserve runtime/locks;
+- all unapproved decisions marked `[П]`/`[Т]`/`[О]`.
