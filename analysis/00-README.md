@@ -91,8 +91,8 @@ than restating its values.
 | Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only |
 | Architecture, staged apply, resource ownership | `10-stage2-architecture.md` | State axes summarized here, detailed in 20 |
 | Component contracts and responsibilities | `11-stage2-component-contracts.md` | |
-| ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API registry |
-| Data models, schemas, file paths, limits | `13-stage2-data-models.md` | Runtime paths also in 52 §9 |
+| ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API/ACL registry; 52 §5–§6 applies it |
+| Data models, schemas, persistent storage, limits | `13-stage2-data-models.md` | Runtime path layout applied in 52 §9 |
 | Decision register and decision status | `14-stage2-decisions.md` | Includes D-04, D-15, Q-1…Q-10, O-1…O-5 |
 | User decision rows 1–82 | `16-user-decisions-1-82.md` | Register with superseded markers |
 | Requirements and acceptance traceability | `17-requirements-matrix.md` | Single REQ registry |
@@ -101,11 +101,35 @@ than restating its values.
 | Conflicts, risks and open questions | `21-conflicts-risks-open-questions.md` | |
 | v1 scope: must/lite/meas/defer/out | `22-scope-v1.md` | |
 | Test plan, windows, scenarios, gates | `23-test-plan.md` | |
-| Runtime integration, paths, procd, packaging | `52-runtime-integration-plan.md` | Paths: §9 |
+| Runtime integration, paths, procd, packaging | `52-runtime-integration-plan.md` | API/ACL application: §5–§6; runtime paths and storage: §9 |
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
+
+### Overlapping subjects: primary source and application
+
+Some subjects appear in more than one document. In each case one document is the
+primary source of the value or contract; the other applies that contract and must
+not redefine it.
+
+| Subject | Primary source (change here) | Applied in | On change |
+|---|---|---|---|
+| ubus objects, methods, ACL groups | `12-stage2-ubus-api.md` §6 | `52-...` §5–§6 runtime API/ACL integration | Change 12 first, then update the application text in 52 |
+| Persistent data model, schemas, defaults, data-size limits | `13-stage2-data-models.md` | `52-...` §9 file layout and ownership | Change 13; update 52 §9 only if the path or layout changes |
+| Runtime path layout, file owners, modes | `52-...` §9 | `13-...` §2 cross-reference; `71-...` appendix A | Change 52 §9, then the references in 13 and 71 |
+| Log artifacts, masking, audit records (model) | `13-stage2-data-models.md` §8 | `52-...` §9.6 runtime paths and rotation | Change 13 §8; 52 §9.6 only for runtime mechanics |
+| Log thresholds, rotation mechanics, paths | `52-...` §9.6 (owner decision O-2) | `71-...` §8 and §13 packaging of the logrotate file | Change 52 §9.6; update the packaging contract in 71 |
+| procd lifecycle and script contracts | `71-lifecycle-scripts-spec.md` §4 | `52-...` §7–§8 | Change 71 §4, then the runtime description in 52 |
+
+A single document remains the owner where it is genuinely the only source; the
+second document describes application, not a competing definition.
+
+**Known discrepancy (not resolved here).** `13-stage2-data-models.md` §8 still
+describes a 5 MB user-configurable rotation default, while owner decision O-2 and
+`52-...` §9.6 fix the threshold at 1 MB for all three files and remove user
+configuration. `52-...` §9.6 is current; 13 §8 needs correction in a later task,
+because 13 and 52 were out of scope for this documentation increment.
 
 ### Document type
 

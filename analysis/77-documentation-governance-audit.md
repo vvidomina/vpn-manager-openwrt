@@ -34,7 +34,7 @@ Scope: documentation only. No source, build, runtime, Xray or router change.
 | `analysis/14-stage2-decisions.md` | Decision register (normative) | RU | D-, Q-, O-, D-15 decisions and status |
 | `analysis/16-user-decisions-1-82.md` | User decision register | RU | Rows 1–82 and superseded markers |
 
-### 2.2 Current normative specification
+### 2.2 Normative specifications (audit-time snapshot)
 
 | Document | Lines | Cyrillic lines | Language status |
 |---|---:|---:|---|
@@ -52,7 +52,12 @@ Scope: documentation only. No source, build, runtime, Xray or router change.
 | `23-test-plan.md` | 1018 | 760 | RU — pending |
 | `52-runtime-integration-plan.md` | 1185 | 768 | RU — pending |
 | `71-lifecycle-scripts-spec.md` | 1303 | 851 | RU — pending |
-| `76-project-build-flags-audit.md` | 387 | 0 | EN — current contract |
+
+Document 76 is not a normative specification. It is a build audit report whose
+§1–§12 are audit-time evidence and whose §13 holds the partially current build
+contract; it is therefore counted separately, not in the 14 documents above. The
+line and Cyrillic figures in this table are the audit-time snapshot, not the
+current status; §9 records the current status.
 
 ### 2.3 Historical analyses and superseded designs
 
@@ -77,8 +82,8 @@ superseded; Blocklists design is explicitly not normative.
 | 60–70 | W-11, E2, E3, integration and documentation-release reports | RU |
 | 71-report | Lifecycle specification report | RU |
 | 73 | Xray build comparison (historical study) | RU + EN status notice |
-| 75 | R3 Storage/procd implementation report | EN |
-| 76 | Build flags audit and contract | EN |
+| 75 | R3 Storage/procd implementation report | EN; retains the project's "requires test" status markers |
+| 76 | Build flags audit; §13 is a partially current contract | EN after the F-20 correction |
 | e1, e2-e3 | Read-only precheck and integration reports | RU |
 
 Reports 38, 40, 42 and 43 are referenced as external material and are not tracked.
@@ -115,7 +120,7 @@ summary:
 | Test plan, windows and scenarios | 23 |
 | Runtime integration, paths, procd, packaging | 52 |
 | Lifecycle scripts and APK lifecycle | 71 |
-| Build flags and toolchain | 76 |
+| Build flags and toolchain | 76 §13 (audit report; §1–§12 historical) |
 | Historical Xray build evidence | 73 |
 | Historical R3 implementation evidence | 75 |
 
@@ -133,7 +138,7 @@ summary:
 | F-08 | No root `README.md` existed. | Created a concise English entry point that links to the internal map. |
 | F-09 | `go 1.22` was still referenced by older text. | Already corrected in Task 76 (`go 1.27.4`); 76 now states it is a minimum, not a maximum. |
 | F-10 | `analysis/52` §11.3 item 2 still lists `DEPENDS:=+libubus +libubox +libblobmsg-json`, contradicting the pure-Go transport. | **Left unresolved.** This requires SDK verification and an owner/architecture decision; it is not silently resolved. |
-| F-11 | Fourteen normative documents are still Russian. | Migration started (22 translated). The remaining 13 are listed in §5. |
+| F-11 | Fourteen normative documents were Russian at the audit date. | Document 22 is translated; the remaining 13 are listed in §5. |
 | F-12 | Historical reports and `AGENTS.md` status blocks repeated W-11/L-1…L-5 claims with drifting detail. | Current status now lives only in `00-README.md`; reports keep execution-time evidence. |
 
 ## 5. Normative English migration (Phase 5)
@@ -170,7 +175,7 @@ accepted.
 | Links in changed files | repository-relative `.md` link scan | No broken links; three placeholder patterns `NN-*.md` in historical reports 25–27 are intentional examples, not links to files |
 | Requirement IDs in 22 | set comparison against `HEAD` | identical: 30 before, 30 after |
 | Scenario/window IDs in 22 | set comparison against `HEAD` | identical |
-| Cyrillic in new English files | Unicode-aware Perl scan | 0 in `AGENTS.md`, `README.md`, `00-README.md`, 22, 75, 76 |
+| Cyrillic in new English files | Unicode-aware Perl scan | `AGENTS.md`, `README.md`, `00-README.md`, 22: 0. The audit-time claim of 0 for 75 and 76 was wrong: a later scan found 2 characters in 75 and 103 in 76; see §9.3 for actual results and the documented exception. |
 | D-04 and D-15 | `AGENTS.md` §5, document 14 unchanged | unchanged |
 | Task 72 | branch and ruleset | not touched; no Git operation on it |
 | Xray | diff and grep | no Xray source, version, flag or document changed |
@@ -181,15 +186,18 @@ a documentation-only increment).
 
 ## 7. Remaining work and open items
 
-1. Translate normative documents 10, 11, 12, 13, 14, 16, 17, 18, 20, 21, 23, 52
-   and 71, then re-run link, ID and Cyrillic checks.
-2. Complete Phase 6 synchronization: report 73 still has a Russian body and must
-   be translated in Task 78; 75 and 76 are English and carry current-state notes.
+1. Translate the 13 remaining normative documents (10, 11, 12, 13, 14, 16, 17,
+   18, 20, 21, 23, 52, 71); document 22 is done. Then re-run link, ID and
+   Cyrillic checks.
+2. Complete Phase 6 synchronization: report 73 still has a Russian body and is
+   translated in Task 78; 75 and 76 are English apart from the documented
+   "requires test" status markers in 75.
 3. Obtain owner review and acceptance of Task 77 before starting Task 78.
 4. Package dependency contradiction (`libubus`/`libubox`/`libblobmsg-json`) stays
-   open until verified in the OpenWrt SDK.
-5. The pull request could not be opened: `gh` is unavailable and no GitHub token
-   is configured. The branch is pushed for review.
+   open until verified in the OpenWrt SDK. `13-stage2-data-models.md` §8 also
+   still states a 5 MB user-configurable log threshold; see §9.4.
+5. No pull request was opened and none is required. The pushed branch is the
+   review artifact, and its absence does not block inspection or acceptance.
 
 ## 8. Corrective pass (F-13…F-18)
 
@@ -215,3 +223,57 @@ LuCI or configuration file changed.
 F-15 added explicit Git-authority rules; safety and workflow completeness were
 given priority over line count. Remaining translation of normative documents
 still waits for acceptance of Task 77.
+
+## 9. Final review corrections (F-19…F-22)
+
+| Finding | Problem | Correction |
+|---|---|---|
+| F-19 | `AGENTS.md` §8 and this report treated a pull request as part of task completion and as an unresolved blocker. | A pull request is now opened only when the task, the owner or a mandatory repository workflow requires it; the pushed branch preserves the changes and supports independent review. §7 no longer lists the PR as an open item. |
+| F-20 | 75 and 76 were reported as free of Cyrillic; they were not. | 76: five Russian quoted statements translated and marked as translated excerpts, with audit content unchanged. 75: two status markers kept as a stable cross-document marker, with an explicit note naming the definition. |
+| F-21 | 76 was listed among the current normative specifications in §2.2, contradicting `00-README.md` §3. | 76 removed from the 14-document list and classified as a build audit report with a partially current contract; §2.2 marked as an audit-time snapshot; §3, §5 and §7 aligned. |
+| F-22 | Ownership of the overlapping API, storage and logging subjects was ambiguous. | `00-README.md` §3 gained a primary-source/application table for 12, 13 and 52, plus a note on the 13 §8 discrepancy. |
+
+### 9.1 Migration arithmetic
+
+The normative migration list has 14 documents: 10, 11, 12, 13, 14, 16, 17, 18,
+20, 21, 22, 23, 52 and 71. Document 22 is translated, so 13 remain. Document 76
+takes no part in this list.
+
+### 9.2 Classification of document 76
+
+`76-project-build-flags-audit.md` is a build audit report, partially current:
+§1–§12 record audit-time evidence, §13 holds the active build contract. It is not
+a normative specification and is not translated under Phase 5.
+
+### 9.3 Cyrillic check, actual results
+
+Unicode-aware scan (`perl -CSD -ne '$c += () = /\p{Cyrillic}/g; END{print $c}'`),
+per file, after the corrections:
+
+| File | Cyrillic characters | Note |
+|---|---:|---|
+| `AGENTS.md` | 0 | |
+| `README.md` | 0 | |
+| `analysis/00-README.md` | 0 | |
+| `analysis/77-documentation-governance-audit.md` | 0 | |
+| `analysis/75-storage-procd-implementation-report.md` | 2 | Two occurrences of the project-wide "requires test" status marker, one Cyrillic capital letter each; documented exception, kept for cross-document consistency |
+| `analysis/76-project-build-flags-audit.md` | 0 | Was 103 characters on 5 lines before this correction |
+
+### 9.4 Open discrepancy discovered in the ownership check
+
+`13-stage2-data-models.md` §8 still describes a 5 MB user-configurable rotation
+default and a user-facing threshold parameter. Owner decision O-2 and
+`52-runtime-integration-plan.md` §9.6 fix the threshold at 1 MB for all three
+files and remove user configuration. The primary source for log thresholds and
+rotation mechanics is 52 §9.6; 13 §8 is stale. Neither document was edited in
+this pass, because both were outside its scope; the discrepancy is recorded in
+`00-README.md` §3 and must be corrected together with the translation of 13.
+
+### 9.5 Checks performed
+
+`git diff --check` exit 0. Every relative Markdown link in the changed files
+resolves. The ownership table entries for 12, 13, 52 and 76 point to sections
+that exist, and the 14/13 arithmetic is consistent across §2.2, §5, §7 and §9.1.
+`22-scope-v1.md` has no diff and its REQ/D/Q/O/W/C3 ID sets are unchanged. The
+diff contains Markdown files only: no source, build, dependency, configuration or
+architecture change.

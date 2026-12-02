@@ -166,8 +166,14 @@ check or upstream documentation raises a status.
 `task-<number>-<short-name>` from current `origin/main` and do all task work in
 it; never commit task work directly to `main`. The agent performs the Git
 operations a task requires on its own: creating the task branch, commits,
-pushing that branch, preparing the pull request and verifying the pushed result.
-- Preparing a pull request and passing independent review do **not** authorize a
+pushing that branch, opening a pull request when one is required, and verifying
+the pushed result.
+
+- Open a pull request only when the task, the owner or a mandatory repository
+  workflow requires it. A pull request is not a completion condition: the pushed
+  branch preserves the changes, and independent review can be performed directly
+  on that branch.
+- Passing review, with or without a pull request, does **not** authorize a
   merge. Merging into `main` requires the owner's explicit confirmation for that
   task and that merge.
 - Deleting any branch requires a separate explicit owner authorization. It is

@@ -132,14 +132,15 @@ The future OpenWrt package build is a **third** path: it is driven by the SDK's 
 
 ## 5. The `CGO_ENABLED` discrepancy and its resolution
 
-Statements found before this audit:
+Statements found before this audit. Quotations of the then-current Russian
+documents are given as translated excerpts, not as verbatim quotations:
 
 | Location | Statement | Status |
 |---|---|---|
 | `Makefile` `cross` | `CGO_ENABLED=0` | Implementation — authoritative |
-| `AGENTS.md` §5 | "`CGO_ENABLED=0` — действующий контракт сборки, подтверждённый `Makefile`" | Agrees with implementation |
-| `analysis/52` §11.2 | "Действующий контракт сборки — `CGO_ENABLED=0` … cgo, `CC`/`CXX` и `CGO_*` не требуются" | Agrees |
-| `analysis/52` §11.3 item 3 | "Флаги: `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (как в feed), `CGO_ENABLED=1`" | **Stale** — corrected |
+| `AGENTS.md` §5 | Translated excerpt: "`CGO_ENABLED=0` is the active build contract, confirmed by the `Makefile`" | Agrees with implementation |
+| `analysis/52` §11.2 | Translated excerpt: "The active build contract is `CGO_ENABLED=0` … cgo, `CC`/`CXX` and `CGO_*` are not required" | Agrees |
+| `analysis/52` §11.3 item 3 | Translated excerpt: "Flags: `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (as in the feed), `CGO_ENABLED=1`" | **Stale** — corrected |
 | `analysis/52` appendix A / §11.6 table | feed `golang-package.mk`: `CGO_ENABLED=1`, `-linkmode external` | True statement about the **feed mechanism**, not about `vpnmand` |
 
 Resolution:
@@ -164,7 +165,7 @@ Resolution:
 | `analysis/00-README.md` line 12 | `CGO_ENABLED=0` static builds; `-race` unavailable without cgo/gcc | yes |
 | Reports 48/49/50/61/67/68/69/75 | cross commands with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 … -trimpath -buildvcs=false` | yes — match the current recipe |
 | `analysis/02` line 385 | suggests `-ldflags="-s -w"` for the daemon due to flash constraints | an unadopted suggestion, not a statement of fact; see §8 |
-| `analysis/44` §232, §274 | "`gofmt -l` пуст" | true on Linux/LF checkout; on a Windows/CRLF worktree the old `gofmt -l` check reported 19 phantom files (§8.1) — fixed under O-5 (§13.2) |
+| `analysis/44` §232, §274 | Translated excerpt: "`gofmt -l` is empty" | true on Linux/LF checkout; on a Windows/CRLF worktree the old `gofmt -l` check reported 19 phantom files (§8.1) — fixed under O-5 (§13.2) |
 | `analysis/52` §2.1 | `go 1.22` in the module table | corrected to `go 1.27.4` (O-6) |
 
 ---
@@ -202,7 +203,7 @@ Dispositions (2026-12-02): **O-1 accepted and implemented**; **O-2 accepted and 
 
 ### 7.3 Findings reported but not changed (out of audit scope)
 
-* `analysis/52` §11.3 item 2 still lists `DEPENDS:=+libubus +libubox +libblobmsg-json`, which contradicts §11.2 ("ABI `libubus`/`libubox` не используется"). This is a package-dependency statement, not a build flag; it needs an owner/architecture decision and was left untouched.
+* `analysis/52` §11.3 item 2 still lists `DEPENDS:=+libubus +libubox +libblobmsg-json`, which contradicts §11.2 (translated excerpt: "the `libubus`/`libubox` ABI is not used"). This is a package-dependency statement, not a build flag; it needs an owner/architecture decision and was left untouched.
 * The stale `schema.json`/data-file gap and other R3 items are unrelated to this audit.
 
 ---

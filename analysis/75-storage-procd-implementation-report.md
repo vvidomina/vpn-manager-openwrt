@@ -217,6 +217,12 @@ behaviour on OpenWrt 25.12.6.
 | Xray, launcher, `flock`, gRPC, policy, DNS | out of scope (R4–R7) | not implemented |
 | `fsync`/`rename` behaviour on the overlay filesystem | `[Т]` | host filesystem only |
 
+The status markers in the table above are the project-wide marker for "requires
+test", defined in `10-stage2-architecture.md` §1 and
+`14-stage2-decisions.md` §1. It is a stable cross-document marker rather than
+prose, so it is kept unchanged here to preserve the same meaning in every
+document; these two occurrences are the only Cyrillic content left in this file.
+
 ### 5.1 Owner decision applied
 
 The owner approved `procd_set_param term_timeout 20`. The init script now allows 20 seconds for termination: up to 15 seconds for the current graceful shutdown sequence plus a 5-second margin. This resolves the configuration decision, but it does **not** prove graceful shutdown under procd. E-05 remains BLOCKED until the actual OpenWrt 25.12.6 procd lifecycle test is run.
