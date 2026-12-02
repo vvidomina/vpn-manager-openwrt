@@ -76,7 +76,7 @@ The recipes in force after the owner's decisions (O-1, O-2, O-5) are listed in �
 | `GOARM64=v8.0` | `Makefile` `cross` (variable `GOARM64 ?= v8.0`) | cross | yes, but equals the Go default: `go help environment` — "Valid values are v8.0 (default)…"; unset build was byte-identical | **Redundant but kept** (explicit intent, costs nothing) |
 | `-trimpath` | `Makefile` `cross` | cross | yes — `-trimpath=true` in build info; host path occurrences 0 vs 1 without it | **Required** for reproducibility |
 | `-buildvcs=false` | `Makefile` `cross` | cross | yes — no `vcs=git` / `vcs.revision` / `vcs.time` / `vcs.modified` in build info; module line becomes `(devel)` instead of a `v0.0.0-<timestamp>-<sha>` pseudo-version | **Required** for reproducibility (and it keeps the build independent of `.git` presence) |
-| linker flags `-ldflags` | `Makefile` `build` and `cross` (`STRIP_FLAGS ?= -s -w`, added under O-2) | host and cross | yes — `go version -m` reports `-ldflags="-s -w"` in the build info of both binaries | **Required** by owner decision O-2 (§13.1) |
+| linker flags `-ldflags` | `Makefile` `build` and `cross` (`STRIP_FLAGS ?= -s -w`, added under O-2) | host and cross | yes — both artifacts are `stripped` with `nm` reporting no symbols; the host build info additionally records `-ldflags="-s -w"` | **Required** by owner decision O-2 (§13.1) |
 | `-s -w` (strip symbols/DWARF) | `Makefile` `build` and `cross` via `STRIP_FLAGS` | host and cross | yes — `file` reports `stripped` and `go tool nm` reports `no symbol section` / `no symbols`; no DWARF remains | **Required** by owner decision O-2 (§13.1, §13.4) |
 | build ID (`-buildid=`) | nowhere for `vpnmand` | — | default content-derived Go build ID is present (`go tool buildid`, ELF `BuildID[sha1]`) | **Absent**; good as is |
 | version injection `-X` | `analysis/52` §11.3 claimed it; `Makefile` never passed it | — | `main.Version` is a `const`; `-X main.Version=9.9.9` was **silently ignored** (binary printed `0.2.0-r3`) | **Claim corrected**; no code change (§9) |
@@ -311,7 +311,7 @@ cross:
 		$(GO) build -trimpath -buildvcs=false -ldflags "$(STRIP_FLAGS)" -o $(OUTDIR)/$(BIN)-linux-arm64 $(PKG)
 ```
 
-Flag propagation was verified, not assumed: `go version -m` of both artifacts contains `build -ldflags="-s -w"`, `file` reports `stripped`, `go tool nm` reports `no symbol section` / `no symbols`, the Linux host binary is `statically linked` with `ldd` → `not a dynamic executable`, and the built binary still runs (`vpnmand 0.2.0-r3`).
+Flag propagation was verified, not assumed: `file` reports `stripped` and `go tool nm` reports `no symbol section` / `no symbols` for both artifacts, the host build info records `build -ldflags="-s -w"`, the Linux host binary is `statically linked` with `ldd` → `not a dynamic executable`, and the built binary still runs (`vpnmand 0.2.0-r3`). For the cross artifact Go does not repeat `-ldflags` in `go version -m`; there the stripping itself (`stripped`, no symbol section) is the evidence that the flags reached the linker.
 
 ### 13.2 `fmt-check` (O-5)
 
@@ -360,7 +360,7 @@ Stripping affects debuggability as stated: DWARF-dependent source-level debuggin
 | 5 | `make all` | WSL | exit 0 — `fmt-check`, `vet`, `test`, `build` all pass |
 | 6 | `make cross` | WSL | exit 0; `build/vpnmand-linux-arm64` 3 408 032 B, `ARM aarch64, statically linked, stripped` |
 | 7 | `make build` (as part of `make all`) | WSL | exit 0; `build/vpnmand` 3 485 856 B, `x86-64, statically linked, stripped`, `ldd` → `not a dynamic executable` |
-| 8 | `go version -m` on both artifacts | WSL | `-ldflags="-s -w"` present; host `CGO_ENABLED=0`; cross `-trimpath=true`, `CGO_ENABLED=0`, `GOARCH=arm64`, `GOOS=linux`, `GOARM64=v8.0`, no `vcs` keys |
+| 8 | `go version -m` and `file` on both artifacts | WSL | host: `CGO_ENABLED=0`, `-ldflags="-s -w"`, `statically linked, stripped`; cross: `-trimpath=true`, `CGO_ENABLED=0`, `GOARCH=arm64`, `GOOS=linux`, `GOARM64=v8.0`, no `vcs` keys, `stripped` (Go does not repeat `-ldflags` for cross builds) |
 | 9 | `go tool nm build/vpnmand-linux-arm64` | WSL | `no symbol section`, `no symbols` |
 | 10 | `./build/vpnmand -version` | WSL | `vpnmand 0.2.0-r3` — the stripped build runs |
 | 11 | new `fmt-check` logic over `git ls-files '*.go'` | Windows CRLF worktree | no differences; old `gofmt -l .` reported 19 phantom files |
