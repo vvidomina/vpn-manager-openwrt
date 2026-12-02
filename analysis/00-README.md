@@ -181,6 +181,7 @@ owner:
 | Constraint | Normative owner |
 |---|---|
 | Xray source and version (D-15) | D-15 in `14-stage2-decisions.md` §12; `76-project-build-flags-audit.md` §13 |
+| Xray child-process failure policy (D-16) | D-16 in `14-stage2-decisions.md` §13 (canonical source); `07-approved-decisions.md` §7 references D-16 |
 | v1 protocols (D-04) | D-04 in `14-stage2-decisions.md` |
 | Lifecycle ownership, procd, singleton | `52-runtime-integration-plan.md` §7–§8; `71-lifecycle-scripts-spec.md` §4 |
 | Traffic model, Always DIRECT, UDP, DNS border, server selection | `18-priority-model.md` |
@@ -216,8 +217,9 @@ commits restored document 10 (truncated tail, §10–§15), repaired polling in 
 and restored the REQ identifiers in 14; the second pass completed the 71
 current-state reconciliation against the R3 implementation. D-16 closed the
 parent/child restart question (10 §14 updated in corrective pass 4). §11–§13 of 77 record all passes.
-Decision D-16 (Xray child-process failure policy) was added in §7 of 07-approved-decisions.md
-and synchronized across documents 10, 11, 20, 52 and 71 (§13 of 77).
+Decision D-16 (Xray child-process failure policy) is canonically defined in §13 of `14-stage2-decisions.md`.
+`07-approved-decisions.md` §7 is an influence/summary document that references D-16.
+D-16 was synchronized across documents 10, 11, 20, 52 and 71 (§13 of 77).
 Document 71's current-state copies now match the R3 implementation and its
 OQ-71-11/OQ-71-13 closures; the document itself remains Russian until its
 normative translation batch. Remaining normative

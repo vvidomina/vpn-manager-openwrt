@@ -372,7 +372,13 @@ dependency metadata, a package resolver/co-installation test, and an owner decis
 if the evidence requires a change. Batch 1 remains unaccepted until the independent
 read-only review of the corrective commit passes.
 
-## 13. Task 77 — Xray child-process failure policy (D-16)
+## 13. Task 77 — Xray child-process failure policy (D-16) [HISTORICAL SNAPSHOT]
+
+> **Note:** This section is a historical snapshot of the state at corrective pass 3.
+> Its initial assessment of documents 20, 52 and 71 was incomplete and was corrected
+> in §14 (corrective pass 4) and §15 (corrective pass 5). The canonical source of D-16
+> is `analysis/14-stage2-decisions.md` §13. Current status should be determined from
+> the latest sections of this audit and the actual normative files.
 
 The owner-approved strategy for unexpected Xray child-process termination is now
 recorded as decision **D-16** in `analysis/07-approved-decisions.md` (§7, row D-16).
@@ -508,3 +514,98 @@ D-16 is **closed** on the parent/child question:
 - Fail-closed and no auto DIRECT preserved in all documents.
 - No source code, build, package, LuCI, init scripts, configuration, network policy or router changes.
 - Task 77 Batch 1 remains unaccepted; Task 78 not started.
+
+## 15. Corrective pass 5 — final consistency fixes for D-16
+
+This pass fixes residual inconsistencies found during independent review of commit `3567e27`.
+
+### Scope of changes
+
+| Document | Sections changed | What was corrected |
+|---|---|---|
+| 10-stage2-architecture.md | §10 (error matrix) | Removed erroneous D-16 reference from "Xray does not start" row; initial start failure is governed by startup/rollback rules, not D-16 |
+| 11-stage2-component-contracts.md | §5 (failure behavior) | Removed "whether the `vpnmand` respawn limit was exhausted" from diagnostics; added clarification that respawn limit is irrelevant to unexpected Xray exit (D-16) |
+| 20-state-machines.md | §8.2, state diagram | Clarified `respawn 3600 5 5` applies only to `vpnmand`, not to Xray initial start failure or unexpected Xray exit (D-16); added explicit admin recovery transition `DEGRADED --> STARTING: explicit admin Xray start (D-16)` with normal startup check and confirmation before returning to `ACTIVE` |
+| 52-runtime-integration-plan.md | §7.4, §8.2 | Renamed "Падение процесса" → "Падение процесса `vpnmand`"; moved D-16 row (step 9) after main sequence (steps 1–8) |
+| 00-README.md | §3 (constraint table), §6 | Added D-16 row to constraint table pointing to `14-stage2-decisions.md` §13 as canonical source; `07-approved-decisions.md` §7 described as influence/summary document |
+| 77-documentation-governance-audit.md | §13, §15 | §13 marked as [HISTORICAL SNAPSHOT]; this §15 added |
+
+### D-16 boundary clarification
+
+D-16 applies **only** to unexpected termination of an already-running child Xray process while `vpnmand` is running.
+
+D-16 does **not** redefine behaviour for:
+- initial Xray start failure (governed by startup, staged apply and rollback rules)
+- normal Stop/Disable VPN
+- configuration error
+- staged apply and rollback
+- `vpnmand` crash (procd respawn 3600 5 5)
+- reboot
+- orphaned/unknown Xray (Q-8 Refuse)
+
+### State diagram update (№20)
+
+Added explicit administrative recovery path:
+- `DEGRADED --> STARTING: explicit admin Xray start (D-16)`
+- `STARTING --> ACTIVE: S2..S6 ok`
+- `STARTING --> DEGRADED: timeout`
+
+No automatic retry, timer, watcher or recovery-triggered Start is shown. No automatic DIRECT. No new states introduced.
+
+### Diagnostic cleanup (№11)
+
+Removed "whether the `vpnmand` respawn limit was exhausted" from failure cause diagnostics. The `vpnmand` respawn limit is irrelevant to unexpected Xray child exit because `vpnmand` is not restarted by that event (D-16).
+
+### README canonical source correction (№00)
+
+D-16 canonical source is now explicitly `14-stage2-decisions.md` §13 in both the constraint table and the migration status section. `07-approved-decisions.md` §7 is described as an influence/summary document, not the source of approval.
+
+### Historical records preserved
+
+- §13 is marked as [HISTORICAL SNAPSHOT] — its initial assessment was incomplete.
+- §14 (corrective pass 4) remains as the record of the first alignment pass.
+- This §15 records the final consistency fixes.
+- No historical findings were deleted; only superseded status was added.
+
+### Verification results
+
+- `git diff --check`: clean (only CRLF warnings on Windows).
+- Full-text search for `D-15`: confirmed in 14 §12 (Xray source/build only).
+- Full-text search for `D-16`: confirmed in 14 §13 (unexpected Xray exit only).
+- Full-text search for `explicit/next operation`: 0 in normative documents.
+- Full-text search for `vpnmand respawn limit`: 0 in normative documents (removed from §11).
+- Full-text search for `Xray does not start`: D-16 reference removed from §10.
+- Full-text search for `Xray crashed after start`: D-16 reference preserved (correct).
+- Full-text search for `procd respawn`: confirmed only in context of `vpnmand` crash.
+- Full-text search for `respawn 3600 5 5`: confirmed applies only to `vpnmand`.
+- Full-text search for `parent/child restart semantics`: 0 as open question.
+- Full-text search for `terminate vpnmand`: 0 as open question.
+- Full-text search for `unexpected xray exit`: present in §8.3 (№20), §8.2 (№52), §10 (№10).
+- Full-text search for `DEGRADED/ENGINE_DOWN`: consistent across all documents.
+- Full-text search for `manual recovery` / `explicit admin action`: consistent.
+- §20 state diagram: contains both D-16 transition and explicit admin recovery path.
+- §52 table: steps 1–8 in continuous order, D-16 row after step 8.
+- Q-8 Refuse: preserved in §8.2.1 (№52).
+- Fail-closed: preserved in all documents.
+- No automatic DIRECT: preserved in all documents.
+- No source code, build, package, LuCI, init scripts, configuration, network policy or router changes.
+- Task 77 Batch 1 remains unaccepted; Task 78 not started.
+
+### Remaining technical OPEN/BLOCKED
+
+- ProcessManager unexpected-exit handling (implementation not yet done).
+- Event delivery from ProcessManager to Core.
+- State publication as `DEGRADED/ENGINE_DOWN` via API.
+- Safe explicit admin Start procedure.
+- `flock` descriptor inheritance and `Pdeathsig` verification.
+- Graceful shutdown guarantees on target OpenWrt.
+- E-05: BLOCKED (target procd verification).
+- W-15: RAM use during log rotation not measured.
+- APK dependency question: OPEN (if still open in current register).
+
+### Git
+
+- Base commit: `3567e271c31333f402f44aecdf90eee1b3c1f338`
+- New commit message: `docs: finalize D-16 lifecycle consistency`
+- Branch: `task-77-documentation-governance`
+- Push target: `origin/task-77-documentation-governance`

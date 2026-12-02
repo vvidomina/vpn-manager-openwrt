@@ -464,7 +464,7 @@ No component may bypass Storage and write managed persistent files directly. The
 
 | Failure | Detection | Immediate action | State | Recovery | Risk to user |
 |---|---|---|---|---|---|
-| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`, recovery is by explicit admin action only (D-16) | Internet is present, VPN is absent; policy is preserved |
+| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`; initial start failure and its rollback/retry behaviour are governed by the approved startup, staged apply and rollback rules, not by D-16 | Internet is present, VPN is absent; policy is preserved |
 | Xray crashed after start | Xray Manager/launcher child exit + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | the child exit is detected and reported as `DEGRADED/ENGINE_DOWN`; `vpnmand` survives (D-16); procd does not restart the child and `respawn 3600 5 5` applies to `vpnmand` only; no automatic retry loop; recovery only by explicit admin action (D-16) | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
 | Configuration error | `xray -test` | cancel the apply | `config=Invalid` | last-good | none |
 | No outbound connection | preflight/trial | rollback | `DEGRADED/TRAFFIC_UNVERIFIED` | last-good; server selection belongs to Xray, not to the application | none/brief |
@@ -524,7 +524,7 @@ The values below are **targets**, not measured results; the status column says w
 | Logs in `/var/log/vpnmanager/` | 3 files × 1 MB + one compressed copy per file; `/var` is tmpfs, so logs live in RAM | [У] O-2 (fixed threshold, not a user setting); actual RAM use is W-15 |
 | Rotation | standard `logrotate`, `daily` + `minsize 1M`, `copytruncate`; only the two Xray logs are exposed in the UI and the API | [У] O-2 |
 | Runtime | `/tmp/vpnmanager/`, locks in `/var/run/vpn-manager/`; RAM, does not survive reboot | [У] |
-| Start | `vpnmand`: procd, one instance, `respawn 3600 5 5`. Child `xray`: only through the single launcher with `flock`; procd neither starts nor supervises Xray (10 §14 open question) | [У] owner decisions №3, №4; implementation and technical checks — [Т] |
+| Start | `vpnmand`: procd, one instance, `respawn 3600 5 5`. Child `xray`: only through the single launcher with `flock`; procd neither starts nor supervises Xray (closed by D-16; see 10 §14 and 14 §13) | [У] owner decisions №3, №4; implementation and technical checks — [Т] |
 
 **Superseded by U9 and O-2.** The former rows for resource monitoring (RAM/CPU/conntrack thresholds, a 30 s monitoring cycle, RAM ≤ 35 MB "during monitoring") and for the Flash event ring journal are not current requirements: v1 has no resource monitoring and no general event journal. Conntrack remains diagnostics-only (D-11). The historical `W-07` test (ring-journal volume, rotation, retention) is **superseded** as well — its former Flash journal/monitoring purpose does not exist in v1; the log model is O-2 and the remaining log question is memory use during rotation (W-15).
 
