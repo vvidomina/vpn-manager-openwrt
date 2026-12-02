@@ -67,6 +67,7 @@ No coding was performed and the router was not modified.
 | № | Decision | Status |
 |---|---|---|
 | D-15 | Xray is shipped only as the complete standard upstream build `XTLS/Xray-core` (`v26.11.9`, commit `676eaf66…`, registry `main/distro/all`, no local patches); trimmed builds, including the Minimal one from №73, are rejected; the product component is called `xray` | [У] (2026-12-01, details — §12) |
+| D-16 | Unexpected Xray child-process termination strategy: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action; fail-closed preserved; no automatic DIRECT; parent/child restart semantics remain an open architecture question (10 §14) | [У] (2026-12-02, details — §13) |
 
 ---
 
@@ -247,7 +248,7 @@ The S2/S3 decisions of previous revisions are preserved except for those listed 
 | S3-09: Maintenance Mode | **preserved** | №20 §5 |
 | S3-11: SID-only identity | **preserved** | №12 §9 |
 
-Preserved unchanged: D-01 (IPv6 outside v1), D-04 (protocols), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (leftovers of third-party stacks), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (subscriptions/profiles), D-14 (user shutdown), D-15 (full Xray build).
+Preserved unchanged: D-01 (IPv6 outside v1), D-04 (protocols), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (leftovers of third-party stacks), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (subscriptions/profiles), D-14 (user shutdown), D-15 (full Xray build), D-16 (Xray child-process failure policy).
 
 ---
 

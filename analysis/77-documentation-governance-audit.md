@@ -372,10 +372,10 @@ dependency metadata, a package resolver/co-installation test, and an owner decis
 if the evidence requires a change. Batch 1 remains unaccepted until the independent
 read-only review of the corrective commit passes.
 
-## 13. Task 77 — Xray child-process failure policy (D-15)
+## 13. Task 77 — Xray child-process failure policy (D-16)
 
 The owner-approved strategy for unexpected Xray child-process termination is now
-recorded as decision **D-15** in `analysis/07-approved-decisions.md` (§7, row D-15).
+recorded as decision **D-16** in `analysis/07-approved-decisions.md` (§7, row D-16).
 The fail-closed strategy is fixed; parent/child restart semantics remain an open
 architecture question.
 
@@ -383,20 +383,20 @@ architecture question.
 
 | Document | Sections changed | What was corrected |
 |---|---|---|
-| 07-approved-decisions.md | §1 table (D-15 added), §7 (D-15 row added), §8 (D-02…D-15) | New decision entry: Xray child-process failure policy |
-| 10-stage2-architecture.md | header (D-01…D-15), §8.3, §14 | Supervision boundary now references D-15; open parent/child question updated with D-15 resolution note |
-| 11-stage2-component-contracts.md | §5 failure behavior | D-15 reference added to Xray Manager failure behavior |
+| 07-approved-decisions.md | §1 table (D-16 added), §7 (D-16 row added), §8 (D-02…D-16) | New decision entry: Xray child-process failure policy |
+| 10-stage2-architecture.md | header (D-01…D-16), §8.3, §14 | Supervision boundary now references D-16; open parent/child question updated with D-16 resolution note |
+| 11-stage2-component-contracts.md | §5 failure behavior | D-16 reference added to Xray Manager failure behavior |
 | 20-state-machines.md | — | Already aligned: DEGRADED/ENGINE_DOWN with live vpnmand, no auto-restart, no auto-DIRECT |
 | 52-runtime-integration-plan.md | — | Already aligned: procd controls only vpnmand, respawn 3600 5 5 applies only to vpnmand |
 | 71-lifecycle-scripts-spec.md | — | Already aligned: procd does not manage Xray lifecycle, no init-owned Xray restart |
 
-### D-15 decision summary
+### D-16 decision summary
 
 - **Owner:** project owner (Task 77, 2026-12-02).
 - **Scope:** unexpected termination of the child `xray` process while `vpnmand` is running.
 - **Strategy:** `vpnmand` survives; no automatic Xray restart; state becomes `DEGRADED/ENGINE_DOWN`; recovery only by explicit admin action; intent is not reset to `disabled`; no automatic DIRECT.
 - **Fail-closed preserved:** VPN-bound traffic does not go direct on Xray crash; protective rules remain; DIRECT exceptions and priority rules unchanged.
-- **Open question (not resolved by D-15):** whether an unexpected `xray` child exit should also terminate `vpnmand` so that procd respawns it, or whether the daemon should stay available and Xray recovery wait for an explicit/next operation. Recorded in 10 §14.
+- **Open question (not resolved by D-16):** whether an unexpected `xray` child exit should also terminate `vpnmand` so that procd respawns it, or whether the daemon should stay available and Xray recovery wait for an explicit/next operation. Recorded in 10 §14.
 
 ### Verification
 
