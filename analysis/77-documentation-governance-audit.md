@@ -290,7 +290,7 @@ then re-counted after stripping the approved status markers `[У]`, `[П]`, `[Т
 
 | Document | Structural check | Cyrillic | Result |
 |---|---|---|---|
-| 10 | no edit required; text already English | 11, all inside markers | Russian prose outside markers: 0 |
+| 10 | translated in this batch before the final Batch 1 pass; 31 headings, 142 table rows, 18 fenced blocks. The file was **not** unchanged relative to `d602e1e^`: it was translated in this batch, and its tail was truncated at that point and repaired in the corrective commit | 19, all inside markers | Russian prose outside markers: 0; LF only; no truncation marker |
 | 11 | 16 headings, 16 table rows, 16 fenced blocks (unchanged) | 10, all inside markers | 0 outside markers |
 | 12 | 30 headings, 152 table rows, 10 fenced blocks (unchanged) | 10, all inside markers | 0 outside markers; 5 JSON blocks parse |
 | 13 | 26 headings, 68 table rows, 16 fenced blocks (unchanged) | 22, all inside markers | 0 outside markers; 6 JSON blocks parse |
@@ -321,6 +321,52 @@ as the tracked file), 71 §2.1/§2.2/§4.2/§4.3 (current paths, `term_timeout 2
 no init-owned `settings.json`, OQ-71-13 closed), and 00 §3/§6 (log-threshold
 discrepancy resolved, Batch 1 status).
 
-Checks: `git diff --check` exit 0 on all changed files; no source, build, script,
-LuCI, package or configuration file changed. Not run: Markdown/Mermaid lint and
-independent translation review by a second reader.
+Checks on `d602e1e`: `git diff --check` was clean on 00, 11, 12, 13, 14, 16, 52
+and 71, but **not** on 10, which contained `\r\r\n` sequences and a truncated tail;
+the earlier claim that the check passed for every changed file was wrong and is
+corrected here. No source, build, script, LuCI, package or configuration file
+changed. Not run: Markdown/Mermaid lint and independent translation review by a
+second reader.
+
+## 11. Batch 1 corrective commit (independent review fixes)
+
+The independent review of `d602e1e` found blocking defects. They were fixed in one
+follow-up commit on the same branch; `d602e1e` was not amended, rebased or
+force-pushed.
+
+| Finding | Correction |
+|---|---|
+| 10 truncated in the middle of §10, literal truncation marker at the end | Tail restored from the pre-translation revision (`d602e1e^`) and translated: §10 error matrix completed to 18 rows, §11–§15 restored |
+| 10 §11 DNS inside the application-owned network mutex | DNS removed from the mutex and from the resource list; §11 states DNS is outside the application (U9, A7) |
+| 10 §12 UID/rpcd-session authority | Replaced by the SID-only identity model, aligned with S3-11/OQ-11 and 12 §9 |
+| 10 §13 resource monitoring and the Flash event ring | Replaced by U9 and O-2: binary/RSS values are targets, not measurements; fixed 1 MB log model, two Xray logs exposed, no resource monitoring, no event journal |
+| 10 `W-07` reference lost | Restored in §13/§14 and explicitly marked superseded: its former Flash journal/monitoring purpose does not exist in v1 |
+| 10 "silent DIRECT" wording | The persistent "event in the journal" was replaced by a transient `vpnmanager.event` ubus notification; no persistent event history is implied |
+| 10 CRCRLF and mixed line endings | Whole file normalised to LF |
+| 11 §13 and 16 row 76 polling | Q-9 kept for `vpnmanager.status` and `vpnmanager.operation.status`; the old 5–10 s resource and 30–60 s statistics intervals are marked superseded; v1 has no resource or statistics polling |
+| 14 identifiers lost during translation | `REQ-049` (OQ-08), `REQ-053` (OQ-06), `REQ-085` (OQ-07) and the full `REQ-078/REQ-079` (S3-06) restored; all four rows stay `superseded` |
+| 71 current-state copies | §2.1, §3.2, §4.1, §8.2, §10.6, §12.2, §14.2, Appendix A and OQ-71-11/OQ-71-13 aligned with R3/№75: Bootstrap/Storage creates `settings.json` before API readiness, `-runtime-dir` is the implemented flag, `-state-dir` and `/var/lib/vpnmanager` are historical only |
+
+Verification of the corrective commit (only commands actually run are listed):
+
+| Check | Result |
+|---|---|
+| `git diff --check` per corrected file | exit 0 on 10, 11, 14, 16, 71, 77 |
+| CRCRLF scan in 10 | 0; the file is LF |
+| Truncation marker in `analysis/*.md` | 0 hits |
+| Cyrillic outside the approved markers in 10, 11, 12, 13, 14, 16 | 0 |
+| 10 top-level sections | §1–§15 present; §10 matrix complete, no missing tail content |
+| 11 Q-9 | adaptive polling of `status`/`operation.status` only; old intervals marked superseded |
+| 12 | 30 headings, 152 table rows, 10 fenced blocks; 5 JSON examples parse; SID-only unchanged |
+| 13 | fixed O-2 1 MB model, RAM-backed logs, two Xray logs exposed, no journal/statistics/resource monitoring |
+| 14 | D-04/D-15 preserved; `REQ-049`, `REQ-053`, `REQ-078/REQ-079`, `REQ-085` present; U9 map unchanged |
+| 16 | 115 table rows, 82 decision rows, original order; row 76 reconciled |
+| 71 | no current claim that init creates persistent settings or uses `-state-dir`; OQ-71-11 and OQ-71-13 closed consistently |
+| Scope | no source, build, package, configuration, LuCI or network-policy file changed |
+
+Remaining open items: E-05 (target procd verification) stays BLOCKED; W-15 (memory
+use during log rotation) is not measured; the `DEPENDS:=+libubus +libubox +libblobmsg-json`
+question stays OPEN pending an SDK package build, inspection of the generated APK
+dependency metadata, a package resolver/co-installation test, and an owner decision
+if the evidence requires a change. Batch 1 remains unaccepted until the independent
+read-only review of the corrective commit passes.

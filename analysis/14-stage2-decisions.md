@@ -60,7 +60,7 @@ No coding was performed and the router was not modified.
 | P-04 | Trial duration and rollback budget | not measured | W-04 |
 | ~~P-06~~ | ~~Size/format of the ring journal~~ — **superseded by U9: there is no event journal**; the log model is fixed by O-2 (three files, 1 MB, one compressed copy) and the actual RAM use is W-15 | the event ring is excluded | W-15 |
 | ~~OQ-09~~ | ~~Always DIRECT and external Blocklists~~ — **closed 2026-11-24** | approved: ordinary categories are bypassed; `Malware`/`Phishing` are not. **Superseded by U9**: Blocklists are excluded | — |
-| ~~OQ-06~~ | ~~Quick Block: UDP or all traffic~~ — **closed 2026-11-24, variant A** | approved at the time: only UDP of the selected device. **Superseded by U9**: Quick Block is excluded; UDP is DIRECT-by-default + allowlist | — |
+| ~~OQ-06~~ | ~~Quick Block: UDP or all traffic~~ — **closed 2026-11-24, variant A** | approved at the time: only UDP of the selected device. **Superseded by U9**: Quick Block is excluded; UDP is DIRECT-by-default + allowlist | — (№17 REQ-053) |
 
 ### 1.4 Owner decisions on Xray
 
@@ -187,7 +187,7 @@ The document was extended on 2026-11-22. Decisions S2-01…S2-19 are **not revok
 | S3-03 | Blocklists — an Routing subsystem, enforcement only through DNS/Policy Manager | **[У]** (decision №58); **superseded by U9**: the subsystem is excluded | №19 |
 | S3-04 | Versioning of lists with an `active.json` pointer, at least one previous version kept | **[П]**; **superseded by U9** | №19 §5 |
 | S3-05 | Update anomalies → `needs_confirmation`, automatic apply forbidden | **[У]** (decision №60); **superseded by U9** | №19 §4 |
-| S3-06 | The whitelist does not override a user BLOCK, `Malware`, `Phishing`; the system list is undeletable and has priority (OQ-05 closed) | **[У]** (decisions №63–64; 2026-11-24); **superseded by U9** | №18 §3, №17 REQ-078/079 |
+| S3-06 | The whitelist does not override a user BLOCK, `Malware`, `Phishing`; the system list is undeletable and has priority (OQ-05 closed) | **[У]** (decisions №63–64; 2026-11-24); **superseded by U9** | №18 §3, №17 REQ-078/REQ-079 |
 | S3-07 | Statistics: hourly 48 h, daily 30 days, older aggregated; recording controlled by a flash budget | **[У]** (decision №68); **superseded by U9**: statistics are excluded (№13 §8.3) | №13 §8a |
 | S3-08 | Settings audit with source and masking; Undo only for `undoable` without dependencies | **[У]** (decision №70); **preserved** (№13 §8.2) | №13 §8b |
 | S3-09 | Maintenance Mode is an explicit mode; it does not disable the VPN and does not clean rules | **[У]** (decision №76); **preserved** (№20 §5) | №20 §5 |
@@ -210,9 +210,9 @@ All design questions are closed. Below is only a traceability summary; the decis
 | OQ-03 | Variant A with limitations: stable ID, ambiguity report, no automatic transfer | S2-09 — [У]; **superseded by U9** (№13 §3: identity within the current set) |
 | OQ-04 | Variant A: overlay with `expires=null`, `mode` unchanged, no third mode | №18 §4, №20 §6, №17 REQ-067 |
 | OQ-05 | The system protected list has priority over a user BLOCK | S3-06 — [У]; **superseded by U9** (both functions excluded) |
-| OQ-06 | Variant A: UDP only, TCP is not blocked, system traffic untouched | §1.3, §5 2b; **superseded by U9** (Quick Block excluded) |
-| OQ-07 | Variant B: only common Blocklists with unreliable attribution; individual ones after **W-14** (W-11 is identity) | **superseded by U9**; W-14 is not in the v1 scope |
-| OQ-08 | Variant A: `NXDOMAIN`, limited TTL, targeted cache invalidation | **superseded by U9** (DNS is not managed) |
+| OQ-06 | Variant A: UDP only, TCP is not blocked, system traffic untouched | §1.3, §5 2b; №17 REQ-053; **superseded by U9** (Quick Block excluded) |
+| OQ-07 | Variant B: only common Blocklists with unreliable attribution; individual ones after **W-14** (W-11 is identity) | №19 §6, №17 REQ-085, №23 W-14; **superseded by U9**; W-14 is not in the v1 scope |
+| OQ-08 | Variant A: `NXDOMAIN`, limited TTL, targeted cache invalidation | №17 REQ-049, №19 §6.2; **superseded by U9** (DNS is not managed) |
 | OQ-09 | Always DIRECT bypasses ordinary categories but not S1/S2/S3 | S3-02/S3-06 — [У]; **superseded by U9** |
 | OQ-10 | Variant A: Restricted forbids only changing the active profile | №17 REQ-026, №12 §9 (preserved) |
 | OQ-11 | Variant A: SID-only; UID/GID and peer credentials are not authority; `user` is ignored; no token. The original wording mentioned the UID; refined by E3/W-11 | S3-11 — [У]; W-11 PASSED 12/12 (№69 §17.4) |

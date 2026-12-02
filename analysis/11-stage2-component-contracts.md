@@ -409,7 +409,7 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 
 **Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent).
 
-**Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling — critical status every 2–5 s, components ~5 s, resources 5–10 s, secondary statistics 30–60 s (values to be confirmed on hardware). Transient ubus events only refresh the current status and are not history.
+**Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling of `vpnmanager.status` and `vpnmanager.operation.status` — critical status every 2–5 s, components ~5 s (values to be confirmed on hardware), without parallel duplicate requests, and with a full status request after connectivity is restored. The former resource-monitoring interval (5–10 s) and secondary-statistics interval (30–60 s) are **superseded**: v1 has no resource monitoring and no statistics block. Transient ubus events only refresh the current status and are not history.
 
 **States and errors.** Displays all system states and `DEGRADED` reasons; API errors are human-readable with a code for diagnostics. Prominently and separately: `DISABLED_BY_USER` ("disabled by you"), `DEGRADED/POLICY_NOT_APPLIED` ("traffic goes direct"), `FALLBACK_DIRECT`/`FALLBACK_BLOCK`. There are no DNS states and no IPv6 Guard states in v1.
 
