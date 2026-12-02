@@ -72,24 +72,24 @@
 
 | Компонент | Фактическое состояние | Статус | Что из этого следует |
 |---|---|---|---|
-| `files/init.d/vpnmanager` | Существует; `START=95`, `STOP=10`, `USE_PROCD=1`; один `procd_open_instance`; запуск `/usr/sbin/vpnmand -config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager -log-level info`; `respawn 3600 5 5`; `stdout 1`; `stderr 1`; `procd_set_param file "$CONFIG"`; reload-триггер `vpnmanager` | `[Р]` | Базовый procd-каркас есть, но пути `config.json` и `/var/lib/vpnmanager` не соответствуют утверждённым; нет `term_timeout`; UCI-триггер не нужен |
-| `cmd/vpnmand/main.go` | Работает в foreground; `SIGINT`/`SIGTERM` завершают через `signal.NotifyContext`; `SIGHUP` журналируется и игнорируется; `Core.Stop` с таймаутом 10 с; затем ожидание ubus до 5 с; флаги `-config`, `-state-dir`, `-log-level`, `-ubus-socket`, `-version` | `[Р]` | Штатное завершение возможно, но суммарное время до 15 с; при `term_timeout` по умолчанию 5 с procd успеет отправить `SIGKILL` раньше корректного завершения |
+| `files/init.d/vpnmanager` | Исторический срез до R3: `-config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager`, без `term_timeout`, с reload-триггером `vpnmanager`. **Факт после R3 (№75; №52 §7.1):** `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `term_timeout 20`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI-триггер удалён | `[Р]` | Исторические расхождения (пути, `term_timeout`, триггер) закрыты в R3. E-05 остаётся BLOCKED: поведение под procd не проверено, `term_timeout 20` не доказан |
+| `cmd/vpnmand/main.go` | Работает в foreground; `SIGINT`/`SIGTERM` завершают через `signal.NotifyContext`; `SIGHUP` журналируется и игнорируется; `Core.Stop` с таймаутом 10 с; затем ожидание ubus до 5 с; флаги `-config`, `-runtime-dir`, `-log-level`, `-ubus-socket`, `-version` (после R3; флаг `-state-dir` заменён) | `[Р]` | Штатное завершение возможно, но суммарное время до 15 с; поэтому init задаёт `term_timeout 20` с запасом. Фактическая остановка под целевым procd — E-05, BLOCKED |
 | `internal/xray/xray.go` | Только заглушка | `[Р]` | Xray Manager, launcher, `flock`, реальный дочерний процесс и обработка осиротевшего Xray не реализованы |
 | `internal/storage/storage.go` | `New` не создаёт каталог; `WriteAtomic` пишет `tmp → fsync → rename → fsync каталога`, создаёт родительские каталоги с `0755` | `[Р]` | Для `settings.json` нужен отдельный контроль прав `0600`; каталог данных должен создаваться init-скриптом с `0700` |
-| `internal/config/config.go` | Читает JSON с `schema_version`, `intent`, `strategy`, `direct_on_failure`, `udp_allowlist`; отсутствие файла — штатный первый запуск с defaults в памяти; невалидный JSON не завершает демон | `[Р]` | defaults-файл и `settings.json` ещё не созданы; текущий код читает `config.json`, а не утверждённый `settings.json` |
+| `internal/config/config.go` | Читает JSON с `schema_version`, `intent`, `strategy`, `direct_on_failure`, `udp_allowlist`; отсутствие файла — штатный первый запуск с defaults в памяти; невалидный JSON не завершает демон | `[Р]` | после R3 (`internal/bootstrap`, `internal/config`) код читает и создаёт `/etc/vpnmanager/settings.json`, `config.json` мигрируется однократно с резервной копией; создание выполняет Bootstrap/Storage, а не init-скрипт |
 | `files/vpnmanager.config` | Старый UCI-файл | `[Р]` | В v1 не поставляется; не должен попасть в Test Build или APK |
 | `tools/` | Каталог отсутствует | `[Р]` | `test-install.sh`, `test-remove.sh`, manifest и общие библиотеки ещё не реализованы |
-| defaults | `/usr/share/vpnmanager/defaults/settings.json` отсутствует | `[Р]` | Первый запуск сейчас не может создать рабочую настройку из утверждённого defaults |
+| defaults | Исторически отсутствовал; после R3 поставляется `files/usr/share/vpnmanager/defaults/settings.json` | `[Р]` | Утверждённый defaults существует; ранняя инициализация `settings.json` выполняется Bootstrap/Storage (см. §4.3) |
 | APK/Makefile | Пакетного `Makefile` и APK нет | `[Р]` | Порядок APK hooks и владение файлами описываются как проект `[П]`/`[Т]`, а не как проверенный факт |
 | `flock`, gRPC, сеть | В коде отсутствуют | `[Р]` | Спецификация задаёт контракт, но не подтверждает его реализацию |
 
 ### 2.2. Расхождения, которые нельзя молча переносить в №72
 
-1. **Пути init-скрипта.** `-config /etc/vpnmanager/config.json` и `-state-dir /var/lib/vpnmanager` противоречат утверждённым `/etc/vpnmanager/settings.json` и `/etc/vpnmanager/`. В №72 init-скрипт и флаги `vpnmand` должны быть приведены к утверждённой модели; это не делается в №71.
-2. **Таймаут завершения.** `Core.Stop` — до 10 с, затем ожидание ubus — до 5 с. Без `procd_set_param term_timeout` procd по умолчанию может отправить `SIGKILL` через 5 с. Нужен явный `term_timeout` с запасом; предлагается 20 с `[П]`.
-3. **Reload-триггер.** `procd_add_reload_trigger "vpnmanager"` рассчитан на UCI-конфигурацию, которой в v1 нет. Триггер нужно убрать; reload должен опираться только на `procd_set_param file` для `settings.json`.
-4. **Defaults.** Код умеет возвращать defaults в памяти, но файла defaults нет. Init-скрипт не может создать `settings.json` без него.
-5. **`settings.json` vs `config.json`.** Переименование пути — не косметика: это изменение контракта init-скрипта, defaults и документации. Оно должно быть выполнено согласованно в №72.
+1. **Пути init-скрипта.** Историческое расхождение (`-config /etc/vpnmanager/config.json`, `-state-dir /var/lib/vpnmanager`) **закрыто в R3 (№75)**: init и CLI используют `/etc/vpnmanager/settings.json` и `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не используется; legacy `config.json` мигрируется однократно с резервной копией.
+2. **Таймаут завершения.** `Core.Stop` — до 10 с, затем ожидание ubus — до 5 с. Явный `procd_set_param term_timeout 20` **добавлен** (решение владельца). Фактическое поведение под procd — E-05, остается `[Т]`/BLOCKED.
+3. **Reload-триггер.** UCI-триггер **удалён**; reload опирается только на `procd_set_param file` для `settings.json`.
+4. **Defaults.** Файл defaults создан и поставляется; рабочую настройку из него создаёт Bootstrap/Storage при ранней инициализации демона, не init-скрипт.
+5. **`settings.json` vs `config.json`.** Переименование выполнено согласованно: init, CLI, defaults и документация используют `settings.json`; миграция однократная, с резервной копией.
 
 ## 3. Компоненты и ответственность
 
@@ -168,14 +168,12 @@ USE_PROCD=1
 
 PROG=/usr/sbin/vpnmand
 CONFIG=/etc/vpnmanager/settings.json
-DATA_DIR=/etc/vpnmanager
 RUNTIME_DIR=/tmp/vpnmanager
 LOG_DIR=/var/log/vpnmanager
 LOCK_DIR=/var/run/vpn-manager
 
 procd_set_param command "$PROG" \
     -config "$CONFIG" \
-    -state-dir "$DATA_DIR" \
     -runtime-dir "$RUNTIME_DIR" \
     -log-level info
 procd_set_param respawn 3600 5 5
@@ -185,7 +183,7 @@ procd_set_param stderr 1
 procd_set_param file "$CONFIG"
 ```
 
-Это проект, а не изменённый файл. Точные имена флагов `vpnmand` (`-state-dir`, `-runtime-dir`) должны быть окончательно закреплены в №72; важно, чтобы `-state-dir` указывал на `/etc/vpnmanager`, а runtime — на `/tmp/vpnmanager`, а не на `/var/lib/vpnmanager`.
+Это проект, а не изменённый файл. Реализация R3 (№75) закрепила ровно эти флаги: `-config /etc/vpnmanager/settings.json` и `-runtime-dir /tmp/vpnmanager`; `-state-dir` и `/var/lib/vpnmanager` не используются. Постоянные данные адресует `-config` (файл), runtime — `-runtime-dir`; второго каталога постоянного состояния нет (`DATA_DIR` в скрипте не нужен).
 
 `term_timeout 20` `[П]` покрывает:
 
@@ -201,11 +199,10 @@ procd_set_param file "$CONFIG"
 2. Проверить, что `/etc/vpnmanager` — реальный каталог, не символическая ссылка; если отсутствует — создать `0700 root:root`; если существует с другим владельцем — отказаться.
 3. Проверить/исправить права каталога на `0700`, если владелец root и это безопасно.
 4. Если `settings.json` отсутствует:
+   - init **не создаёт** файл: ранняя инициализация настроек принадлежит Bootstrap/Storage (утверждённый инвариант);
    - проверить `/usr/share/vpnmanager/defaults/settings.json`: регулярный файл, не symlink, не пустой;
-   - создать временный файл в `/etc/vpnmanager` с `umask 077`;
-   - записать копию defaults, `chmod 0600`, `chown 0:0`, `sync`;
-   - атомарно установить его как `settings.json` **без перезаписи** (например, `ln` временного файла в целевое имя; при существующем целевом файле операция не должна заменить его);
-   - удалить временный файл, синхронизировать каталог.
+   - если defaults отсутствуют, повреждены или не читаются — `start` завершается ошибкой и не запускает демон с пустой/неполной настройкой;
+   - передать instance утверждённые пути; демон обязан создать `settings.json` из defaults до открытия API.
 5. Если `settings.json` существует:
    - это должен быть регулярный файл, не symlink; иначе отказ;
    - владелец root, права `0600`; при необходимости исправить права, но не содержимое;
@@ -216,7 +213,7 @@ procd_set_param file "$CONFIG"
 
 Если defaults отсутствуют, повреждены или не читаются, `start` должен завершиться ошибкой и **не** запускать демон с пустой/неполной настройкой. Это лучше, чем создать `settings.json` без обязательных полей.
 
-**Кто создаёт `settings.json`.** №52 §9.3 относит создание каталога данных к Storage/Xray Manager. №71 предлагает `[П]` первичное создание каталога и `settings.json` из defaults выполнять в init до запуска демона, чтобы `vpnmand` никогда не стартовал без настройки; это не меняет владельца каталога (root) и не создаёт второй источник defaults. Если владелец оставляет создание за Storage, init не должен создавать файл, а демон обязан создать его до открытия API; тогда контракт первого запуска и тесты нужно переписать. Решение зафиксировать до №72 (OQ-71-13).
+**Кто создаёт `settings.json` (OQ-71-13, закрыт).** Каталог `/etc/vpnmanager` готовит init (`0700 root:root`), но `settings.json` создаёт **Bootstrap/Storage** при ранней инициализации `vpnmand` — до открытия ubus API. Init не создаёт и не перезаписывает пользовательские данные; он только проверяет defaults и каталог и отказывается стартовать, если defaults непригодны. Это соответствует утверждённой модели: Storage — единственный писатель, defaults принадлежат пакету, второго источника defaults нет. Реализация — R3 (№75); install hook и порядок procd на SDK остаются `[Т]`.
 
 ### 4.4. Сигналы и завершение
 

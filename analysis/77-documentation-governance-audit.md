@@ -1,7 +1,8 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **increment 1 — governance foundation complete; normative translation
-in progress (1 of 14 documents). Task 77 is not yet complete.**
+Status: **increment 2 — governance foundation complete; Batch 1 normative
+translation complete (documents 10, 11, 12, 13, 14 and 16 of the 14 normative
+documents). Task 77 is not yet complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -38,12 +39,12 @@ Scope: documentation only. No source, build, runtime, Xray or router change.
 
 | Document | Lines | Cyrillic lines | Language status |
 |---|---:|---:|---|
-| `10-stage2-architecture.md` | 543 | 269 | RU — pending |
-| `11-stage2-component-contracts.md` | 458 | 234 | RU — pending |
-| `12-stage2-ubus-api.md` | 519 | 207 | RU — pending |
-| `13-stage2-data-models.md` | 374 | 177 | RU — pending |
-| `14-stage2-decisions.md` | 323 | 231 | RU — pending |
-| `16-user-decisions-1-82.md` | 216 | 149 | RU — pending |
+| `10-stage2-architecture.md` | 543 | 269 | **EN — translated (Batch 1)** |
+| `11-stage2-component-contracts.md` | 458 | 234 | **EN — translated (Batch 1)** |
+| `12-stage2-ubus-api.md` | 519 | 207 | **EN — translated (Batch 1)** |
+| `13-stage2-data-models.md` | 374 | 177 | **EN — translated (Batch 1)** |
+| `14-stage2-decisions.md` | 323 | 231 | **EN — translated (Batch 1)** |
+| `16-user-decisions-1-82.md` | 216 | 149 | **EN — translated (Batch 1)** |
 | `17-requirements-matrix.md` | 365 | 262 | RU — pending |
 | `18-priority-model.md` | 376 | 251 | RU — pending |
 | `20-state-machines.md` | 395 | 249 | RU — pending |
@@ -149,12 +150,12 @@ semantics. It is performed document by document so each result can be reviewed.
 | Document | Source Cyrillic lines | Status | Notes |
 |---|---:|---|---|
 | 22 | 103 | **Done** | All 30 distinct REQ IDs and all W-window references preserved (verified set equality) |
-| 10 | 269 | Pending | Architecture |
-| 11 | 234 | Pending | Component contracts |
-| 12 | 207 | Pending | API/ACL registry; 48-method table must remain intact |
-| 13 | 177 | Pending | Schemas and paths |
-| 14 | 231 | Pending | Decision register; decision statuses must remain verbatim in meaning |
-| 16 | 149 | Pending | 82 user decision rows |
+| 10 | 269 | **Done** | Architecture; superseded diagrams labelled, DNS removed, SID-only identity, storage writer/ownership split |
+| 11 | 234 | **Done** | Component contracts; 15 sections, 16 tables and 16 code blocks preserved; O-2 log model in §12/§13 |
+| 12 | 207 | **Done** | API/ACL registry; 13 objects and 48 methods intact, 5 JSON blocks parse, ACL matches §6 |
+| 13 | 177 | **Done** | Schemas and paths; 5 MB threshold replaced by fixed 1 MB (O-2) |
+| 14 | 231 | **Done** | Decision register; D-04/D-15 unchanged, D-02/D-03/D-09 partially superseded and labelled, §9 map corrected |
+| 16 | 149 | **Done** | All 82 user decision rows preserved in order; superseded sections retained with markers |
 | 17 | 262 | Pending | REQ registry and superseded list |
 | 18 | 251 | Pending | Traffic model |
 | 20 | 249 | Pending | State machines |
@@ -186,16 +187,16 @@ a documentation-only increment).
 
 ## 7. Remaining work and open items
 
-1. Translate the 13 remaining normative documents (10, 11, 12, 13, 14, 16, 17,
-   18, 20, 21, 23, 52, 71); document 22 is done. Then re-run link, ID and
-   Cyrillic checks.
+1. Translate the remaining normative documents (17, 18, 20, 21, 23, 52, 71);
+   document 22 and the Batch 1 set (10, 11, 12, 13, 14, 16) are done. Then re-run
+   link, ID and Cyrillic checks.
 2. Complete Phase 6 synchronization: report 73 still has a Russian body and is
    translated in Task 78; 75 and 76 are English apart from the documented
    "requires test" status markers in 75.
 3. Obtain owner review and acceptance of Task 77 before starting Task 78.
 4. Package dependency contradiction (`libubus`/`libubox`/`libblobmsg-json`) stays
-   open until verified in the OpenWrt SDK. `13-stage2-data-models.md` §8 also
-   still states a 5 MB user-configurable log threshold; see §9.4.
+   open until verified in the OpenWrt SDK. The 5 MB log threshold in
+   `13-stage2-data-models.md` §8 was corrected in Batch 1; see §9.4.
 5. No pull request was opened and none is required. The pushed branch is the
    review artifact, and its absence does not block inspection or acceptance.
 
@@ -261,13 +262,14 @@ per file, after the corrections:
 
 ### 9.4 Open discrepancy discovered in the ownership check
 
-`13-stage2-data-models.md` §8 still describes a 5 MB user-configurable rotation
-default and a user-facing threshold parameter. Owner decision O-2 and
+`13-stage2-data-models.md` §8 described a 5 MB user-configurable rotation default
+and a user-facing threshold parameter. Owner decision O-2 and
 `52-runtime-integration-plan.md` §9.6 fix the threshold at 1 MB for all three
-files and remove user configuration. The primary source for log thresholds and
-rotation mechanics is 52 §9.6; 13 §8 is stale. Neither document was edited in
-this pass, because both were outside its scope; the discrepancy is recorded in
-`00-README.md` §3 and must be corrected together with the translation of 13.
+files and remove user configuration. **Resolved in Batch 1:** the English revision
+of 13 §8 states the fixed 1 MB trigger, `daily` + `minsize`, one compressed copy
+per file, `copytruncate`, no manual clearing, and only the two Xray logs visible
+in the UI; the daemon log is rotated under the same model but not exposed. 52 §9.6
+remains the runtime owner of rotation mechanics and paths.
 
 ### 9.5 Checks performed
 
@@ -277,3 +279,48 @@ that exist, and the 14/13 arithmetic is consistent across §2.2, §5, §7 and §
 `22-scope-v1.md` has no diff and its REQ/D/Q/O/W/C3 ID sets are unchanged. The
 diff contains Markdown files only: no source, build, dependency, configuration or
 architecture change.
+
+## 10. Batch 1 normative translation (documents 10, 11, 12, 13, 14, 16)
+
+Batch 1 translated six normative documents and reconciled them against the
+approved U9 architecture and owner decisions. Structural counts were compared
+with `HEAD` before and after; Cyrillic was counted with the Unicode-aware scan and
+then re-counted after stripping the approved status markers `[У]`, `[П]`, `[Т]`,
+`[О]`, `[У+]`, `[З]`.
+
+| Document | Structural check | Cyrillic | Result |
+|---|---|---|---|
+| 10 | no edit required; text already English | 11, all inside markers | Russian prose outside markers: 0 |
+| 11 | 16 headings, 16 table rows, 16 fenced blocks (unchanged) | 10, all inside markers | 0 outside markers |
+| 12 | 30 headings, 152 table rows, 10 fenced blocks (unchanged) | 10, all inside markers | 0 outside markers; 5 JSON blocks parse |
+| 13 | 26 headings, 68 table rows, 16 fenced blocks (unchanged) | 22, all inside markers | 0 outside markers; 6 JSON blocks parse |
+| 14 | 19 headings unchanged; 185 → 192 table rows (7 preserved-decision rows added to the §9 map) | 88, all inside markers | 0 outside markers |
+| 16 | 18 headings, 115 table rows unchanged; 82 decision rows before and after | 86, all inside markers | 0 outside markers |
+
+Reconciliations applied in this batch:
+
+- **Storage and ownership.** Storage is the sole physical writer of persistent
+  files; logical owners (for example Xray Manager for `xray/config.json`) keep
+their ownership in 11 and 13.
+- **Identity.** SID-only identity in 11 §1/§2, 12 §9 and 14 S3-11; no UID,
+  peer-credential or `user`-field authority; no root CLI bypass.
+- **Logs.** O-2 applied consistently: three files rotated at a fixed 1 MB trigger,
+  one compressed copy per file, only the two Xray logs in the UI and API,
+  `get_rotation` read-only, no `set_rotation`, no manual clearing.
+- **Removed scope.** DNS, Blocklists, statistics, per-device fallback, Quick Block
+  and resource monitoring are marked superseded or removed in 11, 12, 13, 14 and
+  16; the six-tab UI replaces the seven-tab model in 11 §13 and 16 row 79.
+- **Decision map.** 14 §9 now maps DNS to S2-04/S2-05 and keeps S2-14 as
+  retention/tombstones; Blocklists map to S3-03…S3-07/S3-12; S3-08, S3-09 and
+  S3-11 are explicitly preserved.
+- **Event wording.** The 12 §5 state-event example uses `TRAFFIC_UNVERIFIED`; the
+  event name `subscription.update_failed` was aligned to `subscription.failed`.
+
+Synchronized alongside the batch: 52 §2.1 (CLI flags) and §7.2 (`settings.json`
+as the tracked file), 71 §2.1/§2.2/§4.2/§4.3 (current paths, `term_timeout 20`,
+no init-owned `settings.json`, OQ-71-13 closed), and 00 §3/§6 (log-threshold
+discrepancy resolved, Batch 1 status).
+
+Checks: `git diff --check` exit 0 on all changed files; no source, build, script,
+LuCI, package or configuration file changed. Not run: Markdown/Mermaid lint and
+independent translation review by a second reader.

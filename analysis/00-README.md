@@ -125,11 +125,12 @@ not redefine it.
 A single document remains the owner where it is genuinely the only source; the
 second document describes application, not a competing definition.
 
-**Known discrepancy (not resolved here).** `13-stage2-data-models.md` §8 still
-describes a 5 MB user-configurable rotation default, while owner decision O-2 and
-`52-...` §9.6 fix the threshold at 1 MB for all three files and remove user
-configuration. `52-...` §9.6 is current; 13 §8 needs correction in a later task,
-because 13 and 52 were out of scope for this documentation increment.
+**Log-threshold discrepancy (resolved in Batch 1).** `13-stage2-data-models.md`
+§8 previously described a 5 MB user-configurable rotation default, while owner
+decision O-2 and `52-...` §9.6 fix the threshold at 1 MB for all three files and
+remove user configuration. The Batch 1 English revision of 13 §8 now states the
+fixed 1 MB trigger, one compressed copy per file and only the two Xray logs in
+the UI; `52-...` §9.6 remains the runtime owner of rotation mechanics and paths.
 
 ### Document type
 
@@ -204,7 +205,12 @@ owner:
 
 ## 6. Documentation migration status
 
-Task 77 establishes the governance model, English policy and navigation. The
-canonical documents listed in §3 are being migrated to English document by
-document; a document remains authoritative until its English revision replaces
-it. Task 78 covers historical documents only after Task 77 is accepted.
+Task 77 establishes the governance model, English policy and navigation. **Batch 1
+is complete:** documents 10, 11, 12, 13, 14 and 16 are English, with decision
+status markers, IDs, tables, JSON/YAML examples and code identifiers preserved
+and the approved U9 reconciliation applied (Storage as sole physical writer with
+logical ownership retained, SID-only identity, the O-2 log model, and the removed
+DNS, Blocklists, statistics and resource-monitoring scope). Remaining normative
+documents — 17, 18, 20, 21, 23, 52 and 71 — are still Russian; a document remains
+authoritative until its English revision replaces it. Task 78 covers historical
+documents only after Task 77 is accepted.

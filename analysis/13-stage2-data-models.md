@@ -1,98 +1,98 @@
-# Документ №13. Этап 2: модели данных и состояний
+# Document №13. Stage 2: data and state models
 
-**Актуализация U9 (26.11.2026, ред. 2 — по итогам независимого ревью).** Документ приведён целиком к одной модели U9: удалены `DnsPolicy`, `BlocklistSource`/`Version`/`Entry`, `WhitelistEntry`, `SystemException`, `StatAggregate`, `JournalEvent`, файлы `dns.json`, `blocklists/`, `stats/`, `journal/events.log`, DNS в backup, DNS-цепочки и статистика. В `settings.json` не осталось `monitor`, `recovery` и `udp.mode`. Добавлены стратегия, ручной override, `direct_on_failure`, автообновление подписки и параметры ротации Xray-логов (§11). Уточнено правило сохранения override при обновлении подписки (§3).
+**U9 actualization (2026-11-26, rev. 2 — following independent review).** The document is brought entirely to the single U9 model: `DnsPolicy`, `BlocklistSource`/`Version`/`Entry`, `WhitelistEntry`, `SystemException`, `StatAggregate`, `JournalEvent`, the files `dns.json`, `blocklists/`, `stats/`, `journal/events.log`, DNS in backup, DNS chains and statistics are removed. `settings.json` no longer contains `monitor`, `recovery` or `udp.mode`. Strategy, manual override, `direct_on_failure`, subscription auto-update and the Xray log rotation parameters (§11) are added. The rule for preserving the override across a subscription update is refined (§3).
 
-Дата: 22.11.2026.
-Основание: D-09, D-10, D-13, D-14; документы №10–№12.
-Статусы: **[У]** утверждено, **[П]** предлагается, **[Т]** требует теста, **[О]** открытый вопрос.
-Кодирование не выполнялось.
+Date: 2026-11-22.
+Basis: D-09, D-10, D-13, D-14; documents №10–№12.
+Statuses: **[У]** approved, **[П]** proposed, **[Т]** requires testing, **[О]** open question.
+No coding was performed.
 
 ---
 
-## 1. Сущности
+## 1. Entities
 
-| Сущность | Назначение | Ключ | Хранение |
+| Entity | Purpose | Key | Storage |
 |---|---|---|---|
-| `Intent` | намерение пользователя (VPN вкл/выкл) | singleton | `/etc/vpnmanager/settings.json` |
-| `Settings` | общие настройки (стратегия, override, `direct_on_failure`, автообновление, UDP allowlist, логи) | singleton | там же |
-| `Subscription` | источник серверов | `sub_<id>` | `subscriptions.json` |
-| `Server` | узел подключения | `srv_<hash>` — только в текущем наборе | `servers.json` |
-| `Profile` | правила маршрутизации | `prf_<id>` | `profiles.json` |
-| `Assignment` | сервер → профиль, устройство → режим | составной | `assignments.json` |
-| `Device` | клиент LAN | MAC (нормализованный) | `devices.json` |
-| `UdpPolicy` | allowlist портов и диапазонов UDP | singleton | `settings.json` |
-| `Transaction` | применение конфигурации | `tx_<id>` | журнал фаз + `/tmp` |
-| `RuntimeState` | вычисленное состояние | singleton | `/tmp/vpnmanager` (не источник истины) |
-| `DeviceGroup` | группа устройств (без routing rules) | `grp_<id>` | `devices.json` |
-| `Overlay` | временный DIRECT устройства | `(mac, kind)` | `devices.json` |
-| `AuditEntry` | изменение настройки с источником | `seq` | `/etc/vpnmanager/audit.jsonl` |
+| `Intent` | user intent (VPN on/off) | singleton | `/etc/vpnmanager/settings.json` |
+| `Settings` | general settings (strategy, override, `direct_on_failure`, auto-update, UDP allowlist, logs) | singleton | same file |
+| `Subscription` | source of servers | `sub_<id>` | `subscriptions.json` |
+| `Server` | connection node | `srv_<hash>` — within the current set only | `servers.json` |
+| `Profile` | routing rules | `prf_<id>` | `profiles.json` |
+| `Assignment` | server → profile, device → mode | composite | `assignments.json` |
+| `Device` | LAN client | MAC (normalized) | `devices.json` |
+| `UdpPolicy` | allowlist of UDP ports and ranges | singleton | `settings.json` |
+| `Transaction` | configuration apply | `tx_<id>` | phase journal + `/tmp` |
+| `RuntimeState` | computed state | singleton | `/tmp/vpnmanager` (not a source of truth) |
+| `DeviceGroup` | device group (without routing rules) | `grp_<id>` | `devices.json` |
+| `Overlay` | temporary DIRECT for a device | `(mac, kind)` | `devices.json` |
+| `AuditEntry` | settings change with its source | `seq` | `/etc/vpnmanager/audit.jsonl` |
 
-**Удалённые сущности (superseded U9, сохранены как история):** `DnsPolicy` и `dns.json`; `BlocklistSource`, `BlocklistVersion`, `BlocklistEntry`, `WhitelistEntry`, `SystemException`; `StatAggregate` и `stats/`; `JournalEvent` и `journal/events.log`. Соответствующих файлов, полей и API нет (№17 §15, №22 §5).
+**Removed entities (superseded U9, kept as history):** `DnsPolicy` and `dns.json`; `BlocklistSource`, `BlocklistVersion`, `BlocklistEntry`, `WhitelistEntry`, `SystemException`; `StatAggregate` and `stats/`; `JournalEvent` and `journal/events.log`. There are no corresponding files, fields or API (№17 §15, №22 §5).
 
-**Правило:** секреты (UUID, ключи, URL с токеном) хранятся только в `servers.json`/`subscriptions.json` с правами 0600 и никогда не попадают в журналы, отчёты и API после сохранения.
+**Rule:** secrets (UUIDs, keys, URLs with a token) are stored only in `servers.json`/`subscriptions.json` with mode 0600 and never reach logs, reports or the API after saving.
 
 ---
 
-## 2. Файлы и раскладка
+## 2. Files and layout
 
 ```text
 /etc/vpnmanager/
-  schema.json            # версия схемы, миграции
-  settings.json          # intent + общие настройки (стратегия, override, UDP allowlist, логи)
-  subscriptions.json     # источники (URL с токеном)
-  servers.json           # серверы + секреты (0600)
-  profiles.json          # профили
-  assignments.json       # назначения
-  devices.json           # устройства, режимы, временный DIRECT
-  audit.jsonl            # аудит изменений настроек (ротация, без секретов)
-  last-good/             # последняя рабочая конфигурация + правила
-  backup/                # архивы (0600)
-  xray/config.json       # постоянная сгенерированная конфигурация Xray (0600, root:root)
+  schema.json            # schema version, migrations
+  settings.json          # intent + general settings (strategy, override, UDP allowlist, logs)
+  subscriptions.json     # sources (URL with token)
+  servers.json           # servers + secrets (0600)
+  profiles.json          # profiles
+  assignments.json       # assignments
+  devices.json           # devices, modes, temporary DIRECT
+  audit.jsonl            # settings change audit (rotated, no secrets)
+  last-good/             # last working configuration + rules
+  backup/                # archives (0600)
+  xray/config.json       # permanent generated Xray configuration (0600, root:root)
 /usr/share/vpnmanager/defaults/
-  settings.json          # встроенные defaults пакета (без секретов)
+  settings.json          # built-in package defaults (no secrets)
 /etc/logrotate.d/
-  vpnmanager             # ротация журнала демона и двух Xray-логов (файл проекта)
+  vpnmanager             # rotation of the daemon log and the two Xray logs (project file)
 /var/log/vpnmanager/
-  vpnmanager.log         # журнал демона
+  vpnmanager.log         # daemon log
   xray/access.log        # Xray access log
   xray/error.log         # Xray error log
 /tmp/vpnmanager/
-  runtime.json           # снимок признаков (не переживает ребут)
-  tx/<tx_id>.json        # журнал фаз
+  runtime.json           # signal snapshot (does not survive a reboot)
+  tx/<tx_id>.json        # phase journal
 ```
 
-**Удалено (superseded U9):** `dns.json`, `dnsmasq.d/`, `blocklists/`, `stats/`, `journal/events.log`.
+**Removed (superseded U9):** `dns.json`, `dnsmasq.d/`, `blocklists/`, `stats/`, `journal/events.log`.
 
-**Атомарная запись:** временный файл в том же каталоге → `fsync` → `rename` → `fsync` каталога. Права: каталог 0700, файлы с секретами 0600, остальные 0644.
-**Единственный писатель:** Storage; модули не пишут файлы напрямую.
-**Запрещено:** хранить истину о состоянии только в `/tmp`; считать `state.json` доказательством работы VPN.
+**Atomic write:** temporary file in the same directory → `fsync` → `rename` → `fsync` of the directory. Modes: directory 0700, files with secrets 0600, the rest 0644.
+**Single writer:** Storage; modules do not write files directly.
+**Forbidden:** keeping the truth about state only in `/tmp`; treating `state.json` as proof that the VPN works.
 
 ---
 
-## 3. Внутренний ID сервера и сохранение ручного override
+## 3. Internal server ID and manual override preservation
 
-**Актуализация U9.** `srv_id` — идентификатор **в текущем сохранённом наборе**, а не межверсийная идентичность.
+**U9 actualization.** `srv_id` is an identifier **within the current saved set**, not cross-version identity.
 
-1. `srv_id` нужен для ссылки на сервер в текущем наборе: отображение, правила интерфейса, ручной override.
-2. При успешном обновлении подписки набор и его `srv_id` создаются **заново**. Постоянная идентичность сервера между версиями подписки не поддерживается.
-3. `identity_fields`, `credential_fingerprint`, 90-дневная история идентичностей, «автоматическое восстановление изменённых серверов» и нечёткое сопоставление **не используются**.
-4. Идентичность **устройства** (MAC) определяется отдельно и к ID сервера отношения не имеет.
+1. `srv_id` is needed to reference a server in the current set: display, interface rules, manual override.
+2. On a successful subscription update the set and its `srv_id` values are created **anew**. Persistent server identity across subscription versions is not supported.
+3. `identity_fields`, `credential_fingerprint`, the 90-day identity history, "automatic restoration of changed servers" and fuzzy matching are **not used**.
+4. **Device** identity (MAC) is determined separately and has nothing to do with the server ID.
 
-### 3.1 Правило ручного override при успешном обновлении
+### 3.1 Manual override rule on a successful update
 
-Ручной выбор **сохраняется**, пока выбранный сервер остаётся в новой подписке; сброс в `auto` — только если сервер исчез. Для этого в рамках одного обновления выполняется минимальное точное сравнение:
+The manual selection is **preserved** while the selected server remains in the new subscription; it is reset to `auto` only if the server is gone. For that, a minimal exact comparison is performed within a single update:
 
-1. Перед заменой набора вычисляется **нормализованная конфигурация подключения** закреплённого сервера: `protocol`, `host` (нижний регистр, без завершающей точки), `port` (с подставленным значением по умолчанию), `transport`, `security`, `sni` (нижний регистр), `path`/`host` для ws/grpc, REALITY `public_key`, `fingerprint`.
-2. Те же поля вычисляются для каждого сервера нового набора. Сравнение — точное равенство нормализованных значений (после trim); хэш SHA-256 используется только как ключ сравнения.
-3. **Не сравниваются:** отображаемое имя, `order`, `first_seen`/`last_seen`, `subscription_id`, `restricted`, UUID/пароль пользователя. Смена ключа доступа у того же узла не считается исчезновением сервера; смена адреса, порта, протокола, транспорта, SNI или REALITY-ключа — считается.
-4. Если найдено ровно одно совпадение — `mode` остаётся `manual`, `manual_server_id` перепривязывается к новому `srv_id`, публикуется `override.preserved`. Если совпадений несколько (полностью одинаковые конфигурации), берётся первый в новом наборе: записи взаимозаменяемы, выбор детерминирован.
-5. Если совпадений нет — `mode` становится `auto`, `manual_server_id` очищается, публикуется `override.reset` с причиной `server_absent`.
-6. Сравнение выполняется только в памяти в ходе текущего обновления; его результат не хранится как история, не архивируется и не влияет на `srv_id` других серверов.
-7. Настройки, ссылающиеся на удалённый `srv_id`, отклоняются валидацией.
+1. Before the set is replaced, the **normalized connection configuration** of the pinned server is computed: `protocol`, `host` (lower case, no trailing dot), `port` (with the default substituted), `transport`, `security`, `sni` (lower case), `path`/`host` for ws/grpc, REALITY `public_key`, `fingerprint`.
+2. The same fields are computed for every server of the new set. Comparison is exact equality of the normalized values (after trim); the SHA-256 hash is used only as a comparison key.
+3. **Not compared:** display name, `order`, `first_seen`/`last_seen`, `subscription_id`, `restricted`, the user's UUID/password. Changing the access key of the same node is not treated as the server disappearing; changing the address, port, protocol, transport, SNI or REALITY key is.
+4. If exactly one match is found, `mode` stays `manual`, `manual_server_id` is rebound to the new `srv_id`, and `override.preserved` is published. If several match (fully identical configurations), the first one in the new set is taken: the records are interchangeable and the choice is deterministic.
+5. If there is no match, `mode` becomes `auto`, `manual_server_id` is cleared, and `override.reset` is published with reason `server_absent`.
+6. The comparison runs in memory only during the current update; its result is not stored as history, not archived and does not affect the `srv_id` of other servers.
+7. Settings referring to a removed `srv_id` are rejected by validation.
 
-**Критерий:** обновление с другим порядком серверов сохраняет override; обновление без закреплённого сервера сбрасывает его в `auto`; никакое поле не хранит fingerprint для сравнения версий.
+**Criterion:** an update with a different server order preserves the override; an update without the pinned server resets it to `auto`; no field stores a fingerprint for version comparison.
 
-## 4. Схемы (сокращённо)
+## 4. Schemas (abridged)
 
 ### 4.1 `settings.json`
 
@@ -110,9 +110,9 @@
 }
 ```
 
-`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` имеет смысл только при `manual` и ссылается на `srv_id` текущего набора. `direct_on_failure` — глобальная настройка, по умолчанию `true`. `udp.allowlist` — единственный параметр UDP. Интервалы Observatory и пороги отказов в настройках приложения отсутствуют: они принадлежат Xray (`probeInterval`, `enableConcurrency`). Порог ротации логов в настройках также отсутствует: он фиксирован (1 MB на каждый из трёх файлов, O-2), `get_rotation` только читает значение, `set_rotation` удалён.
+`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is meaningful only under `manual` and references a `srv_id` of the current set. `direct_on_failure` is a global setting, `true` by default. `udp.allowlist` is the only UDP parameter. Observatory intervals and failure thresholds are absent from application settings: they belong to Xray (`probeInterval`, `enableConcurrency`). The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed.
 
-### 4.2 `servers.json` (фрагмент)
+### 4.2 `servers.json` (fragment)
 
 ```json
 {
@@ -139,7 +139,7 @@
 }
 ```
 
-Секреты адресуются по `secret:<n>` и хранятся в защищённой секции файла; API возвращает только `has_credentials: true`. Поля здоровья сервера, приоритета и `last_working_server` отсутствуют.
+Secrets are addressed by `secret:<n>` and stored in a protected section of the file; the API returns only `has_credentials: true`. Server health fields, priority and `last_working_server` are absent.
 
 ### 4.3 `profiles.json`
 
@@ -159,7 +159,7 @@
 }
 ```
 
-Блокирующего уровня в профиле нет: допустимы только `direct` и `proxy`. UDP-режим в профиле не задаётся — UDP определяется уровнем L2 (allowlist) модели №18.
+A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP mode is not set in a profile — UDP is determined by the L2 level (allowlist) of the model in №18.
 
 ### 4.4 `devices.json` (U9)
 
@@ -168,7 +168,7 @@
   "devices": [
     {
       "id": "aa:bb:cc:dd:ee:ff",
-      "label": "Телевизор",
+      "label": "TV",
       "mode": "always_direct",
       "temp_direct": { "expires": null },
       "group": "media",
@@ -180,195 +180,195 @@
 }
 ```
 
-| Поле | Смысл | Ограничения |
+| Field | Meaning | Constraints |
 |---|---|---|
-| `id` | MAC-адрес | не меняется при переименовании; авто-объединение запрещено |
-| `label` | пользовательская метка | приоритет над DHCP hostname |
-| `mode` | `follow` или `always_direct` | меняет только пользователь |
-| `temp_direct.expires` | overlay до указанного времени; `null` — бессрочно | истечение не меняет `mode` |
-| `group` | группа (массовые операции) | не влияет на маршрутизацию |
-| `profile_id` | профиль устройства или `null` | независим от подписки |
+| `id` | MAC address | unchanged on rename; automatic merging is forbidden |
+| `label` | user label | takes precedence over the DHCP hostname |
+| `mode` | `follow` or `always_direct` | changed by the user only |
+| `temp_direct.expires` | overlay until the given time; `null` — indefinite | expiry does not change `mode` |
+| `group` | group (bulk operations) | does not affect routing |
+| `profile_id` | the device's profile or `null` | independent of the subscription |
 
-**Удалённые поля (superseded U9):** `proxy_fallback` (заменено глобальным `direct_on_failure`), `last_working_server` (выбор сервера выполняет Xray), `blocklist_set`, `temp_blocklist_off`, DNS-атрибуция устройства.
+**Removed fields (superseded U9):** `proxy_fallback` (replaced by the global `direct_on_failure`), `last_working_server` (server selection is performed by Xray), `blocklist_set`, `temp_blocklist_off`, device DNS attribution.
 
-### 4.5 `state.json` (подсказка, не истина)
+### 4.5 `state.json` (a hint, not the truth)
 
 ```json
 {"schema_version":1,"intent":"enabled","config_state":"Applied","last_tx":"tx_…","updated":1795344000000}
 ```
 
-При старте `state.json` **не** делает систему `ACTIVE`: состояние пересчитывается по шести признакам (D-14). Поля здоровья сервера и статистики в нём отсутствуют.
+At startup `state.json` does **not** make the system `ACTIVE`: the state is recomputed from six signals (D-14). Server health and statistics fields are absent from it.
 
 ---
 
-## 5. Машины состояний
+## 5. State machines
 
-### 5.1 Подписка
+### 5.1 Subscription
 
 ```mermaid
 stateDiagram-v2
     [*] --> never_updated
     never_updated --> updating: add/update
-    updating --> ok: разбор успешен
-    updating --> failed: сеть/формат
-    ok --> stale: истёк TTL
+    updating --> ok: parse succeeded
+    updating --> failed: network/format
+    ok --> stale: TTL expired
     stale --> updating: update
     failed --> updating: retry
-    ok --> restricted: признак провайдера
-    restricted --> ok: признак снят
+    ok --> restricted: provider flag
+    restricted --> ok: flag cleared
 ```
 
-Правило: `failed`/`stale` не удаляют серверы и не меняют активный сервер.
+Rule: `failed`/`stale` do not delete servers and do not change the active server.
 
-### 5.2 Здоровье сервера — **не хранится (superseded U9)**
+### 5.2 Server health — **not stored (superseded U9)**
 
-Приложение не хранит состояние доступности серверов: нет `server_health`, `suspect`/`degraded`/`unavailable`, счётчиков отказов, `last_working_server` и административного исключения как отдельной модели здоровья.
+The application does not store server availability state: there is no `server_health`, no `suspect`/`degraded`/`unavailable`, no failure counters, no `last_working_server` and no administrative exclusion as a separate health model.
 
-Источник доступности — штатный Xray Observatory через локальный gRPC `ObservatoryService.GetOutboundStatus` (OQ-14, вариант B, 27.11.2026). Приложение отображает то, что сообщает Xray, и не выводит собственных порогов.
+The availability source is the standard Xray Observatory through the local gRPC `ObservatoryService.GetOutboundStatus` (OQ-14, variant B, 2026-11-27). The application displays what Xray reports and does not derive its own thresholds.
 
-Данные наблюдения — **транзиентные**: они живут в памяти с TTL (per-outbound, по собственному `last_try_time`; правила смешанной свежести списка — №20 §7.2) и не сохраняются в `state.json`/`servers.json` как здоровье сервера. Перезапуск приложения или Xray не создаёт историю доступности; после рестарта состояние — «нет данных» до первого цикла. Состояния сервиса (`FALLBACK_DIRECT`, `FALLBACK_BLOCK`) описаны в №20 §3, относятся к сервису, а не к серверу, и публикуются как производные (№12 §4.1).
+Observation data is **transient**: it lives in memory with a TTL (per outbound, by its own `last_try_time`; the mixed-freshness rules for the list are in №20 §7.2) and is not saved into `state.json`/`servers.json` as server health. A restart of the application or of Xray does not create an availability history; after a restart the state is "no data" until the first cycle. The service states (`FALLBACK_DIRECT`, `FALLBACK_BLOCK`) are described in №20 §3, belong to the service rather than to a server, and are published as derived (№12 §4.1).
 
-**Критерий:** в `state.json`, `servers.json` и runtime нет полей здоровья сервера; перезапуск приложения не создаёт «историю здоровья».
+**Criterion:** `state.json`, `servers.json` and runtime contain no server health fields; restarting the application does not create a "health history".
 
-### 5.3 Профиль
+### 5.3 Profile
 
-`draft → saved → applied`; `saved → pending_reconnect` при активном VPN без разрыва (D-13); `invalid` — при ошибке валидации, не заменяет рабочий.
+`draft → saved → applied`; `saved → pending_reconnect` while the VPN is active without a disconnect (D-13); `invalid` — on a validation error, does not replace the working one.
 
-### 5.4 Транзакция
+### 5.4 Transaction
 
-`PREPARE → VALIDATE → PREFLIGHT → STAGE → START → APPLY → TRIAL → COMMIT`, ветка `ROLLBACK`. Незавершённая при старте → recovery (документ №10 §7.3).
+`PREPARE → VALIDATE → PREFLIGHT → STAGE → START → APPLY → TRIAL → COMMIT`, with a `ROLLBACK` branch. Unfinished at startup → recovery (document №10 §7.3).
 
-### 5.5 Устройство
+### 5.5 Device
 
-`unknown → online ⇄ offline`; `merged` — объединение алиасов; `forgotten` — удаление записи с подтверждением.
+`unknown → online ⇄ offline`; `merged` — merging aliases; `forgotten` — deleting a record with confirmation.
 
 ---
 
-## 6. Лимиты и хранение
+## 6. Limits and storage
 
-| Объект | Лимит | Обоснование | Статус |
+| Object | Limit | Rationale | Status |
 |---|---|---|---|
-| Серверы | 512 | RAM/время старта | [П], проверить |
-| Подписки | 16 | практика | [П] |
-| Профили | 64 | практика | [П] |
-| Устройства | 256 | DHCP-пул/типичная LAN | [П] |
-| Offline-устройства | 90 дней | удобство | [П] |
-| Tombstone сервера | 30 дней | целостность назначений | [П] |
-| UDP allowlist: записей | 256 | размер правила | [П] |
-| Журналы | 3 файла × 1 MB + сжатый архив на файл | RAM (`/var` → `/tmp`) | [У] O-2; расход RAM — W-15 |
-| Порог ротации | 1 MB, фиксирован | временное место для копии и сжатия | [У] O-2; не настраивается |
-| Архивных копий на файл | 1 | место на flash | [У] |
-| Аудит: записей | 20 000 + ротация | Flash | [П] |
-| Backup | ≤ 1 МБ | состав D-10 | [П], W-08 |
+| Servers | 512 | RAM/startup time | [П], to be verified |
+| Subscriptions | 16 | practice | [П] |
+| Profiles | 64 | practice | [П] |
+| Devices | 256 | DHCP pool/typical LAN | [П] |
+| Offline devices | 90 days | convenience | [П] |
+| Server tombstone | 30 days | assignment integrity | [П] |
+| UDP allowlist: entries | 256 | rule size | [П] |
+| Logs | 3 files × 1 MB + one compressed archive per file | RAM (`/var` is tmpfs) | [У] O-2; RAM use is W-15 |
+| Rotation threshold | 1 MB, fixed | temporary space for the copy and compression | [У] O-2; not configurable |
+| Archived copies per file | 1 | flash space | [У] |
+| Audit: entries | 20 000 + rotation | flash | [П] |
+| Backup | ≤ 1 MB | composition per D-10 | [П], W-08 |
 
-При переполнении — отказ с понятной ошибкой, без молчаливого удаления пользовательских данных. Порог ротации утверждён (O-2) и не является пользовательской настройкой: диапазона значений нет, произвольное значение не подставляется; фактическое потребление места и RAM остаётся проверкой W-15.
+On overflow — a refusal with a clear error, without silently deleting user data. The rotation threshold is approved (O-2) and is not a user setting: there is no value range and no arbitrary value is substituted; actual flash and RAM consumption remains W-15 verification.
 
 ---
 
-## 7. Backup и restore (D-10)
+## 7. Backup and restore (D-10)
 
-**Состав:** `settings.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `schema.json`.
-**Исключено:** GeoIP/GeoSite, журналы, `/tmp`, runtime, любые временные файлы, `audit.jsonl`, `last-good/`, `backup/`.
-**Формат:** `tar.gz` с `manifest.json`:
+**Composition:** `settings.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `schema.json`.
+**Excluded:** GeoIP/GeoSite, logs, `/tmp`, runtime, any temporary files, `audit.jsonl`, `last-good/`, `backup/`.
+**Format:** `tar.gz` with `manifest.json`:
 
 ```json
 {"schema_version":1,"created":1795344000000,"app_version":"…","files":["…"],"sha256":"…"}
 ```
 
-**Правила:**
-1. Архив без шифрования (D-10), права 0600, UI предупреждает о секретах.
-2. Restore проверяет `schema_version` и хэши; несовместимая версия → отказ с причиной.
-3. Restore не активирует конфигурацию автоматически: после импорта требуется `apply` с валидацией.
-4. Перед restore создаётся автоматическая копия текущего состояния.
-5. Восстановление не перезаписывает аудит и не меняет системные файлы OpenWrt.
-6. DNS-файлов и списков Blocklists в архиве нет.
+**Rules:**
+1. The archive is not encrypted (D-10), mode 0600, the UI warns about secrets.
+2. Restore validates `schema_version` and hashes; an incompatible version → refusal with a reason.
+3. Restore does not activate the configuration automatically: after an import an `apply` with validation is required.
+4. An automatic copy of the current state is created before a restore.
+5. A restore does not overwrite the audit and does not change OpenWrt system files.
+6. The archive contains no DNS files and no Blocklists lists.
 
 ---
 
-## 8. Логи Xray и аудит настроек
+## 8. Xray logs and settings audit
 
-### 8.1 Два Xray-лога
+### 8.1 Three rotated files — two Xray logs in the UI
 
-| Аспект | Правило |
+| Aspect | Rule |
 |---|---|
-| Файлы | только `access.log` и `error.log`; других логов в UI нет |
-| `logLevel` | штатные значения Xray: `debug`, `info`, `warning`, `error`, `none` |
-| Просмотр | 20 / 50 / 100 последних строк |
-| Ротация | штатный `logrotate`, отдельный файл конфигурации проекта, суточный запуск |
-| Директивы | `daily` + `minsize <порог>M`; `size` не используется, чтобы не переопределять суточный интервал |
-| Порог | общий пользовательский параметр в MB, по умолчанию 5; применяется к каждому файлу независимо |
-| Архив | ровно одна сжатая копия на файл; при следующей ротации заменяется |
-| Режим | `copytruncate`; Xray не перезапускается |
-| Ручная очистка | отсутствует |
-| Ошибка ротации | фиксируется в диагностике; исходный лог не повреждается, Xray не останавливается |
+| Files | the two Xray logs `access.log` and `error.log` are visible in the UI; the daemon log `vpnmanager.log` is rotated under the same model but is not shown there |
+| `logLevel` | standard Xray values: `debug`, `info`, `warning`, `error`, `none` |
+| Viewing | the last 20 / 50 / 100 lines |
+| Rotation | standard `logrotate`, a dedicated project configuration file, daily run |
+| Directives | `daily` + `minsize 1M`; `size` is not used, so the daily interval is not overridden |
+| Threshold | fixed 1 MB for each of the three files (O-2); not a setting and not exposed in the UI or the API |
+| Archive | exactly one compressed copy per file; replaced on the next rotation |
+| Mode | `copytruncate`; Xray is not restarted |
+| Manual clearing | absent |
+| Rotation error | recorded in diagnostics; the source log is not damaged and Xray is not stopped |
 
-**Ограничения, которые нельзя замалчивать:**
-1. `daily` + `minsize` означает: ротация не чаще одного раза в сутки и только если файл превысил порог. Комбинация `daily` + `size` запрещена: `size` переопределяет временной интервал.
-2. `copytruncate` копирует файл, затем усекает его. Между копированием и усечением есть короткое окно, в котором часть новых записей может быть потеряна. Нулевая потеря не обещается.
-3. Для копии и сжатия нужно временное место; при нехватке места ротация завершается ошибкой, исходный лог остаётся целым.
+**Limitations that must not be glossed over:**
+1. `daily` + `minsize` means: rotation no more than once a day and only if the file exceeded the threshold. The `daily` + `size` combination is forbidden: `size` overrides the time interval.
+2. `copytruncate` copies the file and then truncates it. Between the copy and the truncation there is a short window in which some new records may be lost. Zero loss is not promised.
+3. The copy and compression need temporary space; if space runs out, rotation fails with an error and the source log stays intact.
 
-**Где применяется маскирование.** Артефакты различаются, и правило у них не одно:
+**Where masking applies.** The artifacts differ and do not share a single rule:
 
-| Артефакт | Кто создаёт | Маскирование |
+| Artifact | Created by | Masking |
 |---|---|---|
-| `access.log`, `error.log` | процесс Xray | приложением не выполняется — оно не в цепочке записи; сырые логи считаются чувствительными |
-| показ последних строк в UI | приложение | ограничение объёма; удаление секретов из сырого файла не обещается |
-| аудит настроек | демон | до записи: токены, UUID, ключи, пароли, приватные параметры |
-| снимок статуса и текст ошибок приложения | демон | до записи и до показа предпросмотра |
-| диагностический экспорт | демон | при формировании, до предпросмотра (REQ-171) |
+| `access.log`, `error.log` | the Xray process | not performed by the application — it is not in the write path; raw logs are treated as sensitive |
+| display of the last lines in the UI | the application | volume limit only; removing secrets from the raw file is not promised |
+| settings audit | the daemon | before writing: tokens, UUIDs, keys, passwords, private parameters |
+| status snapshot and application error text | the daemon | before writing and before showing the preview |
+| diagnostic export | the daemon | when it is built, before the preview (REQ-171) |
 
-Маскирование IP **не удаляет доменные имена**: в `access.log` имена и адреса назначения присутствуют по определению. Поэтому включение его содержимого в экспорт регулируется отдельно (REQ-171) и по умолчанию не выполняется.
+IP masking **does not remove domain names**: in `access.log` destination names and addresses are present by definition. Including its content in an export is therefore governed separately (REQ-171) and is not done by default.
 
-**Диагностический экспорт (U9-H).** Состав фиксирован: снимок `status` и признаков, версии Xray и прошивки, конфигурация без секретов, результат ротации, последние N строк `error.log`. `access.log` по умолчанию **не включается**: он содержит адреса и домены назначения. Экспорт выполняется только по явному действию пользователя, с предпросмотром и подтверждением; автоотправки и сетевого получателя нет. Маскирование IP **не удаляет доменные имена** — они удаляются или обобщаются отдельно (№20 §7.1, REQ-171).
+**Diagnostic export (U9-H).** The composition is fixed: a snapshot of `status` and the signals, the Xray and firmware versions, the configuration without secrets, the rotation result, the last N lines of `error.log`. `access.log` is **not included** by default: it contains destination addresses and domains. The export runs only on an explicit user action, with a preview and confirmation; there is no automatic sending and no network recipient. IP masking **does not remove domain names** — those are removed or generalized separately (№20 §7.1, REQ-171).
 
-### 8.2 Аудит настроек
+### 8.2 Settings audit
 
-JSONL, append-only: `seq`, `ts`, `actor` (проверенный субъект), `source` (`luci|import|automatic|recovery|api`), `object`, `field`, `old`, `new`, `result`, `undoable`, `tx_id`.
-**Правила:** секреты маскируются до записи; Undo возможен только для `undoable` и только при отсутствии зависимостей; критический автоматический rollback — отдельный тип записи, не Undo. Аудит не переписывается задним числом и не удаляется пользователем через UI (только ротация).
+JSONL, append-only: `seq`, `ts`, `actor` (the verified subject), `source` (`luci|import|automatic|recovery|api`), `object`, `field`, `old`, `new`, `result`, `undoable`, `tx_id`.
+**Rules:** secrets are masked before writing; Undo is possible only for `undoable` entries and only when there are no dependencies; a critical automatic rollback is a separate record type, not an Undo. The audit is not rewritten after the fact and is not deleted by the user through the UI (rotation only).
 
-**Аудит — не журнал событий.** Общей ленты событий приложения, event feed, `JournalEvent` и кольцевого Flash-журнала в v1 нет. Транзиентные ubus-события `state`/`intent`/`config`/`operation` служат только для обновления текущего статуса и прогресса и историей не являются.
+**Audit is not an event journal.** There is no general application event feed, no `JournalEvent` and no ring-buffer flash journal in v1. The transient ubus events `state`/`intent`/`config`/`operation` serve only to update the current status and progress and are not history.
 
-### 8.3 Статистика — **исключена (superseded U9)**
+### 8.3 Statistics — **excluded (superseded U9)**
 
-Трафиковая статистика, агрегаты `hourly`/`daily`/`total`, экспорт CSV/JSON, аномалии и мониторинг RAM/CPU/conntrack в v1 не реализуются (№17 §15, №22 §4). Файлов `stats/`, сущности `StatAggregate` и соответствующих полей нет.
+Traffic statistics, `hourly`/`daily`/`total` aggregates, CSV/JSON export, anomalies and RAM/CPU/conntrack monitoring are not implemented in v1 (№17 §15, №22 §4). There are no `stats/` files, no `StatAggregate` entity and no corresponding fields.
 
-## 9. Миграции
+## 9. Migrations
 
-- `schema_version` в каждом файле; при старте — проверка и последовательные миграции.
-- Миграция атомарна: копия → преобразование → проверка → замена; при ошибке — откат к копии и отказ старта с понятной ошибкой.
-- Понижение версии не поддерживается: старый демон не должен читать новый файл (проверка версии).
-- Backup перед миграцией создаётся автоматически.
-- Неизвестные поля прежних версий (включая `monitor`, `recovery`, `udp.mode`, `dns.*`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`) не переносятся.
+- `schema_version` in every file; at startup — validation and sequential migrations.
+- A migration is atomic: copy → transform → validate → replace; on error — roll back to the copy and refuse to start with a clear error.
+- Downgrading is not supported: an old daemon must not read a new file (version check).
+- A backup is created automatically before a migration.
+- Unknown fields of earlier versions (including `monitor`, `recovery`, `udp.mode`, `dns.*`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`) are not carried over.
 
 ---
 
-## 10. Что требует проверки
+## 10. What requires verification
 
-| Параметр | Зависимость | Статус |
+| Parameter | Dependency | Status |
 |---|---|---|
-| Лимиты сущностей | RAM, время старта | [Т] |
-| Размер backup | W-08 | [Т] |
-| Порог и директивы ротации, место на flash | W-15 | [Т] |
-| Поведение `fsync`/`rename` на overlay | платформа | [Т] |
-| Совместимость схемы ACL/ubus | T-05 | **PASSED в границах W-11** (13 объектов/48 методов, №69 §17.4, №70); остаточная L-2 (login с ACL-файлом) — [Т] |
-| Точное совпадение нормализованной конфигурации при обновлении | W-05 | [Т] |
+| Entity limits | RAM, startup time | [Т] |
+| Backup size | W-08 | [Т] |
+| Rotation threshold and directives, flash space | W-15 | [Т] |
+| `fsync`/`rename` behaviour on overlay | platform | [Т] |
+| ACL/ubus schema compatibility | T-05 | **PASSED within the W-11 scope** (13 objects/48 methods, №69 §17.4, №70); residual L-2 (login with the ACL file) — [Т] |
+| Exact match of the normalized configuration on update | W-05 | [Т] |
 
 ---
 
-## 11. Настройки U9
+## 11. U9 settings
 
-| Поле | Где | Тип | По умолчанию | Примечание |
+| Field | Where | Type | Default | Note |
 |---|---|---|---|---|
 | `strategy` | `settings.json` | enum | `random` | `random`, `roundRobin`, `leastPing`, `leastLoad` |
-| `selection_mode` | `settings.json` | enum | `auto` | `auto` или `manual` |
-| `manual_server_id` | `settings.json` | string/null | `null` | ссылка на `srv_id` текущего набора |
-| `direct_on_failure` | `settings.json` | bool | `true` | при `false` — `fallbackTag` = `blackhole` |
+| `selection_mode` | `settings.json` | enum | `auto` | `auto` or `manual` |
+| `manual_server_id` | `settings.json` | string/null | `null` | reference to a `srv_id` of the current set |
+| `direct_on_failure` | `settings.json` | bool | `true` | when `false` — `fallbackTag` = `blackhole` |
 | `subscription.autoupdate.enabled` | `settings.json` | bool | `false` | — |
 | `subscription.autoupdate.interval_hours` | `settings.json` | enum | `24` | 6 / 12 / 24 |
-| `logs.level` | `settings.json` | enum | штатное значение Xray | `debug`, `info`, `warning`, `error`, `none` |
-| ~~`logs.rotate_size_mb`~~ | — | — | — | **удалено** (O-2): порог фиксирован 1 MB для всех трёх файлов и не настраивается |
-| `udp.allowlist` | `settings.json` | array | пусто | порты и диапазоны; UDP вне списка — DIRECT |
+| `logs.level` | `settings.json` | enum | standard Xray value | `debug`, `info`, `warning`, `error`, `none` |
+| ~~`logs.rotate_size_mb`~~ | — | — | — | **removed** (O-2): the threshold is fixed at 1 MB for all three files and is not configurable |
+| `udp.allowlist` | `settings.json` | array | empty | ports and ranges; UDP outside the list is DIRECT |
 
-**Удалённые поля (superseded):** `monitor`, `recovery`, `udp.mode`, `blocklist_set`, `temp_blocklist_off`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`, настройки DNS (`dns.*`), `logs.manual_clear_keep_lines`, `logs.rotate_size_mb`, `server_priority`.
+**Removed fields (superseded):** `monitor`, `recovery`, `udp.mode`, `blocklist_set`, `temp_blocklist_off`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`, DNS settings (`dns.*`), `logs.manual_clear_keep_lines`, `logs.rotate_size_mb`, `server_priority`.
 
-**Проверки при миграции:** неизвестные поля прежних версий не переносятся; ссылка `manual_server_id` на отсутствующий сервер сбрасывается в `auto`; значение `strategy` вне перечня заменяется на `random` с записью в аудит.
+**Checks during migration:** unknown fields of earlier versions are not carried over; a `manual_server_id` reference to a missing server is reset to `auto`; a `strategy` value outside the list is replaced with `random` and recorded in the audit.

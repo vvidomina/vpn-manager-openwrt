@@ -55,7 +55,7 @@
 | Локальная историческая ветка | `architecture` = `fb0baad5dd4fa44a3dba270670b99a7a15379aec` (не опубликована) |
 | Рабочее дерево | чистое на начало заданий №56 и №57 |
 | Go-модуль | `github.com/vvidomina/vpn-manager-openwrt`, `go 1.27.4` (решение O-6, отчёт №76), **внешних зависимостей нет** |
-| Каркас | `cmd/vpnmand` (foreground, флаги `-config`, `-state-dir`, `-log-level`, `-version`), `internal/{api,config,core,devices,logging,policy,profiles,state,storage,subscriptions,txn}`, `luci/`, `files/` |
+| Каркас | `cmd/vpnmand` (foreground, флаги `-config`, `-runtime-dir`, `-log-level`, `-version`; `-state-dir` заменён в R3, `/var/lib/vpnmanager` не используется), `internal/{api,config,core,devices,logging,policy,profiles,state,storage,subscriptions,txn}`, `luci/`, `files/` |
 | ACL-файл | `luci/acl.d/luci-app-vpnmanager.json` содержит отдельный объект `vpnmanager.operation` и три технические группы (`luci-app-vpnmanager`, `-control`, `-admin`). Двусторонняя сверка с №12 §6 в задании №70: 13 объектов, 48 методов, расхождений нет; JSON действителен. Утверждение о дефекте (C-7) было устаревшим и закрыто в №70 |
 
 ### 2.2. Устройство
@@ -363,7 +363,7 @@ W-11 **PASSED** (`RT-16` закрыт в проверенной части; `RB-
 | Механизм | Семантика | Следствие для проекта |
 |---|---|---|
 | `respawn <threshold> <timeout> <retry>` | процесс, проживший меньше `threshold`, считается упавшим; после `retry` быстрых падений respawn прекращается; проживший дольше `threshold` перезапускается безусловно и счётчик сбрасывается | `3600 5 5` сохраняется; шестой быстрый отказ оставляет сервис остановленным |
-| `procd_set_param file <path>` | файл(ы) хэшируются; `reload` перезапускает экземпляр, только если хэш изменился | изменение `config.json` (в будущем `settings.json`) + `reload` = перезапуск; **автоматического** перечитывания по изменению файла нет |
+| `procd_set_param file <path>` | файл(ы) хэшируются; `reload` перезапускает экземпляр, только если хэш изменился | изменение `settings.json` + `reload` = перезапуск; **автоматического** перечитывания по изменению файла нет |
 | `procd_add_reload_trigger "<uci>"` | событие `config.change` для UCI-пакета вызывает `/etc/init.d/<svc> reload` | демон не читает UCI; триггер полезен только если UCI влияет на запуск (см. §7.3) |
 | `reload` (rc.common) | вызывает `reload_service`; по умолчанию stop/start только при изменении вычисленной командной строки, плюс правила `file`/триггеров | «reload» ≠ «перечитать настройки в памяти» |
 | `SIGHUP` | демон игнорирует | перезагрузка конфигурации — через procd или API `vpnmanager.reload` |
