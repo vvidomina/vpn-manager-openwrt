@@ -1,223 +1,150 @@
-# VPN Manager для OpenWrt: анализ, архитектура и подготовка к реализации
+# VPN Manager for OpenWrt — Internal Project Overview
 
-Дата: 30.11.2026 (**актуализация №70** — статусы E2/E3/W-11, release gates и Git workflow; ранее — U9, U8, U7, интеграция решений по OQ-01…OQ-13, отчёты №30–№33; корректировки U9-H3 и решения владельца — отчёты №42–№43; публикация в `main` — отчёт №48; задания №50–№59; W-11 и подготовка ACL — №60; синхронизация инструкций — №61; удаление UCI из ACL — №62; интеграция `main` — №63; проверки W-11 на устройстве — №64/№69; сверка спецификации — №65; решения E2 — №66; реализация E2 — №67; E3 `session.access` — №68; интеграция №69 — `69-main-integration-report.md`).
+Authoritative internal navigation, current status and document ownership map.
+Detailed specifications are not duplicated here; follow the links.
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Основная ветка | На начало задания №70 `main` — единственная удалённая ветка; default branch GitHub. **Исходный HEAD задания №70 — `4c271715c2c139efb7ceb8ff3cb3a2b970dd33c1`** (документация после интеграции №69); интеграция №69 — merge `16c34aa1ed338e157c6ee4ab511dc14ab1a24dec` |
-| Текущая рабочая ветка | `task-70-docs-release-rules`, создана от `origin/main` = `4c27171`. В remote до задания №70 — только `main`; завершённые ветки заданий удаляются после интеграции (§14 `AGENTS.md`) |
-| Этап | Этап 1 (Go skeleton) принят; runtime-транспорт E2 и авторизация E3 реализованы; W-11 PASSED. Базовый procd init-скрипт существует; полная procd-интеграция не завершена. Следующие работы — Storage и полная procd-интеграция, launcher Xray, Xray Manager/gRPC, сетевая политика, Test Build и последующие этапы первого релиза; реализация этих компонентов не начиналась |
-| Статус | **E2/E3 реализованы, W-11 PASSED.** ubus-транспорт — чистый Go без cgo (вариант D); `session.access` — обязательная проверка демона; audit actor разрешается через `session.get`. W-11: 12/12 критериев в едином прогоне на AX3000T (OpenWrt 25.12.6 r33311), 50 PASS / 0 FAIL / 0 ABORT, 13 объектов на реальном `ubusd`, 48 методов реестра. Это не подтверждает бизнес-логику методов, procd, Xray, маршрутизацию, nftables или audit persistence. Ограничения L-1…L-5 сохраняются. Известные ограничения: `TestValidConfigStarts` нестабилен (не регрессия №69); CRLF/LF требует отдельной оценки; полная загрузка ACL-файла при login не проверялась; аудит не персистентен; Xray, полная procd-интеграция, сетевые правила и пакетирование не реализованы; базовый init-скрипт `files/init.d/vpnmanager` с `USE_PROCD=1` существует, но полная интеграция жизненного цикла, launcher Xray, singleton и испытания не завершены; `sysupgrade` и resolver не проверены |
-| Статус ревью | Ревью 1–4 — устранены (№24–№28); OQ-01…OQ-15 — закрыты; U7–U9-H3 и корректировки — №32–№43; независимое ревью №47 — `ACCEPT WITH NON-BLOCKING COMMENTS`, `READY WITH NON-BLOCKING ISSUES`, `READY WITH CONDITIONS`. W-11 проверен отдельно и PASSED (№69 §17.4); остаточные ограничения — L-1…L-5 |
-| Кодирование, сборка, пакеты, роутер, тесты | Go-каркас проверен локально; E2/E3 собраны статически (`CGO_ENABLED=0`), W-11 прогнан на AX3000T на бинарнике `d87bf3b4…`; `go test ./...` — 16/16 пакетов, `go vet` — PASS. `-race` недоступен (нет cgo/gcc). APK/IPK не создавались; Xray не собирался; полная procd-интеграция, `flock`, gRPC и сетевая политика в коде отсутствуют; базовый procd init-скрипт существует; GitHub Actions не настраивались. Задание №70 — только документация: код, скрипты, пакеты и роутер не менялись, SSH-подключения не было |
-| Коммит, push, merge, публикация | Задания №60–№69 интегрированы в `main`; итоговый merge №69 — `16c34aa`, документационный коммит после интеграции — `4c27171`. Задание №70 выполняется в `task-70-docs-release-rules`; SHA коммита и push фиксируются в отчёте №70. Merge №70 в `main` — только после отдельной проверки и приёмки |
+| Date of this revision | 2026-12-02 (Task 77, documentation governance) |
+| Permanent branch | `main` |
+| Baseline `main` | `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613` (Task 76 integration) |
+| Working branch | `task-77-documentation-governance` |
+| Product stage | Runtime integration; R1–R3 complete within their scopes |
+| Language | Repository-authored content is English; agent replies to the owner are Russian |
 
-Основание: «VPN Manager — единое ТЗ агенту» v1.0; решения Q-01…Q-13 и D-01…D-14 (волна 1); волна 2 в объёме ТЗ §3–§15; решения владельца U9 от 26.11.2026 (полное задание U9 v1.1).
+The baseline SHA is the `main` commit from which this documentation revision was
+prepared. Status statements below describe the repository at that baseline, not
+the moment any individual report was written.
 
-**О нумерации решений.** Сквозная нумерация 1–82 в первоисточниках отсутствует: «№N» — **номер строки реестра №16**, нормативная ссылка — раздел ТЗ плюс формулировка (№16 §4, OQ-02 вариант Б).
+## 1. Current status
 
----
+### Completed and verified
 
-## 1. Что изменил U9
+- **Architecture and contracts.** U9 architecture, component contracts, ubus API
+  registry, data models, traffic model, state machines, scope and decision
+  register are approved and documented (Documents 10–22).
+- **Go skeleton (Stage 1 implementation).** Project structure, configuration,
+  lifecycle, logging, error handling and unit tests (Reports 48–50).
+- **E2 — ubus transport.** Pure Go, no cgo; 13 objects and 48 methods
+  (Report 67).
+- **E3 — authorization.** Mandatory rpcd `session.access`, fail-closed, 2 s
+  deadline, SID-only identity; audit actor via `session.get` (Report 68).
+- **W-11 — identity and ACL on target.** 12/12 criteria in one sequential run on
+  Xiaomi AX3000T (OpenWrt 25.12.6), 50 PASS / 0 FAIL / 0 ABORT; 13 objects on
+  the real `ubusd` (Report 69).
+- **R3 — persistent storage and procd script.** `/etc/vpnmanager` with defaults
+  and one-time legacy migration, CLI and runtime paths, init script without
+  UCI; H-08/H-09 PASS on host and Linux WSL2 (Report 75).
+- **Build contract.** `CGO_ENABLED=0`, `-trimpath`, `-buildvcs=false`, stripping
+  for `vpnmand`, standard Go Build ID, CRLF-safe `fmt-check`, `go 1.27.4`
+  minimum toolchain (Report 76).
 
-Полный перечень — №22 §5 и отчёты №34–№35. Ред. 2 (26.11.2026) устранила замечания независимого ревью U9 (P1-01…P1-07, P2-01…P2-06): правило сохранения override, API/ACL, модель данных, объём аналитики и журнала, UDP-контракт, план разработки, действующее требование REQ-165 и `logrotate`. Ред. 3 (U9-H, 26.11.2026) усиливает fail-closed, границы DNS, Observatory и наблюдаемость состояния; сводка — §1.1, отчёт №35. Кратко:
+### Not implemented or not verified
 
-1. **Blocklists исключены полностью** (AdBlock, реклама/трекеры, Malware/Phishing, загрузка и валидация списков, whitelist, `temp_blocklist_off`, DNS-фильтрация, индивидуальные наборы, статистика, Quick Block). Не отложены, а убраны из проекта. №19 — исторический документ.
-2. **P4/User BLOCK исключён**; отдельный аудит пользовательских блокировок не проводится.
-3. **P0 как подсистема исключён.** Осталось одно требование: собственный трафик роутера не идёт через VPN-туннель приложения (read-only проверка в сетевом аудите).
-4. **System Protected List не создаётся.**
-5. **UDP:** по умолчанию DIRECT, в туннель только порты/диапазоны из allowlist, Always DIRECT выше allowlist; «блокировать UDP» = «не направлять в туннель».
-6. **DNS в v1 — штатный DNS роутера** для всех устройств; DNS Manager, Xray DNS как схема v1, DoH/DoT-перехват и собственный кеш отсутствуют. Пересмотр DNS — неблокирующее напоминание перед выпуском.
-7. **Выбор сервера — штатный Xray:** `observatory` (`enableConcurrency: true`, `probeInterval: 300s`, `probeUrl`), четыре стратегии (`random` по умолчанию, `roundRobin`, `leastPing`, `leastLoad`), `fallbackTag` на DIRECT или `blackhole`. Собственные `server_health`, `last_working_server`, `server_priority`, пороги 2/3 отказа и failback «3 × 5 минут» удалены.
-8. **Ручной выбор одного сервера сохранён** как override (не приоритетный список); при отказе — `fallbackTag`, без перебора серверов; после успешного обновления подписки сохраняется, если выбранный сервер остался в новой подписке (точное совпадение нормализованной конфигурации подключения), и сбрасывается в автоматический режим только если сервер исчез.
-9. **`direct_on_failure`** — глобальная настройка, по умолчанию включена; при выключении — штатный `blackhole`, без fail-open.
-10. **Автообновление подписки** — выключено по умолчанию, интервалы 6 / 12 / 24 часа (по умолчанию 24), первый плановый запуск по выбранному интервалу (немедленный первый запрос не утверждён), далее штатный `crond`; ручная загрузка доступна всегда; после ошибки — сохранение предыдущего набора и ожидание планового запуска.
-11. **Логи:** журнал демона и два Xray-лога (`vpnmanager.log`, `xray/access.log`, `xray/error.log`), `logLevel`, 20/50/100 строк; штатная суточная `logrotate` с фиксированным порогом 1 MB для каждого файла (O-2, 29.11.2026), одна сжатая архивная копия на файл, `copytruncate` без перезапуска Xray; порог не настраивается. Ручная очистка с сохранением N строк удалена.
-12. **Dashboard** — только критические ошибки Xray-сервиса. Лента событий, Telegram, аналитика и мониторинг RAM/CPU/conntrack в v1 не реализуются (defer, отдельное решение); это не «TODO в объёме v1». IPv6 — вне v1.
+- **E-05 — procd lifecycle.** BLOCKED: no procd/OpenWrt in the available
+  environment. `term_timeout 20` is configured but not proven under procd.
+- **Xray runtime.** Launcher, Xray Manager, generated configuration, gRPC
+  `ObservatoryService`, ARM64 runtime, end-to-end connection: not implemented
+  or not run.
+- **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
+  allowlist, router-traffic exclusion: not implemented.
+- **Release lifecycle.** `tools/test-install.sh`, `tools/test-remove.sh` and the
+  shared install manifest do not exist.
+- **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
+  `xray-core`, `sysupgrade` retention: not tested.
+- **Target operation.** Test Build, procd Integration Test, trial operation,
+  Release Candidate: none performed.
 
-### 1.1 Архитектурное усиление U9-H (26.11.2026)
+### Known limitations
 
-Повторное архитектурное ревью U9 показало, что часть заявленных гарантий не следовала из выбранной конфигурации Xray. Исправлено:
+- L-1: audit actor exists, audit persistence does not.
+- L-2: ACL groups verified through `session.grant`, not a full login with the
+  application ACL file.
+- L-3: invalid `session.access` responses tested by mock fault injection, not by
+  modifying real rpcd.
+- L-4: `TestValidConfigStarts` is unstable; the instability predates Task 69.
+- L-5: the installed `uhttpd` differs from the Task 66 pin.
 
-1. **Fail-closed.** `FALLBACK_BLOCK` описан условной гарантией G1–G7 (№18 §7.3.1): catch-all-правило в `balancerTag`, отсутствие DIRECT-правила для VPN-трафика, не-DIRECT outbound по умолчанию, `selector` только из серверов, `fallbackTag=blackhole`. Явно перечислены не-гарантии: DNS, IPv6, Always DIRECT, UDP вне allowlist, установленные соединения, трафик роутера.
-2. **DNS.** Маршрут DNS описан таблицей (№18 §6.1): штатный DNS роутера не проходит через Xray и продолжает работать при `FALLBACK_BLOCK`; имена видны upstream-резолверу; гарантия зависит от исключения трафика роутера.
-3. **Observatory.** Свойства сверены с документацией и исходником v26.9.9 (№18 §7.2.1): `probeInterval` — пауза после набора проверок; `fallbackTag` требует Observatory; пустой `subjectSelector` отключает fallback; `probeUrl`/`probeURL` оба принимаются; `leastLoad` при обычной `observatory` не получает данных о стабильности.
-4. **Наблюдаемость.** OQ-14 закрыт вариантом B (27.11.2026): источник — локальный gRPC `ObservatoryService.GetOutboundStatus` на `127.0.0.1`, в `api.services` только этот сервис; `metrics` и `/debug/vars` не используются; доступ из LAN/WAN запрещён. Публикуются наблюдения outbound; `fallback` — только производное с явной пометкой (№21 §4.3, №20 §3.1, REQ-168). Отказ создания listener относится к отказу запуска Xray (`ENGINE_DOWN`), а не к `api_error`; loopback не является аутентификацией, локальный доступ фиксируется по факту (№21 §4.2, №23 сценарий 134).
-5. **Служебный трафик.** Перечень потоков роутера и риск повторного захвата соединения Xray/проб добавлены в №18 §3.1–3.2 и №23 §4.2.
-6. **Рестарты.** Инварианты procd и восстановления — №20 §8.1, REQ-169.
-7. **Логи.** Приватность `access.log`, состав диагностического экспорта и различие «маскирование IP ≠ удаление доменов» — №20 §7.1, №13 §8.1, REQ-171.
-8. **`leastLoad`.** OQ-15 закрыт вариантом A (27.11.2026): стратегия остаётся, `burstObservatory` не добавляется, подпись — «`leastLoad` — выбор по доступной оценке Xray»; измерение нагрузки или стабильности не обещается (№21 §4.4).
-9. **Тесты.** Добавлены сценарии 101–108 (№23 §9.1); ни один не выполнялся.
-10. **U9-H1 (26.11.2026).** Устранены замечания независимого ревью U9-H (отчёт №36): механизм ручного override сверен с исходником Xray и описан как сужение `selector` (№18 §7.4.1); расширены G4–G5 и добавлены обязательные статические проверки генератора; разделены модельное, фактическое и наблюдаемое состояние `FALLBACK_*` (№20 §3.1); зафиксирован холодный старт `leastPing`/`leastLoad` с возможным DIRECT; уточнены маскирование логов, UDP/53 и UI-формулировки; OQ-13 помечен как исторический; сценарии 109–118.
-11. **Интеграция OQ-14/OQ-15 (27.11.2026, отчёт №37).** OQ-14 — вариант B: gRPC `ObservatoryService.GetOutboundStatus` на `127.0.0.1`, только этот сервис, без `metrics`/`/debug/vars` и без HTTP-API приложения; минимальная конфигурация проверена по тегу v26.9.9 (одного блока `api` достаточно). OQ-15 — вариант A: `leastLoad` остаётся с честной подписью, `burstObservatory` не вводится. Разделены наблюдение, вычисление и факт выбора Xray; добавлены сценарии 119–130; в U9-H2 — 131–136 (отчёт №39), в U9-H3 — 137–141 (отчёт №41). Технические проверки не объявлены выполненными.
-12. **U9-H3 (27.11.2026, отчёт №41).** Устранены замечания независимого ревью U9-H2: уточнено поведение `SO_REUSEPORT` и зафиксировано требование единственного экземпляра Xray (№20 §8.1); разделены отказ запуска, неудачный откат на last-good и `ENGINE_DOWN` (№20 §8.2); запрещены пустой `api.listen`, unix socket и отсутствие блока `observatory` (№21 §4.2 п.9); введены конечный дедлайн gRPC и единые коды (`deadline_exceeded`, `unimplemented`, `api_error`, `engine_down`); заменён несуществующий `HandlerService.ListHandlers` на `ListInbounds`/`ListOutbounds`; уточнены UID/GID и предусловия gRPC-клиента; исправлена формула TTL (`T_cycle ≤ probeInterval + 2 × max_probe_time`) и определено `N`; задано правило смешанной свежести; сняты остаточные статусы OQ-14/OQ-15; добавлены сценарии 137–141. Проверки остаются `[Т]`; реализация не начиналась.
-13. **Корректировки по ревью U9-H3 (27.11.2026, отчёт №42).** Устранены P1-01…P3-09. Неудачный откат на last-good больше не переводит систему в `EMERGENCY_DIRECT`: состояние — `DEGRADED/ENGINE_DOWN`, политика перехвата сохраняется, причина отказа фиксируется, last-good не объявляется восстановленным (№20 §2/§5/§8.1/§10, №10 §7.1/§7.3/§8.3/§10). REQ-169 связан со сценарием 131, а не 139; сценарий 139 сохраняет своё назначение (`api.listen`). `max_probe_time` описан как расчётная граница, а не настройка (в v26.9.9 таймаут клиента — константа 5 с, TLS-handshake входит в него); формулы `T_cycle` помечены как расчётные верхние оценки, требования к `grace` (усечение секундного `last_try_time`, накладные расходы) уточнены без численного значения; добавлено поведение `probeInterval` при нулевом значении (10 с). Таблица наблюдаемости приведена к правилам смешанной свежести; обновлён сценарий 104 (OQ-14, вариант B без условных ветвей), статусы сценариев унифицированы, сценарий 137 различает одинаковый и разный effective UID, sequential-формула приведена к нормативной; ограничения `api.listen` распространены на №12 и №20; уточнена сводка EOL; зафиксировано ограничение атомарности снимка Observatory (№21 §4.3). Технические `[Т]` остаются открытыми.
-14. **Интеграция решений владельца (27.11.2026, отчёт №43).** Устранены F-01…F-03 ревью №44: №11 больше не снимает политику при падении Xray и не объявляет `EMERGENCY_DIRECT` при неудачном откате; сводка EOL в №41 переписана по повторному замеру рабочей копии и индекса; таблица сценария 137 (и структурно повреждённая ячейка 131) приведена к корректному Markdown. Нормативно зафиксированы решения владельца: дедлайн `GetOutboundStatus` — 2 с на весь вызов без автоматических повторов; `grace` для TTL — 2 с; `respawn 3600 5 5`; singleton через единственный launcher с kernel `flock` на `/var/run/vpn-manager/xray.lock`, PID-файл — только диагностика. Добавлен REQ-172, сценарии 142–152; значения не выдаются за измеренные, технические проверки остаются `[Т]`.
+W-11 verifies identity and ACL only. It does not verify method business logic,
+procd, Xray, gRPC or routing.
 
----
+## 2. Next planned work
 
-## 1.2 Терминология этапов и нумерация документов
+1. Complete Task 77 (documentation governance) and obtain owner review.
+2. Task 78 — migrate remaining historical documents to English.
+3. R4 — Xray launcher and Xray Manager, single-instance locking, generated
+   configuration and validation.
+4. Observatory/gRPC client and honest observability states.
+5. Network policy implementation and its target test windows.
+6. `test-install.sh`, `test-remove.sh`, install manifest, Test Build and procd
+   Integration Test.
+7. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+   operation, Release Candidate.
 
-| Термин | Значение | Документ |
+## 3. Document ownership map
+
+One canonical owner per technical subject. Other documents reference it rather
+than restating its values.
+
+| Subject | Owner | Notes |
 |---|---|---|
-| **Подготовительная работа** | Read-only обследование AX3000T, анализ ТЗ и документации, проверка архитектуры, подготовка требований. **Не этап реализации** | №8 (обследование), №9, №15, №17–№23, №44–№45 |
-| **Этап 1 реализации — Go skeleton** | Минимальный каркас Go-демона и основа LuCI-интеграции без реальных сетевых функций: структура проекта, базовые контракты, конфигурация, lifecycle, логирование, обработка ошибок, заглушки компонентов, основа API и предусмотренные планом unit-тесты | №44; ТЗ §16; №22 §7 |
-| **Последующие этапы реализации** | Сетевые функции, интеграция с OpenWrt и проверки на Xiaomi AX3000T в границах утверждённой U9 | №22 §3, §7; №23; №45 |
+| Project navigation, status, ownership | `00-README.md` | This file |
+| Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only |
+| Architecture, staged apply, resource ownership | `10-stage2-architecture.md` | State axes summarized here, detailed in 20 |
+| Component contracts and responsibilities | `11-stage2-component-contracts.md` | |
+| ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API registry |
+| Data models, schemas, file paths, limits | `13-stage2-data-models.md` | Runtime paths also in 52 §9 |
+| Decision register and decision status | `14-stage2-decisions.md` | Includes D-04, D-15, Q-1…Q-10, O-1…O-5 |
+| User decision rows 1–82 | `16-user-decisions-1-82.md` | Register with superseded markers |
+| Requirements and acceptance traceability | `17-requirements-matrix.md` | Single REQ registry |
+| Traffic routing model, Xray selection, DNS/UDP | `18-priority-model.md` | |
+| VPN, subscription, device and maintenance states | `20-state-machines.md` | |
+| Conflicts, risks and open questions | `21-conflicts-risks-open-questions.md` | |
+| v1 scope: must/lite/meas/defer/out | `22-scope-v1.md` | |
+| Test plan, windows, scenarios, gates | `23-test-plan.md` | |
+| Runtime integration, paths, procd, packaging | `52-runtime-integration-plan.md` | Paths: §9 |
+| Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
+| Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
+| Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
+| Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
-Этап 1 реализации **не включает**: управление nftables, реальные изменения firewall, управление Xray, реальные gRPC-вызовы, управление DNS, реальную маршрутизацию, включение VPN-трафика.
+### Document classes
 
-**Историческая нумерация.** Документы от 22.11.2026 использовали собственную нумерацию: «этап 1» в №4 и №8 — подготовительное read-only обследование, «этап 2» — архитектура и контракты. Эта нумерация не переписывается; в №4, №8 и карте документов добавлено пояснение. В действующих документах U9 «этап 1» без уточнения означает **этап 1 реализации — Go skeleton**.
-
-**Нумерация документов.** Документ **№10** — [`10-stage2-architecture.md`](10-stage2-architecture.md) (архитектура). Документ **№11** — [`11-stage2-component-contracts.md`](11-stage2-component-contracts.md) (контракты компонентов). Номер и имя файла совпадают во всех ссылках комплекта; путаница в формулировке задания №50 (путь к №11 при ссылке на «документ №10») устранена заданием №51, файлы не переименовывались.
-
----
-
-## 2. Что где лежит
-
-### Нормативная архитектура
-
-| Документ | Содержание |
+| Class | Documents |
 |---|---|
-| [`18-priority-model.md`](18-priority-model.md) | **Действующая модель маршрутизации U9:** L1 Always DIRECT → L2 UDP (по умолчанию DIRECT) → L3 правила профиля → L4 балансировщик; граница «трафик роутера не туннелируется»; DNS вне модели; Xray Observatory, четыре стратегии, `fallbackTag`, `direct_on_failure`, ручной override; проверочная таблица `decide()` |
-| [`20-state-machines.md`](20-state-machines.md) | Состояния VPN-сервиса (включая `FALLBACK_DIRECT`/`FALLBACK_BLOCK`), подписка, автообновление, ручной override, overlay устройств, логи; **без** `server_health`, DNS-состояний и Blocklists |
-| [`17-requirements-matrix.md`](17-requirements-matrix.md) | Матрица требований: действующие REQ, реестр superseded, новые требования U9 (REQ-130…REQ-164), критерии приёмки |
-| [`22-scope-v1.md`](22-scope-v1.md) | Объём v1: обязательное, lite, meas, defer, out; MVP-сценарий; исключённые функции |
-| [`23-test-plan.md`](23-test-plan.md) | Условия допуска, окна W-02…W-11, W-13, W-15 (W-01 запрещён, W-12 и W-14 удалены), сценарии действующей архитектуры, ограничения Xray/OpenWrt |
-| [`21-conflicts-risks-open-questions.md`](21-conflicts-risks-open-questions.md) | Противоречия, риски, закрытые вопросы OQ-01…OQ-13 и технические уточнения U9 |
-| [`13-stage2-data-models.md`](13-stage2-data-models.md) | Сущности, файлы, схемы, лимиты, backup, журналы; поля удалённых подсистем помечены superseded |
-| **Документ №10** — [`10-stage2-architecture.md`](10-stage2-architecture.md) | Схема компонентов, состояния D-14, staged apply, владение ресурсами, матрица ошибок |
-| **Документ №11** — [`11-stage2-component-contracts.md`](11-stage2-component-contracts.md) | Контракты компонентов; DNS Manager, Failover Manager и Blocklists Manager выведены |
-| [`12-stage2-ubus-api.md`](12-stage2-ubus-api.md) | ubus/rpcd API и ACL: стратегии, override, автообновление, логи, ротация |
-| [`14-stage2-decisions.md`](14-stage2-decisions.md) | Реестр решений этапа 2 и актуализация U9 |
+| Current normative specification | 10, 11, 12, 13, 14, 16, 17, 18, 20, 21, 22, 23, 52, 71, 76 |
+| Decision register | 14 (normative), 16 (user rows), 07 (decision-impact register, partly superseded) |
+| Navigation and instructions | `../README.md`, this file, `../AGENTS.md` |
+| Implementation or verification report | 24–41, 44–51, 53–56, 60–70, 71-report, 73, 75, 76 |
+| Historical or superseded | 01–09, 15, 19, 24–51 where superseded, 73 (build decision superseded by D-15) |
 
-### История, аудит и прежние решения
+## 4. Key constraints
 
-| Документ | Содержание |
-|---|---|
-| [`19-blocklists-architecture.md`](19-blocklists-architecture.md) | **Исторический.** Архитектура исключённой подсистемы Blocklists; нормативным источником не является |
-| [`15-actualization-audit.md`](15-actualization-audit.md) | Аудит документов, карта «раздел ТЗ → документ», актуализация U9 (§9) |
-| [`16-user-decisions-1-82.md`](16-user-decisions-1-82.md) | Реестр 82 строк решений; строки, заменённые U9, помечены superseded |
-| [`05-open-questions.md`](05-open-questions.md) | D-01…D-14, проверки T-01…T-14, проектные детали; DNS- и мониторинг-часть заменена U9 |
-| [`07-approved-decisions.md`](07-approved-decisions.md) | Влияние волн решений на анализ, риски и план; §9 — решения U9 |
-| [`04-development-plan.md`](04-development-plan.md) | Этапы разработки в редакции U9 (без DNS Manager и собственного failover) |
-| [`08-stage1-report.md`](08-stage1-report.md) | **Подготовительная работа:** read-only обследование AX3000T (историческая нумерация документа — «этап 1»; это не этап 1 реализации) |
-| [`06-router-logs.md`](06-router-logs.md) | Анализ логов и состояния старого проекта |
-| [`02-legacy-audit.md`](02-legacy-audit.md) | Аудит старого проекта |
-| [`01-tz-analysis.md`](01-tz-analysis.md) | Анализ ТЗ редакции 1 (исторический) |
-| [`03-technical-risks.md`](03-technical-risks.md) | Платформа, реализуемость, лимиты |
-| [`09-stage1-network-window-plan.md`](09-stage1-network-window-plan.md) | Рабочий план сетевых окон (исторический; W-14 выведено) |
-| [`24`](24-independent-review-fixes.md)–[`28`](28-review-4-follow-up.md) | Отчёты ревью 1–4: **исторические** |
-| [`29`](29-oq09-source-review.md)–[`31`](31-oq01-oq13-decision-integration.md) | Исследование и интеграция решений OQ: **исторические** |
-| [`32`](32-git-verification-oq01-oq13.md) | Git-проверки U7: **исторический** отчёт |
-| [`33`](33-corrective-review-u8-report.md) | Отчёт U8: **исторический** |
-| [`34-u9-actualization-report.md`](34-u9-actualization-report.md) | **Новый.** Отчёт U9: трассировка, superseded, проверки, ограничения |
-| [`35-u9-architecture-hardening-report.md`](35-u9-architecture-hardening-report.md) | **Новый.** Отчёт U9-H: fail-closed, DNS, Observatory, наблюдаемость, сценарии 101–108, Git |
-| [`36-u9h1-review-fixes-report.md`](36-u9h1-review-fixes-report.md) | Отчёт U9-H1: override через `selector`, G3–G5, наблюдаемость до OQ-14, сценарии 109–118 |
-| [`37-oq14-oq15-decision-integration.md`](37-oq14-oq15-decision-integration.md) | Интеграция OQ-14 (вариант B) и OQ-15 (вариант A): gRPC API, `leastLoad`, сценарии 119–130 |
-| №38 (внешний) | Независимое read-only ревью U9-H1: P2-01…P2-06, P3-01…P3-07; в репозитории не хранится, учтено в №39 |
-| [`39-u9h2-corrections-report.md`](39-u9h2-corrections-report.md) | U9-H2: модель отказов gRPC, UID/GID, stale, сценарии 131–136 |
-| №40 (внешний) | Независимое read-only ревью U9-H2 (F1–F17): в репозитории не хранится, учтено в №41 |
-| [`41-u9h3-corrections-report.md`](41-u9h3-corrections-report.md) | **Новый.** U9-H3: `SO_REUSEPORT`, единственный экземпляр, last-good/rollback, TTL и `N`, смешанная свежесть, сценарии 137–141 |
-| `42-u9h3-post-review-corrections-report.md` (вне репозитория, архив untracked-материалов) | **Новый.** Корректировки по ревью U9-H3: rollback и `EMERGENCY_DIRECT`, трассировка REQ-169 → 131, `max_probe_time`/`grace`, смешанная свежесть, сценарии 104/137, `api.listen` |
-| `43-u9h3-owner-decisions-integration-report.md` (вне репозитория, архив untracked-материалов) | **Новый.** F-01…F-03 ревью №44 и четыре решения владельца: дедлайн gRPC 2 с, `grace` 2 с, `respawn 3600 5 5`, singleton через `flock` и PID-файл только для диагностики; REQ-172, сценарии 142–152 |
-| [`44-stage1-go-skeleton-plan.md`](44-stage1-go-skeleton-plan.md) | **Новый.** План этапа 1 (Go skeleton): структура проекта, контракты, lifecycle, границы, критерии приёмки, риски. **Реализован** заданиями №52/№53; фактические статусы критериев — §6.6 и отчёты №48/№49 |
-| [`45-implementation-readiness-matrix.md`](45-implementation-readiness-matrix.md) | **Новый.** Матрица готовности: документация (RD) / можно реализовывать (RI) / требует технической проверки (RT) / блокирует выпуск (RB); G1–G7, Observatory и gRPC, `fallbackTag`, singleton и `flock`, procd, AX3000T |
-| [`46-task-50-documentation-sync-report.md`](46-task-50-documentation-sync-report.md) | **Новый.** Отчёт задания №50: синхронизация README, №10 и №11, проверка остальных документов, список неоднозначностей, подтверждения об отсутствии кода, сборок и коммитов |
-| [`47-task-51-final-documentation-closure-report.md`](47-task-51-final-documentation-closure-report.md) | **Новый.** Задание №51: статус ревью в №7, терминология этапов (подготовка / Go skeleton / последующие), нумерация №10–№11, пометки исторических диаграмм, проверки и ограничения |
-| [`48-stage1-go-skeleton-implementation-report.md`](48-stage1-go-skeleton-implementation-report.md) | **Новый.** Задание №52: публикация документации U9 (`7a4d34c`), Go skeleton этапа 1 (структура, контракты, заглушки, `luci/`, init script), тесты, проверки и границы. Часть утверждений исправлена заданием №53 — см. отчёт №49 |
-| [`49-task-53-review-corrections-report.md`](49-task-53-review-corrections-report.md) | **Новый.** Задание №53: исправление замечаний ревью каркаса — контракты №11, `config=Invalid` без завершения демона, паника на границе Core, `SIGHUP`, граница Storage при загрузке конфигурации, LuCI Overview, `Makefile`/UCI/health-ping, результаты проверок и ограничения |
-| [`50-task-54-final-review-fixes-report.md`](50-task-54-final-review-fixes-report.md) | **Новый.** Задание №54: каталог сборки в целях `build`/`cross`, удаление неподтверждённого метода `vpnmanager.version` из API, LuCI и ACL, различение исторического SHA U9 и результата заданий №52–53 в RD-10, результаты проверок, невыполненные проверки |
-| [`51-beta-v1-router-cleanup-report.md`](51-beta-v1-router-cleanup-report.md) | **Новый.** Задание №55: очистка AX3000T от beta v1 — `xray-core` через APK, старые скрипты, конфигурации, state, include-секции Passwall2, cron и `zeroblock`; сохранены WAN `type=bridge`, три DNS-записи и `inet fw4`; резервная копия вне роутера |
-| [`52-runtime-integration-plan.md`](52-runtime-integration-plan.md) | **Новый.** Задание №56: план runtime-интеграции U9 — варианты ubus-транспорта (cgo/libubus, C-адаптер, rpcd/ucode, чистый Go), отображение реестра №12 §6 на объекты и ACL, идентичность вызывающего и W-11, procd lifecycle и три понятия «включено», singleton Xray и `flock`, карта путей Storage с ADR, Xray Manager и Observatory/gRPC, сборка в SDK 25.12.6, технические проверки, дорожная карта R1–R9, противоречия и вопросы владельцу; **ред. 2 (задание №57)** — решения Q-1…Q-10, собственная сборка Xray из upstream, единственный владелец жизненного цикла Xray, четырёхуровневая модель путей, варианты пакетной поставки, модель трёх уровней поставки, требования к `test-install`/`test-remove` и общему манифесту, обязательная очистка перед RC; **ред. 3 (задание №59)** — решения O-1…O-5: один APK `vpnmanager` и конфликт с внешним `xray-core`, фиксированные логи 1 MB, defaults и upgrade, постоянный конфиг Xray `/etc/vpnmanager/xray/config.json`, отказ от `/etc/config/vpnmanager`, сохранение данных при `sysupgrade` |
-| [`53-task-56-runtime-integration-plan-report.md`](53-task-56-runtime-integration-plan-report.md) | **Новый.** Отчёт задания №56: исходный HEAD, синхронизация README, выбранная архитектура и альтернативы, источники OpenWrt/Xray, противоречия C-1…C-10, W-11 и блокеры, состав файлов, выполненные и невыполненные проверки, SHA коммитов |
+- **D-15:** only the full, unmodified upstream `XTLS/Xray-core` build with the
+  standard registry. No fork, local patch or Minimal variant.
+- **D-04:** VLESS+REALITY, VMess and Trojan remain in v1; the full build is not
+  grounds to narrow or widen that set.
+- **Xray version:** `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`.
+- **Lifecycle chain:** `procd → vpnmand → Xray Manager → launcher → xray`.
+- **Single instance:** one managed Xray process; orphaned Xray is refused.
+- **Storage:** `/etc/vpnmanager/settings.json`; no `/etc/config/vpnmanager`.
+- **Logs:** three files, fixed 1 MB rotation threshold, `logrotate` +
+  `copytruncate`.
+- **Excluded:** Blocklists/AdBlock, P4/P0 subsystems, DNS Manager, custom
+  health/failover, analytics, resource monitoring, VPN IPv6 in v1.
 
-| [`54-task-57-owner-decisions-report.md`](54-task-57-owner-decisions-report.md) | **Новый.** Отчёт задания №57: исходный HEAD, решения Q-1…Q-10, предварительный статус Q-3, блокирующий W-11, модель управления Xray и Refuse, пути хранения, три уровня поставки, требования к тестовым скриптам и общему манифесту, очистка перед RC, исправленные противоречия, проверки и невыполненные работы |
+## 5. Documentation rules
 
-| [`55-task-58-agents-sync-report.md`](55-task-58-agents-sync-report.md) | **Новый.** Задание №58: аудит и синхронизация `AGENTS.md` с решениями U9 — пути хранения и логи `/var/log/vpnmanager/`, владелец жизненного цикла Xray, автозапуск и intent, модель Test Build → procd Integration Test → RC, Refuse для осиротевшего Xray, открытые вопросы (W-11, Q-3, пакеты, лимиты), проверка применимости `SKILL.md`, невыполненные проверки |
+- Repository-authored content is English (see `AGENTS.md` §2).
+- Reports keep their execution-time state and must not be read as current
+  status.
+- Superseded decisions stay in the registers with an explicit marker.
+- Requirement and scenario IDs are never reused or deleted.
+- A change to a requirement updates its full traceability chain.
 
-| [`56-task-59-owner-decisions-and-doc-sync-report.md`](56-task-59-owner-decisions-and-doc-sync-report.md) | **Новый.** Задание №59: финальные решения владельца O-1…O-5 (один APK со встроенным Xray и конфликт с внешним `xray-core`, фиксированные логи 1 MB, defaults и upgrade, постоянный конфиг Xray, отказ от `/etc/config/vpnmanager`, сохранение при `sysupgrade`), устранение C-1/C-4/C-8/C-10, оставленный открытым C-7, изменённые разделы документов, проверки и невыполненные runtime-работы |
-| [`60-w11-acl-preparation-report.md`](60-w11-acl-preparation-report.md) | Задание №60: подготовка W-11, 12 критериев, ACL-матрица |
-| [`61-instructions-spec-sync-report.md`](61-instructions-spec-sync-report.md) | Задание №61: синхронизация инструкций и спецификации |
-| [`62-uci-acl-removal-report.md`](62-uci-acl-removal-report.md) | Задание №62: удаление UCI-разрешений из ACL |
-| [`63-main-integration-report.md`](63-main-integration-report.md) | Задание №63: интеграция `main` |
-| [`64-w11-device-validation-report.md`](64-w11-device-validation-report.md) | Задание №64: проверки W-11 на устройстве (этап 1) |
-| [`65-w11-spec-reconciliation.md`](65-w11-spec-reconciliation.md) | Задание №65: сверка спецификации W-11 |
-| [`66-w11-decisions-and-e2-design.md`](66-w11-decisions-and-e2-design.md) | Задание №66: решения W-11 и проект E2 (чистый Go, вариант D) |
-| [`67-e2-implementation-report.md`](67-e2-implementation-report.md) | Задание №67: реализация E2 — 13 объектов, 48 методов, mock/host-проверки |
-| [`68-e3-session-access-report.md`](68-e3-session-access-report.md) | Задание №68: E3 — обязательный `session.access`, fail-closed, дедлайн 2 с, SID |
-| [`69-w11-device-validation-report.md`](69-w11-device-validation-report.md) | Задание №69: единый прогон W-11 12/12, 50 PASS, L-1…L-5 |
-| [`69-main-integration-report.md`](69-main-integration-report.md) | Задание №69: интеграция в `main`, merge `16c34aa`, проверки и очистка веток |
-| [`71-lifecycle-scripts-spec.md`](71-lifecycle-scripts-spec.md) | **Новый.** Задание №71: спецификация lifecycle — init.d/procd, Test Build `test-install.sh`, manifest, `test-remove.sh` (обычный режим и `--all`), APK install/upgrade/remove/reinstall, `sysupgrade`; статусы, ошибки, exit codes и матрица 30 сценариев |
-| [`71-lifecycle-scripts-spec-report.md`](71-lifecycle-scripts-spec-report.md) | **Новый.** Отчёт №71: исходный SHA, ветка, файлы, противоречия, проверки, открытые вопросы и SHA коммитов |
-| [`73-xray-build-comparison.md`](73-xray-build-comparison.md) | **Новый.** Задание №73: сравнение вариантов сборки Xray — commit/tag, локальный patch, размеры бинарника/APK/установленного payload, функциональные проверки, риски и влияние на D-04. Исследование завершено; решением владельца зафиксирован единственный вариант — полная штатная upstream-сборка Xray (D-15, №14 §12), Minimal отвергнут |
-| [`75-storage-procd-implementation-report.md`](75-storage-procd-implementation-report.md) | **Новый.** Задание №75: R3 — постоянное хранилище `/etc/vpnmanager` с defaults и однократной миграцией `config.json` → `settings.json`, атомарная запись, права и symlink-защита, CLI `-config /settings.json` и `-runtime-dir /tmp/vpnmanager`, отказ от `/var/lib`, runtime-snapshot, procd init-скрипт без UCI; H-08/H-09 PASS, E-05 BLOCKED (нет procd), `term_timeout` требует решения владельца |
+## 6. Documentation migration status
 
-Исторические документы сохраняют прежние формулировки (Blocklists, P0/P4, DNS Manager, `server_health` и т. п.) и приводятся только как история; действующими требованиями они не являются.
-
-### Исходные материалы (не изменялись)
-
-- `.cloud-attachments/` — ТЗ и приложенные документы (в Git не включаются).
-- `router/` — старый проект (только чтение; в Git не включается).
-- `reports/`, `stage1/` — read-only снимки (сырые данные в Git не включаются).
-
----
-
-## 3. Ключевые выводы после актуализации U9
-
-1. **Одна модель вместо двух.** Выбор сервера описан только штатным Xray (Observatory + четыре стратегии + `fallbackTag`); собственной машины здоровья, failover и failback нет ни в одном действующем документе.
-2. **Нет исключённых функций «в запас».** Blocklists, P4, P0-подсистема, System Protected List, DNS Manager, Quick Block и ручная очистка логов удалены из scope, требований, моделей, API, состояний и сценариев; в исторических документах они помечены как история.
-3. **UDP и DNS описаны без противоречий.** UDP: DIRECT по умолчанию, allowlist для туннеля, Always DIRECT выше allowlist. DNS: штатный DNS роутера для всех, вне `decide()`.
-4. **`direct_on_failure` — единственный механизм отказа.** Включён по умолчанию; при выключении `fallbackTag` = `blackhole`; fail-open не допускается; молчаливого PROXY→DIRECT нет.
-5. **Ручной выбор — override, не приоритет.** Явное закрепление одного сервера. Технически реализуется сужением `selector` балансировщика до тега закреплённого сервера: так сохраняется штатный `fallbackTag`. Runtime-override Xray (`SetOverrideTarget`) не используется — он обходит `fallbackTag` (№18 §7.4.1). После успешного обновления override сохраняется, пока выбранный сервер есть в новой подписке (точное совпадение нормализованной конфигурации подключения), и сбрасывается в `auto` только при его исчезновении.
-6. **Ограничения Xray зафиксированы, а не замалчиваются:** непроверенные outbound считаются доступными для `random`/`roundRobin`; `leastPing`/`leastLoad` требуют результатов Observatory; отказ обнаруживается не мгновенно; перенос открытых соединений не обещается; `leastLoad` при стандартном `observatory` опирается на данные задержки, а не на измерение нагрузки.
-7. **Логи — штатный `logrotate`.** `daily` + `minsize` (не `size`), фиксированный порог 1 MB для каждого из трёх файлов (O-2, 29.11.2026), одна сжатая копия, `copytruncate`, без перезапуска Xray; порог не настраивается, `get_rotation` только читает, `set_rotation` удалён. Порог — условие запуска ротации, а не строгий максимум файла. Потеря части записей в окне `copytruncate` и потребность во временном месте описаны в №20 §7. Пакет в текущей прошивке не установлен, но доступен в официальном feed и входит в зависимости сборки после W-15.
-8. **Нет ложных заявлений о проверке.** Всё, что требует устройства или сборки, помечено [Т] и вынесено в №23; ни один сценарий не назван выполненным.
-9. **Открытых архитектурных вопросов нет.** OQ-14 и OQ-15 закрыты решениями владельца 27.11.2026 (варианты B и A); их технические проверки остаются [Т] и не выдаются за выполненные. Граница «порт демона запрещён» не нарушена: gRPC Xray — внутренний loopback-канал, а не API приложения.
-10. **`FALLBACK_BLOCK` — условная гарантия.** Она действует только при G1–G7 (catch-all-правило, не-DIRECT default, полнота перехвата) и не распространяется на DNS, IPv6, Always DIRECT, UDP вне allowlist, установленные соединения и трафик роутера (№18 §7.3.1).
-11. **DNS остаётся вне Xray.** При `blackhole` штатный DNS продолжает работать; имена видны upstream-резолверу. Это ограничение v1, а не обещание приватности (№18 §6.1).
-12. **Свойства механизма подтверждены, работа на устройстве — нет.** `probeInterval`, зависимость `fallbackTag` от Observatory, поведение непроверенных outbound и отсутствие данных о стабильности у `leastLoad` сверены с документацией и исходником v26.9.9; ни один сценарий 101–141 не выполнялся. Отдельно от сетевых сценариев W-11 по идентичности и ACL PASSED на AX3000T (№69): 12/12 критериев, 50 PASS; это не проверка маршрутизации, Xray или procd.
-
----
-
-## 4. Проверки, выполненные при подготовке
-
-| Проверка | Область действия |
-|---|---|
-| `git diff --check` | Пробельные ошибки в отслеживаемых изменениях; **не** семантическая проверка |
-| Конфликтные маркеры, `U+FFFD` | Все документы комплекта |
-| Ссылки REQ-* и сценарии | Определения и ссылки в действующих и исторических документах; висячие ID перечислены в №35 |
-| Сквозной семантический поиск | Все документы: Blocklists, P0/P2/P3/P4, DNS Manager, `server_health`, `last_working_server`, Quick Block, `temp_blocklist_off`, ручная очистка логов, `SWITCHING`, `SERVER_UNREACHABLE`, `DNS_FAIL` |
-| Кодировка и переводы строк | UTF-8 без BOM; №00–№23 и №35 — CRLF; `AGENTS.md`, №36, №37 и №39 — LF; каждый файл однороден, массовая нормализация не выполнялась (`git ls-files --eol`) |
-| Применение патча к чистой копии HEAD | Выполнено в отдельном экспорте HEAD: `git apply --check` и применение — exit 0; результат совпал с рабочей копией (№35) |
-| Сверка с исходником Xray | `infra/conf/observatory.go`, `app/observatory/observer.go`, `app/router/balancing.go` (`PickOutbound`), `strategy_random.go`, `strategy_leastping.go`, `strategy_leastload.go`, `app/proxyman/outbound/outbound.go` (`Select` — префиксное сопоставление); выводы — №18 §7.2.1 и §7.4.1 |
-| Сверка listener и конфигурации API по тегу v26.9.9 | `transport/internet/system_listener.go` (`setReusePort` в `lc.Control`), `transport/internet/sockopt_linux.go` (`SO_REUSEPORT`), `app/commander/commander.go` (пустой `listen` → `OutboundListener`, `/`/`@` → `UnixAddr`), `app/commander/config.proto`, `infra/conf/api.go` (`api.tag`, молчаливое игнорирование неизвестного сервиса), `app/observatory/command/command.go` (`RequireFeatures`), `app/observatory/config.proto`, `app/proxyman/command/command.proto`, `core/xray.go`; выводы — №41 |
-| Сверка gRPC API по тегу v26.9.9 | `app/observatory/command/command.proto`, `command.go`, `app/observatory/config.proto`, `observer.go`, `infra/conf/api.go`, `app/commander/commander.go`, `app/router/strategy_leastload.go`, `infra/conf/router_strategy.go`; выводы — №21 §4.3–§4.4, №37 |
-| Markdown/mermaid lint | Не выполнялся |
-| Сборка, тесты, роутер | При подготовке U9 не выполнялись. Go-каркас этапа 1 проверялся отдельно — §5 п.7 (задания №52–№54); на роутере выполнена очистка beta v1 (задание №55, отчёт №51). Позже E2/E3 проверены на AX3000T в W-11 (№64/№69), включая `SIGSTOP`/остановку rpcd с watchdog и mock fault-injection; сетевые функции U9 не проверялись |
-| W-11 / ACL (№69, №70) | Единый прогон 12/12; 50 PASS / 0 FAIL / 0 ABORT; 13 объектов, 48 методов; ACL-файл разобран и двусторонне сверен с №12 §6 (13 объектов, 48 методов, расхождений нет); JSON действителен; L-1…L-5 сохранены |
-
----
-
-## 5. Статус публикации и следующий шаг
-
-1. **Опубликовано.** Документация U9 зафиксирована одним commit `d56a71f` и опубликована в `main`; GitHub default branch — `main`; ветки `architecture`, `review/*` и `fix/*` удалены из remote (локальная `architecture` `fb0baad` сохранена как история). Резервные копии — Git bundle и архив untracked-материалов вне репозитория. Go-каркас этапа 1 опубликован заданиями №52 (`a5343dc`) и №53 (`71f25a1` + docs-коммит), исправлен заданиями №54 (`6e7e692`, `f27d0cb`) и принят с неблокирующими замечаниями; задание №55 — `9e36742` (очистка роутера от beta v1).
-2. **Независимое ревью завершено** (№47): diff — `ACCEPT WITH NON-BLOCKING COMMENTS`; документация для первоначального `main` — `READY WITH NON-BLOCKING ISSUES`; готовность к реализации — `READY WITH CONDITIONS`. Non-blocking замечания не меняют архитектуру и не блокируют начало этапа 1 реализации (Go skeleton).
-3. **План и матрица готовности.** План этапа 1 реализации (Go skeleton) — №44; матрица готовности к реализации — №45. План реализован в этапе 1 (№48/№49); матрица обновлена статусами RI после заданий №52/№53. Ни один пункт `RT`/`RB` при этом не считается выполненным.
-4. **Технические проверки, кроме W-11, не выполнены.** W-11 PASSED (12/12, №69). Сценарии со статусом `[Т]` в №23 (gRPC на целевой сборке, локальный доступ UID/GID, `SO_REUSEPORT` и singleton, `flock` и сохранение FD через `execve`, `respawn 3600 5 5`, неудачный откат, расчёт stale, `logrotate`, fail-closed G1–G7) остаются открытыми; ни один не объявлен пройденным.
-5. **Этап 1 реализации выполнен и принят; транспорт и авторизация реализованы.** Владелец разрешил этап 1 заданием №52; каркас исправлен заданиями №53/№54 и принят. E2 (чистый Go ubus, вариант D) и E3 (`session.access`) реализованы и проверены, audit actor через `session.get` реализован. Дальше — Storage и полная procd-интеграция, launcher и Xray Manager, gRPC, сетевая политика, Test Build и последующие этапы первого релиза (№52 R3–R9). Бизнес-логика API, Xray, nftables, DNS и маршрутизация не реализованы.
-
-6. **Открытые неоднозначности** (не блокируют этап 1 реализации) перечислены в №46, статус закрытия — №47; утверждённая архитектура ими не меняется.
-
-7. **Проверки этапа 1 (задания №52/№53).** `gofmt` — без расхождений; `go vet ./...` — exit 0; `go test ./...` — exit 0 (15 пакетов, 78 тестовых функций); `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/vpnmand` — успешно; LuCI JS проверен `node --check` (обёртка модуля), JSON `menu.d`/`acl.d` разобран; `git diff --check` — exit 0. `go test -race` не выполнялся: нет cgo и C-компилятора. Мобильный `ucode` в окружении отсутствует — `controller.uc` не исполнялся. Результаты — отчёт №49.
-
-8. **Проверки задания №56.** Изменялись только документы и `.gitignore`; `git diff --check` — exit 0; проверены Markdown-ссылки и отсутствие секретов; сборка, тесты и любые действия на роутере не выполнялись. `/build/` добавлен в `.gitignore`.
-
-9. **Проверки задания №57.** Изменялись только документы (`analysis/00-README.md`, `analysis/14-stage2-decisions.md`, `analysis/20-state-machines.md`, `analysis/52-runtime-integration-plan.md`, новый отчёт №54); `git diff --check` — exit 0; проверены Markdown-ссылки и отсутствие секретов и бинарников; сборка, тесты, Xray, APK и любые действия на роутере не выполнялись. W-11, `flock`, procd, gRPC, Observatory, скрипты Test Build и RC не проверялись.
-
-10. **Синхронизация AGENTS.md (задание №58, отчёт №55).** Инструкции coding agent приведены к решениям Q-1…Q-10: каталоги `/etc/vpnmanager`, `/var/log/vpnmanager`, `/tmp/vpnmanager`, `/var/run/vpn-manager`; цепочка `procd → vpnmand → Xray Manager → launcher → xray`; автозапуск через `rc.common` и `intent` в `settings.json`; три уровня поставки; Refuse для осиротевшего Xray; открытые вопросы (W-11, Q-3, разделение пакетов, лимиты логов) не выданы за решённые. `SKILL.md` не создавался; агент и его поддержка skills по репозиторию не определены.
-
-11. **W-11 PASSED (задания №64/№69).** Итог — единый последовательный прогон 12/12 на AX3000T, 50 PASS / 0 FAIL / 0 ABORT; 13 объектов зарегистрированы на реальном `ubusd`, 48 методов; `SIGSTOP` rpcd → отказ за 2.00 с, остановка rpcd восстановлена watchdog, mock fault-injection — 19 pass. Ограничения L-1…L-5 сохранены. W-11 не означает реализации бизнес-логики методов, procd, Xray или маршрутизации.
-
-12. **Актуализация №70.** Нормативные документы приведены к E2/E3/W-11: убраны утверждения о блокирующем W-11, отсутствующем ubus-транспорте и cgo; ACL C-7 закрыт после двусторонней сверки файла с №12 §6; `AGENTS.md` дополнен обязательной последовательностью первого релиза (§13) и управляемым Git workflow (§14). Исторические отчёты №60–№69 не переписывались.
-
-13. **R3 реализован (задание №75).** Storage создаёт `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` и публикует `settings.json` из `/usr/share/vpnmanager/defaults/settings.json` при первом старте; существующая настройка не перезаписывается, невалидная — не заменяется. Миграция legacy `config.json` однократна, идемпотентна и защищена проверенной резервной копией. CLI: `-config /etc/vpnmanager/settings.json`, `-runtime-dir /tmp/vpnmanager`; `-state-dir` и `/var/lib/vpnmanager` удалены. Runtime (`/tmp/vpnmanager/runtime.json`, `tx/`) не является источником истины и не переводит систему в `ACTIVE`. Init-скрипт запускает один foreground instance `vpnmand`, сохраняет `respawn 3600 5 5`, отслеживает `settings.json` и не использует UCI; `files/vpnmanager.config` удалён. H-08 и H-09 — PASS на host и в Linux WSL2 (POSIX-права, symlink, read-only, ENOSPC, конкурентная инициализация). E-05 — **BLOCKED**: в окружении нет procd/OpenWrt, `sh -n` не заменяет испытание. `term_timeout` — **NEEDS OWNER DECISION** (рекомендация 20 с; не добавлено). Роутер, SDK/APK, `sysupgrade`, Xray, launcher, gRPC и сетевая политика не проверялись и не реализовывались; R3 не означает готовности к Release Candidate.
+Task 77 establishes the governance model, English policy and navigation. The
+canonical documents listed in §3 are being migrated to English document by
+document; a document remains authoritative until its English revision replaces
+it. Task 78 covers historical documents only after Task 77 is accepted.

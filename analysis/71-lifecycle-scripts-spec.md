@@ -46,7 +46,7 @@
 
 Спецификация опирается на:
 
-- `AGENTS.md` §§1, 3–4, 8–14, особенно §8.4 (три понятия «включено»), §8.5 (где что хранится), §10.2 (управление Xray), §13 (уровни поставки) и §14 (Git workflow);
+- `AGENTS.md` §§1–2 and 5–9, especially §5 (lifecycle ownership, storage boundaries, release gates) and §7 (device safety), together with this specification and `analysis/52` §§7–9.7;
 - №52 §§7–9.7 (procd, singleton, пути, defaults), 11.4 (раскладка пакета), 11.6 (способ поставки), 16 (три уровня) и 17 (Test Build, скрипты, манифест);
 - №12 (реестр ubus API), №13 (модели и файлы), №14 (решения этапа 2), №17 (требования), №23 (тест-план);
 - отчёт №70 и фактическое состояние `files/init.d/vpnmanager`, `cmd/vpnmand/main.go`, `internal/storage/storage.go`, `internal/xray/xray.go`.
@@ -1143,13 +1143,13 @@ vpnmanager-test: next: <безопасное следующее действие
 
 | Решение | Источник |
 |---|---|
-| Один APK `vpnmanager` со встроенным Xray; конфликт с `xray-core` | `AGENTS.md` §5.1; №52 |
-| `settings.json`, defaults, `xray/config.json`, `/etc/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, `/var/log/vpnmanager/` | `AGENTS.md` §8.5; №52 §7.2 |
-| `/etc/vpnmanager/` сохраняется при `sysupgrade`; keep.d | `AGENTS.md`; №52 §7.4 |
-| Один procd instance `vpnmand`; Xray — дочерний через Manager/launcher | `AGENTS.md` §5.3; №52 §§9.1–9.7 |
-| `intent=disabled` не останавливает `vpnmand` | `AGENTS.md` §8.4 |
+| Один APK `vpnmanager` со встроенным Xray; конфликт с `xray-core` | `AGENTS.md` §5; №52 |
+| `settings.json`, defaults, `xray/config.json`, `/etc/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, `/var/log/vpnmanager/` | `analysis/52` §9; №52 §7.2 |
+| `/etc/vpnmanager/` сохраняется при `sysupgrade`; keep.d | `AGENTS.md` §5; №52 §7.4 |
+| Один procd instance `vpnmand`; Xray — дочерний через Manager/launcher | `AGENTS.md` §5; №52 §§9.1–9.7 |
+| `intent=disabled` не останавливает `vpnmand` | `AGENTS.md` §5 |
 | Test Build без APK, manifest, install/remove скрипты | №52 §17 |
-| Три уровня поставки и запрет обхода | `AGENTS.md` §13 |
+| Три уровня поставки и запрет обхода | `AGENTS.md` §5 |
 | UCI `/etc/config/vpnmanager` не создаётся | `AGENTS.md`; №52 |
 | Q-1: автозапуск при первой установке APK | №52 §17.1; `AGENTS.md` |
 

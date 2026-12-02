@@ -527,7 +527,7 @@ stateDiagram-v2
 | C-4 | `config.json` | `cmd/vpnmand/main.go`, `files/init.d/vpnmanager` | `/etc/vpnmanager/settings.json` | **закрыто в R3 (№75)**: CLI и init используют `settings.json`; legacy `config.json` мигрируется однократно с резервной копией |
 | C-5 | `/var/lib/vpnmanager` | код и init | `/tmp/vpnmanager` (Q-10) | **закрыто в R3 (№75)**: `-runtime-dir /tmp/vpnmanager`; `/var/lib/vpnmanager` не используется |
 | C-1 | `/etc/xray/config.json` | №11 §5 (устаревшая формулировка пути) | `/etc/vpnmanager/xray/config.json` (Q-3, решено 29.11.2026) | **решено**; измерение восстановления §9.4.1 остаётся |
-| C-3 | `/var/log/Xray/access.log`, `/var/log/Xray/error.log` | AGENTS §6 | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | решение `[У]`; AGENTS §6 и №13 приведены заданиями №58–№59 |
+| C-3 | `/var/log/Xray/access.log`, `/var/log/Xray/error.log` | analysis/52 §9.6 | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | решение `[У]`; analysis/52 §9.6 и №13 приведены заданиями №58–№59 |
 | C-6 | `option enabled '0'` | `files/vpnmanager.config` | не определён ни в одном документе; дублирует rc.d и `intent` | **закрыто в R3 (№75)**: файл удалён из репозитория, init UCI не читает, триггер снят |
 
 ### 9.3. Таблица путей и решений
@@ -564,7 +564,7 @@ stateDiagram-v2
 
 - Утверждено (Q-4, 29.11.2026): `/var/log/vpnmanager/` с `vpnmanager.log` и подкаталогом `xray/{access,error}.log`.
 - На стандартной конфигурации OpenWrt `/var` — ссылка на `/tmp`, поэтому логи физически находятся в RAM; `persistent-var` ради логов не включается.
-- Прежние варианты (`/tmp/vpnmanager/logs/` по №13 и `/var/log/Xray/*` по AGENTS §6) заменены. AGENTS §6 приведён заданием №58, №13 §2 — заданием №59; старая формулировка как действующая не используется.
+- Прежние варианты (`/tmp/vpnmanager/logs/` по №13 и `/var/log/Xray/*` по analysis/52 §9.6) заменены. analysis/52 §9.6 приведён заданием №58, №13 §2 — заданием №59; старая формулировка как действующая не используется.
 
 **ADR-03. `/var/lib/vpnmanager` не используется `[У]` (Q-10).** В U9 нет данных, которым место в `/var/lib` (постоянные — `/etc/vpnmanager`, журналы — `/var/log/vpnmanager`, временные — `/tmp/vpnmanager`, блокировки — `/var/run/vpn-manager`). Флаг `-state-dir` оценивается к замене на `-runtime-dir`; изменение CLI выполняется только при последующей реализации, каталог не создаётся.
 
@@ -913,7 +913,7 @@ W-11 выполнен на устройстве (PASSED, №69); остаточ�
 |---|---|---|---|---|
 | C-1 | Конфиг Xray: `/etc/xray/config.json` vs `/tmp/vpnmanager/xray/config.json` | №11 §5 vs №13 §2 | ADR-01 → `/etc/vpnmanager/xray/config.json` | **закрыто** решением владельца 29.11.2026; измерение восстановления §9.4.1 остаётся |
 | C-2 | Xray «запускается procd» vs launcher с `flock` внутри Xray Manager | №20 §8.1 vs №11 §5, REQ-172 | Xray — дочерний процесс vpnmand; уточнить формулировку №20 | **закрыто** (Q-2): №20 §8.1, §8 п.3 и §8.2 приведены к модели §8.3 |
-| C-3 | Логи: `/var/log/Xray/*` vs `/tmp/vpnmanager/logs/*` | AGENTS §6 vs №13 §2 | ADR-02 | **решено** (Q-4): `/var/log/vpnmanager/*`; AGENTS §6 и №13 приведены заданиями №58–№59 |
+| C-3 | Логи: `/var/log/Xray/*` vs `/tmp/vpnmanager/logs/*` | analysis/52 §9.6 vs №13 §2 | ADR-02 | **решено** (Q-4): `/var/log/vpnmanager/*`; analysis/52 §9.6 и №13 приведены заданиями №58–№59 |
 | C-4 | `config.json` vs `settings.json` | код/init vs №13 §2 | миграция в R3 | **закрыто в R3 (№75)**: `/etc/vpnmanager/settings.json`, однократная миграция с резервной копией |
 | C-5 | `/var/lib/vpnmanager` vs `/tmp/vpnmanager` | код/init vs №13 §2 | ADR-03 | **закрыто в R3 (№75)**: `/var/lib` не используется, runtime в `/tmp/vpnmanager` |
 | C-6 | Три «enabled»: UCI `option enabled`, rc.d, `intent` | `files/vpnmanager.config`, №13 §1 | удалить UCI-параметр | **решено** (Q-1); удаление из init и пакета — R3 |

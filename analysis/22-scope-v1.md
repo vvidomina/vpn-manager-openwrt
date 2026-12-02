@@ -1,143 +1,202 @@
-# Документ №22. Объём v1 (U9): обязательное, облегчённое, после измерений, отложенное
+# Document 22. v1 Scope (U9): required, lite, measured, deferred, excluded
 
-Дата: 26.11.2026 (редакция U9).
-Основание: решения владельца U9 (26.11.2026); ТЗ v1.0 §1, §18.10; матрица №17; модель №18; состояния №20.
-Назначение: однозначно ответить «что входит в первую версию», «что делаем в упрощённом виде», «что нельзя включать до измерений» и «что не делаем». Классификация не меняет утверждённые решения — она определяет порядок и глубину реализации.
+Date: 2026-11-26 (U9 revision).
+Basis: owner decisions U9 (2026-11-26); specification v1.0 §1, §18.10; matrix 17;
+model 18; states 20.
+Purpose: state unambiguously what is in the first release, what is implemented in
+a simplified form, what must not be included before measurement, and what is not
+done. The classification does not change approved decisions; it defines
+implementation order and depth.
 
-Классы: **v1** — обязательно; **lite** — облегчённая реализация с явным ограничением; **meas** — только после измерений/тестового окна; **defer** — отложено (кандидат v2); **out** — не входит в v1 принципиально.
+Classes: **v1** — required; **lite** — simplified implementation with an explicit
+limitation; **meas** — only after measurements/a test window; **defer** — deferred
+(v2 candidate); **out** — fundamentally outside v1.
 
-**Изменение относительно U8:** собственные Blocklists (AdBlock, Malware/Phishing, списки, whitelist, DNS-фильтрация, статистика, Quick Block), P4/User BLOCK, P0 как подсистема, System Protected List, DNS Manager, собственный failover/server_health/last_working_server и ручная очистка логов **исключены полностью**, а не отложены. Отложенных «на будущее» заглушек для них нет.
+**Change from U8:** project-owned Blocklists (AdBlock, Malware/Phishing, lists,
+whitelist, DNS filtering, statistics, Quick Block), P4/User BLOCK, P0 as a
+subsystem, System Protected List, DNS Manager, project-owned
+failover/server_health/last_working_server and manual log clearing are **excluded
+completely**, not deferred. No "for the future" stubs for them exist.
 
 ---
 
-## 1. Обязательное для v1
+## 1. Required for v1
 
-| Блок | Состав | Требования |
+| Block | Content | Requirements |
 |---|---|---|
-| Демон и владение | один Go-демон, procd, единый источник истины; Policy Manager (nft/fwmark/ip rule/route), Xray Manager, Storage, аудит. **DNS Manager и общего журнала событий нет** | REQ-004, 007, 009 |
-| API и безопасность | ubus/rpcd без сетевого порта, штатные rpcd ACL, идентичность вызывающего, идемпотентность, оптимистическая блокировка | REQ-006, 014, 103, 111 |
-| Конфигурация | JSON, атомарная запись, schema version и миграции, last-good, safe mode | REQ-100 |
-| Состояния | D-14 (шесть признаков), `DISABLED_BY_USER`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT`, `MAINTENANCE`, `DEGRADED/*` (без серверных подпричин) | REQ-037–039 |
-| Staged apply | фазы, `xray -test`, trial, commit/rollback, восстановление после ребута | REQ-013, 104 |
-| Подписки и серверы | одна активная подписка; набор серверов из подписки; атомарная замена непустым ответом; сохранение предыдущего набора при ошибке/пустом ответе; одиночный `vless://` | REQ-020, 021, 023, 026–028, 130–135 |
-| Выбор сервера | штатный Xray balancer: `random` (по умолчанию), `roundRobin`, `leastPing`, `leastLoad`; один список стратегии в UI; отдельный ручной override одного сервера | REQ-130, REQ-131, REQ-133 |
-| Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` на DIRECT или `blackhole` | REQ-130–132 |
-| `direct_on_failure` | глобальная настройка, по умолчанию включена; при выключении — `blackhole`, без fail-open | REQ-132 |
-| DNS | штатный DNS роутера для всех устройств, включая Always DIRECT; без DNS-подсистемы | REQ-140–142 |
-| UDP | по умолчанию DIRECT; в туннель только порты/диапазоны из allowlist; Always DIRECT выше allowlist; без firewall-блокировки UDP | REQ-150–153 |
-| Устройства | MAC-идентичность, офлайн, Always DIRECT, переименование, группы (без routing rules), временный DIRECT overlay, tombstone 90/30 | REQ-060–068 |
-| Логи | журнал демона и два файла Xray, `logLevel`, 20/50/100 строк, штатный `logrotate` (`daily` + `minsize`, фиксированный порог 1 MB на файл, O-2), одна сжатая копия, `copytruncate` без перезапуска; порог не настраивается | REQ-137, REQ-160–REQ-163 |
-| Dashboard | только критические ошибки Xray-сервиса и наблюдаемость outbound из gRPC `ObservatoryService` (`alive`/`delay`/свежесть; `fallback` — как производное) | REQ-164, REQ-168 |
-| Диагностика | эффективная политика и причина, состояния наблюдаемости (`no_data`/`stale`/`api_error`), ограничения `leastLoad`, последние строки логов, экспорт с маскированием | REQ-090, 091, REQ-168 |
-| Аудит и Undo | аудит настроек с источником и маскированием; Undo для безопасных изменений | REQ-096, 097 |
-| Надёжность | Maintenance Mode, восстановление намерения, штатный procd | REQ-101, 105 |
-| Backup | авто перед критическими изменениями, ручной, лимит копий, без шифрования + предупреждение, проверка целостности | REQ-106, 107 |
-| Self-update | preflight, backup, проверка после установки, rollback | REQ-108, 109 |
-| UI | вкладки без отдельных разделов под удалённые подсистемы; постоянный статус; Saved/Applied/Pending; audit trail; без внешних уведомлений | REQ-099, 120–122 |
-| Маршрутизация | модель №18: L1–L4, Always DIRECT, UDP, профили, балансировщик; Dry Run | REQ-022, REQ-154 |
+| Daemon and ownership | one Go daemon, procd, single source of truth; Policy Manager (nft/fwmark/ip rule/route), Xray Manager, Storage, audit. **No DNS Manager and no general event log** | REQ-004, 007, 009 |
+| API and security | ubus/rpcd without a network port, standard rpcd ACL, caller identity, idempotency, optimistic locking | REQ-006, 014, 103, 111 |
+| Configuration | JSON, atomic write, schema version and migrations, last-good, safe mode | REQ-100 |
+| States | D-14 (six attributes), `DISABLED_BY_USER`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT`, `MAINTENANCE`, `DEGRADED/*` (without server sub-reasons) | REQ-037–039 |
+| Staged apply | phases, `xray -test`, trial, commit/rollback, recovery after reboot | REQ-013, 104 |
+| Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; single `vless://` | REQ-020, 021, 023, 026–028, 130–135 |
+| Server selection | standard Xray balancer: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; one strategy list in the UI; separate manual override of one server | REQ-130, REQ-131, REQ-133 |
+| Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
+| `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
+| DNS | standard router DNS for all devices, including Always DIRECT; no DNS subsystem | REQ-140–142 |
+| UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
+| Devices | MAC identity, offline, Always DIRECT, rename, groups (without routing rules), temporary DIRECT overlay, tombstone 90/30 | REQ-060–068 |
+| Logs | daemon log and two Xray files, `logLevel`, 20/50/100 lines, standard `logrotate` (`daily` + `minsize`, fixed 1 MB threshold per file, O-2), one compressed copy, `copytruncate` without restart; threshold is not configurable | REQ-137, REQ-160–REQ-163 |
+| Dashboard | only critical Xray service errors and outbound observability from gRPC `ObservatoryService` (`alive`/`delay`/freshness; `fallback` as a derived value) | REQ-164, REQ-168 |
+| Diagnostics | effective policy and reason, observability states (`no_data`/`stale`/`api_error`), `leastLoad` limitations, recent log lines, masked export | REQ-090, 091, REQ-168 |
+| Audit and Undo | settings audit with source and masking; Undo for safe changes | REQ-096, 097 |
+| Reliability | Maintenance Mode, intent recovery, standard procd | REQ-101, 105 |
+| Backup | automatic before critical changes, manual, copy limit, unencrypted with a warning, integrity check | REQ-106, 107 |
+| Self-update | preflight, backup, post-install verification, rollback | REQ-108, 109 |
+| UI | tabs without separate sections for removed subsystems; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
+| Routing | model 18: L1–L4, Always DIRECT, UDP, profiles, balancer; Dry Run | REQ-022, REQ-154 |
 
-**Принцип v1:** всё перечисленное реализуется без IPv6-политики, без ролей, без внешних интеграций, без собственных менеджеров здоровья/логов/DNS и без обещаний, которые нельзя измерить.
+**v1 principle:** everything listed is implemented without IPv6 policy, without
+roles, without external integrations, without project-owned health/log/DNS
+managers and without promises that cannot be measured.
 
 ---
 
-## 2. Облегчённая реализация (lite)
+## 2. Simplified implementation (lite)
 
-| Функция | Что делаем | Что **не** делаем | Почему | Требование |
+| Feature | What is done | What is **not** done | Why | Requirement |
 |---|---|---|---|---|
-| Массовое управление устройствами | Dry Run, перенос в группу, назначение профиля, снятие | нет произвольных «массовых правок всего» | риск необратимых изменений | REQ-066 |
-| Undo | только безопасные изменения, с проверкой зависимостей | не «отменяем» сетевые операции задним числом | риск | REQ-097 |
-| UDP allowlist | список портов/диапазонов, валидация | нет «умного» определения приложений | не требуется | REQ-151 |
-| Ручной override | один сервер, немедленное применение | нет группового закрепления серверов и приоритетных списков | не требуется | REQ-133 |
-| Автообновление подписки | переключатель + 6 / 12 / 24 часа | нет расписания в UI и собственного планировщика | штатный `crond` | REQ-134 |
+| Bulk device management | Dry Run, move to group, assign profile, remove | no arbitrary "bulk edit everything" | risk of irreversible changes | REQ-066 |
+| Undo | only safe changes, with dependency checks | no retroactive "undo" of network operations | risk | REQ-097 |
+| UDP allowlist | port/range list, validation | no "smart" application detection | not required | REQ-151 |
+| Manual override | one server, immediate application | no group server pinning or priority lists | not required | REQ-133 |
+| Subscription auto-update | toggle + 6 / 12 / 24 hours | no schedule UI and no project-owned scheduler | standard `crond` | REQ-134 |
 
 ---
 
-## 3. Требует измерений (meas) — до измерений не включать
+## 3. Requires measurement (meas) — do not include before measuring
 
-| Функция / параметр | Что неизвестно | Проверка | Поведение до измерения |
+| Feature / parameter | What is unknown | Check | Behaviour before measurement |
 |---|---|---|---|
-| IPv4-таблица, fwmark, nft-priorities | занятость значений, порядок с fw4 | preflight + W-02 | значения предлагаются, не назначаются |
-| Offload и per-device политика | обходит ли flowtable правила и счётчики | W-02 | политика проектируется без глобального отключения offload |
-| Trial-окно, время старта Xray, бюджет отката | длительности | W-04 | консервативные значения |
-| Ручное переключение «без разрыва» | реальный разрыв | W-05 | цель «без разрыва», иначе предупреждение |
-| Backup | размер, состав, restore | W-08 | ≤ 1 МБ ориентир |
-| Throughput/MTU | реальные числа | W-09 | без обещаний скорости |
-| Идентичность rpcd/ACL | фактическое поведение штатных ACL | W-11 (узкая проверка) | контракт, без заявлений о безопасности |
-| Интервалы обновления UI | отзывчивость vs нагрузка | W-13 | 2–5 / 5 / 5–10 / 30–60 с |
-| Исключение системного трафика роутера | фактическое поведение на AX3000T | read-only аудит в составе W-02…W-09 (отдельное разрешение) | требование согласовано, но не подтверждено |
-| Поведение Xray до первых результатов Observatory | холодный старт | W-03 / сценарии 116, 128 | `COLD_START` в диагностике; пустой список API ≠ ошибка; при `leastPing`/`leastLoad` возможен `fallbackTag`, то есть DIRECT при `direct_on_failure=true` (№18 §7.2) |
-| gRPC `ObservatoryService` на целевой сборке | версия Xray, фактическая привязка listener, поля ответа | W-03 / сценарии 119–124 | функция не считается подтверждённой; при отсутствии API наблюдаемость = `error` |
-| Семантика `leastLoad` на целевой сборке | совпадение с наименьшей задержкой | W-03 / сценарии 126–129 | подпись честная независимо от измерения; `burstObservatory` не добавляется |
-| Уже открытые соединения при fallback и восстановлении | переносятся ли | W-03 | не обещается перенос |
-| Поддержка UDP сервером | фактическая | W-06 | allowlist не гарантирует туннель |
-| `logrotate` в целевой сборке | пакет есть в официальном feed; проверить установку как зависимости, `daily` + `minsize`, `crond`, `copytruncate`, место на flash | W-15 (новая) | функция не считается подтверждённой |
+| IPv4 table, fwmark, nft priorities | value occupancy, ordering with fw4 | preflight + W-02 | values are proposed, not assigned |
+| Offload and per-device policy | whether flowtable bypasses rules and counters | W-02 | policy is designed without globally disabling offload |
+| Trial window, Xray start time, rollback budget | durations | W-04 | conservative values |
+| Manual switch "without interruption" | actual interruption | W-05 | goal is "without interruption", otherwise a warning |
+| Backup | size, content, restore | W-08 | ≤ 1 MB guideline |
+| Throughput/MTU | actual numbers | W-09 | no speed promises |
+| rpcd/ACL identity | actual behaviour of standard ACL | W-11 (narrow check) | contract, without security claims |
+| UI refresh intervals | responsiveness vs load | W-13 | 2–5 / 5 / 5–10 / 30–60 s |
+| Router traffic exclusion | actual behaviour on AX3000T | read-only audit within W-02…W-09 (separate permission) | requirement approved but unconfirmed |
+| Xray behaviour before first Observatory results | cold start | W-03 / scenarios 116, 128 | `COLD_START` in diagnostics; empty API list ≠ error; with `leastPing`/`leastLoad`, `fallbackTag` may apply, i.e. DIRECT when `direct_on_failure=true` (18 §7.2) |
+| gRPC `ObservatoryService` on the target build | Xray version, actual listener binding, response fields | W-03 / scenarios 119–124 | not considered confirmed; without the API observability = `error` |
+| `leastLoad` semantics on the target build | match with lowest latency | W-03 / scenarios 126–129 | the label stays honest regardless of measurement; `burstObservatory` is not added |
+| Existing connections during fallback and recovery | whether they migrate | W-03 | migration is not promised |
+| Server UDP support | actual | W-06 | the allowlist does not guarantee tunnelling |
+| `logrotate` in the target build | package exists in the official feed; verify installation as a dependency, `daily` + `minsize`, `crond`, `copytruncate`, flash space | W-15 (new) | not considered confirmed |
 
-Правило: ни один параметр из этой таблицы не выдаётся за подтверждённый; в №10–№20 они помечены [Т].
+Rule: no parameter in this table is presented as confirmed; in documents 10–20
+they are marked [T].
 
-**Чего в таблице больше нет:** W-12 (Blocklists) и W-14 (точность DNS↔устройство) удалены из активного плана — соответствующих функций в U9 нет; исторические карточки сохранены в №23 только как история.
+**No longer in the table:** W-12 (Blocklists) and W-14 (DNS↔device accuracy) are
+removed from the active plan — U9 has no corresponding features; the historical
+cards remain in 23 as history only.
 
 ---
 
-## 4. Отложено (defer) — кандидаты v2
+## 4. Deferred (defer) — v2 candidates
 
-| Возможность | Почему отложено | Что нужно для возврата |
+| Capability | Why deferred | What is needed to return |
 |---|---|---|
-| **IPv6 Guard и обнаружение глобального IPv6** | ТЗ §5 прямо исключает из v1; тест с имитацией префикса **запрещён** в v1 | отдельная волна требований v2 + свой план тестов |
-| IPv6 VPN / TProxy / NAT66 | ТЗ §5 | отдельная волна требований |
-| Пересмотр DNS-архитектуры (DoH, Xray native DNS vs `https-dns-proxy`, Google/Cloudflare/Quad9/Yandex, ISP DNS как резерв) | в v1 — только штатный DNS роутера | **неблокирующее напоминание перед выпуском**; отдельное решение владельца |
-| Лента событий, Telegram/push, аналитика | решение владельца U9 | отдельное решение + канал доставки |
-| Мониторинг RAM/CPU/conntrack, ресурсная панель, авто-лимиты серверов, авто-отключение | решение владельца U9 | отдельное решение |
-| Ролевая модель доступа | ТЗ §14: в v1 не нужна | требования к ролям |
-| Цифровая подпись пакетов/provenance | ТЗ §14 | инфраструктура подписи |
-| Geo-базы как часть backup | ТЗ §14 | размер/лицензия |
-| FakeDNS | решение №44 | отдельное решение + совместимость с Xray |
-| Автоматическое объединение MAC | запрещено (решение №52) | не планируется |
+| **IPv6 Guard and global IPv6 detection** | specification §5 explicitly excludes it from v1; a prefix-emulation test is **forbidden** in v1 | a separate v2 requirements wave + its own test plan |
+| IPv6 VPN / TProxy / NAT66 | specification §5 | a separate requirements wave |
+| DNS architecture review (DoH, Xray native DNS vs `https-dns-proxy`, Google/Cloudflare/Quad9/Yandex, ISP DNS as fallback) | in v1 only standard router DNS | **non-blocking reminder before release**; a separate owner decision |
+| Event feed, Telegram/push, analytics | owner decision U9 | a separate decision + delivery channel |
+| RAM/CPU/conntrack monitoring, resource panel, automatic server limits, auto-disable | owner decision U9 | a separate decision |
+| Role-based access model | specification §14: not needed in v1 | role requirements |
+| Package signing/provenance | specification §14 | signing infrastructure |
+| Geo databases as part of backup | specification §14 | size/licence |
+| FakeDNS | decision 44 | a separate decision + Xray compatibility |
+| Automatic MAC merging | forbidden (decision 52) | not planned |
 
-Аудит настроек и Undo остаются в v1 (REQ-096, REQ-097): это аудит изменений конфигурации, а не лента событий; в `defer` он не переносится.
-
----
-
-## 5. Не входит в v1 принципиально (out)
-
-1. **Собственные Blocklists**: AdBlock, списки рекламы/трекеров, Malware/Phishing, загрузка/обновление/дедупликация/валидация списков, whitelist, `temp_blocklist_off`, индивидуальные наборы по устройствам и группам, статистика и история списков, Quick Block.
-2. **P4 / User BLOCK** и любая пользовательская блокировка; отдельный аудит существования/управления User BLOCK не проводится.
-3. **P0 как подсистема**: собственная маркировка служебного трафика, `SO_MARK`, статические наборы «служебных» адресов, специальная цепочка `output` как функция приложения. Остаётся только требование «собственный трафик роутера не идёт через туннель».
-4. **System Protected List** и собственные списки системных доменов/IP/зеркал.
-5. **DNS-подсистема**: DNS Manager, Xray DNS как схема v1, DoH/DoT-перехват и блокировка, `https-dns-proxy`, собственный DNS fallback, собственный кеш и его инвалидация, DNS-фильтрация, индивидуальная DNS-атрибуция.
-6. **Собственный failover**: `server_priority`, упорядоченный список приоритетов, `server_health`, `last_working_server`, пороги 2/3 отказа, failback «3 × 5 минут», per-device `proxy_fallback`.
-7. **Ручная очистка логов** с сохранением N строк, отдельная кнопка удаления логов, перезапуск Xray ради очистки/ротации.
-8. **IPv6-политика**, IPv6-фильтры, IPv6-тесты; настройки IPv6 OpenWrt не меняются.
-9. **Системные логи OpenWrt**, `logread`, события приложения в UI.
-10. Сетевой порт демона, HTTP API, доступ из WAN.
-11. Изменение системных UCI-зон `network`/`firewall`; запись в UCI из LuCI.
-12. Обещания скорости/задержек без измерений; автоматическое «лечение» сети (очистка conntrack, смена sysctl, убийство служб).
-13. Защита от Malware/Phishing и любые обещания DNS-блокировки.
-14. **`metrics`, `/debug/vars` и собственный HTTP-интерфейс** чтения состояния Xray не используются (OQ-14, вариант B). Разрешён только локальный gRPC `ObservatoryService` на `127.0.0.1` с единственным сервисом в `api.services`; доступ из LAN/WAN запрещён; собственная проба, собственный health-механизм и собственный сетевой порт демона не создаются. Другие сервисы Xray API — только отдельным решением владельца. Статические проверки блока `api` (`api.tag`, непустой `api.listen`, только IPv4-loopback, запрет unix socket, ровно один сервис, наличие `observatory`) входят в проверки генератора и новых функций не создают.
+Settings audit and Undo remain in v1 (REQ-096, REQ-097): this is an audit of
+configuration changes, not an event feed; it is not moved to `defer`.
 
 ---
 
-## 6. Что увидит пользователь в MVP-сценарии
+## 5. Fundamentally outside v1 (out)
 
-1. Установил пакет → Overview показывает `DISABLED_BY_USER` (VPN не включён сам).
-2. Импортировал подписку → список серверов с доступностью из Xray; выбрал стратегию из четырёх; по умолчанию `random`; подписи честные: `leastLoad` — «выбор по доступной оценке Xray».
-3. Включил VPN → `STARTING` → проверка трафика → `ACTIVE`; при инфраструктурном сбое — `DEGRADED` с причиной.
-4. Все серверы недоступны → Xray уводит VPN-предназначенный трафик в DIRECT (если `direct_on_failure` включён) либо в `blackhole` без выхода в DIRECT. Приложение различает и не смешивает: **ошибку процесса Xray** (S2/S3), **состояние сервиса** (S1–S4, S6), **наблюдение outbound** (`alive`/`delay` из gRPC) и **производное ожидание fallback**. UI показывает предупреждение с пометкой «производное» и не утверждает, что знает фактически выбранный Xray outbound (OQ-14, вариант B).
-5. Закрепил один сервер вручную → видно, что активен ручной выбор; при отказе закреплённого сервера срабатывает `fallbackTag` (override реализуется сужением `selector`, №18 §7.4.1); вернул автоматический режим → снова действует стратегия.
-6. Включил автообновление подписки → выбрал 6 / 12 / 24 часа; первый плановый запуск — по выбранному интервалу, ручная загрузка доступна всегда; расписание не показывается.
-7. Устройство «телевизор» → Always DIRECT: трафик не идёт в туннель, DNS остаётся общим, блокировки нет.
-8. UDP-порт вне allowlist → DIRECT (не блокируется); порт в allowlist → в туннель, если сервер поддерживает UDP.
-9. Открыл логи → два файла Xray, 20/50/100 строк; ручной очистки нет; объём регулируется порогом и суточной ротацией.
-10. Диагностика объясняет: устройство, уровень (Always DIRECT / UDP / правило профиля / балансировщик), правило и причину.
-11. Экспортировал backup → предупреждение о секретах; экспортировал диагностику → секреты замаскированы.
+1. **Project-owned Blocklists:** AdBlock, advertising/tracker lists,
+   Malware/Phishing, list download/update/deduplication/validation, whitelist,
+   `temp_blocklist_off`, per-device and per-group sets, list statistics and
+   history, Quick Block.
+2. **P4 / User BLOCK** and any user blocking; no separate audit of the existence
+   or management of User BLOCK.
+3. **P0 as a subsystem:** project-owned marking of service traffic, `SO_MARK`,
+   static sets of "service" addresses, a dedicated `output` chain as an
+   application feature. Only the requirement "router's own traffic does not go
+   through the tunnel" remains.
+4. **System Protected List** and project-owned lists of system domains/IPs/mirrors.
+5. **DNS subsystem:** DNS Manager, Xray DNS as the v1 scheme, DoH/DoT
+   interception and blocking, `https-dns-proxy`, project-owned DNS fallback,
+   project-owned cache and invalidation, DNS filtering, per-device DNS
+   attribution.
+6. **Project-owned failover:** `server_priority`, ordered priority list,
+   `server_health`, `last_working_server`, 2/3 failure thresholds, "3 × 5 minute"
+   failback, per-device `proxy_fallback`.
+7. **Manual log clearing** with retention of N lines, a separate delete-logs
+   button, Xray restart for clearing/rotation.
+8. **IPv6 policy**, IPv6 filters, IPv6 tests; OpenWrt IPv6 settings are not
+   changed.
+9. **OpenWrt system logs**, `logread`, application events in the UI.
+10. A daemon network port, HTTP API, WAN access.
+11. Changing the system UCI `network`/`firewall` zones; writing UCI from LuCI.
+12. Speed/latency promises without measurement; automatic network "healing"
+    (conntrack clearing, sysctl changes, killing services).
+13. Malware/Phishing protection and any DNS-blocking promises.
+14. **`metrics`, `/debug/vars` and a project-owned HTTP interface** for reading
+    Xray state are not used (OQ-14, variant B). Only the local gRPC
+    `ObservatoryService` on `127.0.0.1` with a single service in `api.services`
+    is allowed; LAN/WAN access is forbidden; no project-owned probe, health
+    mechanism or daemon network port is created. Other Xray API services require
+    a separate owner decision. Static checks of the `api` block (`api.tag`,
+    non-empty `api.listen`, IPv4 loopback only, no unix socket, exactly one
+    service, presence of `observatory`) are part of generator checks and create
+    no new features.
 
 ---
 
-## 7. Соответствие этапам ТЗ §16
+## 6. What the user sees in the MVP scenario
 
-| Этап | Что входит | Что не входит |
+1. Installed the package → Overview shows `DISABLED_BY_USER` (the VPN does not
+   start by itself).
+2. Imported a subscription → server list with availability from Xray; selected
+   one of four strategies; `random` by default; labels are honest: `leastLoad`
+   is "selection by the available Xray estimate".
+3. Enabled the VPN → `STARTING` → traffic check → `ACTIVE`; on infrastructure
+   failure — `DEGRADED` with a reason.
+4. All servers unavailable → Xray sends VPN-bound traffic to DIRECT (if
+   `direct_on_failure` is enabled) or to `blackhole` without a DIRECT escape.
+   The application distinguishes and does not conflate: an **Xray process error**
+   (S2/S3), the **service state** (S1–S4, S6), **outbound observation**
+   (`alive`/`delay` from gRPC) and the **derived fallback expectation**. The UI
+   shows a warning marked "derived" and does not claim to know the actually
+   selected Xray outbound (OQ-14, variant B).
+5. Pinned one server manually → the active manual selection is visible; if the
+   pinned server fails, `fallbackTag` applies (override is implemented by
+   narrowing `selector`, 18 §7.4.1); returning to automatic mode restores the
+   strategy.
+6. Enabled subscription auto-update → selected 6 / 12 / 24 hours; the first
+   scheduled run follows the selected interval, manual download is always
+   available; the schedule is not shown.
+7. A "TV" device → Always DIRECT: traffic does not enter the tunnel, DNS stays
+   shared, no blocking.
+8. A UDP port outside the allowlist → DIRECT (not blocked); a port in the
+   allowlist → the tunnel, if the server supports UDP.
+9. Opened logs → two Xray files, 20/50/100 lines; no manual clearing; volume is
+   governed by the threshold and daily rotation.
+10. Diagnostics explains: device, level (Always DIRECT / UDP / profile rule /
+    balancer), rule and reason.
+11. Exported a backup → warning about secrets; exported diagnostics → secrets
+    masked.
+
+---
+
+## 7. Alignment with specification §16 stages
+
+| Stage | Included | Not included |
 |---|---|---|
-| 0. Актуализация | документы №00–№23 в редакции U9, решения, конфликты, план тестов | код |
-| 1. Skeleton | структура, модули, интерфейсы, ubus API, ACL, модели, журналирование, базовые тесты | реальные nft/Xray/маршруты |
-| 2. Локальная разработка | unit/integration, эмуляция | роутер как dev-станция |
-| 3. Контролируемые сетевые функции | Policy/Xray/подписки/логи в объёме v1 | всё из §3 (meas) до отдельных окон |
-| 4. Тесты на AX3000T | W-02…W-11, W-13, W-15 по плану №23 (W-01 **запрещён**; W-12 и W-14 удалены) | всё, что не согласовано отдельно |
+| 0. Actualization | documents 00–23 in the U9 revision, decisions, conflicts, test plan | code |
+| 1. Skeleton | structure, modules, interfaces, ubus API, ACL, models, logging, basic tests | real nft/Xray/routes |
+| 2. Local development | unit/integration, emulation | router as a dev station |
+| 3. Controlled network features | Policy/Xray/subscriptions/logs within v1 | everything in §3 (meas) until separate windows |
+| 4. Tests on AX3000T | W-02…W-11, W-13, W-15 per plan 23 (W-01 **forbidden**; W-12 and W-14 removed) | anything not separately approved |

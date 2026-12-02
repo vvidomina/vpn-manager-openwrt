@@ -2,6 +2,13 @@
 
 Status: **implemented and host/Linux-verified; procd lifecycle verification BLOCKED; owner decision applied (`term_timeout 20`)**. This is R3 only, not release readiness.
 
+> **Current-state note (Task 77, 2026-12-02).** This is a historical
+> implementation report of Task 75 at base `dc6a6ec…`. E-05 remains BLOCKED:
+> no procd/OpenWrt lifecycle test has been run, so `term_timeout 20` is
+> configured but unproven. Build-contract changes made by Task 76
+> (`CGO_ENABLED=0` on host and cross, `-s -w`, `go 1.27.4`) do not alter this
+> report's evidence; they only supersede the commands it happened to use.
+
 ## 1. Base state and branch
 
 | Item | Value |
