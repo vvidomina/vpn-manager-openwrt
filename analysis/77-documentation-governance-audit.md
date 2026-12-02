@@ -1192,3 +1192,25 @@ were removed. No new lifecycle semantics were added.
 
 Batch 2B corrective pass 1 is ready for independent review only. It is not
 accepted by this pass. Task 77 remains incomplete. Task 78 remains blocked.
+
+## 25. README acceptance-status reconciliation
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+
+- The Batch 2A README status was stale despite explicit owner acceptance at
+  `ca29b21a6abe412a1bb7f52245b307371b825267`. The text incorrectly stated that
+  document 21's English revision remained subject to independent-review findings.
+  The README now records that document 21's historical identifiers and original
+  conflict/risk/question records were restored, the U9 crosswalk and historical
+  identifiers were disambiguated in corrective passes 1 and 2, independent review
+  passed, Batch 2A was explicitly accepted by the owner, and no unresolved Batch 2A
+  review findings remain.
+- The Batch 2B README said corrective pass 1 was still in progress, although it
+  was already committed at `6770ab251308eca7422c8eb5306bc4f0789b2337`. The
+  README now records corrective pass 1 as completed and the corrected Batch 2B
+  files as ready for owner acceptance after independent review.
+- No specification content or technical decision was changed. The historical
+  audit findings remain recorded as historical findings that were corrected.
+- Batch 2B itself remains pending explicit owner acceptance. Task 77 remains
+  incomplete and Task 78 remains blocked.

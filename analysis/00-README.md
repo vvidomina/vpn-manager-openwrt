@@ -228,15 +228,20 @@ normative translation batch.
 owner-accepted on 2026-12-02 at
 `ca29b21a6abe412a1bb7f52245b307371b825267`. Documents 17, 18 and 20 remain
 English with their identifiers preserved. Document 21 retains its original
-historical identifiers and its English revision remains subject to the
-independent-review findings recorded in the governance audit. Batch 2A does not
+historical identifiers and original conflict/risk/question records; the current
+U9 crosswalk and historical identifiers were disambiguated in corrective passes 1
+and 2. Independent review passed. Batch 2A was explicitly accepted by the owner
+at the SHA above. No unresolved Batch 2A review findings remain. Batch 2A does not
 authorize implementation.
 
 **Batch 2B (this batch)** translated documents 23, 52 and 71 into English.
 The initial translation commit `ba7658ba2c5210bf6efd627684e9e359238bb823` is
 historical. Independent review found document 23 scenario duplication, reuse and
-missing content, and a non-faithful rewrite of document 71 §8. Corrective pass 1
-is addressing these findings. Documents 23, 52 and 71 remain English pending
+missing content, and a non-faithful rewrite of document 71 §8. Corrective pass 1 restored the original scenario rows, identifiers and test cards
+in document 23, and restored the original APK lifecycle structure and semantics in
+document 71 §8. Document 52 was not changed by corrective pass 1. The corrected
+Batch 2B files are ready for owner acceptance after independent review. Batch 2B
+remains pending explicit owner acceptance. Documents 23, 52 and 71 remain English pending
 independent review. Their identifiers, structure, tables, values, status markers
 and traceability were preserved in translation. Batch 2B is not yet accepted.
 Task 77 is incomplete. Task 78 remains blocked until Task 77 is completed and
