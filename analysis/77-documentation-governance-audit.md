@@ -684,4 +684,75 @@ correction, not a new architectural decision.
 - The latest normative state is established by the actual source documents, not
   by historical audit prose.
 
+## 17. Corrective pass 7 — restore decision register integrity
+
+Commit `d48b5d1913cd84b32b8c9c95b326c7cea22227f0` (2026-12-02) restored the
+truncated tail of `analysis/07-approved-decisions.md` after the truncation
+introduced by commit `01e7890f75174e38c8463f87a5dec7cf354e8dc1` and left
+unrepaired by later corrective passes.
+
+### Scope of pass 7
+
+- restored the truncated tail of `analysis/07-approved-decisions.md`;
+- restored the complete U9-03 row (previously cut off mid-line);
+- restored U9-04 through U9-22;
+- restored the `Не изменено` statement;
+- restored §10 and subsections §10.1–§10.3;
+- added a historical status notice before §10;
+- preserved later D-15/D-16 changes and the canonical D-16 source in
+  document 14 §13.
+
+### Important limitation recorded by the independent review
+
+Pass 7 inadvertently omitted U9-02 (`P4/User BLOCK исключён; аудит
+пользовательских блокировок не проводится`). The omission was detected by the
+independent review after commit `d48b5d1` and is corrected by corrective pass 8.
+Pass 7 is **not** described as having restored all 22 U9 rows successfully.
+
+### Verification record (pass 7)
+
+- `git diff --check`: clean (only CRLF warnings on Windows).
+- Document 07: 186 lines (truncated) → 234 lines (restored).
+- Blob SHA 07 before: `7e242524c05d46026519659c54bc542d43bfef55`.
+- Blob SHA 07 after: `2c2963025e32b20d413c0fcfd85191c77d009345`.
+- U9 rows after pass 7: 21 of 22 (U9-02 missing).
+- §10, §10.1, §10.2, §10.3: present.
+- Historical status notice: present.
+- D-15: unchanged, canonical in 14 §12.
+- D-16: unchanged, canonical in 14 §13.
+- Only two authorized Markdown files changed in pass 7.
+
+## 18. Corrective pass 8 — complete U9 decision register
+
+The commit created by corrective pass 8 (2026-12-02) completed the
+restoration of the U9 decision register. Its SHA is recorded in the pass-8
+verification results below and in the owner report for this pass.
+
+### Scope of pass 8
+
+- restored the exact U9-02 row verbatim from the last complete historical
+  version at commit `26c5081704d22a88d5d5d85dcbe6b879b5cb9a13`:
+  `| U9-02 | P4/User BLOCK исключён; аудит пользовательских блокировок не проводится | удалены P4, D3, связанные требования |`
+- inserted it in correct numerical order, immediately after U9-01 and before
+  U9-03;
+- verified U9-01…U9-22 each appear exactly once and in ascending order (22 rows);
+- confirmed no other document 07 content or approved decision was changed;
+- verified the preserved D-16 canonical-source relationship (14 §13).
+
+### Verification record (pass 8)
+
+- U9-01…U9-22: 22 identifiers, each exactly once, ascending order.
+- U9-02 matches the historical source verbatim (diff against 26c50817: no
+  difference in the U9 table).
+- Document 07 final line count: 235 lines; ends with a complete line.
+- §10, §10.1, §10.2, §10.3: present.
+- D-15: unchanged, canonical in 14 §12.
+- D-16: unchanged, canonical in 14 §13.
+- Audit §16: unchanged (pass 6 record).
+- Audit §17: records pass 7, including the omission of U9-02.
+- Audit §18: records the current pass 8.
+- `git diff --check`: clean.
+- Only two authorized Markdown files changed.
+- No source, build, package, router or network changes.
+
 - Task 77 Batch 1 remains unaccepted; Task 78 not started.
