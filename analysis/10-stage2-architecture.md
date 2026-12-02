@@ -343,7 +343,7 @@ Key point: this is **not** an error, not `DEGRADED`, not a reason for recovery. 
 
 ### 8.3 Unexpected Xray crash
 
-> **Supervision boundary (D-16).** `procd` supervises only `vpnmand`; there is no separate procd service for Xray and no procd respawn of the child. The child `xray` process is owned by Xray Manager and started through the single launcher. `respawn 3600 5 5` is the `vpnmand` process policy and applies only when `vpnmand` exits. On unexpected Xray exit: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action (D-16). Whether an unexpected child exit should also terminate `vpnmand` so that procd restarts it, or the daemon should stay available and Xray recovery wait for an explicit/next operation, remains an open architecture question: see §14.
+> **Supervision boundary (D-16).** `procd` supervises only `vpnmand`; there is no separate procd service for Xray and no procd respawn of the child. The child `xray` process is owned by Xray Manager and started through the single launcher. `respawn 3600 5 5` is the `vpnmand` process policy and applies only when `vpnmand` exits. On unexpected Xray exit: `vpnmand` survives (D-16), no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action. The decision to keep `vpnmand` alive after Xray crash is closed by D-16; it is not an open architecture question.
 
 ```mermaid
 sequenceDiagram
@@ -354,11 +354,11 @@ sequenceDiagram
     C->>C: state=DEGRADED/ENGINE_DOWN
     C->>PM: rules are preserved; listener is dead (fail-closed)
     C->>C: check WAN; outbound availability is from Observatory
-    alt explicit or next operation
+    alt explicit admin action (D-16)
         C->>XM: start Xray through the launcher (flock)
         XM->>C: started
         C->>C: verify traffic → ACTIVE
-    else no operation
+    else no admin action
         C->>C: remains DEGRADED/ENGINE_DOWN + event; policy preserved, DIRECT not enabled; no automatic retry loop
     end
 ```
@@ -464,8 +464,8 @@ No component may bypass Storage and write managed persistent files directly. The
 
 | Failure | Detection | Immediate action | State | Recovery | Risk to user |
 |---|---|---|---|---|---|
-| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`, recovery is by an explicit/next operation (the parent/child restart trigger is open, §14) | Internet is present, VPN is absent; policy is preserved |
-| Xray crashed after start | Xray Manager/launcher child exit + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | the child exit is detected and reported as `DEGRADED/ENGINE_DOWN`; procd does not restart the child and `respawn 3600 5 5` applies to `vpnmand` only; no automatic retry loop; the recovery path is open (§14) | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
+| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`, recovery is by explicit admin action only (D-16) | Internet is present, VPN is absent; policy is preserved |
+| Xray crashed after start | Xray Manager/launcher child exit + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | the child exit is detected and reported as `DEGRADED/ENGINE_DOWN`; `vpnmand` survives (D-16); procd does not restart the child and `respawn 3600 5 5` applies to `vpnmand` only; no automatic retry loop; recovery only by explicit admin action (D-16) | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
 | Configuration error | `xray -test` | cancel the apply | `config=Invalid` | last-good | none |
 | No outbound connection | preflight/trial | rollback | `DEGRADED/TRAFFIC_UNVERIFIED` | last-good; server selection belongs to Xray, not to the application | none/brief |
 | nft error | `nft -c`/exit | do not apply | `DEGRADED/POLICY_NOT_APPLIED` | last-good | DIRECT with a warning is possible |
@@ -546,7 +546,7 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Priorities, Maintenance | **added** 2026-11-22 | №18, №20 |
 | ~~Blocklists~~ | **superseded U9 (2026-11-26)**: the subsystem is excluded, №19 is a historical document | №22 §5 |
 | ~~Ring journal size, rotation and retention (W-07)~~ | **superseded U9 / O-2**: no event journal; log limits are fixed by O-2, actual memory use is W-15 | №13 §8, №52 §9.6 |
-| Parent/child failure propagation and the Xray restart trigger | **open**: should an unexpected `xray` child exit also terminate `vpnmand` so that procd respawns it, or does the daemon stay available and Xray recovery wait for an explicit/next operation? No approved owner decision selects either strategy; both are recorded. D-16 resolves the fail-closed strategy: `vpnmand` survives Xray exit, no auto-restart, `DEGRADED/ENGINE_DOWN`, explicit admin restart only. The parent/child restart semantics remain an open architecture question. | owner decision, then №71, №20, №52 |
+| Parent/child failure propagation and the Xray restart trigger | **closed by D-16 (2026-12-02)**: `vpnmand` survives unexpected child Xray exit; procd does not restart the parent; no automatic Xray restart; state becomes `DEGRADED/ENGINE_DOWN`; recovery only by explicit admin action. The open question about terminating `vpnmand` is removed. Remaining technical questions (detection, event delivery, state publication, explicit restart) are listed in 14 §13. | owner decision (closed), then №71, №20, №52 |
 
 ## 15. What was added during the actualization for specification v1.0
 

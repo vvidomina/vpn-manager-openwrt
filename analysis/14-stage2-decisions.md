@@ -67,7 +67,7 @@ No coding was performed and the router was not modified.
 | № | Decision | Status |
 |---|---|---|
 | D-15 | Xray is shipped only as the complete standard upstream build `XTLS/Xray-core` (`v26.11.9`, commit `676eaf66…`, registry `main/distro/all`, no local patches); trimmed builds, including the Minimal one from №73, are rejected; the product component is called `xray` | [У] (2026-12-01, details — §12) |
-| D-16 | Unexpected Xray child-process termination strategy: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action; fail-closed preserved; no automatic DIRECT; parent/child restart semantics remain an open architecture question (10 §14) | [У] (2026-12-02, details — §13) |
+| D-16 | Unexpected Xray child-process termination strategy: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action; fail-closed preserved; no automatic DIRECT; parent/child restart semantics are closed — `vpnmand` stays alive, no indirect respawn via parent exit | [У] (2026-12-02, details — §13) |
 
 ---
 
@@ -329,3 +329,61 @@ An addition to assignment №73. The decision records the choice of the Xray bui
 **Basis.** Study №73: the saving from the trimmed build is 655 360 bytes of binary (1.99 %) and 197 499 bytes of the test APK (1.63 %) at the cost of losing two approved protocols and introducing a patch that must be maintained on every upstream update.
 
 **Verification state.** The ARM64 build on the host and the host checks (`xray -test`, process start, `ObservatoryService.GetOutboundStatus`) were performed in study №73. ARM64 runtime on the router, an end-to-end connection to a VLESS+REALITY+XHTTP server, the Release APK, procd integration and the lifecycle were not verified. Report №73 is not an integration verification.
+
+## 13. Owner decision on Xray child-process failure policy D-16 (2026-12-02)
+
+An addition to Task 77. The decision records the approved strategy for unexpected
+termination of the child `xray` process while `vpnmand` is running. It does **not**
+authorize implementation work, integration of the Task 72 prototype into `main`, or
+any router-side change.
+
+**D-16 [У].** When an already running child `xray` process terminates unexpectedly:
+
+1. `vpnmand` continues to run and does not terminate because of this event.
+2. `procd` must not receive `vpnmand` termination as a way to recover Xray.
+3. Automatic Xray restart is forbidden.
+4. VPN Manager state becomes `DEGRADED/ENGINE_DOWN`.
+5. The daemon remains available for diagnostics and administrative management.
+6. The cause and result of Xray termination must be available for diagnostics within
+   the approved contract.
+7. User `intent=enabled` is not automatically reset to `disabled`.
+8. Xray restart is allowed only after an explicit administrative action.
+9. Before such action, no automatic retry/restart or recovery that results in a
+   new Xray start is allowed.
+10. Fail-closed is preserved. Xray termination does not allow VPN-bound traffic
+    to go to `DIRECT` automatically.
+11. The protective routing policy is not removed solely because Xray terminated.
+12. Existing user DIRECT exceptions remain within their previously approved scope.
+
+**This decision closes the following questions permanently:**
+
+- Whether `vpnmand` should terminate because of unexpected child Xray termination:
+  **No.** `vpnmand` stays alive.
+- Whether `procd` should restart `vpnmand` as an indirect way to restart Xray:
+  **No.** Procd respawn of the parent is not a recovery path for Xray.
+- Whether the system should wait for the next operation or perform automatic recovery:
+  **No automatic recovery.** Recovery requires explicit admin action.
+- Whether keeping `vpnmand` alive after Xray crash is an owner choice:
+  **Yes, it is the approved strategy.**
+
+The parent/child restart semantics are no longer an open question. The approved
+answer is fixed: `vpnmand` stays alive, Xray is not restarted automatically,
+recovery requires explicit admin action.
+
+**Scope boundary.** D-16 applies only to unexpected termination of an already
+running child `xray` process while `vpnmand` is running. It does not override
+existing behavior for: initial Xray start failure, normal Xray stop, explicit
+Stop/Disable VPN, `vpnmand` crash, system reboot, orphaned/unknown Xray
+discovery, or staged apply errors. Those cases keep their own scenarios and
+existing decisions.
+
+**Relation to Q-8.** Unknown or orphaned Xray is still handled by Refuse: no
+adopt, no automatic kill, no automatic second Xray. D-16 does not change Q-8.
+
+**Relation to outbound selection.** D-16 does not cancel the approved Xray
+Observatory and routing/balancer logic inside a running Xray. Switching
+outbound/server inside a live Xray according to approved configuration is not
+the same as restarting the Xray process. D-16 forbids only automatic process
+restart after unexpected termination.
+
+**Basis.** Task 77, owner approval 2026-12-02. Reviewed in corrective passes 1-4.

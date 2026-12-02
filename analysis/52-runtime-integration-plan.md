@@ -388,7 +388,12 @@ W-11 **PASSED** (`RT-16` закрыт в проверенной части; `RB-
 
 Следствия для init-скрипта (будущее задание, в №56/№57 не меняется): убрать `option enabled`, заменить `procd_set_param file` на фактический файл настроек (`/etc/vpnmanager/settings.json`), пересмотреть `procd_add_reload_trigger`, передать `-runtime-dir /tmp/vpnmanager`, создать каталог `/var/run/vpn-manager` с правами `0700`.
 
-### 7.4. Схема состояний сервиса
+### 7.4. Схема состояний сервиса `vpnmand` под procd
+
+Схема ниже описывает жизненный цикл родительского демона `vpnmand` под procd.
+Состояния `crashed`/`starting`/`failed` относятся **только** к `vpnmand`, не к
+дочернему процессу Xray. Неожиданное завершение Xray при живом `vpnmand` не
+вызывает procd respawn и не переводит `vpnmand` в `crashed`: см. §8.2 и D-16.
 
 ```mermaid
 stateDiagram-v2
@@ -401,8 +406,8 @@ stateDiagram-v2
     running --> stopping: SIGTERM (procd stop)
     degraded --> stopping: SIGTERM
     stopping --> stopped: Core.Stop ok (≤10 с)
-    running --> crashed: аварийное завершение
-    degraded --> crashed: аварийное завершение
+    running --> crashed: аварийное завершение vpnmand
+    degraded --> crashed: аварийное завершение vpnmand
     crashed --> starting: procd respawn (≤5 быстрых)
     crashed --> failed: retry исчерпан (6-й отказ)
     failed --> starting: только явное действие
@@ -451,6 +456,7 @@ stateDiagram-v2
 | 3. Передача дескриптора | fd наследуется через `execve`; Go: `cmd.ExtraFiles`/`SysProcAttr` и явная передача нужного fd; в дочернем процессе fd остаётся открытым |
 | 4. Штатное завершение | vpnmand закрывает свой fd после выхода Xray; блокировка снимается, когда закрыт последний дескриптор |
 | 5. Аварийное завершение Xray | ядро снимает блокировку (нет держателей) → следующий запуск возможен |
+| 9. Неожиданный exit при живом `vpnmand` (D-16) | `vpnmand` остаётся работать, procd не перезапускается, Xray автоматически не стартует; состояние `DEGRADED/ENGINE_DOWN`; новый запуск только по явному административному действию; singleton/lock соблюдается; блокировка освобождается по правилам ядра, но это не даёт автоматического права на запуск нового Xray |
 | 6. Перезапуск vpnmand | новый launcher пытается взять lock: свободен — обычный запуск; занят — Xray предыдущего поколения ещё жив (см. п.7) |
 | 7. Предотвращение второго Xray | единственная точка запуска + lock; procd управляет **только** `vpnmand`; прямые вызовы `/usr/bin/xray` из других мест запрещены политикой пакета (нет init-скрипта Xray, нет cron-строки) |
 | 8. Процесс, не соответствующий launcher | после захвата lock launcher сверяет `/proc/<pid>/cmdline` и записанный в runtime-метаданных `config_sha256`; при несовпадении — **не** убивает процесс, а фиксирует диагностическое расхождение и отказывается стартовать (`DEGRADED/ENGINE_DOWN`, причина видима) |

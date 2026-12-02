@@ -376,8 +376,8 @@ read-only review of the corrective commit passes.
 
 The owner-approved strategy for unexpected Xray child-process termination is now
 recorded as decision **D-16** in `analysis/07-approved-decisions.md` (§7, row D-16).
-The fail-closed strategy is fixed; parent/child restart semantics remain an open
-architecture question.
+The fail-closed strategy is fixed; parent/child restart semantics are closed by D-16
+(corrective pass 4).
 
 ### Changes in this pass
 
@@ -396,7 +396,7 @@ architecture question.
 - **Scope:** unexpected termination of the child `xray` process while `vpnmand` is running.
 - **Strategy:** `vpnmand` survives; no automatic Xray restart; state becomes `DEGRADED/ENGINE_DOWN`; recovery only by explicit admin action; intent is not reset to `disabled`; no automatic DIRECT.
 - **Fail-closed preserved:** VPN-bound traffic does not go direct on Xray crash; protective rules remain; DIRECT exceptions and priority rules unchanged.
-- **Open question (not resolved by D-16):** whether an unexpected `xray` child exit should also terminate `vpnmand` so that procd respawns it, or whether the daemon should stay available and Xray recovery wait for an explicit/next operation. Recorded in 10 §14.
+- **Parent/child strategy (closed by D-16):** `vpnmand` stays alive after unexpected child Xray exit; procd does not restart the parent; no automatic Xray restart; recovery only by explicit admin action. The open question from previous passes is removed (corrective pass 4).
 
 ### Verification
 
@@ -420,10 +420,9 @@ rebased or force-pushed.
 | Parent/child restart semantics are not decided by any owner decision | Recorded as an open architecture question in 10 §14 and here; neither strategy is selected |
 | The §11 row claiming complete 71 alignment overstated the result | This section supersedes that claim: `d286517` did not complete the current-state reconciliation |
 
-The parent/child question remains open: should an unexpected `xray` child exit also
-terminate `vpnmand` so that procd restarts it, or should the daemon remain available
-and Xray recovery wait for an explicit/next operation? No approved owner decision
-selects either strategy.
+The parent/child question is now closed by D-16 (corrective pass 4): `vpnmand`
+stays alive after unexpected child Xray exit; no automatic Xray restart; recovery
+only by explicit admin action. See §14 Corrective pass 4.
 
 Verification of this pass (only commands actually run are listed):
 
@@ -450,3 +449,62 @@ change. Document 71 remains Russian; its translation is a later normative batch,
 and the outdated pre-R3 init paragraph in document 52 is carried into that batch's
 reconciliation checklist. Batch 1 remains unaccepted until the next independent
 read-only review passes. Task 78 is not started.
+
+## 14. Corrective pass 4 — final alignment of D-16
+
+This pass resolves the remaining contradiction from corrective pass 3: D-16 stated
+that `vpnmand` survives unexpected child Xray exit, but several documents still
+described the parent/child restart semantics as an open question.
+
+### Changes in this pass
+
+| Document | Sections changed | What was corrected |
+|---|---|---|
+| 14-stage2-decisions.md | §13 added (D-16 full decision) | D-16 now closes parent/child question permanently; removes "open architecture question" |
+| 07-approved-decisions.md | §7 (D-16 row) | Removed "open question: parent/child restart semantics"; replaced with closed status |
+| 10-stage2-architecture.md | §8.3, §10, §14 | Removed open question from supervision boundary; updated error matrix; closed parent/child row in §14; diagram shows explicit admin action only |
+| 11-stage2-component-contracts.md | §5 failure behavior | Removed "explicit/next operation" and "open architecture question"; replaced with closed status and technical implementation tasks |
+| 20-state-machines.md | §8.3 added; state diagram updated | New scenario: unexpected Xray child exit while vpnmand stays alive (D-16); added transition to state diagram |
+| 52-runtime-integration-plan.md | §7.4, §8.2 | Clarified §7.4 diagram labels vpnmand lifecycle only; added D-16 row to §8.2 table; procd respawn applies only to vpnmand |
+| 71-lifecycle-scripts-spec.md | Test matrix | Added scenario 31: unexpected Xray child exit while vpnmand remains alive (D-16); updated scope reference 1–13 and 21–31 |
+| 00-README.md | §6 | Removed "open Xray parent/child restart question" reference; D-16 closes the question |
+| 77-documentation-governance-audit.md | §13, §14 | §13 D-16 summary updated (parent/child closed); this §14 added |
+
+### D-16 status after corrective pass 4
+
+D-16 is **closed** on the parent/child question:
+- `vpnmand` stays alive after unexpected child Xray exit.
+- procd does not restart the parent as an indirect Xray recovery.
+- No automatic Xray restart.
+- State becomes `DEGRADED/ENGINE_DOWN`.
+- Recovery only by explicit admin action.
+- Fail-closed preserved.
+- No automatic DIRECT.
+
+### What remains OPEN/BLOCKED (technical implementation questions)
+
+- Detection mechanism for child process exit.
+- Event delivery from ProcessManager to Core.
+- State publication as `DEGRADED/ENGINE_DOWN`.
+- API reporting of cause and exit code.
+- Race prevention between normal Stop and unexpected Exit.
+- Safe explicit admin Start procedure.
+- `flock` descriptor inheritance and `Pdeathsig` verification.
+- Graceful shutdown guarantees on target OpenWrt.
+- procd behavior verification on target (E-05 BLOCKED).
+- W-15 (actual RAM use during log rotation) not measured.
+
+### Verification
+
+- `git diff --check`: clean.
+- Search for "explicit/next operation": no remaining occurrences in normative documents.
+- Search for "parent/child restart semantics" open question: removed from all documents.
+- Search for "terminate vpnmand" as open question: removed.
+- D-15 (Xray source) preserved unchanged in 14-stage2-decisions.md §12.
+- D-16 (crash policy) now definitive in 14-stage2-decisions.md §13.
+- Scenario 20 (vpnmand crash) preserved in 71-lifecycle-scripts-spec.md.
+- Scenario 31 (Xray child exit) added in 71-lifecycle-scripts-spec.md.
+- Q-8 Refuse preserved in 52 §8.2.1.
+- Fail-closed and no auto DIRECT preserved in all documents.
+- No source code, build, package, LuCI, init scripts, configuration, network policy or router changes.
+- Task 77 Batch 1 remains unaccepted; Task 78 not started.

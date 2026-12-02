@@ -214,8 +214,8 @@ logical ownership retained, SID-only identity, the O-2 log model, and the remove
 DNS, Blocklists, statistics and resource-monitoring scope). The Batch 1 corrective
 commits restored document 10 (truncated tail, §10–§15), repaired polling in 11/16
 and restored the REQ identifiers in 14; the second pass completed the 71
-current-state reconciliation against the R3 implementation and recorded the open
-Xray parent/child restart question in 10 §14. §11–§12 of 77 record both passes.
+current-state reconciliation against the R3 implementation. D-16 closed the
+parent/child restart question (10 §14 updated in corrective pass 4). §11–§13 of 77 record all passes.
 Decision D-16 (Xray child-process failure policy) was added in §7 of 07-approved-decisions.md
 and synchronized across documents 10, 11, 20, 52 and 71 (§13 of 77).
 Document 71's current-state copies now match the R3 implementation and its
