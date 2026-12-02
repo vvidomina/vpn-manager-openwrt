@@ -211,7 +211,7 @@ the three changed files resolves; Cyrillic count 0 in all three; `22-scope-v1.md
 unchanged (no diff, identical REQ/D/Q/O/W/C3 sets); no source, build, script,
 LuCI or configuration file changed.
 
-`AGENTS.md` is 184 lines. The 140–170 line orientation was not reached because
+`AGENTS.md` is 182 lines. The 140–170 line orientation was not reached because
 F-15 added explicit Git-authority rules; safety and workflow completeness were
 given priority over line count. Remaining translation of normative documents
 still waits for acceptance of Task 77.
