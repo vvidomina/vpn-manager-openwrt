@@ -1,6 +1,6 @@
 # Document 21. Conflicts, Risks and Open Questions (U9, with preserved history)
 
-**U9 actualization (26.11.2026).** Section §5 was rewritten: blockers related to W-12, W-14, P0-gate, `identity_fields`, inclusion of `Malware`/`Phishing` and manual-selection priority were removed together with the corresponding functions. §8 was rewritten as the list of U9 technical checks. §6 is preserved as the history of decisions dated 24.11.2026.
+**U9 actualization (26.11.2026).** Section §6 was rewritten: blockers related to W-12, W-14, P0-gate, `identity_fields`, inclusion of `Malware`/`Phishing` and manual-selection priority were removed together with the corresponding functions. §8 and §9 were rewritten as the U9 technical checks and their cross-reference. §5 is preserved as the history of decisions dated 24.11.2026.
 
 Date: 24.11.2026 (updated after owner decisions on OQ-01…OQ-13; integration — document No. 31).
 Basis: specification v1.0 §2 (rules for working with decisions), §17 (risk zones), §18.9, §21; wave 2 — sections §3–§15 (registry No. 16, where the numbers are row identifiers, see No. 16 §4); owner decisions of 24.11.2026 on OQ-01…OQ-13.
@@ -8,7 +8,7 @@ Status: **no open questions OQ-01…OQ-13.** All 13 questions are closed by owne
 
 Notation: **C3-xx** — conflict/ambiguity; **R3-xx** — risk; **OQ-xx** — owner question (all closed); **N-x** — requirement not fully built in (list — No. 15 §5).
 
-The current U9-only identifiers introduced by the Batch 2A translation are retained only as supplementary headings and are explicitly crosswalked in §10.1 and §10.2. They do not replace the historical C3-xx and R3-xx identifiers.
+The current U9-only identifiers introduced by the Batch 2A translation are retained only as supplementary headings. Current conflict identifiers C3.1…C3.14 are crosswalked in §10.1 and listed in §10.2; current risk identifiers UR-01…UR-11 are crosswalked in §11.1 and listed in §11.2. They do not replace the historical C3-xx and R3-xx identifiers.
 
 ---
 
@@ -496,7 +496,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 
 | Batch 2A label | Canonical identifier | Historical counterpart |
 |---|---|---|
-| R3-01 (IPv6 outside v1) | R3-01 | same subject |
+| R3-01 (IPv6 outside v1) | UR-01 | historical R3-01 (same subject) |
 | R3-02 (repeated capture / loop) | UR-02 | R3-18 |
 | R3-03 (incompleteness of interception) | UR-03 | R3-07, R3-16 |
 | R3-04 (delayed failure detection) | UR-04 | none |
@@ -505,7 +505,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | R3-07 (`SO_REUSEPORT` and single instance) | UR-07 | none |
 | R3-08 (observability of `FALLBACK_*`) | UR-08 | R3-20 |
 | R3-09 (`leastLoad` label) | UR-09 | R3-19 |
-| R3-10 (D-16 detection mechanism) | UR-10 | none |
+| legacy Batch 2A label `R3-10` (D-16 detection mechanism; not historical R3-10) | UR-10 | none — historical R3-10 is the public DoH over port 443 limitation |
 | R3-11 (`grace` and TTL margin) | UR-11 | none |
 
 ### 11.2 Current risk entries (UR-01…UR-11)

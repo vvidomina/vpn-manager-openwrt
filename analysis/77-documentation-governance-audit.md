@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed; Batch 2A corrective pass 1 for document 21 is pending independent verification. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed; Batch 2A corrective pass 1 is committed; Batch 2A corrective pass 2 for document 21 is pending independent verification. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -954,3 +954,74 @@ Batch 2A corrective pass 1 does not authorize implementation. Batch 2A is not
 accepted by this pass; it is ready for independent review only after the actual
 checks and push have completed. Task 77 remains incomplete: documents 23, 52 and 71
 are still pending. Task 78 is not started.
+
+## 22. Batch 2A corrective pass 2 — document 21 section references and crosswalk
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Starting HEAD: `347011dffe1b34ded57bd865c09f8a9261e474b4` (corrective pass 1 commit).
+
+### 22.1 Findings
+
+1. The opening U9 actualization notice was stale. It said §5 was rewritten as the
+   implementation-blocker list and §6 was preserved as the history of decisions
+   dated 24.11.2026. The restored structure is §5 = historical summary of owner
+   decisions, §6 = what blocks implementation now (U9), §8/§9 = U9 technical
+   checks.
+2. The identifier-conventions paragraph pointed only to §10.1 and §10.2 for all
+   current U9 identifiers. It did not distinguish current conflict crosswalk
+   (§10.1) and entries (§10.2) from current risk crosswalk (§11.1) and entries
+   (§11.2).
+3. In §11.1, the UR-01 row showed canonical identifier `R3-01` instead of `UR-01`.
+4. In §11.1, the legacy Batch 2A label `R3-10 (D-16 detection mechanism)` could
+   be confused with historical R3-10, which means the public DoH over port 443
+   limitation. The historical R3-10 record itself is unchanged.
+
+### 22.2 Corrections applied
+
+- Opening notice now states that §6 was rewritten as the implementation-blocker
+  list, §8 and §9 were rewritten as the U9 technical checks and cross-reference,
+  and §5 is preserved as the history of decisions dated 24.11.2026.
+- The identifier-conventions paragraph now points to §10.1/§10.2 for current
+  conflicts and §11.1/§11.2 for current risks.
+- UR-01 row now shows canonical identifier `UR-01` and historical counterpart
+  `historical R3-01 (same subject)`.
+- The legacy Batch 2A R3-10 row is now labelled as a legacy Batch 2A label only,
+  with `UR-10` as canonical identifier and a note that historical R3-10 is the
+  public DoH over port 443 limitation.
+- All other §10.1 and §11.1 rows were reviewed and retained unchanged because
+  their mappings were correct.
+- Historical records C3-01…C3-19, R3-01…R3-20, OQ-01…OQ-15, the original REQ
+  and W identifier sets, the C3-15 closure record and historical decision/risk
+  descriptions were not altered.
+- `analysis/00-README.md` was updated to state that corrective pass 1 is committed
+  and corrective pass 2 is addressing the remaining findings, while independent
+  review remains pending.
+- No Batch 1 document, document 17, 18 or 20, or document 23, 52 or 71 was
+  modified.
+
+### 22.3 Verification
+
+- Section references in the opening notice and identifier-conventions paragraph
+  were checked against the actual document structure.
+- `UR-01` is the canonical current identifier for the IPv6 outside-v1 risk;
+  historical `R3-01` remains unchanged and is identified as the historical
+  counterpart.
+- `UR-10` remains the canonical current identifier for the D-16 detection risk.
+- The legacy Batch 2A `R3-10` label is clearly marked as legacy and cannot be
+  confused with historical R3-10.
+- Historical identifiers C3-01…C3-19 (19), R3-01…R3-20 (20), OQ-01…OQ-15 (15),
+  32 distinct REQ identifiers and 11 distinct W identifiers were compared against
+  the source at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; no substantive
+  historical record changed.
+- `git diff --check`: exit 0.
+- Final newline: changed files end with exactly one LF.
+- Unicode-aware Cyrillic scan of document 21: 64 characters (`Т`: 63, `П`: 1).
+- Markdown relative-link validation: no relative links are used in document 21;
+  cross-references are document/section citations, not Markdown links.
+- Changed-file scope check: only the three permitted files changed.
+
+Batch 2A corrective pass 2 does not authorize implementation. Batch 2A is not
+accepted by this pass; it is ready for independent review only after the actual
+checks and push have completed. Task 77 remains incomplete: documents 23, 52 and
+71 are still pending. Task 78 is not started.
