@@ -224,11 +224,15 @@ Document 71's current-state copies now match the R3 implementation and its
 OQ-71-11/OQ-71-13 closures; the document itself remains Russian until its
 normative translation batch.
 
-**Batch 2A (this batch)** translated and corrected documents 17, 18, 20 and 21.
-Documents 17, 18, 20 and 21 are English after this batch; their REQ, scenario,
-test-window, state, decision and other identifiers, statuses, tables, JSON/YAML
-examples and code identifiers were preserved. Remaining normative documents — 23,
-52 and 71 — are still Russian; a document remains authoritative until its English
-revision replaces it. Task 77 is not complete until those three are translated and
-accepted. Task 78 covers historical documents only after Task 77 is completed and
-accepted. Batch 2A does not authorize implementation.
+**Batch 2A (this batch)** translated documents 17, 18, 20 and 21 and is now in a
+Batch 2A corrective pass for document 21. Document 21's original historical
+identifiers (C3-01…C3-19, R3-01…R3-20, OQ-01…OQ-15, REQ, W and other project
+identifiers) and historical decision/risk records are being restored and
+reconciled with the current U9 model; the Batch 2A translation's preservation
+claims for document 21 are not treated as verified until the corrective review
+passes. Documents 17, 18 and 20 remain English and their identifiers were
+preserved. Remaining normative documents — 23, 52 and 71 — are still Russian; a
+document remains authoritative until its English revision replaces it. Task 77 is
+not complete until those three are translated and accepted. Task 78 covers
+historical documents only after Task 77 is completed and accepted. Batch 2A does
+not authorize implementation.

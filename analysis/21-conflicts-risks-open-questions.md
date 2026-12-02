@@ -1,228 +1,345 @@
-# Document 21. Conflicts, Risks and Open Questions (U9)
+# Document 21. Conflicts, Risks and Open Questions (U9, with preserved history)
 
-Date: 26.11.2026 (U9 revision).
-Status: **[У]** consolidated, subject to technical verification. There are no open owner questions in U9: OQ-14 is closed by variant B (local gRPC `ObservatoryService` on `127.0.0.1`), OQ-15 by variant A (“`leastLoad` — selection by Xray's available estimate”); the closed variants are recorded in §4.3 and §4.4. Technical checks remain [Т].
+**U9 actualization (26.11.2026).** Section §5 was rewritten: blockers related to W-12, W-14, P0-gate, `identity_fields`, inclusion of `Malware`/`Phishing` and manual-selection priority were removed together with the corresponding functions. §8 was rewritten as the list of U9 technical checks. §6 is preserved as the history of decisions dated 24.11.2026.
 
-Purpose: a single register of conflicts between requirements, technical risks and open questions. Updated only through explicit owner decisions or technical checks; an “open question” is not closed by an assumption of the author.
+Date: 24.11.2026 (updated after owner decisions on OQ-01…OQ-13; integration — document No. 31).
+Basis: specification v1.0 §2 (rules for working with decisions), §17 (risk zones), §18.9, §21; wave 2 — sections §3–§15 (registry No. 16, where the numbers are row identifiers, see No. 16 §4); owner decisions of 24.11.2026 on OQ-01…OQ-13.
+Status: **no open questions OQ-01…OQ-13.** All 13 questions are closed by owner decisions; the agent did not choose variants. The document keeps the history of question statements and agent recommendations, which are marked as unapproved or superseded by an owner decision.
 
-**What was removed from the register:** conflicts related to Blocklists, P0, DNS filtering and `https-dns-proxy`, `last_working_server`, failback and server health, per-device UDP modes and Quick Block, “server health” as an entity. These functions are excluded from U9 and do not need resolution.
+Notation: **C3-xx** — conflict/ambiguity; **R3-xx** — risk; **OQ-xx** — owner question (all closed); **N-x** — requirement not fully built in (list — No. 15 §5).
 
----
-
-## 1. Conflicts between requirements
-
-### C3.1. “Block UDP” versus actual behavior (closed by U9)
-
-- **Conflict.** Earlier material treated “Block UDP” as blocking traffic; the U9 model makes UDP go DIRECT by default and allows only allowlist ports into the tunnel.
-- **Resolution.** U9: UDP is not blocked by the firewall; “Block UDP” means “do not send UDP through the tunnel” (No. 18 §5). Ports not in the allowlist go DIRECT. Always DIRECT has priority over the allowlist.
-- **Status.** Closed.
-
-### C3.2. Always DIRECT versus UDP allowlist
-
-- **Conflict.** An Always DIRECT device has a UDP port that is in `udp.allowlist`.
-- **Resolution.** L1 has priority: even if the port is in the allowlist, all traffic of an Always DIRECT device remains DIRECT (No. 18 §3, level L1). Dry Run shows the conflict (No. 18 §9).
-- **Status.** Closed.
-
-### C3.3. Always DIRECT versus profile rules
-
-- **Conflict.** A profile contains `proxy`/`direct` rules that match traffic of an Always DIRECT device.
-- **Resolution.** L1 has priority over L3: Always DIRECT bypasses profile rules. Dry Run shows the conflict (No. 18 §9).
-- **Status.** Closed.
-
-### C3.4. `direct_on_failure` versus Always DIRECT
-
-- **Conflict.** The user enables `direct_on_failure=false` (`FALLBACK_BLOCK`) and expects all traffic to be blocked.
-- **Resolution.** `direct_on_failure` applies only to traffic that in normal mode is intended for VPN. Always DIRECT, UDP outside the allowlist and router system traffic remain DIRECT. The UI does not write “all traffic is blocked” (No. 18 §7.3, §7.3.1, §12).
-- **Status.** Closed.
-
-### C3.5. `FALLBACK_BLOCK` versus standard DNS
-
-- **Conflict.** When all VPN servers are unavailable with `direct_on_failure=false`, does standard DNS stop working?
-- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.1, §7.3.1). This depends on G1: router traffic must not be intercepted.
-- **Status.** Closed as an architectural guarantee; the technical gate is G1 [Т].
-
-### C3.6. `route_order` versus global order
-
-- **Conflict.** The user sets `route_order` so that a `proxy` rule is checked before Always DIRECT.
-- **Resolution.** `route_order` changes only the order of non-blocking categories inside one profile (L3). It cannot move a rule above L1/L2. The global sequence L1 → L2 → L3 → L4 is fixed (No. 18 §3).
-- **Status.** Closed.
-
-### C3.7. Manual server selection versus strategy
-
-- **Conflict.** The user pins one server and also has an automatic strategy selected.
-- **Resolution.** Two independent modes: manual override restricts the balancer to the selected server; return to `auto` restores the strategy. They are not combined into one list (No. 18 §7.4).
-- **Status.** Closed.
-
-### C3.8. Manual server selection versus subscription update
-
-- **Conflict.** The pinned server disappears after a subscription update.
-- **Resolution.** The override is preserved if the selected server is found in the new set by exact match of the normalized connection configuration; if the server disappeared — `auto` mode and the selected strategy. Fuzzy matching is not used (No. 18 §7.4).
-- **Status.** Closed.
-
-### C3.9. `FALLBACK_BLOCK` versus IPv6
-
-- **Conflict.** With `direct_on_failure=false` does IPv6 traffic of clients get blocked?
-- **Resolution.** IPv6 is outside v1: client IPv6 traffic is not intercepted and goes by standard routing. `FALLBACK_BLOCK` does not close this risk; it is accepted (No. 18 §7.3.1, R3-01).
-- **Status.** Closed as a v1 limitation; risk remains accepted.
-
-### C3.10. `FALLBACK_BLOCK` versus established connections
-
-- **Conflict.** On transition to `blackhole` are already open connections moved?
-- **Resolution.** No: already established connections are not moved. Their fate is a technical check (No. 18 §7.3.1, No. 20 §7.1 item 3).
-- **Status.** Open technical check [Т].
-
-### C3.11. `FALLBACK_BLOCK` versus traffic outside interception
-
-- **Conflict.** Does `FALLBACK_BLOCK` block traffic that bypassed netfilter (offload of established flows)?
-- **Resolution.** No: it blocks only intercepted VPN-intended traffic. Completeness of interception is a technical check (No. 18 §7.3.1, R3-07, W-02).
-- **Status.** Open technical check [Т].
-
-### C3.12. `leastPing`/`leastLoad` versus cold start
-
-- **Conflict.** The user expects protection from the first connection, but before the first Observatory cycle there are no suitable results.
-- **Resolution.** `leastPing`/`leastLoad` do not work like `random` before suitable results; `fallbackTag` applies. This is shown as a limitation and verified by scenario 116 (No. 18 §7.2).
-- **Status.** Closed as an accepted limitation; technical verification [Т].
-
-### C3.13. D-16 versus normal Xray stop
-
-- **Conflict.** An unexpected termination of the child Xray process can be mistaken for a normal stop.
-- **Resolution.** D-16 distinguishes them: unexpected termination moves the system to `DEGRADED/ENGINE_DOWN` with policy preserved; a normal stop is initiated by the user and moves the system to `DISABLED_BY_USER`/`STOPPING`. The lock and singleton exclude a race (No. 20 §8.3, §8.1).
-- **Status.** Closed architecturally; technical implementation questions remain open [Т].
-
-### C3.14. D-16 versus `vpnmand` crash
-
-- **Conflict.** Unexpected termination of Xray can be mistaken for a daemon crash.
-- **Resolution.** D-16: `vpnmand` remains running, procd does not restart it. A `vpnmand` crash is a separate scenario (No. 71 No. 20) with respawn. Difference in parent/child roles (No. 20 §8.3).
-- **Status.** Closed architecturally; technical implementation [Т].
+The current U9-only identifiers introduced by the Batch 2A translation are retained only as supplementary headings and are explicitly crosswalked in §10.1 and §10.2. They do not replace the historical C3-xx and R3-xx identifiers.
 
 ---
 
-## 2. Technical risks
+## 1. Purpose and identifier conventions
 
-### R3-01. IPv6 outside v1
+This document is both:
 
-- **Risk.** Client IPv6 traffic is not intercepted and goes by standard routing; with `direct_on_failure=false` it is not blocked.
-- **Mitigation.** Accepted by decision on specification §5. OpenWrt IPv6 settings are not changed. Documented as a v1 limitation.
-- **Status.** Accepted risk, not a defect.
+- a preserved historical register of conflicts, risks and owner questions from the 24.11.2026 decision wave; and
+- the current U9 register of conflicts and risks that remain relevant after removal of Blocklists, DNS filtering, P0, user BLOCK, Quick Block, old UDP modes, custom failover and old server-health state.
 
-### R3-02. Repeated capture (loop)
+Historical identifiers are never reused, renumbered or deleted. Where a historical record concerns an excluded feature, it is preserved as history and marked as historical, superseded or excluded by the current U9 decision, with a pointer to the current normative source where available.
 
-- **Risk.** Xray's external connection to the VPN server may enter its own transparent proxy, creating a loop.
-- **Mitigation.** Mandatory technical check: trace one connection to a server and confirm it leaves to WAN without an interception mark. The exclusion mechanism is not chosen (No. 18 §2).
-- **Status.** [Т], No. 23 §4.2.
-
-### R3-03. Incompleteness of interception
-
-- **Risk.** Zones, interfaces, established flows under offload may bypass netfilter.
-- **Mitigation.** Technical check of completeness. `FALLBACK_BLOCK` does not guarantee blocking of such traffic (No. 18 §7.3.1).
-- **Status.** [Т], R3-07, W-02.
-
-### R3-04. Delayed failure detection
-
-- **Risk.** Instant failover is not possible: detection depends on the position of the failure relative to the Observatory cycle, HTTP probe time (5 s timeout) and the 300 s pause.
-- **Mitigation.** Documented limitation. No promise of instant failover (No. 18 §7.2, No. 20 §11).
-- **Status.** Accepted limitation.
-
-### R3-05. Observatory selector collisions
-
-- **Risk.** `subjectSelector`/`selector` match tags by prefix: an empty or non-matching value stops the cycle; collisions capture foreign outbound; non-server outbound may be captured.
-- **Mitigation.** Mandatory static check: the final candidate set must match the subscription server set exactly (G4). Empty `subjectSelector` is a configuration defect (No. 18 §7.2).
-- **Status.** [Т], scenario 114.
-
-### R3-06. `probeUrl` availability
-
-- **Risk.** The initial probe endpoint `http://cp.cloudflare.com/generate_204` may not be available through Xray on the target build.
-- **Mitigation.** Technical check on the target build. `xray -test` is mandatory (No. 18 §7.2).
-- **Status.** [Т].
-
-### R3-07. Xray `SO_REUSEPORT` and single instance
-
-- **Risk.** `SO_REUSEPORT` allows a second Xray process to occupy the same port; port checking does not protect against a race.
-- **Mitigation.** Lock contract: `/var/run/vpn-manager/xray.lock` with `flock(LOCK_EX | LOCK_NB)`, FD without `FD_CLOEXEC`, held for the whole Xray lifetime (No. 20 §8.1). PID file is diagnostics only.
-- **Status.** [Т], scenarios 137, 142–146, 150–152.
-
-### R3-08. Observability of `FALLBACK_*`
-
-- **Risk.** The application cannot directly observe Xray's actual selection; `FALLBACK_*` is a computed state.
-- **Mitigation.** OQ-14 closed by variant B: local gRPC `ObservatoryService` on loopback. Publication rules separate observation and derived state (No. 20 §3.1, §7.2).
-- **Status.** [Т], REQ-168.
-
-### R3-09. `leastLoad` label
-
-- **Risk.** `leastLoad` with standard Observatory does not measure load or stability; describing it as “most stable” would be misleading.
-- **Mitigation.** OQ-15 closed by variant A: label “selection by Xray's available estimate”. UI and diagnostics show the caveat (No. 18 §7.1).
-- **Status.** Closed by variant A.
-
-### R3-10. D-16 detection mechanism
-
-- **Risk.** The technical mechanism of detecting unexpected child Xray termination is not defined.
-- **Mitigation.** Technical implementation questions remain open; the architectural contract (D-16) is fixed (No. 20 §8.3).
-- **Status.** [Т], open technical questions.
-
-### R3-11. `grace` and TTL margin
-
-- **Risk.** The `grace = 2 s` value may be insufficient if target-build overhead exceeds the remaining margin.
-- **Mitigation.** Approved design value. If measured overhead exceeds the margin, a separate proposal with measurement results is prepared for the owner; the agent does not change the value (No. 20 §7.2, scenario 135).
-- **Status.** [Т].
+The current U9 model in documents 18 and 20 remains normative. Historical appendices in this document do not override it.
 
 ---
 
-## 3. Open questions (OQ)
+## 2. Historical conflict register (C3-01…C3-19)
 
-### OQ-14. How does the application learn Observatory state? (closed 27.11.2026, variant B)
-
-- **Question.** Which source does the daemon use to read outbound statuses?
-- **Variants.**
-  - A. gRPC `ObservatoryService.GetOutboundStatus` (requires enabling the Xray API on loopback).
-  - B. `metrics` listener / `/debug/vars`.
-  - C. Own daemon probe.
-- **Decision.** Variant B (local gRPC `ObservatoryService` on `127.0.0.1`). Wait — correction: the owner chose variant B **named** “local gRPC `ObservatoryService`”. Variants `metrics`/`/debug/vars` and an own probe are rejected: the first creates an unauthenticated HTTP interface, the second returns an own health mechanism.
-- **Status.** Closed 27.11.2026. Technical checks remain [Т]: gRPC listener on the target build, loopback access, response fields, error handling (REQ-168, No. 23 scenarios 119–136, 141–142).
-
-### OQ-15. What does `leastLoad` mean? (closed 27.11.2026, variant A)
-
-- **Question.** How to label and explain `leastLoad` to the user.
-- **Variants.**
-  - A. “Selection by Xray's available estimate” (with the caveat that with standard Observatory delay data is used).
-  - B. “By minimum ping” (equating to `leastPing`).
-- **Decision.** Variant A. `burstObservatory` is not added; the ordinary `observatory` applies. It is forbidden to describe `leastLoad` as “most stable server”, “least load” or “minimum load”.
-- **Status.** Closed 27.11.2026. Technical check of actual behavior [Т].
-
-### Other OQ (U8 and earlier) — status
-
-All other disputed U8 points are closed by removal of functions (Blocklists, DNS filtering, P0, `last_working_server`, failover) or moved to technical checks [Т]. They are not reproduced here as open questions.
+| ID | Where | Conflict | Assessment | Closure / what is needed |
+|---|---|---|---|---|
+| **C3-01** | Spec §5 ↔ D-01 (No. 5) and No. 10 §6, No. 14 S2-16/P-01 | D-01 (previous wording, replaced by Spec §5) required **detecting** global IPv6 and **safely restricting** client egress; Spec §5 explicitly forbids IPv6 Guard, global IPv6 detection, IPv6 filters and IPv6 rules in v1 | Not an error but a **newer decision**: Spec v1.0 (wave No. 1–82) narrows v1 and accepts the risk | Spec §5 has priority. P-01 **closed as “outside v1”**, S2-16 → “deferred”, §6 of No. 10/No. 11 marked, `vpnmanager.ipv6` removed from the v1 API. Replacement of D-01 recorded as a consequence of the newer decision; **no repeated confirmation of the IPv6 bypass risk is required** (already accepted by Spec §5) |
+| **C3-02** | Spec §5 ↔ Spec §16 | §5: “do not perform IPv6 testing in v1”; §16: the test sequence starts with **W-01**, which is the IPv6 measurement | Internal contradiction of the Spec itself. **Resolved in favour of the prohibition:** §5 is an explicit ban, §16 is only a preliminary sequence | **W-01 is forbidden in v1** (not “deferred until allowed”). The discrepancy with §16 is recorded as an internal defect of the Spec and reported to the owner as information, **not as a request to run**. OQ-01 closed |
+| **C3-03** | Spec §17 ↔ Spec §10/§11 | §17 requires “separately define” whether the Always DIRECT bypass extends to **external Blocklists**; §10 says “bypasses all project user rules” | **CLOSED by owner decision 24.11.2026 (OQ-09):** Always DIRECT bypasses **ordinary** categories (ads, trackers, other) and does not cancel system restrictions, `Malware` and `Phishing` | Approved: No. 18 §3.0 (S1–S3), §4; No. 19 §6.1; No. 17 REQ-063/078/080; tests No. 23. **Clarified R-01 (24.11.2026): Always DIRECT does not cancel user BLOCK (P4 above P1)** |
+| **C3-04** | Spec §9 (Quick Block) ↔ title and “emergency” nature | The section is titled “UDP and Quick Block”; not stated whether Quick Block blocks only UDP or all client traffic | **CLOSED by owner decision 24.11.2026 (OQ-06, variant A):** Quick Block blocks only UDP traffic of the selected device; TCP follows normal routing | Model: No. 18 §6; requirement: No. 17 REQ-053; UI does not promise full TCP and UDP blocking. Impact on already existing UDP sessions is checked during implementation (see §8) |
+| **C3-05** | Spec §7 (“PROXY temporarily DIRECT”) ↔ Spec §13 (“PROXY must not silently go to DIRECT”) and former principle B-07 | The §7 requirement was checked verbatim and **exists**; there is no contradiction with §13 while the transition is visible (banner + event). But mode boundaries are not defined in the Spec | **CLOSED by owner decision 24.11.2026 (OQ-13, variant B):** approved §7 behaviour retained, mode parameters defined separately | Model and parameters: No. 20 §2.1, §11, §12; requirement: No. 17 REQ-029/REQ-036; tests: No. 23 |
+| **C3-06** | Spec §13 (general status: normal, connecting, partial failure, critical error, disabled by user, maintenance) ↔ D-14 (11 states) | Two different taxonomies of the same phenomenon | Not a conflict: different detail levels | Internal model — D-14; UI shows the six labels of Spec §13; mapping — table §3 below |
+| **C3-07** | Spec §6 (Restricted: “prohibited … switching”) ↔ D-13 (Restricted does not block subscription switching) | Unclear what switching is prohibited: profile or subscription/server | **CLOSED by owner decision 24.11.2026 (OQ-10, variant A):** Restricted prohibits switching only the active profile; subscription switching is not prohibited by the mode itself | Model: No. 12 §9, No. 17 REQ-026; UI explains the reason the profile is unavailable. Administrative restrictions and authorization are regulated separately |
+| **C3-08** | Spec §10 (temporary DIRECT … or indefinite) ↔ “this is a temporary overlay, not a third permanent mode” | An indefinite overlay behaves like a permanent mode | **CLOSED by owner decision 24.11.2026 (OQ-04, variant A):** indefinite temporary DIRECT is an overlay with `expires=null`, the base mode is unchanged | Model: No. 13 §4.4, No. 18 §4, No. 20 §6; requirement: No. 17 REQ-067. Automatic conversion of the overlay into permanent DIRECT is prohibited |
+| **C3-09** | Spec §3 (“do not fix limits before measurements”) ↔ No. 13 §6 and S2-13 (512/16/64/256) | Numbers already present in documents | Not a conflict: they are marked [П]/[Т] | Numbers remain project guidelines, not requirements; in the API they are configurable with a RAM check (REQ-002) |
+| **C3-10** | Spec §11 (statistics “network blocks”) ↔ v1 = DNS level | L3 blocks require nft sets; not measured | Implementation limitation | Split: DNS statistics — v1; L3 — meas (REQ-084), no promises |
+| **C3-11** | Spec §13 (“do not declare VPN active before dependencies are ready”) ↔ Spec §7 (PROXY→DIRECT) | On startup without WAN: fallback or wait? | **CLOSED by owner decision 24.11.2026 (OQ-13):** `WAN_DOWN` has priority; fallback is enabled only with working WAN and unavailable VPN servers | Model: No. 20 §2.1; recorded as approved in §6 below |
+| **C3-12** | Spec §14 (backup without encryption contains tokens) ↔ §14 (diagnostic export masks secrets) | Different artifacts with different rules | Not a conflict, but easy to confuse | Recorded: backup — with secrets and a warning; diagnostics — always masked (R3-04) |
+| **C3-13** | Spec §4 (“cannot trust the username from the browser”) ↔ actual rpcd/ubus behaviour | Mechanism not verified on firmware | **Owner decision accepted (OQ-11, variant A); current model is SID-only:** identity is a valid rpcd SID; UID/GID, peer credentials and `req.acl.*` grant no authority; the `user` field is ignored; no additional token is introduced. The initial wording mentioned UID; clarified E3/W-11 | **CLOSED in the verified part:** W-11 PASSED 12/12 on AX3000T, 50 PASS / 0 FAIL / 0 ABORT (No. 69 §17.4). The residual part — L-2 (full login with an ACL file) — is tracked separately as [Т]. Silent transition to a weaker scheme remains prohibited |
+| **C3-14** | Spec §8 (Remote DNS through VPN) ↔ Spec §5 (no IPv6 in v1) | A DNS response AAAA may return an IPv6 address that the client tries to use | Consequence of an accepted risk | AAAA is not filtered (hidden behaviour change); risk R3-01 covers the scenario. There is **no** mandatory IPv6 warning in the v1 UI (REQ-011): the scenario is recorded in project documentation, no separate permanent IPv6 warning is created in the v1 UI |
+| **C3-16** | No. 10 §5.2 (S5 “Failover (probe through the selected outbound)”, TTL 30 s, D-02) ↔ U9 (own failover removed, availability via Observatory) | The attribute describes a removed mechanism inside the current document | Contradiction within the set, no owner decision required | **Fixed:** S5 redefined as an optional observable attribute sourced from OQ-14; own probe forbidden; mandatory minimum is S1–S4 and S6 (No. 10 §5.2, REQ-168) |
+| **C3-17** | No. 20 §2–§3, No. 12 `service.fallback_*`, No. 22 MVP item 4 require knowing “all servers unavailable” ↔ D-05 (daemon port not opened) and removal of the own probe | Gap between the stated state and the data available to the application | **Closed 27.11.2026** | **OQ-14, variant B:** local gRPC `ObservatoryService.GetOutboundStatus` on `127.0.0.1`; `metrics` and `/debug/vars` rejected; `FALLBACK_*` computed from fresh data and published as derived (No. 20 §3.1, §7.2; §4.3). Technical checks remain [Т] |
+| **C3-18** | `probeUrl` (§18 §7.2, REQ-131) ↔ `probeURL` | Official documentation uses `probeUrl`; the JSON tag in source v26.9.9 is `probeURL`; the Go decoder matches names case-insensitively | Not a conflict, but the earlier categorical wording was wrong | **Fixed:** both spellings are used; configuration keeps `probeUrl`; `xray -test` is mandatory; the claim “`probeURL` is wrong” was removed (No. 18 §7.2.1) |
+| **C3-19** | Label “By connection stability” (`leastLoad`, REQ-130, No. 18 §7.1) ↔ actual mechanism with ordinary `observatory` | `leastLoad` takes stability from `OutboundStatus.HealthPing`, which is filled only by `burstObservatory`; with ordinary `observatory` sorting is by delay and one node is selected | **Closed 27.11.2026** | **OQ-15, variant A:** `leastLoad` remains in v1, label “selection by Xray's available estimate”, `burstObservatory` not added; see §4.4 and No. 18 §7.1 |
 
 ---
 
-## 4. Technical checks (cross-reference)
+## 3. Historical risk register (R3-01…R3-20)
 
-### 4.1 API and observability
+| ID | Risk | Probability/impact | What has been done | What remains |
+|---|---|---|---|---|
+| **R3-01** | Global IPv6 appears at the provider → client IPv6 egress bypasses policy (S1-01) | low / **high** | risk **accepted** by the decision on Spec §5; absence of a route is not treated as protection | no protection or monitoring of the fact in v1 (both outside v1); protection plan — v2 |
+| **R3-02** | Blocklists: RAM/Flash/reload with large lists | medium / high | limits, warnings, staged+rollback | measurements W-12; final limits unknown |
+| **R3-03** | Growth of statistics and logs on Flash (wear, overlay fill) | medium / medium | hourly 48 h, daily 30 days, aggregation, rate limit | write budget and overlay behaviour not measured |
+| **R3-04** | Backup without encryption contains tokens/UUID/keys | medium / high | warning, mode 0600, separate ACL group | user accepted the risk; archive leak = compromise of all servers |
+| **R3-05** | Self-update without digital signature: package substitution if the source is compromised | low / critical | official source, version/architecture/integrity check | signature/provenance deferred by the Spec; risk documented |
+| **R3-06** | A device that has never appeared on the network is not discovered; MAC randomization creates duplicates | high / low | manual merging, offline records | automatic merging forbidden — some devices remain “invisible” |
+| **R3-07** | Flow offload bypasses per-device policy and counters | medium / high | D-12: do not disable globally, targeted exception | W-02; without it policy correctness is not proven |
+| **R3-08** | dnsmasq reload does not switch the actual upstream (P-05 of the old project) | medium / high | decision: reload + path check, restart as last resort | W-10 |
+| **R3-09** | Accuracy of binding a DNS query to a device with DoH/DoT/cache | high / medium | **OQ-07 closed (variant B):** with unreliable binding only common Blocklists are available; individual sets are not enabled until accuracy is verified (**W-14**; W-11 is a different check) | W-14; until it succeeds individual sets are disabled; approximate identification is not presented as reliable |
+| **R3-10** | Public DoH over 443 cannot be blocked reliably | high / medium | honest limitation in the UI | do not promise absolute blocking |
+| **R3-11** | Restore backup without Geo → profiles with Geo dependencies become invalid | medium / medium | **OQ-12 closed (variant A):** profile gets `Invalid` + warning with reason; Geo rules are not silently dropped; profile is not applied; after Geo is restored — revalidation; last working policy preserved; automatic PROXY→DIRECT prohibited | no way to guarantee Geo presence; behaviour fixed, implementation not started |
+| **R3-12** | rpcd ACL/identity: wrong trust model | medium / high | contract (No. 12 §9); decision OQ-11 (SID-only); model verified W-11 — 12/12 (No. 69 §17.4) | **CLOSED in the verified part.** Remains L-2: loading the ACL file during full login was not checked; fail-closed/SID/2 requirements remain |
+| **R3-13** | Resources: Xray 29.7 MB + daemon + lists + statistics on 239 MB RAM | medium / high | guidelines, limits [Т] | W-03, W-09, W-12 |
+| **R3-14** | UI time estimates without measurements mislead | medium / low | prohibition on showing estimates before W-04 | — |
+| **R3-15** | Discrepancy between stated and actual state under manual intervention (S1-03) | medium / high | D-14, six signs | remains dependent on correctness of signs |
+| **R3-16** | Fail-open at the rule boundary: no catch-all rule or default outbound → DIRECT → leak with `direct_on_failure=false` | medium / **critical** | No. 18 §7.3.1 (G2, G6), REQ-166, scenario 101 | check on an isolated build and on the device not performed |
+| **R3-17** | `FALLBACK_BLOCK` wrongly interpreted as blocking DNS or all traffic → false promises in UI and documentation | medium / medium | No. 18 §6.1 and §7.3.1, No. 20 §7.1, REQ-167 | UI wording to be checked during implementation; prohibition recorded |
+| **R3-18** | Repeated capture of Xray's external connection or Observatory probes by a transparent proxy → loop and false “servers unavailable” picture | medium / **high** | No. 18 §3.2, REQ-165, scenario 103; warning exists in Xray documentation | exclusion mechanism not chosen, check [Т] |
+| **R3-19** | DNS names go to the upstream resolver; IP masking does not hide domains in logs and export | high / medium | No. 18 §6.1, No. 20 §7.1, REQ-171 | accepted as a v1 limitation; no automatic sending, export composition fixed |
+| **R3-20** | False picture of server availability with no data source or stale data → user makes decisions on wrong information | medium / medium | REQ-168 | OQ-14 B: availability published as an observation with freshness, `fallback` as derived; stale data not presented as current (No. 20 §7.2) |
+
+---
+
+## 4. Historical owner questions (OQ-01…OQ-15)
+
+### 4.1 OQ-01…OQ-13 closure records
+
+All rows are closed by owner decisions of 24.11.2026. The original question statement and the agent recommendation are kept for history; **agent recommendations are not approved requirements**. Full parameters for OQ-13 and OQ-06/07/08/03/04/12 are in the profile documents (see §6).
+
+| ID | Question (historical statement) | Variants (history) | Agent recommendation (not approved) | Owner decision and status |
+|---|---|---|---|---|
+| ~~**OQ-01**~~ | ~~W-01 (IPv6 measurement) in the v1 test window?~~ | — | prohibit W-01 (matched the decision) | **CLOSED earlier:** W-01 forbidden in v1 (Spec §5); IPv6 bypass risk accepted; W-01 is only a v2 archive, not a condition for other tests |
+| ~~**OQ-02**~~ | ~~Confirm numbering of decisions No. 1–82~~ | (a) compare with transcript; (b) accept restored numbering No. 16 | (a) if transcript available | **CLOSED 24.11.2026, variant B:** restored numbering No. 1–82 accepted as the working reference system. Numbering restored from available documents; no transcript in the folder, comparison not performed; numbers are working identifiers; a separate comparison when a transcript appears is allowed; correcting numbering does not change decision content. **Not considered transcript-verified** |
+| ~~**OQ-03**~~ | ~~Server matching algorithm on subscription update~~ | (a) stable ID (canonical hash); (b) ID + name; (c) manual confirmation on ambiguity | (a) + report on ambiguous cases | **CLOSED 24.11.2026, variant A with limitations:** stable ID by hash of the normalized deterministic canonical; stable attributes documented; mutable parameters (for example IP) do not change the ID if identity is preserved; a material change → old record preserved, new one created separately; ambiguity stops matching and produces a report; automatic transfer of assignments and priorities is prohibited. Hashing the whole configuration as an ID without isolating stable fields is prohibited. Details — No. 13 §3, No. 17 REQ-024/REQ-025 |
+| ~~**OQ-04**~~ | ~~Indefinite temporary DIRECT — overlay or mode?~~ | (a) overlay with `expires=null`; (b) prohibit indefinite | (a) | **CLOSED 24.11.2026, variant A:** indefinite temporary DIRECT is an overlay with `expires=null`; `mode` does not change; overlay stored separately; no automatic expiry; removed manually or on base-mode change; UI shows “temporary DIRECT without expiry”; automatic conversion to permanent DIRECT prohibited; no third permanent mode. Details — No. 18 §4, No. 20 §6, No. 17 REQ-067 |
+| ~~**OQ-05**~~ | ~~Can user BLOCK block a system domain?~~ | — | no | **CLOSED 24.11.2026:** the protected system list has priority; an attempt to block is rejected by validation (S1, No. 18 §3.0); not extended to other categories |
+| ~~**OQ-06**~~ | ~~Does Quick Block block only UDP or all client traffic?~~ | (a) UDP; (b) all traffic except system | (a) | **CLOSED 24.11.2026, variant A:** Quick Block blocks only UDP traffic of the selected device; TCP continues normal routing; system service traffic is not affected; UI does not promise full TCP and UDP blocking; impact on existing UDP sessions is checked during implementation. Details — No. 18 §6, No. 17 REQ-053 |
+| ~~**OQ-07**~~ | ~~Per-device Blocklists with unreliable DNS binding~~ | (a) allow with warning; (b) common set only | (a) as lite feature — **not accepted** | **CLOSED 24.11.2026, variant B:** with unreliable DNS↔device binding only common Blocklists are available; individual sets are not applied without reliable identification; guessing the device and applying someone else's set is prohibited; the same restriction applies to Always DIRECT; return of individual sets only after successful accuracy verification on AX3000T (**W-14**; W-11 is a separate check). Until successful W-14 individual Blocklists are not enabled. Details — No. 19 §6, No. 17 REQ-085, No. 23 W-14 |
+| ~~**OQ-08**~~ | ~~DNS response form on block~~ | (a) NXDOMAIN; (b) 0.0.0.0; (c) configurable | (a) | **CLOSED 24.11.2026, variant A:** on block DNS Manager returns `NXDOMAIN`; `0.0.0.0` is not used; configurable format is outside v1; negative-response TTL is limited; on Blocklist changes only DNS records related to the changed policy are invalidated; full cache reset without need is not performed; established connections are not forcibly closed. Details — No. 18 §5, No. 19 §6.2, No. 17 REQ-049 |
+| ~~**OQ-09**~~ | ~~Always DIRECT and external Blocklists~~ | — | — | **CLOSED 24.11.2026:** Always DIRECT bypasses ordinary external Blocklists (ads, trackers, other ordinary categories) and does not cancel system restrictions, `Malware` and `Phishing`; ordinary profiles and VPN for the device are not applied; protected categories are only `Malware` and `Phishing`; whitelist and temporary disabling of lists apply only to ordinary categories. Details — No. 18 §3.0/§4/§5/§11, No. 19 §6.1, No. 30 |
+| ~~**OQ-10**~~ | ~~Restricted: what exactly is prohibited from switching~~ | (a) profile only; (b) profile and subscription | (a) | **CLOSED 24.11.2026, variant A:** Restricted prohibits the user from switching only the active profile; subscription switching is not prohibited by the mode itself; administrative restrictions and authorization are regulated separately; UI explains the reason the profile switch is unavailable; Restricted is not a full ban on subscription management. Details — No. 17 REQ-026, No. 12 §9 |
+| ~~**OQ-11**~~ | ~~rpcd identity trust model~~ | — | — | **CLOSED in the verified part (OQ-11, variant A):** SID-only: a valid rpcd SID; UID/GID and peer credentials grant no authority; the daemon checks rights itself; the `user` field is ignored; no token introduced; SID required including for CLI; W-11 PASSED 12/12. Residual L-2 (login with ACL file) is tracked separately. Details — No. 12 §9, No. 17 REQ-014/REQ-111, No. 69 §17.4–§17.5 |
+| ~~**OQ-12**~~ | ~~Profile without Geo~~ | — | — | **CLOSED 24.11.2026, variant A:** profile without Geo → `Invalid` + warning; Geo rules are not silently dropped; revalidation after Geo is restored; last working policy preserved; automatic PROXY→DIRECT prohibited. Details — No. 17 REQ-028, No. 20 §2 |
+| ~~**OQ-13**~~ | ~~PROXY temporarily DIRECT (§7) and its boundaries~~ | — | — | **CLOSED 24.11.2026, variant B plus parameters:** approved §7 behaviour retained; scope, failover, connections, duration, disable rights, recovery checks, audit, manual control, server exceptions, ping display. **Threshold clarified by C3-15 (variant B):** 2 failures → `DEGRADED` without failover; 3 → unavailable and switching by admin priority. Details — No. 20 §2.1/§11/§12, No. 17 REQ-029/REQ-036/REQ-124/REQ-032, No. 23 scenarios 42–44 |
+
+#### 4.1.1 Historical note: OQ-13 model replaced by U9
+
+The result of OQ-13 in its original form describes **custom failover**, which does not exist in U9. The OQ-13 row is kept as owner-decision history and is not current architecture.
+
+Not current: `server_health`, sequential failover by admin priority, 2/3 failure thresholds, `last_working_server`, own recovery and “three successful checks × 5 minutes”, server checks once per minute / excluded servers every 5 minutes, ping and manual check of the own manager as an auto-selection factor, per-device `PROXY_FALLBACK_DIRECT`.
+
+Current replacement — standard Xray mechanisms: `observatory` (outbound availability), `routing.balancers` with four strategies and `fallbackTag` to DIRECT or `blackhole`. The limitations of this replacement were formalized as OQ-14 and OQ-15 and **closed 27.11.2026** by variants B and A (§4.3, §4.4, report No. 37); technical checks remain [Т]. Current requirements — REQ-130…REQ-133, REQ-168; models — No. 18 §7, No. 20 §3.
+
+#### 4.2 Security requirements for the local interface (approved 27.11.2026)
+
+These relate to the chosen variant B and are mandatory for implementation:
+
+1. **IPv4 loopback only.** Listener address is the literal `127.0.0.1:<port>`; not `0.0.0.0`, not a LAN/WAN address, not `localhost` (may resolve to `::1`), not `[::1]`. **An empty value is prohibited:** with `listen=""` Xray does not raise a TCP listener but switches to the `OutboundListener` path and registers an outbound with tag `api.tag` — not approved architecture. **Unix socket is prohibited:** values with prefix `/` or `@` are treated by Xray as `net.UnixAddr` (confirmed in `app/commander/commander.go`). Port number is an implementation parameter.
+2. **Only `ObservatoryService`.** `api.services` contains one value — `ObservatoryService`; `StatsService`, `LoggerService`, `HandlerService`, `RoutingService`, `ReflectionService` are not included. Other services only by separate owner decision. The name is checked statically: an unknown name is silently ignored (`switch` without `default` in `infra/conf/api.go`), so a typo is not a configuration error and is detected only by a call.
+3. **No `metrics` and `/debug/vars`.** No HTTP metrics listener is created; `metrics`/`debug` are absent from configuration.
+4. **No LAN/WAN access.** The listener is not opened into `lan`/`wan` zones, no firewall rule is created, system UCI zones are not changed, rpcd ACL does not extend to it.
+5. **No new external application API.** Xray gRPC is an internal local channel; the daemon's own network port remains prohibited (D-05).
+6. **Loopback is not authentication.** Binding to `127.0.0.1` limits network access but does not protect against other local processes with access to that port. A separate check of UID/GID and actual access on target OpenWrt is required (scenario 134); until it is performed security is not claimed proven and protection from local processes is not promised.
+7. **Minimal surface.** Only the required gRPC service `ObservatoryService` is enabled; other services are not registered. Service registration and registration of individual RPC methods are not mixed: the method set is defined by the enabled service. A configuration error in services must not lead to publication of unconfirmed fields.
+8. **Failure without boundary degradation.** The application does not switch to a network port and does not create its own probe on any observability failure (REQ-168). A listener creation error is an Xray start failure (`DEGRADED/ENGINE_DOWN`, rollback by lifecycle invariants), not `api_error` with a running engine. An API call error with Xray running (`Unimplemented`, timeout) is published as `observability=error` and is not presented as VPN failure. `connection refused` is not classified by itself: process state is checked first.
+9. **Static checks of the `api` block (U9-H3).** The generator must reject: empty `api.tag`; empty `api.listen`; an address other than an IPv4-loopback literal; invalid port; unix socket; a service list different from exactly one `ObservatoryService`; enabled `ReflectionService`; missing `observatory` block. Checks are static and mandatory — starting the core is not a way to detect bad configuration. `api.tag` is additionally checked by Xray itself (empty tag — error `API tag can't be empty.`), but the generator's own check is still mandatory.
+10. **Single Xray instance (U9-H3).** Only one managed instance runs at a time; the old process is stopped before a new one starts. Reason — `SO_REUSEPORT`: Xray sets it on the TCP listener unconditionally (`setReusePort` in `transport/internet/system_listener.go`, `SO_REUSEPORT` in `sockopt_linux.go`), so a second instance with the same effective UID can occupy the same `127.0.0.1:<port>`, and the kernel will distribute gRPC connections between processes. Shared use of the port by two instances is unacceptable; a “port is free” check does not exclude a race. The locking mechanism (lock/PID contract) is a requirement of future implementation, verified in the launch layer and by scenario 137 [Т]; it is not declared existing.
+
+### 4.3 OQ-14: integration of variant B (27.11.2026)
+
+**Approved by the owner.** The source of outbound state is local gRPC `ObservatoryService.GetOutboundStatus`. Listener — only IPv4 loopback `127.0.0.1`; only service `ObservatoryService` is enabled in Xray; `metrics`, `/debug/vars` and a separate HTTP listener are not used; access from LAN/WAN is forbidden; no new external HTTP API of the application is created; other Xray API services only by separate owner decision.
+
+**Confirmed against source tag v26.9.9:**
+
+1. The service is declared in `app/observatory/command/command.proto`: `service ObservatoryService { rpc GetOutboundStatus(GetOutboundStatusRequest) returns (GetOutboundStatusResponse) }`; the request is empty, the response is `GetOutboundStatusResponse { ObservationResult status = 1 }`.
+2. Implementation — `app/observatory/command/command.go`: `GetOutboundStatus` calls `s.observatory.GetObservation(ctx)` and returns the result without additional filtering and without balancer information.
+3. Configuration — `infra/conf/api.go`: `APIConfig` contains `tag`, `listen`, `services`; service names are compared case-insensitively. **An unknown service name is silently ignored** (`switch` has no `default` branch), so a typo is not a configuration error.
+4. Listener — `app/commander/commander.go`: with non-empty `listen`, `net.ResolveTCPAddr("tcp", listen)` and `internet.ListenSystem` are executed; the gRPC server is raised directly.
+5. Consequence: in the minimal configuration **no** dokodemo-door inbound, routing rule on `api` and outbound `api` are needed. One `api` block with `listen` is enough.
+
+Minimal configuration:
+
+```json
+"api": {
+  "tag": "api",
+  "listen": "127.0.0.1:<port>",
+  "services": ["ObservatoryService"]
+}
+```
+
+Port number is an implementation parameter (not assigned in this document): chosen from a free range with a conflict check and bound only to `127.0.0.1`. The literal `localhost` must not be used: it may resolve to `::1` and create an IPv6 listener.
+
+**Fields and behaviour of `GetOutboundStatus`:**
+
+| Field `OutboundStatus` | Meaning | Limitation |
+|---|---|---|
+| `outbound_tag` | outbound tag | — |
+| `alive` | result of the last probe | does not mean “selected by the balancer” |
+| `delay` | probe delay, ms | sentinel `99999999` for a dead node |
+| `last_error_reason` | text of the last error | marked `NotMachineReadable` in proto — do not parse |
+| `last_seen_time` | time of the last successful probe, unix | not updated on failure |
+| `last_try_time` | time of the last attempt, unix | basis for freshness assessment |
+| `health_ping` | `all`, `fail`, `deviation`, `average`, `max`, `min` | filled only by `burstObservatory`; absent with ordinary `observatory` |
+
+Behaviour established from `app/observatory/observer.go`:
+
+1. A record appears only after the first probe (`updateStatusForResult`), so **before the first cycle the list is empty**. Outbounds removed from the selector are removed from the list.
+2. `GetObservation` of the standard Observer always returns `nil` as the error. Therefore **an empty list is a successful RPC, not an error**.
+3. The API cannot distinguish “the cycle has not run yet” from “`subjectSelector` matched nothing”: in both cases the list is empty. The difference is possible only from the generated configuration and logs, so the interpretation is marked as computed.
+4. API call errors with Xray running: `Unimplemented` (service not registered, for example a typo in `api.services`) and timeout/`DeadlineExceeded`. This is an observability error, not an Xray failure and not a VPN failure. Separately: a listener creation error (`ResolveTCPAddr`/`ListenSystem`) is returned from `commander.Start` and aborts `Instance.Start` — Xray does not start, so that case belongs to start failure (`ENGINE_DOWN`), not `api_error`. `connection refused` by itself proves neither: process state is checked first.
+
+**What the API does not report:** the outbound selected for a flow, balancer state and the fact of applying `fallbackTag`. These cannot be published as direct observations.
+
+**Atomicity limitation of the snapshot (U9-H3).** `GetObservation` returns `o.status` without taking `statusLock` (`app/observatory/observer.go`), while `updateStatusForResult` mutates the same records under that mutex and may add new ones. Therefore the API response cannot be treated as a guaranteed atomic snapshot of the whole list: individual records may be updated while the response is being formed. Freshness and availability are assessed per record (No. 20 §7.2), not by “a snapshot of the list”. A confirmed memory race was not established in this check and is not claimed: the limitation is formulated as a contract property, not as a found defect.
+
+**Approved observability parameters (owner decisions No. 1 and No. 2, 27.11.2026).** Deadline for each `GetOutboundStatus` call — **2 s** for the whole RPC, no automatic retries; `deadline_exceeded` does not mean the process stopped and is not mixed with `engine_down`. Initial `grace` value for freshness TTL — **2 s**: up to 1 s covers truncation of second-precision `last_try_time`, the remainder is margin for overhead. Both values are normative and are not an open parameter; they are not confirmed by measurements of the target build, so exceeding the margin is formalized as a separate proposal to the owner, not a self-directed edit (REQ-168, No. 20 §7.2).
+
+**State-level correspondence:**
+
+| Information | Source | How to publish |
+|---|---|---|
+| Xray process status | procd/ubus, sign S2 | observation |
+| Observatory results | `GetOutboundStatus` | observation |
+| Outbound availability | `alive` + `last_try_time` | observation with freshness |
+| Assumed balancer state | computed from `alive` among subscription outbounds | derived, `source=derived` |
+| Actual use of `fallbackTag` | not reported | do not publish as fact |
+| Service state | S1–S6 | computed from signs |
+
+When fresh data are absent, an indeterminate state (“Unknown”/`observability=stale`) is published, not `healthy` or `unavailable`.
+
+### 4.4 OQ-15: integration of variant A (27.11.2026)
+
+**Approved by the owner:** `leastLoad` remains in v1; `burstObservatory` is not added; the active mechanism is ordinary `observatory`; the UI does not promise load or stability measurement; limitations are shown in the UI and diagnostics. Label — “`leastLoad` — selection by Xray's available estimate” with the explanation that with standard Observatory selection is based on available delay data.
+
+**Confirmed against source v26.9.9** (`app/router/strategy_leastload.go`, `infra/conf/router_strategy.go`):
+
+1. `HealthPing` is taken from `OutboundStatus`; with ordinary `observatory` the field is not filled, so `RTTDeviation` = `delay` and `RTTAverage` = `delay`.
+2. Sorting is by `RTTDeviationCost` (with ordinary Observatory — by delay), then by average delay, number of failures/attempts and tag.
+3. `expected` defaults to `0` → treated as `1`; empty `baselines` → `nodes[:1]` is selected, i.e. one node; `maxRTT=0` and `tolerance=0` disable the corresponding filters.
+4. With no suitable nodes an empty tag is returned → `fallbackTag`.
+5. Consequence: with standard U9 parameters selection is effectively by minimum delay. Full equivalence to `leastPing` cannot be claimed: filters, traversal order and tie-breaking differ.
+
+**Diagnostics distinguish:** strategy selected; Observatory results received; results not yet present; candidate not found; `fallbackTag` applied (computed); data stale; gRPC read error. The states are not interchangeable: “no data” ≠ “no available servers” ≠ “API unavailable”.
+
+### 4.5 Owner decisions on the Xray lifecycle (27.11.2026)
+
+**Approved by the owner, not subject to re-approval:**
+
+| Parameter | Value | Normative location | What remains [Т] |
+|---|---|---|---|
+| procd `respawn` | `3600 5 5` (`threshold`, `timeout`, `retry`) | No. 10 §10/§13, No. 11 §5, No. 20 §8.2, No. 18 §7.2.1, analysis/52 §7 | actual delivery of the failure reason to the application and `instance.fail` in the target build |
+| Singleton | single launcher, kernel `flock(LOCK_EX | LOCK_NB)`, `/var/run/vpn-manager/xray.lock`, PID file for diagnostics only | No. 11 §5, No. 20 §8.1, REQ-172 | `flock` support in the target system, FD retention across `execve`, lock held by the Go process, directory permissions, absence of bypass launch paths |
+
+**Semantics of `respawn 3600 5 5` from the procd source** (`service/instance.c`, parsing of the `threshold timeout retry` array, defaults are the same): the fast-failure counter grows on every failure with runtime below `threshold`, resets when `runtime >= threshold`; when `count > retry` (`retry > 0`) `instance.fail` is called, `respawn` and `restart` are reset and automatic attempts stop. `retry = 0` means unlimited retries and is not used. The initial launch is not counted in `retry`: five repeated launches are allowed, the sixth fast failure stops respawn. The check was performed against upstream procd; the procd version in the target OpenWrt 25.12.6 build and the actual event-delivery mechanism to the application remain technical [Т].
+
+**Boundaries that the decision does not change:** after retry exhaustion the state is `DEGRADED/ENGINE_DOWN`, the interception policy is preserved, DIRECT is not enabled automatically, `EMERGENCY_DIRECT` requires a separate explicit emergency action. A `flock` conflict does not allow a second instance to start and does not terminate the running one.
+
+---
+
+## 5. Historical summary of owner decisions 24.11.2026 and documentation addresses — **historical (some decisions replaced by U9)**
+
+| OQ | Decision (short) | Where the details are |
+|---|---|---|
+| OQ-01 | IPv4-only for user VPN traffic; IPv6 VPN/TProxy/Guard/detection/filters/tests are not implemented; OpenWrt IPv6 settings are not changed; W-01 forbidden and not a condition for other tests; IPv6 bypass risk accepted and not presented as protection | No. 17 REQ-010/REQ-011, No. 22 §5, No. 23 W-01 |
+| OQ-02 | Restored numbering No. 1–82 — working reference system with caveats (no transcript, comparison not performed) | No. 16 §4, No. 0 |
+| OQ-03 | Stable ID by normalized canonical; stable attributes documented; IP does not change the ID when identity is preserved; material change — new record; ambiguity — stop and report; no automatic transfer of assignments | No. 13 §3, No. 17 REQ-024/REQ-025 |
+| OQ-04 | Indefinite temporary DIRECT is an overlay with `expires=null`; `mode` does not change; manual removal or mode change; no third mode | No. 18 §4, No. 20 §6, No. 17 REQ-067 |
+| OQ-05 | User BLOCK does not block protected system domains; priority to the system list | No. 18 §3.0, No. 19 §6, No. 17 REQ-079 |
+| OQ-06 | Quick Block — only UDP of the selected device; TCP by normal routing; system traffic not affected; UI does not promise full blocking; impact on existing UDP sessions checked during implementation | No. 18 §6, No. 17 REQ-053, No. 23 |
+| OQ-07 | With unreliable binding — only common Blocklists; individual sets disabled until successful **W-14** (not W-11); guessing prohibited | No. 19 §6, No. 17 REQ-085, No. 23 W-14 |
+| OQ-08 | `NXDOMAIN`; `0.0.0.0` not used; format not configurable in v1; limited TTL; targeted invalidation of DNS cache; connections not forcibly closed | No. 18 §5, No. 19 §6.2, No. 17 REQ-049 |
+| OQ-09 | Always DIRECT bypasses ordinary Blocklists but not S1, `Malware`, `Phishing`; protected categories are only those two | No. 18 §3.0, No. 19 §6.1, No. 17 REQ-063/078/080 |
+| OQ-10 | Restricted prohibits only switching the active profile; subscription — no; UI explains the reason | No. 17 REQ-026, No. 12 §9 |
+| OQ-11 | SID-only: valid rpcd SID; UID/GID and peer credentials grant no authority; daemon checks rights itself; `user` field ignored; no token; SID mandatory including for CLI; W-11 PASSED 12/12. Residual L-2 (login with ACL file) tracked separately | No. 12 §9, No. 17 REQ-014/REQ-111, No. 69 §17.4–§17.5 |
+| OQ-12 | Profile without Geo → `Invalid` + warning; Geo rules not silently dropped; revalidation after Geo restored; last working policy preserved; auto PROXY→DIRECT prohibited | No. 17 REQ-028, No. 20 §2 |
+| OQ-13 | Variant B plus parameters for scope, failover, connections, duration, disable rights, recovery checks, audit, manual control, server exceptions, ping display. **Threshold clarified by C3-15 (variant B):** 2 failures → `DEGRADED` without failover; 3 → unavailable and switching by admin priority | No. 20 §2.1/§11/§12, No. 17 REQ-029/REQ-036/REQ-124/REQ-032, No. 23 scenarios 42–44 |
+
+Report on integration of these decisions — document No. 31.
+
+---
+
+## 6. What blocks implementation now (U9)
+
+| Blocker | What exactly | Who removes it |
+|---|---|---|
+| No permission to code | Spec §1, §21: first an independent review of U9 documentation | owner |
+| **Technical checks OQ-14/OQ-15** | listener, `GetOutboundStatus` fields, inaccessibility from LAN/WAN and local UID/GID access not checked on the target build; actual behaviour of `leastLoad` not measured. Architectural questions closed 27.11.2026 (variants B and A) | isolated build + AX3000T (scenarios 119–136) |
+| **Fail-closed gates G1–G7** | catch-all rule, non-DIRECT default, completeness of interception and absence of repeated capture not checked | read-only audit + isolated build |
+| **L-1…L-5 (residual limits of W-11)** | W-11 PASSED 12/12; remain: no persistent audit (L-1); ACL groups checked via `session.grant`, login with ACL file not checked (L-2); incorrect `session.access` responses — mock fault-injection (L-3); flaky `TestValidConfigStarts` (L-4); `uhttpd` version differs from the pin in No. 66 (L-5) | separate tasks; do not block W-11 |
+| **Xray version and feature support** | presence of `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag`, outbound `blackhole` | read-only inventory / isolated build |
+| **`logrotate` in the target build** | package presence, directives, daily run, `copytruncate`, Flash space | W-15 |
+| **W-02, W-10** | offload parameters and dnsmasq reload behaviour as standard DNS | test window |
+| **R-05 — existing UDP sessions** | no approved behaviour on transition to `fallbackTag`; TCP rules do not transfer to UDP | technical check |
+| **Exclusion of router traffic** | actual behaviour on AX3000T not confirmed; separately — risk of repeated capture of the Xray connection | read-only audit with separate permission |
+
+**Removed blockers (U9):** W-12 (Blocklists), W-14 (DNS↔device accuracy), P0-gate, `identity_fields` specification, inclusion of `Malware`/`Phishing`, manual-selection priority and `last_working_server`, negative DNS response TTL — the corresponding functions or mechanisms are excluded from the project, so the questions no longer block implementation.
+
+**History:** U8 blockers are listed in reports No. 31 and No. 33; they concerned functions that do not exist in U9.
+
+Other parameters (timeouts, limits, intervals) are **not blockers**: they are marked [Т] and are replaced by measured values without changing approved logic.
+
+---
+
+## 7. C3-15 — history and closure (not an open question)
+
+> **Status: closed 24.11.2026 by owner decision (variant B).** The section is kept only as history; it is not an open contradiction.
+
+| ID | Where | What the discrepancy was | Owner decision | Where it was applied |
+|---|---|---|---|---|
+| **C3-15** | D-02/REQ-032 (No. 14 §1.1, No. 17 §3) ↔ decision on OQ-13 of 24.11.2026 (No. 20 §2.1) | “2 failures” and “3 failures” described one event differently | **CLOSED by owner decision 24.11.2026, variant B:** 2 consecutive failures → server `DEGRADED` without failover; 3 consecutive failures → unavailable for failover and sequential switching by admin priority; a successful check resets the counter; return to `ACTIVE` only after 3 successful checks × 5 minutes and VPN/DNS/routing checks | D-02, REQ-032, REQ-029, §3 No. 20, §11 No. 20 and No. 23 aligned to variant B; no open wording “2 failures = failover” remains |
+
+Other OQ-13 parameters with previously approved decisions do not conflict: the return threshold (three consecutive successful checks at 5-minute intervals) matches D-03; the prohibition on automatic PROXY→DIRECT on restore (OQ-12) concerns profile restoration and does not cancel the approved fallback under Spec §7 (OQ-13).
+
+---
+
+## 8. U9 technical checks (not owner questions)
+
+| Item | Status | What to check | Where recorded |
+|---|---|---|---|
+| Xray version and fields | **not checked** | `observatory`, `probeUrl`/`probeURL` (decoder accepts both), `enableConcurrency`, `probeInterval`, four strategies, `fallbackTag`, outbound `blackhole` | No. 18 §7.2.1, No. 23 W-03 |
+| Fail-closed configuration | **not checked** | G1–G7: catch-all rule, non-DIRECT default, absence of DIRECT rules for VPN traffic, `selector` composition | No. 18 §7.3.1, REQ-166, scenario 101 |
+| gRPC observability listener | **not checked** | binding only to `127.0.0.1`, absence of IPv6/`0.0.0.0`, inaccessibility from LAN/WAN | No. 21 §4.2, REQ-168, scenarios 119–120 |
+| Xray API service set | **not checked** | only `ObservatoryService` in `api.services`; the rest not included | No. 21 §4.2, REQ-168, scenario 121 |
+| `GetOutboundStatus` | **not checked** | response fields, empty result vs API error, behaviour with stopped listener | No. 21 §4.3, scenarios 122–124 |
+| Semantics of `leastLoad` | **confirmed against source, not measured** | with standard parameters selection by available delay, `HealthPing` absent | No. 18 §7.2.1, OQ-15, scenarios 126–130 |
+| Static generator checks | **not implemented** | G3 (113), G4 with prefix collisions (114), G5 with outbound existence (115), non-empty `subjectSelector` (110–111) | No. 18 §7.2/§7.3.1, REQ-166 |
+| Manual override mechanism | **checked against source, not on device** | `Balancer.PickOutbound`: override bypasses `fallbackTag`; variant with narrowing `selector` accepted | No. 18 §7.4.1, REQ-133, scenario 109 |
+| DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.1, REQ-167, scenario 102 |
+| Repeated capture of probes and tunnel | **not checked** | Xray's external connection to the server and probes must not enter interception | No. 18 §3.2, scenario 103 |
+| Observatory observability | **not checked** | architectural source approved (OQ-14, variant B): gRPC `ObservatoryService` on loopback. `/debug/vars` and `metrics` are a **rejected historical alternative**, not the current variant | No. 21 §4.3, REQ-168, scenarios 119–121 |
+| `leastLoad` vs `leastPing` | **not checked** | difference with ordinary `observatory`; honest label when absent | OQ-15, W-03 |
+| Observatory cold start | **not checked** | before first results `random`/`roundRobin` consider outbounds available; `leastPing`/`leastLoad` do not | No. 18 §7.2.1, No. 20 §4 |
+| Exact cycle periodicity | **not checked** | 300 s is a pause after completion of a probe set, not a strict interval between starts; upper estimate of record update interval — `probeInterval + 2 × max_probe_time` (concurrent) and `N × (probeInterval + max_probe_time)` (sequential) | No. 18 §7.2.1, No. 20 §7.2 |
+| `SO_REUSEPORT` and second instance | **confirmed against source, not measured** | `SO_REUSEPORT` is set on the TCP listener; a second process with the same UID can occupy the same port; a port check does not exclude a race | No. 20 §8.1, scenario 137 |
+| Failed rollback to last-good | **not checked** | repeated failure for the same reason; policy preserved; `ENGINE_DOWN`; no unplanned DIRECT; `EMERGENCY_DIRECT` not set | No. 20 §8.2, scenarios 107, 108, 131 |
+| Observatory snapshot atomicity | **confirmed against source, not measured** | `GetObservation` returns `o.status` without locking; the response is not an atomic snapshot of the list | No. 21 §4.3, No. 20 §7.2 |
+| Static checks of `api` | **not implemented** | `api.tag`, non-empty `api.listen`, only IPv4-loopback, valid port, unix socket prohibited, exactly one service, presence of `observatory` | No. 21 §4.2 item 9, REQ-168, scenarios 138–140 |
+| Absence of the Observatory feature | **confirmed against source, not measured** | `ObservatoryService` without an `observatory` block leaves the dependency unresolved; `core.New` returns an error, the process does not start (panic not confirmed) | No. 18 §7.2.1, scenario 140 |
+| Final gRPC deadline | **not checked** | approved 2 s for the whole call; `context.WithTimeout`; `deadline_exceeded` ≠ `unimplemented` ≠ process failure; no automatic retries | No. 12 §4.1, No. 20 §8.2, scenarios 141–142 |
+| `grace` TTL | **value approved, not measured** | `grace = 2 s`; formulas remain calculated upper estimates | No. 20 §7.2, REQ-168, scenario 135 |
+| `respawn 3600 5 5` | **value approved, behaviour verified against upstream** | order `threshold timeout retry`, counter reset when runtime ≥ 3600 s, respawn stops when `count > 5`, `instance.fail` | No. 20 §8.2, No. 21 §4.5, scenarios 144–145 |
+| Delivery of the failure reason to the application | **not checked** | standard procd status/events in the target build; automatic receipt of the `commander.Start` error is not claimed | No. 20 §8.2, No. 21 §4.5 |
+| Singleton through `flock` | **decision approved, implementation not checked** | single launcher, `LOCK_EX | LOCK_NB`, `/var/run/vpn-manager/xray.lock`, FD retained across `execve`, lock held by the Go process, directory permissions | No. 20 §8.1, REQ-172, scenarios 137, 146–152 |
+| Xray PID file | **not checked** | used only for diagnostics; not a lock and does not prove the process is alive | No. 20 §8.1, scenario 150 |
+| RPC methods `HandlerService` | **confirmed against source** | `ListInbounds` and `ListOutbounds` exist, `ListHandlers` is absent (`app/proxyman/command/command.proto`) | No. 23 scenarios 121, 133 |
+| Open connections on fallback | **not checked** | transition to `fallbackTag` and return; connection migration is not promised | No. 20 §11, No. 23 |
+| Exclusion of router traffic | **not checked** | router's own traffic does not go through the tunnel; standard routing | No. 18 §2, No. 23 §4.2 |
+| `logrotate` | **not checked** | package, directives, daily run, `copytruncate`, Flash space, no Xray restart | No. 17 REQ-137, No. 23 W-15 |
+| `crond` and auto-update schedule | **not checked** | standard scheduling mechanism available in the build | No. 17 REQ-134 |
+| Standard rpcd ACL | **not checked** | client cannot call a privileged operation without rights | No. 12 §9, No. 23 W-11 |
+| UDP support by the server | **not checked** | allowlist does not guarantee a tunnel; silent DIRECT must not occur | REQ-170, scenario 106 |
+| UI intervals | **measured** | 2–5 / 5 / 5–10 / 30–60 s | W-13 |
+
+**Historical U8 discrepancies** (C3-15, R-01…R-07, S1–S3, D0–D5, P0–P9) are preserved in reports No. 24–No. 33 and document No. 16 as history. They are not current: the corresponding levels and mechanisms are excluded or replaced (No. 18 §1).
+
+---
+
+## 9. U9 technical checks (cross-reference)
+
+### 9.1 API and observability
 
 | No. | Check | Source | Status |
 |---|---|---|---|
-| 1 | `api.listen` must be non-empty loopback IPv4 `127.0.0.1:<port>`; empty value, `localhost`, IPv6, `0.0.0.0`, unix socket, invalid port and a service list different from exactly one `ObservatoryService` are rejected | No. 18 §7.2, No. 20 §8.2 | [Т] |
-| 2 | Empty `subjectSelector` stops the Observatory cycle; non-matching value gives the same result without a sign in the configuration | No. 18 §7.2 | [Т] |
+| 1 | `api.listen` must be a non-empty IPv4 loopback literal `127.0.0.1:<port>`; empty value, `localhost`, IPv6, `0.0.0.0`, unix socket, invalid port and a service list different from exactly one `ObservatoryService` are rejected | No. 18 §7.2, No. 20 §8.2 | [Т] |
+| 2 | Empty `subjectSelector` stops the Observatory cycle; a non-matching value gives the same result without a sign in the configuration | No. 18 §7.2 | [Т] |
 | 3 | Prefix collisions in `subjectSelector`/`selector` capture foreign outbound | No. 18 §7.2 | [Т] |
 | 4 | `probeUrl` availability through Xray on the target build | No. 18 §7.2 | [Т] |
 | 5 | Actual HTTP probe time (5 s timeout) on the target build | No. 18 §7.2.1, No. 20 §7.2 | [Т] |
-| 6 | `leastPing`/`leastLoad` behavior before the first suitable results | No. 18 §7.2, scenario 116 | [Т] |
+| 6 | `leastPing`/`leastLoad` behaviour before the first suitable results | No. 18 §7.2, scenario 116 | [Т] |
 | 7 | Fate of already open connections on transition to `fallbackTag` | No. 18 §7.3.1, No. 20 §11 | [Т] |
 | 8 | Completeness of interception (zones, interfaces, offload) | No. 18 §7.3.1, R3-07 | [Т] |
 | 9 | gRPC listener on loopback, local access, response fields, error handling | No. 20 §3.1, §7.2, REQ-168 | [Т] |
-| 10 | `grace` margin sufficiency on the target build | No. 20 §7.2, scenario 135 | [Т] |
-| 11 | Actual behavior of `leastLoad` with standard Observatory | No. 18 §7.1, OQ-15 | [Т] |
+| 10 | Sufficiency of the `grace` margin on the target build | No. 20 §7.2, scenario 135 | [Т] |
+| 11 | Actual behaviour of `leastLoad` with standard Observatory | No. 18 §7.1, OQ-15 | [Т] |
 
-### 4.2 Network and routing
+### 9.2 Network and routing
 
 | No. | Check | Source | Status |
 |---|---|---|---|
 | 1 | Standard mechanism for excluding router traffic (§2) | No. 18 §2 | [Т] |
 | 2 | Tracing one connection to a server: leaves to WAN without an interception mark | No. 18 §2 | [Т] |
 | 3 | Protection from repeated capture of Xray's external connection | No. 18 §2 | [Т] |
-| 4 | IPv6 behavior (outside v1, accepted risk) | No. 18 §7.3.1, R3-01 | [Т] |
-| 5 | Sniffing mode for domain rules L3 (necessity, `routeOnly`/`destOverride`) | No. 18 §6 | [Т] |
+| 4 | IPv6 behaviour (outside v1, accepted risk) | No. 18 §7.3.1, R3-01 | [Т] |
+| 5 | Sniffing mode for L3 domain rules (necessity, `routeOnly`/`destOverride`) | No. 18 §6 | [Т] |
 
-### 4.3 Observability and diagnostics
+### 9.3 Observability and diagnostics
 
 | No. | Check | Source | Status |
 |---|---|---|---|
@@ -232,23 +349,23 @@ All other disputed U8 points are closed by removal of functions (Blocklists, DNS
 | 4 | Empty status list handling: `no_data`, not `unavailable` | No. 20 §7.2 | [Т] |
 | 5 | `api_error` vs `ENGINE_DOWN` distinction on the target build | No. 20 §7.2, §8.2 | [Т] |
 
-### 4.4 Server selection
+### 9.4 Server selection
 
 | No. | Check | Source | Status |
 |---|---|---|---|
-| 1 | `leastLoad` actual behavior with standard Observatory | No. 18 §7.1, OQ-15 | [Т] |
+| 1 | Actual behaviour of `leastLoad` with standard Observatory | No. 18 §7.1, OQ-15 | [Т] |
 | 2 | `leastPing`/`leastLoad` before first suitable results | No. 18 §7.2, scenario 116 | [Т] |
 | 3 | Manual override: narrowing `selector` preserves `fallbackTag` | No. 18 §7.4.1 | [Т] |
 | 4 | Manual override: prefix collisions in pinned server tag | No. 18 §7.4.1, G4 | [Т] |
 | 5 | Cold start: `random`/`roundRobin` consider unchecked outbound available | No. 18 §7.2 | [Т] |
 
-### 4.5 State machine and recovery
+### 9.5 State machine and recovery
 
 | No. | Check | Source | Status |
 |---|---|---|---|
 | 1 | Xray start failure: detection via Xray Manager/launcher, not procd | No. 20 §8.2 | [Т] |
 | 2 | Failed rollback to last-good: not declared successful | No. 20 §8.2, REQ-169 | [Т] |
-| 3 | procd `respawn 3600 5 5`: behavior on target build | No. 20 §8.2 | [Т] |
+| 3 | procd `respawn 3600 5 5`: behaviour on target build | No. 20 §8.2 | [Т] |
 | 4 | D-16: unexpected Xray termination detection mechanism | No. 20 §8.3 | [Т] |
 | 5 | D-16: no automatic restart, no retry, no watcher | No. 20 §8.3 | [Т] |
 | 6 | D-16: policy preserved, fail-closed | No. 20 §8.3 | [Т] |
@@ -260,22 +377,223 @@ All other disputed U8 points are closed by removal of functions (Blocklists, DNS
 
 ---
 
-## 5. Cross-document consistency
+## 10. Current U9 conflict register
 
-### 5.1 Consistency with approved decisions
+The following conflicts were introduced by the U9 actualization and are current. They are kept in addition to the historical register above. Headings C3.1…C3.14 are retained from the Batch 2A translation and are crosswalked to historical identifiers below.
+
+### 10.1 Crosswalk: current conflicts ↔ historical identifiers
+
+| Current heading | Historical counterpart | Note |
+|---|---|---|
+| C3.1 | related to C3-04 | U9 clarification of Quick Block vs actual UDP behaviour |
+| C3.2 | new U9-only | Always DIRECT vs UDP allowlist |
+| C3.3 | new U9-only | Always DIRECT vs profile rules |
+| C3.4 | new U9-only | `direct_on_failure` vs Always DIRECT |
+| C3.5 | new U9-only | `FALLBACK_BLOCK` vs standard DNS |
+| C3.6 | new U9-only | `route_order` vs global order |
+| C3.7 | new U9-only | manual server selection vs strategy |
+| C3.8 | new U9-only | manual server selection vs subscription update |
+| C3.9 | related to C3-14 | `FALLBACK_BLOCK` vs IPv6 |
+| C3.10 | new U9-only | `FALLBACK_BLOCK` vs established connections |
+| C3.11 | new U9-only | `FALLBACK_BLOCK` vs traffic outside interception |
+| C3.12 | related to C3-19 | `leastPing`/`leastLoad` vs cold start |
+| C3.13 | new U9-only | D-16 vs normal Xray stop |
+| C3.14 | new U9-only | D-16 vs `vpnmand` crash |
+
+### 10.2 Current conflict entries (C3.1…C3.14)
+
+#### C3.1. “Block UDP” versus actual behaviour (closed by U9)
+
+- **Conflict.** Earlier material treated “Block UDP” as blocking traffic; the U9 model makes UDP go DIRECT by default and allows only allowlist ports into the tunnel.
+- **Resolution.** U9: UDP is not blocked by the firewall; “Block UDP” means “do not send UDP through the tunnel” (No. 18 §5). Ports not in the allowlist go DIRECT. Always DIRECT has priority over the allowlist.
+- **Status.** Closed.
+
+#### C3.2. Always DIRECT versus UDP allowlist
+
+- **Conflict.** An Always DIRECT device has a UDP port that is in `udp.allowlist`.
+- **Resolution.** L1 has priority: even if the port is in the allowlist, all traffic of an Always DIRECT device remains DIRECT (No. 18 §3, level L1). Dry Run shows the conflict (No. 18 §9).
+- **Status.** Closed.
+
+#### C3.3. Always DIRECT versus profile rules
+
+- **Conflict.** A profile contains `proxy`/`direct` rules that match traffic of an Always DIRECT device.
+- **Resolution.** L1 has priority over L3: Always DIRECT bypasses profile rules. Dry Run shows the conflict (No. 18 §9).
+- **Status.** Closed.
+
+#### C3.4. `direct_on_failure` versus Always DIRECT
+
+- **Conflict.** The user enables `direct_on_failure=false` (`FALLBACK_BLOCK`) and expects all traffic to be blocked.
+- **Resolution.** `direct_on_failure` applies only to traffic that in normal mode is intended for VPN. Always DIRECT, UDP outside the allowlist and router system traffic remain DIRECT. The UI does not write “all traffic is blocked” (No. 18 §7.3, §7.3.1, §12).
+- **Status.** Closed.
+
+#### C3.5. `FALLBACK_BLOCK` versus standard DNS
+
+- **Conflict.** When all VPN servers are unavailable with `direct_on_failure=false`, does standard DNS stop working?
+- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2 of this document's U9 model), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.1, §7.3.1). This depends on G1: router traffic must not be intercepted.
+- **Status.** Closed as an architectural guarantee; the technical gate is G1 [Т].
+
+#### C3.6. `route_order` versus global order
+
+- **Conflict.** The user sets `route_order` so that a `proxy` rule is checked before Always DIRECT.
+- **Resolution.** `route_order` changes only the order of non-blocking categories inside one profile (L3). It cannot move a rule above L1/L2. The global sequence L1 → L2 → L3 → L4 is fixed (No. 18 §3).
+- **Status.** Closed.
+
+#### C3.7. Manual server selection versus strategy
+
+- **Conflict.** The user pins one server and also has an automatic strategy selected.
+- **Resolution.** Two independent modes: manual override restricts the balancer to the selected server; return to `auto` restores the strategy. They are not combined into one list (No. 18 §7.4).
+- **Status.** Closed.
+
+#### C3.8. Manual server selection versus subscription update
+
+- **Conflict.** The pinned server disappears after a subscription update.
+- **Resolution.** The override is preserved if the selected server is found in the new set by exact match of the normalized connection configuration; if the server disappeared — `auto` mode and the selected strategy. Fuzzy matching is not used (No. 18 §7.4).
+- **Status.** Closed.
+
+#### C3.9. `FALLBACK_BLOCK` versus IPv6
+
+- **Conflict.** With `direct_on_failure=false` does IPv6 traffic of clients get blocked?
+- **Resolution.** IPv6 is outside v1: client IPv6 traffic is not intercepted and goes by standard routing. `FALLBACK_BLOCK` does not close this risk; it is accepted (No. 18 §7.3.1, R3-01).
+- **Status.** Closed as a v1 limitation; risk remains accepted.
+
+#### C3.10. `FALLBACK_BLOCK` versus established connections
+
+- **Conflict.** On transition to `blackhole` are already open connections moved?
+- **Resolution.** No: already established connections are not moved. Their fate is a technical check (No. 18 §7.3.1, No. 20 §7.1 item 3).
+- **Status.** Open technical check [Т].
+
+#### C3.11. `FALLBACK_BLOCK` versus traffic outside interception
+
+- **Conflict.** Does `FALLBACK_BLOCK` block traffic that bypassed netfilter (offload of established flows)?
+- **Resolution.** No: it blocks only intercepted VPN-intended traffic. Completeness of interception is a technical check (No. 18 §7.3.1, R3-07, W-02).
+- **Status.** Open technical check [Т].
+
+#### C3.12. `leastPing`/`leastLoad` versus cold start
+
+- **Conflict.** The user expects protection from the first connection, but before the first Observatory cycle there are no suitable results.
+- **Resolution.** `leastPing`/`leastLoad` do not work like `random` before suitable results; `fallbackTag` applies. This is shown as a limitation and verified by scenario 116 (No. 18 §7.2).
+- **Status.** Closed as an accepted limitation; technical verification [Т].
+
+#### C3.13. D-16 versus normal Xray stop
+
+- **Conflict.** An unexpected termination of the child Xray process can be mistaken for a normal stop.
+- **Resolution.** D-16 distinguishes them: unexpected termination moves the system to `DEGRADED/ENGINE_DOWN` with policy preserved; a normal stop is initiated by the user and moves the system to `DISABLED_BY_USER`/`STOPPING`. The lock and singleton exclude a race (No. 20 §8.3, §8.1).
+- **Status.** Closed architecturally; technical implementation questions remain open [Т].
+
+#### C3.14. D-16 versus `vpnmand` crash
+
+- **Conflict.** Unexpected termination of Xray can be mistaken for a daemon crash.
+- **Resolution.** D-16: `vpnmand` remains running, procd does not restart it. A `vpnmand` crash is a separate scenario (No. 71 §4, No. 20 §8.3) with respawn. Difference in parent/child roles (No. 20 §8.3).
+- **Status.** Closed architecturally; technical implementation [Т].
+
+---
+
+## 11. Current U9 risk register
+
+Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current risks. The historical identifiers above are the canonical ones and keep their original meaning. Current U9 risks are therefore recorded under the distinct prefix UR-01…UR-11. Where a current risk is the same subject as a historical risk, the historical identifier is cited as the counterpart.
+
+### 11.1 Crosswalk: Batch 2A labels ↔ canonical identifiers
+
+| Batch 2A label | Canonical identifier | Historical counterpart |
+|---|---|---|
+| R3-01 (IPv6 outside v1) | R3-01 | same subject |
+| R3-02 (repeated capture / loop) | UR-02 | R3-18 |
+| R3-03 (incompleteness of interception) | UR-03 | R3-07, R3-16 |
+| R3-04 (delayed failure detection) | UR-04 | none |
+| R3-05 (Observatory selector collisions) | UR-05 | none |
+| R3-06 (`probeUrl` availability) | UR-06 | none |
+| R3-07 (`SO_REUSEPORT` and single instance) | UR-07 | none |
+| R3-08 (observability of `FALLBACK_*`) | UR-08 | R3-20 |
+| R3-09 (`leastLoad` label) | UR-09 | R3-19 |
+| R3-10 (D-16 detection mechanism) | UR-10 | none |
+| R3-11 (`grace` and TTL margin) | UR-11 | none |
+
+### 11.2 Current risk entries (UR-01…UR-11)
+
+#### UR-01. IPv6 outside v1 (historical R3-01)
+
+- **Risk.** Client IPv6 traffic is not intercepted and goes by standard routing; with `direct_on_failure=false` it is not blocked.
+- **Mitigation.** Accepted by decision on specification §5. OpenWrt IPv6 settings are not changed. Documented as a v1 limitation.
+- **Status.** Accepted risk, not a defect.
+
+#### UR-02. Repeated capture (loop) (related to R3-18)
+
+- **Risk.** Xray's external connection to the VPN server may enter its own transparent proxy, creating a loop.
+- **Mitigation.** Mandatory technical check: trace one connection to a server and confirm it leaves to WAN without an interception mark. The exclusion mechanism is not chosen (No. 18 §2).
+- **Status.** [Т], No. 23 §4.2.
+
+#### UR-03. Incompleteness of interception (related to R3-07, R3-16)
+
+- **Risk.** Zones, interfaces, established flows under offload may bypass netfilter.
+- **Mitigation.** Technical check of completeness. `FALLBACK_BLOCK` does not guarantee blocking of such traffic (No. 18 §7.3.1).
+- **Status.** [Т], R3-07, W-02.
+
+#### UR-04. Delayed failure detection
+
+- **Risk.** Instant failover is not possible: detection depends on the position of the failure relative to the Observatory cycle, HTTP probe time (5 s timeout) and the 300 s pause.
+- **Mitigation.** Documented limitation. No promise of instant failover (No. 18 §7.2, No. 20 §11).
+- **Status.** Accepted limitation.
+
+#### UR-05. Observatory selector collisions
+
+- **Risk.** `subjectSelector`/`selector` match tags by prefix: an empty or non-matching value stops the cycle; collisions capture foreign outbound; non-server outbound may be captured.
+- **Mitigation.** Mandatory static check: the final candidate set must match the subscription server set exactly (G4). Empty `subjectSelector` is a configuration defect (No. 18 §7.2).
+- **Status.** [Т], scenario 114.
+
+#### UR-06. `probeUrl` availability
+
+- **Risk.** The initial probe endpoint `http://cp.cloudflare.com/generate_204` may not be available through Xray on the target build.
+- **Mitigation.** Technical check on the target build. `xray -test` is mandatory (No. 18 §7.2).
+- **Status.** [Т].
+
+#### UR-07. Xray `SO_REUSEPORT` and single instance
+
+- **Risk.** `SO_REUSEPORT` allows a second Xray process to occupy the same port; port checking does not protect against a race.
+- **Mitigation.** Lock contract: `/var/run/vpn-manager/xray.lock` with `flock(LOCK_EX | LOCK_NB)`, FD without `FD_CLOEXEC`, held for the whole Xray lifetime (No. 20 §8.1). PID file is diagnostics only.
+- **Status.** [Т], scenarios 137, 142–146, 150–152.
+
+#### UR-08. Observability of `FALLBACK_*` (related to R3-20)
+
+- **Risk.** The application cannot directly observe Xray's actual selection; `FALLBACK_*` is a computed state.
+- **Mitigation.** OQ-14 closed by variant B: local gRPC `ObservatoryService` on loopback. Publication rules separate observation and derived state (No. 20 §3.1, §7.2).
+- **Status.** [Т], REQ-168.
+
+#### UR-09. `leastLoad` label (related to R3-19)
+
+- **Risk.** `leastLoad` with standard Observatory does not measure load or stability; describing it as “most stable” would be misleading.
+- **Mitigation.** OQ-15 closed by variant A: label “selection by Xray's available estimate”. UI and diagnostics show the caveat (No. 18 §7.1).
+- **Status.** Closed by variant A.
+
+#### UR-10. D-16 detection mechanism
+
+- **Risk.** The technical mechanism of detecting unexpected child Xray termination is not defined.
+- **Mitigation.** Technical implementation questions remain open; the architectural contract (D-16) is fixed (No. 20 §8.3).
+- **Status.** [Т], open technical questions.
+
+#### UR-11. `grace` and TTL margin
+
+- **Risk.** The `grace = 2 s` value may be insufficient if target-build overhead exceeds the remaining margin.
+- **Mitigation.** Approved design value. If measured overhead exceeds the margin, a separate proposal with measurement results is prepared for the owner; the agent does not change the value (No. 20 §7.2, scenario 135).
+- **Status.** [Т].
+
+---
+
+## 12. Cross-document consistency
+
+### 12.1 Consistency with approved decisions
 
 | Decision | Source | Consistent with | Status |
 |---|---|---|---|
-| D-04 (Xray selection) | No. 14 §13 | No. 18 §7, No. 20 §4 | Consistent |
+| D-04 (v1 protocols) | No. 14 §1.1 | No. 18 §7, No. 20 §4 | Consistent |
 | D-14 (state from signs) | No. 10 §5.2 | No. 20 §1, §2 | Consistent |
-| D-15 (XTLS/Xray-core v26.11.9) | No. 14 §13 | No. 18 §7.2.1, No. 20 §7.2 | Consistent |
+| D-15 (XTLS/Xray-core v26.11.9) | No. 14 §12 | No. 18 §7.2.1, No. 20 §7.2 | Consistent |
 | D-16 (unexpected Xray termination) | No. 14 §13 | No. 20 §8.3 | Consistent |
-| OQ-14 (variant B) | No. 14 §13 | No. 18 §7.2, No. 20 §3.1, §7.2 | Consistent |
-| OQ-15 (variant A) | No. 14 §13 | No. 18 §7.1, No. 20 §11 | Consistent |
-| Q-8 (orphaned Xray) | No. 14 §13 | No. 20 §8.3 | Consistent |
+| OQ-14 (variant B) | Owner decisions 27.11.2026; recorded in No. 17 REQ-168, No. 18 §7.1–§7.2, No. 20 §3.1/§7.2. The originating report No. 37 is not tracked in this repository | No. 18 §7.2, No. 20 §3.1, §7.2 | Consistent |
+| OQ-15 (variant A) | Owner decisions 27.11.2026; recorded in No. 17 REQ-124/REQ-130, No. 18 §7.1, No. 20 §11. The originating report No. 37 is not tracked in this repository | No. 18 §7.1, No. 20 §11 | Consistent |
+| Q-8 (orphaned Xray) | No. 14 §10 and No. 52 §8.2.1 | No. 20 §8.3 | Consistent |
 | U9 (owner decisions 26.11.2026) | No. 16 | No. 17, No. 18, No. 20, No. 21 | Consistent |
 
-### 5.2 Consistency with scope
+### 12.2 Consistency with scope
 
 | Scope item | Source | Status |
 |---|---|---|
@@ -285,7 +603,7 @@ All other disputed U8 points are closed by removal of functions (Blocklists, DNS
 | No user blocking | No. 22 §5 | Consistent: no P4/User BLOCK (No. 18 §1) |
 | No own failover | No. 22 §5 | Consistent: standard Xray only (No. 18 §7) |
 
-### 5.3 Consistency between documents
+### 12.3 Consistency between documents
 
 | Check | Result |
 |---|---|
@@ -300,29 +618,58 @@ All other disputed U8 points are closed by removal of functions (Blocklists, DNS
 
 ---
 
-## 6. Unresolved items
+## 13. Open questions and unresolved technical items
 
-### 6.1 Unresolved technical checks
+### 13.1 Unresolved technical checks
 
-All items listed in §4 remain [Т] and require verification on the target build (AX3000T). They are not resolved by this document.
+All items listed in §9 remain [Т] and require verification on the target build (AX3000T). They are not resolved by this document.
 
-### 6.2 Unresolved translation or source contradictions
+### 13.2 Unresolved translation or source contradictions
 
-None discovered during Batch 2A translation. If a contradiction is discovered later, it must be recorded here with exact source references rather than resolved by assumption.
+None discovered during the Batch 2A corrective pass. If a contradiction is discovered later, it must be recorded here with exact source references rather than resolved by assumption.
 
-### 6.3 Remaining normative documents for translation
+### 13.3 Remaining normative documents for translation
 
-Documents 23, 52, and 71 remain for a subsequent translation batch (Task 77 Batch 3). Task 78 (historical documents) starts only after Task 77 is completed and accepted.
+Documents 23, 52 and 71 remain for a subsequent translation batch (Task 77 Batch 3). Task 78 (historical documents) starts only after Task 77 is completed and accepted.
 
 ---
 
-## 7. Acceptance criteria of this document
+## 14. Acceptance criteria of this document
 
-1. All conflicts listed in §1 are either closed or explicitly marked as open technical checks.
-2. All risks in §2 are either accepted or marked [Т].
+1. All conflicts listed in §2 and §10 are either closed or explicitly marked as open technical checks.
+2. All risks in §3 and §11 are either accepted or marked [Т].
 3. OQ-14 and OQ-15 are recorded as closed with their chosen variants.
 4. No approved owner decision is presented as an unresolved question.
 5. No unverified technical check is presented as passed.
 6. All cross-references point to current sources (No. 14, No. 16, No. 18, No. 20, No. 22).
 7. Resolved or excluded topics do not reappear as active v1 functionality.
 8. History of U8 conflicts is preserved as replaced, not rewritten.
+9. Original historical identifiers C3-01…C3-19, R3-01…R3-20 and OQ-01…OQ-15 remain recoverable with their meaning.
+10. Batch 2A's reused R3 labels are not presented as canonical historical identifiers.
+11. No code, build, package, router or network change is implied by this document.
+12. The current U9 model remains normative; historical records do not override it.
+13. Excluded features are not reintroduced as active v1 functionality.
+14. D-04, D-15, D-16 and Q-8 source references are correct.
+15. The malformed “No. 71 No. 20” reference is corrected to No. 71 §4 and No. 20 §8.3.
+
+---
+
+## 15. Historical U9 conflict and risk registers from the Batch 2A commit
+
+The Batch 2A commit contained U9 conflict entries C3.1…C3.14 and risk entries labelled R3-01…R3-11. Those entries are preserved above in §10 and §11 with corrected identifiers and cross-references. The Batch 2A commit's cross-reference table in §5.1 contained the following errors, which are corrected in §12.1:
+
+1. D-04 was labelled as an Xray-selection decision and cited No. 14 §13. D-04 is the v1 protocol decision; its source is No. 14 §1.1.
+2. D-15 cited No. 14 §13. Its canonical source is No. 14 §12.
+3. D-16 correctly points to No. 14 §13 and is preserved.
+4. Q-8 cited No. 14 §13. Q-8 (orphaned Xray / Refuse) is recorded in No. 14 §10 and applied in No. 52 §8.2.1.
+5. OQ-14 and OQ-15 cited No. 14 §13. That section is D-16, not the OQ-14/OQ-15 closure source. The actual supporting sources are the owner decisions of 27.11.2026, recorded in No. 17 REQ-168/REQ-124/REQ-130, No. 18 §7.1–§7.2 and No. 20 §3.1/§7.2/§11; the originating report No. 37 is not tracked in this repository.
+6. The phrase “No. 71 No. 20” in the D-16/`vpnmand`-crash discussion was malformed. The intended sources are No. 71 §4 (lifecycle contract) and No. 20 §8.3.
+7. The Batch 2A risk labels R3-01…R3-11 reused historical identifiers R3-01…R3-11 for different current risks. This is corrected in §11.1 and §11.2.
+
+No owner decision was invented to repair these references.
+
+---
+
+## 16. Translation and preservation note
+
+This document is the corrected English successor of `analysis/21-conflicts-risks-open-questions.md` at commit `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`. It preserves the original historical identifiers and records, adds the current U9 conflict and risk registers, and corrects the cross-references listed in §15. It does not reintroduce excluded functionality as active v1 behaviour. The current U9 model in No. 18 and No. 20 remains normative.

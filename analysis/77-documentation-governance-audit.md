@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed; Batch 2A corrective pass 1 for document 21 is pending independent verification. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -157,7 +157,7 @@ semantics. It is performed document by document so each result can be reviewed.
 | 17 | 262 | **Done (Batch 2A)** | REQ registry and superseded list |
 | 18 | 251 | **Done (Batch 2A)** | Traffic model |
 | 20 | 249 | **Done (Batch 2A)** | State machines |
-| 21 | 223 | **Done (Batch 2A)** | Risks and open questions |
+| 21 | 223 | **Done (Batch 2A); corrective pass pending** | Risks and open questions (historical identifiers restored in corrective pass 1) |
 | 23 | 760 | Pending | Largest normative document; 152+ scenarios |
 | 52 | 768 | Pending | Runtime integration and paths |
 | 71 | 851 | Pending | Lifecycle contracts and 30-scenario matrix |
@@ -777,6 +777,8 @@ and accepted.
 
 Batch 1 acceptance does not authorize implementation.
 
+> **Historical audit evidence.** Section 20 records the first Batch 2A commit. Its preservation claims for document 21 were found inaccurate by independent review and are superseded by section 21. It is retained as audit history and is not presented as a verified preservation result.
+
 ## 20. Batch 2A — translation of documents 17, 18, 20 and 21
 
 Date: 2026-12-02.
@@ -864,3 +866,91 @@ No new product functionality or owner decision was added.
 Documents 23, 52 and 71 remain for a subsequent translation batch. Task 77 is not
 complete. Task 78 (historical documents) does not start until Task 77 is
 completed and accepted. Batch 2A does not authorize implementation.
+
+## 21. Batch 2A corrective pass 1 — document 21 history, identifiers and references
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Starting HEAD: `0a5aa6f8bd1417bcced9ec03d91198fd0a84d01e` (Batch 2A commit).
+Pre-Batch-2A source for document 21: `analysis/21-conflicts-risks-open-questions.md` at
+`c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`.
+
+### 21.1 Findings of independent review
+
+The Batch 2A translation of document 21 substantially rewrote the document instead of
+translating it with preservation of historical identifiers and records. The original
+document contained:
+
+- C3-01 through C3-19 (19 conflict identifiers)
+- R3-01 through R3-20 (20 risk identifiers)
+- OQ-01 through OQ-15 (15 owner-question identifiers)
+- 32 distinct REQ identifiers and 11 distinct W identifiers, plus D-, P-, G-, S- and
+  other project identifiers
+
+The Batch 2A version used C3.1 through C3.14 instead of the original C3
+identifiers, contained only 11 R3 identifiers, only OQ-14 and OQ-15, and far fewer
+REQ and W references. It also contained incorrect cross-references: D-04 was called
+an Xray-selection decision and cited document 14 §13; D-15 cited document 14 §13;
+Q-8 cited document 14 §13; OQ-14 and OQ-15 cited document 14 §13; and the
+malformed phrase "No. 71 No. 20" appeared in the D-16/`vpnmand`-crash discussion.
+
+The Batch 2A version also reused historical identifiers R3-01…R3-11 for current
+U9 risks, conflicting with the original meanings of those identifiers elsewhere in
+the repository (for example R3-07 in `analysis/18-priority-model.md` means flow
+offload, not `SO_REUSEPORT`).
+
+### 21.2 Corrections applied
+
+Document 21 was replaced by a corrected English successor that:
+
+- preserves all original historical identifiers C3-01…C3-19, R3-01…R3-20,
+  OQ-01…OQ-15, REQ, W, D-, P-, G-, S- and other project identifiers from the
+  pre-Batch-2A source;
+- translates the historical conflict register, risk register, owner-question
+  closure records, C3-15 history, technical-check tables and decision summary;
+- marks historical records concerning Blocklists, P4/User BLOCK, Quick Block, DNS
+  filtering, old UDP modes, custom failover, old server-health state and other
+  superseded features as historical/superseded/excluded, with pointers to current
+  normative sources;
+- keeps the useful current U9 content under explicitly crosswalked headings
+  C3.1…C3.14 and UR-01…UR-11, without letting them silently replace the original
+  stable identifiers;
+- corrects cross-references: D-04 → document 14 §1.1 (v1 protocols); D-15 →
+  document 14 §12; D-16 → document 14 §13; Q-8 → document 14 §10 and document 52
+  §8.2.1; OQ-14 and OQ-15 → owner decisions 27.11.2026 recorded in document 17
+  REQ-168/REQ-124/REQ-130, document 18 §7.1–§7.2 and document 20 §3.1/§7.2/§11
+  (originating report No. 37 is not tracked in this repository); the malformed
+  "No. 71 No. 20" → document 71 §4 and document 20 §8.3.
+
+No owner decision was invented to repair references. The current U9 model in
+documents 18 and 20 remains normative; historical records do not override it.
+
+Documents 18 and 20 received only a final-newline correction (one LF). Document 17
+was not modified. `analysis/00-README.md` was updated so Batch 2A no longer claims
+that document 21's preservation is verified.
+
+### 21.3 Verification
+
+- `git diff --check`: exit 0.
+- Final newline check: documents 18, 20 and 21 each end with exactly one LF.
+- Unicode-aware Cyrillic scan of document 21: 64 characters, all inside approved
+  status markers (`Т`: 63, `П`: 1). No Russian prose outside approved markers.
+- Identifier preservation check: C3-01…C3-19 (19), R3-01…R3-20 (20),
+  OQ-01…OQ-15 (15), 32 distinct REQ identifiers and 11 distinct W identifiers
+  from the pre-Batch-2A source are present in the corrected document. Current U9
+  risks use UR-01…UR-11 and do not reuse historical R3 identifiers.
+- Cross-reference check: D-04, D-15, D-16, Q-8, OQ-14 and OQ-15 sources verified
+  against documents 14, 17, 18, 20 and 52. No unresolved source contradiction was
+  found; if one is found later it must be recorded, not resolved by assumption.
+- Structural check: historical conflict, risk, owner-question, technical-check and
+  current U9 sections are present; excluded features are marked historical or
+  excluded, not active v1 functionality.
+- Changed files: only `analysis/21-conflicts-risks-open-questions.md`,
+  `analysis/18-priority-model.md`, `analysis/20-state-machines.md`,
+  `analysis/00-README.md` and `analysis/77-documentation-governance-audit.md`.
+  No source, build, package, router or network file changed.
+
+Batch 2A corrective pass 1 does not authorize implementation. Batch 2A is not
+accepted by this pass; it is ready for independent review only after the actual
+checks and push have completed. Task 77 remains incomplete: documents 23, 52 and 71
+are still pending. Task 78 is not started.
