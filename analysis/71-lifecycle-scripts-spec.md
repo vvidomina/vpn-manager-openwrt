@@ -75,7 +75,7 @@
 | `files/init.d/vpnmanager` | Исторический срез до R3: `-config /etc/vpnmanager/config.json -state-dir /var/lib/vpnmanager`, без `term_timeout`, с reload-триггером `vpnmanager`. **Факт после R3 (№75; №52 §7.1):** `START=95`, `STOP=10`, `USE_PROCD=1`, один `procd_open_instance`, `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`, `respawn 3600 5 5`, `term_timeout 20`, `stdout 1`, `stderr 1`, `procd_set_param file "$CONFIG"`; UCI-триггер удалён | `[Р]` | Исторические расхождения (пути, `term_timeout`, триггер) закрыты в R3. E-05 остаётся BLOCKED: поведение под procd не проверено, `term_timeout 20` не доказан |
 | `cmd/vpnmand/main.go` | Работает в foreground; `SIGINT`/`SIGTERM` завершают через `signal.NotifyContext`; `SIGHUP` журналируется и игнорируется; `Core.Stop` с таймаутом 10 с; затем ожидание ubus до 5 с; флаги `-config`, `-runtime-dir`, `-log-level`, `-ubus-socket`, `-version` (после R3; флаг `-state-dir` заменён) | `[Р]` | Штатное завершение возможно, но суммарное время до 15 с; поэтому init задаёт `term_timeout 20` с запасом. Фактическая остановка под целевым procd — E-05, BLOCKED |
 | `internal/xray/xray.go` | Только заглушка | `[Р]` | Xray Manager, launcher, `flock`, реальный дочерний процесс и обработка осиротевшего Xray не реализованы |
-| `internal/storage/storage.go` | `New` не создаёт каталог; `WriteAtomic` пишет `tmp → fsync → rename → fsync каталога`, создаёт родительские каталоги с `0755` | `[Р]` | Для `settings.json` нужен отдельный контроль прав `0600`; каталог данных должен создаваться init-скриптом с `0700` |
+| `internal/storage/storage.go` | `New` не создаёт каталог; `WriteAtomic` пишет `tmp → fsync → rename → fsync каталога`, создаёт родительские каталоги с `0755` | `[Р]` | `settings.json` пишется с `0600`, постоянный каталог — `0700`; и каталог, и файл создаёт Bootstrap/Storage, init готовит только runtime-, lock- и log-каталоги |
 | `internal/config/config.go` | Читает JSON с `schema_version`, `intent`, `strategy`, `direct_on_failure`, `udp_allowlist`; отсутствие файла — штатный первый запуск с defaults в памяти; невалидный JSON не завершает демон | `[Р]` | после R3 (`internal/bootstrap`, `internal/config`) код читает и создаёт `/etc/vpnmanager/settings.json`, `config.json` мигрируется однократно с резервной копией; создание выполняет Bootstrap/Storage, а не init-скрипт |
 | `files/vpnmanager.config` | Старый UCI-файл | `[Р]` | В v1 не поставляется; не должен попасть в Test Build или APK |
 | `tools/` | Каталог отсутствует | `[Р]` | `test-install.sh`, `test-remove.sh`, manifest и общие библиотеки ещё не реализованы |
@@ -122,13 +122,13 @@ Test Build scripts находятся вне runtime-цепочки: они то
 | Компонент | Отвечает | Не отвечает |
 |---|---|---|
 | APK `vpnmanager` | Доставка файлов, defaults, keep.d, package hooks, первоначальный `enable`/`start` через штатный `default_postinst`, остановка при удалении через `default_prerm` | Не создаёт пользовательские данные, не перезаписывает `settings.json`, не удаляет `/etc/vpnmanager/` |
-| `/etc/init.d/vpnmanager` | Создание runtime-каталогов и проверка defaults/каталога данных (рабочий `settings.json` создаёт Bootstrap/Storage), запуск одного procd instance, `term_timeout`, `file`-триггер, отсутствие UCI | Не управляет Xray напрямую, не выполняет `enable` сам, не запускает второй сервис |
+| `/etc/init.d/vpnmanager` | Создание runtime-, lock- и log-каталогов (`/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`), запуск одного procd instance, `term_timeout`, `file`-триггер, отсутствие UCI | Не создаёт, не проверяет и не изменяет `/etc/vpnmanager`, `settings.json` и defaults — это Bootstrap/Storage; не управляет Xray напрямую, не выполняет `enable` сам, не запускает второй сервис |
 | procd | Единственный instance `vpnmand`, respawn, stdout/stderr, SIGTERM/SIGKILL, reload по hash файла | Не управляет Xray, не читает `settings.json`, не реализует бизнес-логику |
 | `vpnmand` | Чтение/валидация `settings.json`, intent, Core, API, вызов Xray Manager, корректное завершение | Не является менеджером пакетов и не удаляет свои файлы |
 | Xray Manager/launcher | Генерация `xray/config.json`, запуск/остановка Xray, `flock`, отказ при занятой блокировке или осиротевшем процессе | Не создаёт отдельный procd-сервис, не убивает чужой процесс, не выполняет `apk` |
 | `test-install.sh` | Preflight, staging, атомарная установка payload, manifest, dry-run, откат/возобновление | Не вызывает `apk add`, не включает автозапуск, не создаёт `settings.json`, не запускает сервис |
 | `test-remove.sh` | Обычное удаление payload и `--all` с подтверждением, проверка ownership, остановка тестового сервиса, manifest last | Не удаляет APK-owned и неизвестные файлы, не обходит APK, не убивает процессы без доказанного владения |
-| Storage | Атомарная запись файлов | Не управляет каталогами и правами всей системы |
+| Storage / Bootstrap | Атомарная запись файлов; создание `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` и `settings.json` из defaults либо однократная миграция legacy `config.json` | Не создаёт runtime-, lock- и log-каталоги init и не управляет правами всей системы |
 
 ### 3.3. Три независимых состояния
 
@@ -146,7 +146,7 @@ Test Build scripts находятся вне runtime-цепочки: они то
 
 | Действие | Поддерживается | Контракт | Статус |
 |---|---|---|---|
-| `start` | Да, `rc.common` + procd | Проверить root, создать runtime-каталоги, проверить defaults и каталог данных (файл `settings.json` создаёт Bootstrap/Storage при ранней инициализации), открыть ровно один instance, передать утверждённые пути, закрыть instance | `[У]`/`[П]` |
+| `start` | Да, `rc.common` + procd | Проверить root, создать runtime-, lock- и log-каталоги, открыть ровно один instance, передать утверждённые пути, закрыть instance; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage при ранней инициализации демона | `[У]`/`[П]` |
 | `stop` | Да | Отправить SIGTERM через procd, дождаться завершения в пределах `term_timeout`, не удалять данные | `[У]` |
 | `restart` | Да | Штатный stop + start; используется после изменения настроек и в APK `post-upgrade` | `[У]`/`[П]` |
 | `reload` | Да, с ограничением | Перезапуск только если изменился hash `settings.json`, отслеживаемого `procd_set_param file`; если файл не изменился — no-op | `[П]` |
@@ -196,24 +196,14 @@ procd_set_param file "$CONFIG"
 ### 4.3. Последовательность `start`
 
 1. Проверить, что скрипт запущен от root; иначе завершиться с диагностикой, не создавая файлов.
-2. Проверить, что `/etc/vpnmanager` — реальный каталог, не символическая ссылка; если отсутствует — создать `0700 root:root`; если существует с другим владельцем — отказаться.
-3. Проверить/исправить права каталога на `0700`, если владелец root и это безопасно.
-4. Если `settings.json` отсутствует:
-   - init **не создаёт** файл: ранняя инициализация настроек принадлежит Bootstrap/Storage (утверждённый инвариант);
-   - проверить `/usr/share/vpnmanager/defaults/settings.json`: регулярный файл, не symlink, не пустой;
-   - если defaults отсутствуют, повреждены или не читаются — `start` завершается ошибкой и не запускает демон с пустой/неполной настройкой;
-   - передать instance утверждённые пути; демон обязан создать `settings.json` из defaults до открытия API.
-5. Если `settings.json` существует:
-   - это должен быть регулярный файл, не symlink; иначе отказ;
-   - владелец root, права `0600`; при необходимости исправить права, но не содержимое;
-   - **не** заменять повреждённый JSON на defaults и не перезаписывать существующий файл.
-6. Создать runtime-каталоги, если отсутствуют: `/tmp/vpnmanager` `0700`, `/var/run/vpn-manager` `0700`, `/var/log/vpnmanager` `0755`; конечный компонент каждого пути не должен быть symlink. Не очищать их рекурсивно.
-7. Открыть один procd instance и передать команду с утверждёнными путями.
-8. Закрыть instance. Если procd вернул ошибку — не считать сервис запущенным; сообщить diagnostics.
+2. Создать runtime-, lock- и log-каталоги, если отсутствуют: `/tmp/vpnmanager` и `/tmp/vpnmanager/tx` `0700`, `/var/run/vpn-manager` `0700`, `/var/log/vpnmanager` `0755`; конечный компонент каждого пути не должен быть symlink. Не очищать их рекурсивно. Ошибка создания — `start` завершается до запуска демона.
+3. Не создавать и не изменять `/etc/vpnmanager`, `settings.json` и defaults: это граница Bootstrap/Storage. Init не читает пользовательскую настройку и не проверяет packaged defaults.
+4. Открыть один procd instance и передать команду с утверждёнными путями `-config /etc/vpnmanager/settings.json -runtime-dir /tmp/vpnmanager -log-level info`.
+5. Закрыть instance. Если procd вернул ошибку — не считать сервис запущенным; сообщить diagnostics.
 
-Если defaults отсутствуют, повреждены или не читаются, `start` должен завершиться ошибкой и **не** запускать демон с пустой/неполной настройкой. Это лучше, чем создать `settings.json` без обязательных полей.
+**Постоянные данные — Bootstrap/Storage, а не init.** После запуска `vpnmand` и до открытия ubus API `Bootstrap.InitPersistent` создаёт `/etc/vpnmanager` (`0700`), `last-good/`, `backup/` и рабочий `settings.json` из packaged defaults либо выполняет однократную миграцию legacy `config.json`; Storage выполняет соответствующие файловые операции. На этой же границе действуют защиты: отказ при symlink, невалидном JSON, повреждённых или непригодных defaults и небезопасных путях. При ошибке Bootstrap демон **не завершается**: он остаётся в диагностическом режиме — `config=Invalid`, readiness false, API доступен, VPN не включается; пустой или частичный `settings.json` не создаётся. Init при этом не отказывает в запуске: он не валидирует defaults и не знает о состоянии persistent-данных.
 
-**Кто создаёт `settings.json` (OQ-71-13, закрыт).** Каталог `/etc/vpnmanager` готовит init (`0700 root:root`), но `settings.json` создаёт **Bootstrap/Storage** при ранней инициализации `vpnmand` — до открытия ubus API. Init не создаёт и не перезаписывает пользовательские данные; он только проверяет defaults и каталог и отказывается стартовать, если defaults непригодны. Это соответствует утверждённой модели: Storage — единственный писатель, defaults принадлежат пакету, второго источника defaults нет. Реализация — R3 (№75); install hook и порядок procd на SDK остаются `[Т]`.
+**Кто создаёт `settings.json` (OQ-71-13, закрыт).** Каталог `/etc/vpnmanager` и `settings.json` создаёт **Bootstrap/Storage** при ранней инициализации `vpnmand` — до открытия ubus API. Init их не создаёт, не проверяет и не перезаписывает; он готовит только runtime-, lock- и log-каталоги. Это соответствует утверждённой модели: Storage — единственный писатель, defaults принадлежат пакету, второго источника defaults нет. Реализация — R3 (№75); install hook и порядок procd на SDK остаются `[Т]`.
 
 ### 4.4. Сигналы и завершение
 
@@ -298,15 +288,15 @@ procd_set_param file "$CONFIG"
 | Условие | Поведение init | Код/диагностика |
 |---|---|---|
 | Нет root | Отказ до создания файлов | Ненулевой exit; сообщение |
-| `/etc/vpnmanager` — symlink или не root-owned | Отказ | Ненулевой exit |
-| defaults отсутствуют/пусты/повреждены | Не запускать демон; не создавать пустой settings | Ненулевой exit |
-| `settings.json` — symlink/каталог | Отказ | Ненулевой exit |
-| `settings.json` повреждён | Не заменять; запустить демон в диагностическом режиме | procd start может быть успешным; daemon `ConfigInvalid` |
-| Нет места | Отказ при создании settings/каталогов | Ненулевой exit |
+| `/etc/vpnmanager` — symlink или не root-owned | Обнаруживает Bootstrap/Storage при инициализации; каталог не создаётся и не изменяется | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается |
+| defaults отсутствуют/пусты/повреждены | Bootstrap/Storage не создаёт `settings.json`; init defaults не проверяет | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается; пустой JSON не создаётся |
+| `settings.json` — symlink/каталог | Bootstrap/Storage отказывается читать/писать | Демон в диагностическом режиме: API доступен, readiness false, VPN не включается |
+| `settings.json` повреждён | Не заменять; демон работает в диагностическом режиме | procd start успешен; daemon `config=Invalid`, readiness false |
+| Нет места | Отказ при создании runtime-каталогов (init) или persistent-данных (Bootstrap/Storage) | Init: ненулевой exit; Bootstrap: диагностический режим |
 | procd недоступен | Ошибка start | Ненулевой exit |
 | Уже запущен | Повторный `start` не должен создавать второй instance | Штатное поведение procd; проверить `[Т]` |
 
-Повреждённый `settings.json` — единственный случай, когда демон может работать с невалидной конфигурацией: это утверждённое диагностическое поведение, а не разрешение перезаписывать данные.
+Повреждённый или невалидный `settings.json`, недоступное persistent-хранилище и непригодные defaults — случаи, когда демон остаётся доступным в диагностическом режиме с `config=Invalid`, readiness false и без включения VPN. Это утверждённое диагностическое поведение, а не разрешение перезаписывать данные.
 
 ## 5. Контракт `tools/test-install.sh`
 
@@ -826,13 +816,13 @@ APK **не** поставляет `/etc/vpnmanager/settings.json`, `/etc/vpnmana
 
 Пользовательский `postinst-pkg` в этой схеме выполняется **после** `default_postinst`, то есть после `enable`/`start`; на upgrade — после `start`, с `PKG_UPGRADE=1`.
 
-**Роль init.d.** `start` готовит `/etc/vpnmanager` и runtime-каталоги и проверяет defaults до запуска `vpnmand`; `settings.json` создаёт Bootstrap/Storage при ранней инициализации демона, поэтому демон всегда видит настройку. Если defaults отсутствуют/повреждены — `start` завершается ошибкой; пакет уже установлен, но сервис не запущен. Это диагностируемое состояние, а не повод создавать пустой JSON.
+**Роль init.d.** `start` готовит только runtime-, lock- и log-каталоги и запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage при ранней инициализации демона, поэтому демон всегда видит настройку. Init не создаёт `/etc/vpnmanager`, не создаёт и не валидирует `settings.json` или packaged defaults и не отказывает в запуске из-за непригодных defaults. Если defaults отсутствуют/повреждены, Bootstrap сообщает ошибку, а демон остаётся в диагностическом режиме: `config=Invalid`, readiness false, API доступен, VPN не включается. Это диагностируемое состояние, а не повод создавать пустой JSON.
 
 **Порядок:**
 
 1. APK распаковывает файлы (defaults, init, бинарники).
 2. `default_postinst` выполняет `enable` (создаёт rc.d-ссылку) и `start`.
-3. `start` готовит каталоги и запускает `vpnmand`; `settings.json` создаёт Bootstrap/Storage до открытия API.
+3. `start` готовит runtime-, lock- и log-каталоги и запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage до открытия API.
 4. `vpnmand` читает настройку, поднимает API; Xray запускается только при `intent != disabled`.
 5. Пользовательский `postinst-pkg`, если он есть, проверяет результат и не перезаписывает данные.
 
@@ -886,7 +876,7 @@ APK **не** поставляет `/etc/vpnmanager/settings.json`, `/etc/vpnmana
 
 Фактический порядок и поведение APK на 25.12.6 — `[Т]`. Безопасный контракт не зависит от точного порядка:
 
-- init-скрипт готовит каталоги и запускает демон; настройку создаёт Bootstrap/Storage;
+- init-скрипт готовит runtime-каталоги и запускает демон; постоянные данные создаёт Bootstrap/Storage;
 - hooks не создают и не перезаписывают пользовательские данные;
 - hooks не удаляют `/etc/vpnmanager/`;
 - `prerm` проверяет остановку, но не удаляет данные;
@@ -894,7 +884,7 @@ APK **не** поставляет `/etc/vpnmanager/settings.json`, `/etc/vpnmana
 
 | Сценарий | Роль APK hooks | Роль init.d |
 |---|---|---|
-| Первая установка | `post-install`/`default_postinst`: `enable` + `start`; `postinst-pkg` проверяет | Готовит каталог, проверяет defaults, запускает `vpnmand`; `settings.json` создаёт Bootstrap/Storage |
+| Первая установка | `post-install`/`default_postinst`: `enable` + `start`; `postinst-pkg` проверяет | Готовит runtime-каталоги, запускает `vpnmand`; `/etc/vpnmanager` и `settings.json` создаёт Bootstrap/Storage |
 | Обновление | `post-upgrade`/`default_postinst`: `start` без `enable`; `postinst-pkg` делает `restart` | Не перезаписывает settings, запускает новый бинарник после restart |
 | Обычное удаление | `pre-deinstall`/`default_prerm`: `disable` + `stop`; `prerm-pkg` проверяет | `stop` завершает `vpnmand`; после удаления init отсутствует |
 | Повторная установка | Как первая: `enable` + `start`; данные не трогаются | Использует существующий settings, не заменяет defaults |
@@ -1158,7 +1148,7 @@ vpnmanager-test: next: <безопасное следующее действие
 | `respawn 3600 5 5`, `stdout 1`, `stderr 1`, `procd_set_param file`, UCI reload trigger | там же | UCI trigger не нужен |
 | `SIGTERM`/`SIGINT` завершают, `SIGHUP` игнорируется | `cmd/vpnmand/main.go` | Проверено кодом, не на роутере |
 | `Core.Stop` 10 с + ubus 5 с | `cmd/vpnmand/main.go` | Нужен `term_timeout` > 15 с |
-| Атомарная запись storage | `internal/storage/storage.go` | Каталог создаётся `0755`; для settings нужен `0600` |
+| Атомарная запись storage | `internal/storage/storage.go` | Постоянный каталог и его режимы создаёт Bootstrap/Storage; для settings нужен `0600` |
 | Xray Manager/launcher/flock отсутствуют | `internal/xray/xray.go` | Контракт `[П]`, не факт |
 | `tools/`, manifest, defaults отсутствуют | репозиторий | Реализация в №72 |
 | `files/vpnmanager.config` — старый UCI | репозиторий | Не поставлять |
@@ -1210,7 +1200,7 @@ vpnmanager-test: next: <безопасное следующее действие
 | OQ-71-10 | Хранить ли `BUILD`/`install-manifest.txt` в `/etc/vpnmanager-test/`? | Не влияет на безопасность, но влияет на формат | Хранить как диагностические метаданные; основной контракт — manifest.json |
 | ~~OQ-71-11~~ | ~~Точные флаги `vpnmand` для runtime/state~~ | **Закрыт в R3 (№75):** `-runtime-dir` реализован, `-config` указывает на `settings.json`; флаг `-state-dir` и `/var/lib/vpnmanager` не используются | — |
 | OQ-71-12 | Допустим ли канонический line-oriented JSON без полноценного парсера? | Компромисс между зависимостями и строгостью | Принять для доверенного manifest; при сомнении — отказ 6 |
-| ~~OQ-71-13~~ | ~~Кто создаёт `settings.json` при первом старте — init или Storage?~~ | **Закрыт:** `settings.json` создаёт Bootstrap/Storage при ранней инициализации `vpnmand` до открытия ubus API; init только готовит каталог и проверяет defaults (№52 §9.3) | — |
+| ~~OQ-71-13~~ | ~~Кто создаёт `settings.json` при первом старте — init или Storage?~~ | **Закрыт:** `settings.json` и каталог `/etc/vpnmanager` создаёт Bootstrap/Storage при ранней инициализации `vpnmand` до открытия ubus API; init готовит только runtime-, lock- и log-каталоги (№52 §9.3) | — |
 
 ## 14. План реализации №72
 
@@ -1225,7 +1215,7 @@ vpnmanager-test: next: <безопасное следующее действие
 
 | Этап | Работа | Критерий готовности |
 |---|---|---|
-| 1 | Привести init-скрипт к утверждённым путям, добавить `term_timeout`, убрать UCI trigger, готовить каталоги (`settings.json` создаёт Bootstrap/Storage) | `start` готовит каталоги и запускает сервис (`settings.json` создаёт Bootstrap/Storage), `stop` завершает, `reload` работает по file hash; нет второго instance |
+| 1 | Привести init-скрипт к утверждённым путям, добавить `term_timeout`, убрать UCI trigger, готовить runtime-каталоги (`settings.json` создаёт Bootstrap/Storage) | `start` готовит runtime-каталоги и запускает сервис (`settings.json` создаёт Bootstrap/Storage), `stop` завершает, `reload` работает по file hash; нет второго instance |
 | 2 | **Выполнено в R3:** флаги `-config` и `-runtime-dir` закреплены, `-state-dir` не используется; API не изменён | Демон читает `/etc/vpnmanager/settings.json`, runtime `/tmp/vpnmanager`; тесты проходят |
 | 3 | Реализовать Xray Manager/launcher/flock и обработку осиротевшего Xray | Нет второго Xray; lock; `ENGINE_DOWN` при занятой блокировке |
 | 4 | Создать defaults и `packaging/install-manifest.txt`; сборочный шаг Test Build | Single source of truth; SHA; `build/test` воспроизводим |
@@ -1260,7 +1250,7 @@ vpnmanager-test: next: <безопасное следующее действие
 
 | Путь | Тип | Владелец | Режим | Создаётся | Удаляется обычным remove | Удаляется `--all` |
 |---|---|---|---|---|---|---|
-| `/etc/vpnmanager/` | каталог данных | root:root | 0700 | init/приложение | Нет | Да |
+| `/etc/vpnmanager/` | каталог данных | root:root | 0700 | Bootstrap/Storage | Нет | Да |
 | `/etc/vpnmanager/settings.json` | файл | root:root | 0600 | Bootstrap/Storage | Нет | Да |
 | `/usr/share/vpnmanager/defaults/settings.json` | defaults | root:root | 0644 | APK/Test Build | Да (payload) | Да (payload) |
 | `/etc/vpnmanager/xray/config.json` | файл | root:root | 0600 | Xray Manager | Нет | Да |

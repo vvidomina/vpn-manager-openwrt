@@ -343,21 +343,23 @@ Key point: this is **not** an error, not `DEGRADED`, not a reason for recovery. 
 
 ### 8.3 Unexpected Xray crash
 
+> **Supervision boundary.** `procd` supervises only `vpnmand`; there is no separate procd service for Xray and no procd respawn of the child. The child `xray` process is owned by Xray Manager and started through the single launcher. `respawn 3600 5 5` is the `vpnmand` process policy and applies only when `vpnmand` exits. Whether an unexpected child exit should also terminate `vpnmand` so that procd restarts it, or the daemon should stay available and Xray recovery wait for an explicit/next operation, is an open architecture question: see §14.
+
 ```mermaid
 sequenceDiagram
-    participant SUP as Supervisor
+    participant XM as Xray Mgr
     participant C as Core
     participant PM as Policy Mgr
-    SUP->>C: process exited (unexpected)
+    XM->>C: child xray exited (unexpected)
     C->>C: state=DEGRADED/ENGINE_DOWN
     C->>PM: rules are preserved; listener is dead (fail-closed)
     C->>C: check WAN; outbound availability is from Observatory
-    alt WAN ok (outbound availability is a subject of Xray)
-        C->>C: respawn 3600 5 5 (procd)
-        C->>PM: apply policy
+    alt explicit or next operation
+        C->>XM: start Xray through the launcher (flock)
+        XM->>C: started
         C->>C: verify traffic → ACTIVE
-    else repeated crashes
-        C->>C: remains DEGRADED/ENGINE_DOWN + event; policy preserved, DIRECT not enabled; after retry limit is exhausted respawn stops, recovery is only by explicit action
+    else no operation
+        C->>C: remains DEGRADED/ENGINE_DOWN + event; policy preserved, DIRECT not enabled; no automatic retry loop
     end
 ```
 
@@ -462,8 +464,8 @@ No component may bypass Storage and write managed persistent files directly. The
 
 | Failure | Detection | Immediate action | State | Recovery | Risk to user |
 |---|---|---|---|---|---|
-| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | `respawn 3600 5 5`; after the sixth fast failure respawn stops, state remains `DEGRADED/ENGINE_DOWN`, recovery is only by explicit action | Internet is present, VPN is absent; policy is preserved |
-| Xray crashed after start | procd/ubus + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | `respawn 3600 5 5`; the counter resets after ≥ 3600 s of continuous operation | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
+| Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`, recovery is by an explicit/next operation (the parent/child restart trigger is open, §14) | Internet is present, VPN is absent; policy is preserved |
+| Xray crashed after start | Xray Manager/launcher child exit + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | the child exit is detected and reported as `DEGRADED/ENGINE_DOWN`; procd does not restart the child and `respawn 3600 5 5` applies to `vpnmand` only; no automatic retry loop; the recovery path is open (§14) | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
 | Configuration error | `xray -test` | cancel the apply | `config=Invalid` | last-good | none |
 | No outbound connection | preflight/trial | rollback | `DEGRADED/TRAFFIC_UNVERIFIED` | last-good; server selection belongs to Xray, not to the application | none/brief |
 | nft error | `nft -c`/exit | do not apply | `DEGRADED/POLICY_NOT_APPLIED` | last-good | DIRECT with a warning is possible |
@@ -473,7 +475,7 @@ No component may bypass Storage and write managed persistent files directly. The
 | `dnsmasq` crashed | procd/ubus | outside the application's area: the application does not manage DNS | the VPN state does not change | standard OpenWrt | sites do not open |
 | Daemon crash | procd | restart the daemon | `UNKNOWN` → recomputation | recovery from the transaction journal | the state may flicker |
 | Reboot during apply | phase journal | discard the unfinished transaction | `ROLLING_BACK` → `ACTIVE` or `DEGRADED/ENGINE_DOWN` | last-good | brief DIRECT |
-| No free space on Flash | statfs at prepare | forbid apply/backup | `DEGRADED/CONFIG_STALE` | purge logs/archives | none |
+| No free space on Flash | statfs at prepare | reject the operation that needs Flash space; do not start cleanup | `DEGRADED/CONFIG_STALE` | refuse and report the available space and the reason; user data and backups are preserved; logs are RAM-backed (`/var/log` → `/tmp`), so deleting them does not free Flash; no automatic cleanup | none |
 | OOM | kernel/procd | restart, reduce log detail | `UNKNOWN` | recomputation | brief failure |
 | Global IPv6 appeared | — (not tracked in v1) | no action | the state does not change | — | accepted risk R3-01: the client may egress over IPv6 |
 | Foreign rule conflict | preflight | report only | `DEGRADED` | user decision (D-08) | depends on the conflict |
@@ -522,7 +524,7 @@ The values below are **targets**, not measured results; the status column says w
 | Logs in `/var/log/vpnmanager/` | 3 files × 1 MB + one compressed copy per file; `/var` is tmpfs, so logs live in RAM | [У] O-2 (fixed threshold, not a user setting); actual RAM use is W-15 |
 | Rotation | standard `logrotate`, `daily` + `minsize 1M`, `copytruncate`; only the two Xray logs are exposed in the UI and the API | [У] O-2 |
 | Runtime | `/tmp/vpnmanager/`, locks in `/var/run/vpn-manager/`; RAM, does not survive reboot | [У] |
-| Start | procd, one instance through the single launcher with `flock`; `respawn 3600 5 5` | [У] owner decisions №3, №4; implementation and technical checks — [Т] |
+| Start | `vpnmand`: procd, one instance, `respawn 3600 5 5`. Child `xray`: only through the single launcher with `flock`; procd neither starts nor supervises Xray (10 §14 open question) | [У] owner decisions №3, №4; implementation and technical checks — [Т] |
 
 **Superseded by U9 and O-2.** The former rows for resource monitoring (RAM/CPU/conntrack thresholds, a 30 s monitoring cycle, RAM ≤ 35 MB "during monitoring") and for the Flash event ring journal are not current requirements: v1 has no resource monitoring and no general event journal. Conntrack remains diagnostics-only (D-11). The historical `W-07` test (ring-journal volume, rotation, retention) is **superseded** as well — its former Flash journal/monitoring purpose does not exist in v1; the log model is O-2 and the remaining log question is memory use during rotation (W-15).
 
@@ -544,16 +546,17 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Priorities, Maintenance | **added** 2026-11-22 | №18, №20 |
 | ~~Blocklists~~ | **superseded U9 (2026-11-26)**: the subsystem is excluded, №19 is a historical document | №22 §5 |
 | ~~Ring journal size, rotation and retention (W-07)~~ | **superseded U9 / O-2**: no event journal; log limits are fixed by O-2, actual memory use is W-15 | №13 §8, №52 §9.6 |
+| Parent/child failure propagation and the Xray restart trigger | **open**: should an unexpected `xray` child exit also terminate `vpnmand` so that procd respawns it, or does the daemon stay available and Xray recovery wait for an explicit/next operation? No approved owner decision selects either strategy; both are recorded | owner decision, then №71, №20, №52 |
 
 ## 15. What was added during the actualization for specification v1.0
 
-> **Historical section.** The additions listed below belonged to the specification v1.0 revision and were partly cancelled in U9: Blocklists, the DNS subsystem, own failover and statistics are removed. The current architecture is №17 §16, №18, №20, №22.
+> **Historical section.** The additions listed below belonged to the specification v1.0 revision and were partly cancelled in U9: Blocklists, the DNS subsystem, own failover, statistics and threshold-based anomaly detection are removed. The current architecture is №17 §16, №18, №20, №22.
 
 | Addition | Document |
 |---|---|
 | ~~Blocklists subsystem (sources, versions, diff, rollback, whitelist, statistics)~~ — **superseded U9** | №19 (historical) |
 | Formal priority model (P0–P9, D0–D5) — **replaced by the L1–L4 model in U9** | №18 |
 | States `PROXY_FALLBACK_DIRECT`, `MAINTENANCE`, DNS, Blocklists — **replaced in U9 (`FALLBACK_*`) or removed** | №20 |
-| ~~Statistics (48 h/30 days)~~, settings audit, Undo, anomalies | №13 §8–§10 |
+| ~~Statistics (48 h/30 days)~~, settings audit, Undo, ~~threshold-based anomaly detection~~ — **anomaly detection superseded U9**; settings audit and Undo remain current | №13 §8–§10 |
 | Device groups, bulk operations, temporary overlays | №13 §4.4, №18 §4 |
 | Requirements and v1 scope | №17, №22 |

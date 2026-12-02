@@ -2,7 +2,8 @@
 
 Status: **increment 2 — governance foundation complete; Batch 1 normative
 translation complete (documents 10, 11, 12, 13, 14 and 16 of the 14 normative
-documents). Task 77 is not yet complete.**
+documents), corrective pass 2 awaiting independent review. Task 77 is not yet
+complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -370,3 +371,50 @@ question stays OPEN pending an SDK package build, inspection of the generated AP
 dependency metadata, a package resolver/co-installation test, and an owner decision
 if the evidence requires a change. Batch 1 remains unaccepted until the independent
 read-only review of the corrective commit passes.
+
+## 12. Batch 1 corrective pass 2 (current-state reconciliation)
+
+The independent review of `d286517` confirmed that the truncated document 10 was
+restored, but found that the current-state reconciliation was incomplete. A second
+corrective commit on the same branch addresses it; `d286517` was not amended,
+rebased or force-pushed.
+
+| Finding after `d286517` | Correction in this pass |
+|---|---|
+| 71 still described init as creating or chmodding `/etc/vpnmanager`, validating packaged defaults, and refusing to start the daemon when defaults are invalid | All current-state copies corrected against `files/init.d/vpnmanager`, `internal/bootstrap`, `internal/storage` and №75: init prepares only runtime, lock and log directories and starts the single `vpnmand` instance; Bootstrap/Storage creates `/etc/vpnmanager`, `last-good/`, `backup/` and `settings.json` from packaged defaults or migrates the legacy `config.json`; on a Bootstrap error the daemon stays in diagnostic mode (`config=Invalid`, readiness false, API reachable, VPN not enabled); §2.1, §3.2, §4.1, §4.3, §4.9, §8.2, §8.6, OQ-71-13, §14.2 and Appendix A aligned |
+| 10 §10 offered `purge logs/archives` as the Flash recovery | Replaced by refusal and reporting: the operation is rejected, user data and backups are preserved, the available space and the reason are reported, and nothing is deleted silently; the logs are RAM-backed, so deleting them would not free Flash |
+| 10 §15 blended current audit/Undo capabilities with removed anomaly detection | Threshold-based anomaly detection explicitly marked superseded by U9; settings audit and Undo remain current |
+| 10 §8.3, §10 and 11 §5 implied that procd restarts the Xray child | `procd` supervises only `vpnmand`; Xray Manager/launcher owns the child; the child exit is reported as `DEGRADED/ENGINE_DOWN`; `respawn 3600 5 5` is only the `vpnmand` policy |
+| Parent/child restart semantics are not decided by any owner decision | Recorded as an open architecture question in 10 §14 and here; neither strategy is selected |
+| The §11 row claiming complete 71 alignment overstated the result | This section supersedes that claim: `d286517` did not complete the current-state reconciliation |
+
+The parent/child question remains open: should an unexpected `xray` child exit also
+terminate `vpnmand` so that procd restarts it, or should the daemon remain available
+and Xray recovery wait for an explicit/next operation? No approved owner decision
+selects either strategy.
+
+Verification of this pass (only commands actually run are listed):
+
+| Check | Result |
+|---|---|
+| `git diff --check` per changed file | exit 0 on 00, 10, 11, 71, 77 |
+| 71 current claims that init creates `/etc/vpnmanager` or validates `settings.json`/defaults | 0 |
+| 71 Appendix A creator of `/etc/vpnmanager/` | Bootstrap/Storage |
+| 71 `-runtime-dir` current, `-state-dir` historical only | confirmed |
+| 71 OQ-71-11 and OQ-71-13 | both closed consistently |
+| 10 sections and matrix | §1–§15 present, §10 has 18 data rows, LF only, no truncation marker |
+| 10 Flash recovery | refusal/reporting only; no automatic cleanup of RAM logs, backups or user data |
+| 10/11 Xray supervision | procd described as supervising only `vpnmand`; the open restart question is recorded |
+| 11 Q-9 and 16 row 76 polling | unchanged; `status`/`operation.status` only |
+| Relative links | all resolve |
+| Scope | no source, build, package, configuration, LuCI or network-policy file changed |
+
+Remaining open items are unchanged: E-05 (target procd verification) is BLOCKED;
+W-15 (memory use during log rotation) is not measured; the
+`DEPENDS:=+libubus +libubox +libblobmsg-json` question stays OPEN pending an SDK
+package build, inspection of the generated APK dependency metadata, a package
+resolver/co-installation test, and an owner decision if the evidence requires a
+change. Document 71 remains Russian; its translation is a later normative batch,
+and the outdated pre-R3 init paragraph in document 52 is carried into that batch's
+reconciliation checklist. Batch 1 remains unaccepted until the next independent
+read-only review passes. Task 78 is not started.

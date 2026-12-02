@@ -212,9 +212,13 @@ status markers, IDs, tables, JSON/YAML examples and code identifiers preserved
 and the approved U9 reconciliation applied (Storage as sole physical writer with
 logical ownership retained, SID-only identity, the O-2 log model, and the removed
 DNS, Blocklists, statistics and resource-monitoring scope). The Batch 1 corrective
-commit restored document 10 (truncated tail, §10–§15), repaired polling in 11/16,
-restored the REQ identifiers in 14 and completed the 71 current-state sync; §11 of
-77 records it. Remaining normative
+commits restored document 10 (truncated tail, §10–§15), repaired polling in 11/16
+and restored the REQ identifiers in 14; the second pass completed the 71
+current-state reconciliation against the R3 implementation and recorded the open
+Xray parent/child restart question in 10 §14. §11–§12 of 77 record both passes.
+Document 71's current-state copies now match the R3 implementation and its
+OQ-71-11/OQ-71-13 closures; the document itself remains Russian until its
+normative translation batch. Remaining normative
 documents — 17, 18, 20, 21, 23, 52 and 71 — are still Russian; a document remains
 authoritative until its English revision replaces it. Task 78 covers historical
 documents only after Task 77 is accepted.
