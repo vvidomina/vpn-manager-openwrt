@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B corrective pass 1 pending independent verification. Task 77 is not yet complete.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B corrective pass 1 passed independent review; explicit owner acceptance pending. Task 77 is not yet complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -1214,3 +1214,20 @@ Branch: `task-77-documentation-governance`.
   audit findings remain recorded as historical findings that were corrected.
 - Batch 2B itself remains pending explicit owner acceptance. Task 77 remains
   incomplete and Task 78 remains blocked.
+
+## 26. Batch 2B independent review
+
+Date: 2026-12-02.
+Reviewed checkpoint: `0fd0d48cbe5c5ebce73a491fc0b4d6dda7f07eb0`.
+
+- The review confirmed the corrective-pass-1 restoration of document 23 scenario
+  rows, identifiers and test cards.
+- The review confirmed the original document 71 §8 lifecycle structure and
+  semantics.
+- The review confirmed that document 52 was not changed by corrective pass 1.
+- No remaining issue blocking owner acceptance was found in the reviewed Batch 2B
+  content.
+- Independent review is not owner acceptance.
+- Batch 2B remains pending explicit owner acceptance. Task 77 remains incomplete
+  and Task 78 remains blocked.
+- No implementation, test execution, packaging or router validation occurred.

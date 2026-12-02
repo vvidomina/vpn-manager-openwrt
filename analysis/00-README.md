@@ -237,12 +237,13 @@ authorize implementation.
 **Batch 2B (this batch)** translated documents 23, 52 and 71 into English.
 The initial translation commit `ba7658ba2c5210bf6efd627684e9e359238bb823` is
 historical. Independent review found document 23 scenario duplication, reuse and
-missing content, and a non-faithful rewrite of document 71 §8. Corrective pass 1 restored the original scenario rows, identifiers and test cards
-in document 23, and restored the original APK lifecycle structure and semantics in
-document 71 §8. Document 52 was not changed by corrective pass 1. The corrected
-Batch 2B files are ready for owner acceptance after independent review. Batch 2B
-remains pending explicit owner acceptance. Documents 23, 52 and 71 remain English pending
-independent review. Their identifiers, structure, tables, values, status markers
-and traceability were preserved in translation. Batch 2B is not yet accepted.
-Task 77 is incomplete. Task 78 remains blocked until Task 77 is completed and
+missing content, and a non-faithful rewrite of document 71 §8. Corrective pass 1
+was completed and committed at `6770ab251308eca7422c8eb5306bc4f0789b2337`. It
+restored the original scenario rows, identifiers and test cards in document 23,
+and restored the original APK lifecycle structure and semantics in document 71
+§8. Document 52 was not changed by corrective pass 1. The corrected Batch 2B
+documents passed independent review. Batch 2B is now pending explicit owner
+acceptance, not independent review. Batch 2B has not been owner-accepted. Their
+identifiers, structure, tables, values, status markers and traceability were
+preserved in translation. Task 77 is incomplete. Task 78 remains blocked until Task 77 is completed and
 accepted. Documentation migration does not authorize implementation.
