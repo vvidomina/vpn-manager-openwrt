@@ -523,7 +523,7 @@ This pass fixes residual inconsistencies found during independent review of comm
 
 | Document | Sections changed | What was corrected |
 |---|---|---|
-| 10-stage2-architecture.md | §10 (error matrix) | Removed erroneous D-16 reference from "Xray does not start" row; initial start failure is governed by startup/rollback rules, not D-16 |
+| 10-stage2-architecture.md | §10 (error matrix); §14 (closed parent/child restart question) | Removed erroneous D-16 reference from "Xray does not start" row; initial start failure is governed by startup/rollback rules, not D-16; closed parent/child restart question in §14 |
 | 11-stage2-component-contracts.md | §5 (failure behavior) | Removed "whether the `vpnmand` respawn limit was exhausted" from diagnostics; added clarification that respawn limit is irrelevant to unexpected Xray exit (D-16) |
 | 20-state-machines.md | §8.2, state diagram | Clarified `respawn 3600 5 5` applies only to `vpnmand`, not to Xray initial start failure or unexpected Xray exit (D-16); added explicit admin recovery transition `DEGRADED --> STARTING: explicit admin Xray start (D-16)` with normal startup check and confirmation before returning to `ACTIVE` |
 | 52-runtime-integration-plan.md | §7.4, §8.2 | Renamed "Падение процесса" → "Падение процесса `vpnmand`"; moved D-16 row (step 9) after main sequence (steps 1–8) |

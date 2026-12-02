@@ -93,7 +93,7 @@ than restating its values.
 | Component contracts and responsibilities | `11-stage2-component-contracts.md` | |
 | ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API/ACL registry; 52 §5–§6 applies it |
 | Data models, schemas, persistent storage, limits | `13-stage2-data-models.md` | Runtime path layout applied in 52 §9 |
-| Decision register and decision status | `14-stage2-decisions.md` | Includes D-04, D-15, Q-1…Q-10, O-1…O-5 |
+| Decision register and decision status | `14-stage2-decisions.md` | Includes D-04, D-15, D-16, Q-1…Q-10, O-1…O-5 |
 | User decision rows 1–82 | `16-user-decisions-1-82.md` | Register with superseded markers |
 | Requirements and acceptance traceability | `17-requirements-matrix.md` | Single REQ registry |
 | Traffic routing model, Xray selection, DNS/UDP | `18-priority-model.md` | |
