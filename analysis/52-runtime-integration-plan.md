@@ -54,7 +54,7 @@
 | Ветка | `main` = `origin/main` = `1a2a3de0e14b73fed55b451dc6d9a0089ff58d7f` (на начало задания №57; в №56 было `9e36742`) |
 | Локальная историческая ветка | `architecture` = `fb0baad5dd4fa44a3dba270670b99a7a15379aec` (не опубликована) |
 | Рабочее дерево | чистое на начало заданий №56 и №57 |
-| Go-модуль | `github.com/vvidomina/vpn-manager-openwrt`, `go 1.22`, **внешних зависимостей нет** |
+| Go-модуль | `github.com/vvidomina/vpn-manager-openwrt`, `go 1.27.4` (решение O-6, отчёт №76), **внешних зависимостей нет** |
 | Каркас | `cmd/vpnmand` (foreground, флаги `-config`, `-state-dir`, `-log-level`, `-version`), `internal/{api,config,core,devices,logging,policy,profiles,state,storage,subscriptions,txn}`, `luci/`, `files/` |
 | ACL-файл | `luci/acl.d/luci-app-vpnmanager.json` содержит отдельный объект `vpnmanager.operation` и три технические группы (`luci-app-vpnmanager`, `-control`, `-admin`). Двусторонняя сверка с №12 §6 в задании №70: 13 объектов, 48 методов, расхождений нет; JSON действителен. Утверждение о дефекте (C-7) было устаревшим и закрыто в №70 |
 
@@ -758,8 +758,8 @@ CLI-синтаксис: официальная документация опис
 
 1. `PKG_BUILD_DEPENDS:=golang/host`; `GO_PKG:=github.com/vvidomina/vpn-manager-openwrt`; `GO_PKG_BUILD_PKG:=./cmd/vpnmand`; `GO_PKG_INSTALL_BIN_PATH:=/usr/sbin`.
 2. `DEPENDS:=+libubus +libubox +libblobmsg-json` (+ `+logrotate` после W-15; `luci` — отдельный пакет). Внешний `xray-core` в зависимости **не входит**: Xray — часть пакета `vpnmanager` (§11.6), а совместная установка с внешним `xray-core` запрещена конфликтом пакета.
-3. Флаги: `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (как в feed), `CGO_ENABLED=1`.
-4. Версия прошивается через `-X main.Version=...` (сейчас `main.Version` — константа; изменение — будущее задание).
+3. Флаги `vpnmand`: `CGO_ENABLED=0` (host и cross), `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (проверено, отчёт №76; решения владельца O-1, O-2). `-s -w` removes the ELF symbol table and DWARF debug information. This makes DWARF-dependent source-level debugging and external symbolization harder, but preserves Go runtime metadata used for function names and file/line information in built-in stack traces. Сборка выполняется Go 1.27.4 (`go.mod`: `go 1.27.4`, решение O-6); штатный Go Build ID сохраняется (O-4).
+4. Версия сейчас — константа `main.Version`; `-X main.Version=...` для константы молча игнорируется (проверено, отчёт №76). Внедрение версии в сборку — отдельное задание, требующее решения владельца.
 5. Проверка пакета: `apk info -L`, `apk manifest`, запуск в ImageBuilder-образе или на устройстве в тестовом окне.
 6. Перед публикацией пакета — измерение размера бинарника и RSS (RB-13) и проверка отсутствия секретов в артефактах.
 
