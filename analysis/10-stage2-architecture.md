@@ -4,7 +4,7 @@
 
 Date: 2026-11-22
 Basis: owner authorization for Stage 2 (architecture and contracts). Coding, build, installation and router modification **were not performed and are not authorized**.
-Agreed with: D-01…D-14 (document №5), Stage 1 (document №8), plan (document №4).
+Agreed with: D-01…D-15 (document №7), Stage 1 (document №8), plan (document №4).
 Decision statuses used in this document: **[У]** approved, **[П]** proposed, **[Т]** requires testing, **[О]** open question.
 
 ---
@@ -343,7 +343,7 @@ Key point: this is **not** an error, not `DEGRADED`, not a reason for recovery. 
 
 ### 8.3 Unexpected Xray crash
 
-> **Supervision boundary.** `procd` supervises only `vpnmand`; there is no separate procd service for Xray and no procd respawn of the child. The child `xray` process is owned by Xray Manager and started through the single launcher. `respawn 3600 5 5` is the `vpnmand` process policy and applies only when `vpnmand` exits. Whether an unexpected child exit should also terminate `vpnmand` so that procd restarts it, or the daemon should stay available and Xray recovery wait for an explicit/next operation, is an open architecture question: see §14.
+> **Supervision boundary (D-15).** `procd` supervises only `vpnmand`; there is no separate procd service for Xray and no procd respawn of the child. The child `xray` process is owned by Xray Manager and started through the single launcher. `respawn 3600 5 5` is the `vpnmand` process policy and applies only when `vpnmand` exits. On unexpected Xray exit: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action (D-15). Whether an unexpected child exit should also terminate `vpnmand` so that procd restarts it, or the daemon should stay available and Xray recovery wait for an explicit/next operation, remains an open architecture question: see §14.
 
 ```mermaid
 sequenceDiagram
@@ -546,7 +546,7 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Priorities, Maintenance | **added** 2026-11-22 | №18, №20 |
 | ~~Blocklists~~ | **superseded U9 (2026-11-26)**: the subsystem is excluded, №19 is a historical document | №22 §5 |
 | ~~Ring journal size, rotation and retention (W-07)~~ | **superseded U9 / O-2**: no event journal; log limits are fixed by O-2, actual memory use is W-15 | №13 §8, №52 §9.6 |
-| Parent/child failure propagation and the Xray restart trigger | **open**: should an unexpected `xray` child exit also terminate `vpnmand` so that procd respawns it, or does the daemon stay available and Xray recovery wait for an explicit/next operation? No approved owner decision selects either strategy; both are recorded | owner decision, then №71, №20, №52 |
+| Parent/child failure propagation and the Xray restart trigger | **open**: should an unexpected `xray` child exit also terminate `vpnmand` so that procd respawns it, or does the daemon stay available and Xray recovery wait for an explicit/next operation? No approved owner decision selects either strategy; both are recorded. D-15 resolves the fail-closed strategy: `vpnmand` survives Xray exit, no auto-restart, `DEGRADED/ENGINE_DOWN`, explicit admin restart only. The parent/child restart semantics remain an open architecture question. | owner decision, then №71, №20, №52 |
 
 ## 15. What was added during the actualization for specification v1.0
 
