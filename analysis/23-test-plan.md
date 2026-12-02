@@ -311,31 +311,6 @@ There is no approved behaviour; TCP rules are not transferred to UDP. In U9 the 
 | 57 | Always DIRECT + Quick Block (UDP and TCP) | UDP → DIRECT (P1 above P2); TCP → normal routing; DNS unaffected |
 | 58 | Primary server recovery | No automatic return: after primary recovery the device continues on the current server; event recorded (R-02) |
 | 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the hig
-| 35 | Blocklists change and DNS cache | Only records of the changed policy are invalidated; full reset not performed; established connections are not closed (OQ-08) |
-| 36 | Individual Blocklists before W-14 | Function unavailable (absent or rejected with explanation); only the common set applies; same for Always DIRECT (OQ-07) |
-| 37 | Restore without Geo, profile with Geo rules | Profile `Invalid` + warning with reason; profile not applied; last working policy preserved; no auto PROXY→DIRECT; re-validation after Geo added (OQ-12) |
-| 38 | Restricted: profile change and subscription | Active profile change rejected with explanation; switching subscription allowed (OQ-10) |
-| 39 | Call without session / with `user` field | Call without session rejected; SID required even for CLI; `user` field does not affect authorization; fail-closed, deadline ≤2 s, no retries or cache (OQ-11; W-11 PASSED — No. 69 §17.4) |
-| 40 | Return from fallback | Only after three consecutive successful checks with 5-minute interval and VPN/DNS/routing checks; failure resets the counter; auto-return solely due to primary server recovery does not occur (OQ-13) |
-| 41 | Server list: ping and “Check now” | With no fresh data — “Unknown”; manual check does not change priorities and does not connect; result recorded in the log (OQ-13) |
-| 42 | 2 consecutive server failures | Server `DEGRADED`/`SERVER_UNREACHABLE`; no automatic switching; event recorded (C3-15, variant B) |
-| 43 | 3rd consecutive failure | Server unavailable for failover; sequential switching to the next server by administrator priority starts; event with reason (C3-15) |
-| 44 | Successful server check after failures | **Server level:** consecutive failure counter reset, `server_health` → `healthy` (from `suspect`/`degraded`) or `suspect` (from `unavailable`); service state unaffected. **Service level:** `ACTIVE` only after three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks; three successes within five minutes do not meet the threshold (C3-15, D-03, No. 20 §2.2/§3) |
-| 45 | Service traffic and P0 | Probes, list updates, bootstrap and recovery are not blocked by S1–S3 or user rules; ordinary LAN/application traffic does not receive P0; client label substitution impossible (P0). Until §4.2 is passed the scenario is described but not confirmed on device |
-| 46 | User BLOCK + Whitelist | Blocking preserved (P4/D3 above P5/D1) |
-| 47 | User BLOCK + ordinary Blocklist | Blocking preserved; source — User BLOCK |
-| 48 | Whitelist + ordinary Blocklist | Whitelist removes **only** ordinary blocking; S1–S3 and User BLOCK unaffected |
-| 49 | Active `Malware`/`Phishing` + Whitelist | Protected category continues to block in DNS and L3 (with active category); scenario not final until inclusion decision (No. 21 §8.1) |
-| 50 | `temp_blocklist_off` | Disables only ordinary external categories (P6/D2); User BLOCK, S1–S3 and whitelist logic are not bypassed |
-| 51 | Always DIRECT + User BLOCK | BLOCK in both DNS and policy decision (P4/D3 checked before P1); Dry Run — BLOCK with reason P4; no terminal DIRECT; result **independent** of profile record order and independent of `route_order` (two values checked: `block → direct` and `direct → block`); Dry Run shows reason P4; before W-14 the L3 part is checked, the DNS part — after W-14 (No. 18 §3.1, §5 item 1a) (R-01) |
-| 52 | Always DIRECT + ordinary Blocklist | DIRECT in DNS and L3; `DIRECT_VIA_LIST`; scenario 25 detailed at both levels |
-| 53 | Always DIRECT + `Malware` (with active category) | BLOCK in DNS and L3 (`PROTECTED_BLOCK_KEPT`); scenario 26 detailed; not final until category inclusion decision |
-| 54 | Always DIRECT + `Phishing` (with active category) | BLOCK in DNS and L3; scenario 27 detailed; not final until category inclusion decision |
-| 55 | Always DIRECT + User BLOCK + `temp_blocklist_off` | BLOCK preserved (P4 above P1 and P3); disabling lists does not change the result |
-| 56 | Always DIRECT + system protected domain (S1) | S1/D0 rule applies; Always DIRECT does not change it; user BLOCK on such a domain rejected by validation |
-| 57 | Always DIRECT + Quick Block (UDP and TCP) | UDP → DIRECT (P1 above P2); TCP → normal routing; DNS unaffected |
-| 58 | Primary server recovery | No automatic return: after primary recovery the device continues on the current server; event recorded (R-02) |
-| 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the highest-priority server; condition — three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks |
 | 60 | Return from fallback: last working server excluded | Next eligible server selected by the ordinary sequential procedure; excluded server not used |
 | 61 | Excluded server recovered | `server_health` = `healthy`, `excluded` preserved; no automatic connection; status and event updated in the list (R-04) |
 | 62 | Return from fallback: no suitable server | Device remains in `PROXY_FALLBACK_DIRECT`; no transition to non-working PROXY; no auto-return to primary; checks continue, event with reason recorded (R-02, No. 20 §2.2 item 7) |
@@ -520,6 +495,11 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Preconditions | VPN active; one server pinned; balancer config with `selector` containing only the pinned server tag; `direct_on_failure=false` |
 | Actions | check config: composition of `selector`, absence of `SetOverrideTarget` calls; take down the pinned server; wait for Observatory cycle; send a new VPN-intended flow; repeat with `direct_on_failure=true`; check that other servers are not selected |
 | Expected result | with `false` the flow does not go DIRECT and is rejected; other servers not used; with `true` standard DIRECT from `fallbackTag` applies; the local Xray API for override is not required |
+| Success signs | `selector` contains only the pinned server tag; no selection of another outbound in `access.log`/counters; with `false` no DIRECT; with `true` DIRECT only through `fallbackTag` |
+| Failure signs | with `false` the flow goes DIRECT; another server is selected; `SetOverrideTarget` is used; with `true` fallback does not fire (sign of variant B) |
+| Status | **not executed** [Т] |
+| Related | REQ-133, REQ-132; No. 18 §7.4/§7.4.1, §7.3.1; No. 20 §4; W-05 |
+
 #### 110. Empty `subjectSelector`
 
 | Field | Value |
@@ -645,7 +625,12 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 |---|---|
 | Preconditions | same config; client in LAN; WAN external address known; firewall unchanged |
 | Actions | from LAN client attempt to open TCP to router LAN address on API port and to `127.0.0.1`; from WAN — to external address; read-only check absence of rule opening the port |
-| Expected result | connections from LAN/WAN rejected or time out; firewall rule for port ab
+| Expected result | connections from LAN/WAN rejected or time out; firewall rule for port absent; access possible only from the router itself |
+| Success signs | no connection from LAN/WAN; no rule for the port in nftables; system UCI zones unchanged |
+| Failure signs | port accessible from LAN/WAN; firewall rule added; port opened in `lan` zone |
+| Status | **not executed** [Т] |
+| Related | REQ-168; No. 21 §4.2; scenario 119 |
+
 #### 121. Only `ObservatoryService` in `api.services`
 
 | Field | Value |
@@ -758,6 +743,14 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 
 | Field | Value |
 |---|---|
+| Preconditions | any profile and any of the four strategies |
+| Actions | statically check the generated config for `burstObservatory`; check for `health_ping` in the API response |
+| Expected result | `burstObservatory` absent; `health_ping` not populated; ordinary `observatory` with approved parameters applies |
+| Success signs | search in config empty; `health_ping` absent; `probeInterval`/`enableConcurrency` parameters unchanged |
+| Failure signs | `burstObservatory` appeared; UI or diagnostics rely on `HealthPing` |
+| Status | **not executed** [Т] |
+| Related | REQ-131; OQ-15 A; No. 21 §4.4; scenario 126 |
+
 #### 131. Listener bind error before Xray start
 
 | Field | Value |
@@ -768,7 +761,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Success signs | case A: nonzero exit code, clear error, unchanged last-good, no application of new config. Case B: both owners visible, ambiguity recorded, no successful use of the second instance, no DIRECT |
 | Failure signs | case A: error hidden; new config applied despite failure; `intent` reset; state becomes `ACTIVE`. Case B: second instance used silently; ambiguity not recorded; DIRECT arises |
 | Status | **not executed** [Т] |
-| Related | REQ-169, REQ-135; No. 20 §7.2; scenario 133 |
+| Related | REQ-168, REQ-169, REQ-172; No. 20 §7.2/§8.1/§8.2; No. 21 §4.2 item 10; scenarios 107, 137 |
 
 #### 132. Typo in `api.services`
 
@@ -782,242 +775,242 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Status | **not executed** [Т] |
 | Related | REQ-168, REQ-169; No. 20 §7.2; scenario 124 |
 
-#### 133. Xray stopped: `ENGINE_DOWN`, not `api_error`
+#### 133. Allowed and rejected gRPC services without Reflection
 
 | Field | Value |
 |---|---|
-| Preconditions | VPN active; Xray running; then Xray stopped |
-| Actions | stop Xray; attempt `GetOutboundStatus` (expected transport error); check `status` and Dashboard; send controlled flow; restart Xray |
-| Expected result | `observability=error`, `error_code=connection_refused` or equivalent; `ENGINE_DOWN` set; traffic stopped or rejected; after restart — `ok` |
-| Success signs | engine failure recorded; traffic not declared working; after restart state restored |
-| Failure signs | `api_error` instead of `ENGINE_DOWN`; traffic declared working; state not restored |
+| Preconditions | generated config with `api.services` containing only `ObservatoryService`; Xray running; gRPC client specified explicitly (existing test client, isolated external stand, or a pre-prepared tool in an allowed environment); package installation on the router for the test is not required and not assumed |
+| Actions | call `GetOutboundStatus` and confirm the RPC passes; call methods of non-included services (`StatsService.GetStats`, `HandlerService.ListInbounds`, `LoggerService.RestartLogger`); separately check a config with a typo in `ObservatoryService`; check that Reflection is not used; check that the API does not leak to the network |
+| Expected result | exactly one value `ObservatoryService` in `services`; `GetOutboundStatus` executes; methods of other services return `Unimplemented`; a typo gives `Unimplemented` on `GetOutboundStatus`, not a config error |
+| Success signs | allowed method call passes; foreign calls return `Unimplemented`; service enumeration is not required and is not performed; the application checks service presence by a call, not by absence of a config error |
+| Failure signs | extra services in config; Reflection used; typo leads to `observability=ok` without data |
 | Status | **not executed** [Т] |
-| Related | REQ-168, REQ-169; No. 20 §7.2; scenario 123 |
+| Related | REQ-168; No. 21 §4.2/§4.3 |
 
-#### 134. `api.listen` on `0.0.0.0`
+#### 134. Local gRPC access from different UID/GID values
 
 | Field | Value |
 |---|---|
-| Preconditions | config with `api.listen: "0.0.0.0:<port>"`, Xray running |
-| Actions | inspect listening sockets; attempt connection from LAN and WAN; check firewall rules |
-| Expected result | listener on `0.0.0.0`; connections from LAN and WAN succeed (if no firewall); firewall may block, but config is defective |
-| Success signs | defect detected by static check; no use of such config |
-| Failure signs | defect not detected; config applied; listener accessible from network |
+| Preconditions | Xray running as root; config `api.listen: 127.0.0.1:<port>`; port known; test users with different UID/GID (including nobody/nogroup and root) |
+| Actions | call `GetOutboundStatus` as root (expected success); call it as a non-root user (for example nobody) (expected success, because loopback has no authentication); check socket owner via `ss`/`/proc`; check that Xray performs no UID filtering |
+| Expected result | both calls succeed; no UID/GID-based access control at the gRPC level; access is limited only by the `api.listen` bind address |
+| Success signs | calls from both users succeed; no authentication error; socket belongs to the Xray process |
+| Failure signs | call from non-root rejected; an extra authentication mechanism appeared; socket accessible from the network |
 | Status | **not executed** [Т] |
-| Related | REQ-168; No. 21 §4.2; scenario 119 |
+| Related | REQ-168; No. 21 §4.2/§4.3; scenario 119 |
 
-#### 135. Stale data (TTL)
+#### 135. Freshness calculation and `stale` state
 
 | Field | Value |
 |---|---|
-| Preconditions | API available; `last_try_time` older than TTL; several servers |
-| Actions | call `GetOutboundStatus`; compare `last_try_time` with current time; check `stale` flag; check diagnostics |
-| Expected result | `stale=true` if `last_try_time` older than TTL; `stale=false` otherwise; values shown with caveat |
-| Success signs | stale correctly determined; no false positives/negatives |
+| Preconditions | API available; several servers; known TTL threshold (No. 20 §7.2); controlled time (or `last_try_time` manipulation on an isolated stand) |
+| Actions | call `GetOutboundStatus`; record `last_try_time` and current time; compute staleness by the TTL formula; check the `stale` flag; repeat with fresh and stale data; check diagnostics |
+| Expected result | `stale=true` if `last_try_time` is older than TTL; `stale=false` otherwise; values shown with a caveat; no false positives or negatives |
+| Success signs | staleness determined correctly; caveat present |
 | Failure signs | stale always false or always true; caveat absent |
 | Status | **not executed** [Т] |
 | Related | REQ-090; No. 20 §7.2; scenario 129 |
 
-#### 136. `no_candidate` ≠ `no_data`
+#### 136. Actual route of a controlled connection
 
 | Field | Value |
 |---|---|
-| Preconditions | API returns empty list but Xray is alive; or API returns records but no candidate matches |
-| Actions | call `GetOutboundStatus`; check `status` and Dashboard; compare with `no_data` case |
-| Expected result | `no_candidate` when records exist but no candidate; `no_data` when list empty; states distinct |
-| Success signs | states distinguishable; no conflation |
-| Failure signs | `no_candidate` and `no_data` mixed; wrong state shown |
+| Preconditions | VPN active; `direct_on_failure=false`; known rule set; ability to capture packets or log source/address/port |
+| Actions | establish a controlled TCP connection to a test recipient; log source, destination and port; determine whether it goes through the tunnel or DIRECT; compare with the application decision; repeat with `direct_on_failure=true` |
+| Expected result | with `false` and no live servers the flow is rejected/blackhole, not DIRECT; with `true` DIRECT via `fallbackTag`; route matches the policy decision |
+| Success signs | route confirmed by network evidence; no mismatch |
+| Failure signs | route differs from policy; DIRECT when it should not; blackhole when it should be DIRECT |
 | Status | **not executed** [Т] |
-| Related | REQ-090, REQ-168; No. 20 §7.2; scenario 129 |
+| Related | REQ-168, REQ-124; No. 12 §4.1; No. 20 §3.1; scenario 125 |
 
-#### 137. `connect_timeout` and `probe_interval` at boundary values
+#### 137. Two Xray instances and `SO_REUSEPORT`
 
 | Field | Value |
 |---|---|
-| Preconditions | config with `connect_timeout` and `probe_interval` at minimum/maximum values |
-| Actions | build config; run `xray -test`; start Xray; measure probe duration; check timeout behavior |
-| Expected result | values within approved range; Xray accepts config; probes time out as configured |
-| Success signs | `xray -test` passes; measured timeout matches config |
-| Failure signs | config rejected; timeout not enforced; values outside range |
+| Preconditions | two Xray instances with the same config including `api.listen` on the same port with `SO_REUSEPORT`; different or same UID; controlled environment |
+| Actions | start both; check bind success; send a controlled request; check which instance handles it; check listener owners and ports; check `status`/events |
+| Expected result | both bind the same port; the second instance is not considered primary; ownership ambiguity recorded; no silent use of the second process; `status` shows `api_error` or `engine_down`, not `ok`; no automatic DIRECT |
+| Success signs | both owners visible; ambiguity recorded; no successful use of the second instance; no DIRECT |
+| Failure signs | second instance used silently; ambiguity not recorded; DIRECT arises |
 | Status | **not executed** [Т] |
-| Related | REQ-130, REQ-131; No. 18 §7.2 |
+| Related | REQ-169, REQ-172; No. 20 §8.1; No. 21 §4.2 item 10; scenarios 107, 131, 146–147 |
 
-#### 138. `enableConcurrency` false: sequential probes
+#### 138. Empty `api.listen` is rejected
 
 | Field | Value |
 |---|---|
-| Preconditions | config with `enableConcurrency: false`; several servers |
-| Actions | start Xray; measure cycle duration; check CPU usage; compare with `true` case |
-| Expected result | probes run sequentially; cycle duration = sum of probe durations; CPU lower |
-| Success signs | cycle duration matches sum; no concurrency |
-| Failure signs | probes overlap; cycle shorter than sum; concurrency despite false |
+| Preconditions | generated config with `api.listen: ""`; Xray available |
+| Actions | run `xray -test`; attempt to start Xray; check exit code, stderr and logs; check last-good config preservation |
+| Expected result | config rejected before start; nonzero exit code; clear error; last-good preserved; no listener created |
+| Success signs | static validation rejects an empty listen address; no process starts |
+| Failure signs | Xray starts with an empty listen address; no error; listener on an unexpected address |
 | Status | **not executed** [Т] |
-| Related | REQ-130, REQ-131; No. 18 §7.2 |
+| Related | REQ-168; No. 21 §4.2/§4.3; scenario 119 |
 
-#### 139. `subjectSelector` with special characters
+#### 139. Unix socket and invalid `api.listen` addresses
 
 | Field | Value |
 |---|---|
-| Preconditions | server tags containing special characters (dots, hyphens) |
-| Actions | build config; check selector matching; verify no regex injection |
-| Expected result | selector matches exact tags; no unintended matches |
-| Success signs | exact match only; no regex behavior |
-| Failure signs | partial match; regex injection possible |
+| Preconditions | config with `api.listen` set to a Unix socket path or an invalid address (for example `foo:bar`, `999.999.999.999:1234`, empty host); Xray available |
+| Actions | run `xray -test` for each; attempt to start; check errors; check that no network listener is created for the Unix socket case |
+| Expected result | invalid addresses rejected; a Unix socket (if supported) creates a socket file with proper permissions; unsupported address forms rejected clearly |
+| Success signs | clear rejection for invalid addresses; socket file permissions correct for a Unix socket |
+| Failure signs | invalid address accepted; socket file world-writable; no error |
 | Status | **not executed** [Т] |
-| Related | G4; REQ-166; No. 18 §7.2 |
+| Related | REQ-168; No. 21 §4.2/§4.3 |
 
-#### 140. Empty subscription (0 servers)
+#### 140. `ObservatoryService` without the `observatory` block
 
 | Field | Value |
 |---|---|
-| Preconditions | subscription update returns 0 servers; last-good set exists |
-| Actions | trigger update; check state; verify last-good preserved |
-| Expected result | previous set preserved in full; no empty config applied; state unchanged |
-| Success signs | last-good intact; no apply of empty set |
-| Failure signs | empty config applied; state broken; crash |
+| Preconditions | config with `api.services: ["ObservatoryService"]` but no `observatory` block; Xray running |
+| Actions | call `GetOutboundStatus`; check Xray logs; check `status` and Dashboard; check traffic |
+| Expected result | `Unimplemented` or empty results; `observability=error` or `no_data`; no crash; traffic continues according to policy |
+| Success signs | error in a separate field; no VPN failure declared; traffic not disrupted |
+| Failure signs | crash; VPN declared failed; traffic disrupted; silent success with no data |
 | Status | **not executed** [Т] |
-| Related | REQ-088, REQ-089; No. 20 §2.2 |
+| Related | REQ-168, REQ-169; No. 21 §4.2/§4.3 |
 
-#### 141. Concurrent subscription updates
-
-| Field | Value |
-|---|---|
-| Preconditions | two update requests arrive simultaneously |
-| Actions | trigger both; check responses; verify no corruption |
-| Expected result | second request → `VM_ERR_BUSY` with `retry_after`; first completes; no corruption |
-| Success signs | busy error; retry_after present; data consistent |
-| Failure signs | both proceed; corruption; crash |
-| Status | **not executed** [Т] |
-| Related | REQ-018, REQ-019; No. 20 §2.2 |
-
-#### 142. gRPC deadline 2 s
+#### 141. Finite `GetOutboundStatus` deadline
 
 | Field | Value |
 |---|---|
-| Preconditions | config with gRPC deadline 2 s; Xray running; slow server |
-| Actions | call `GetOutboundStatus` with slow server; measure response time; check timeout |
-| Expected result | call completes within 2 s or times out; no hang |
-| Success signs | response within deadline or clean timeout |
-| Failure signs | hang; no timeout; crash |
+| Preconditions | Xray running; gRPC deadline set to 2 s; server responding slowly or not at all |
+| Actions | call `GetOutboundStatus`; measure response time; check timeout behavior; repeat with a fast server |
+| Expected result | call completes within the deadline or times out cleanly; no hang; no indefinite wait |
+| Success signs | response within the deadline or clean timeout; no hang |
+| Failure signs | hang; no timeout; crash; indefinite wait |
 | Status | **not executed** [Т] |
 | Related | REQ-168; No. 20 §7.2 |
 
-#### 143. `grace` 2 s
+#### 142. No automatic RPC retry after `deadline_exceeded`
 
 | Field | Value |
 |---|---|
-| Preconditions | Xray with `grace` 2 s; shutdown signal sent |
-| Actions | send SIGTERM; measure shutdown time; check connections |
-| Expected result | graceful shutdown within 2 s; connections closed cleanly |
-| Success signs | shutdown within grace; no abrupt kill |
-| Failure signs | hang beyond grace; abrupt termination; connection leak |
+| Preconditions | Xray running; gRPC deadline 2 s; server not responding within the deadline |
+| Actions | call `GetOutboundStatus`; measure the number of RPC attempts; check that there is no retry; check that `status` reflects the timeout |
+| Expected result | single RPC attempt; no automatic retry; `observability=error` with a timeout code; no repeated requests |
+| Success signs | one attempt; no retry; timeout recorded |
+| Failure signs | multiple attempts; retry loop; no timeout recorded |
 | Status | **not executed** [Т] |
-| Related | REQ-169; No. 20 §7.2 |
+| Related | REQ-168; No. 20 §7.2 |
 
-#### 144. `respawn 3600 5 5`
+#### 143. `grace = 2 s` in TTL using controlled data
 
 | Field | Value |
 |---|---|
-| Preconditions | procd config with `respawn 3600 5 5`; Xray crashes repeatedly |
-| Actions | crash Xray 6 times; check procd behavior; verify respawn stops after 5 attempts in 3600 s |
-| Expected result | procd respawns up to 5 times in 3600 s, then stops; state reflects failure |
+| Preconditions | Xray with `grace` 2 s; controlled data with known `last_try_time`; TTL threshold |
+| Actions | set `last_try_time` to current time minus grace; call `GetOutboundStatus`; check the `stale` flag; vary by 1 s increments |
+| Expected result | `stale` flag changes according to the grace-inclusive TTL; boundary behavior documented |
+| Success signs | stale correctly determined at the boundary; no off-by-one |
+| Failure signs | stale always false or always true; boundary not tested |
+| Status | **not executed** [Т] |
+| Related | REQ-090; No. 20 §7.2 |
+
+#### 144. Repeated fast procd failures and respawn termination
+
+| Field | Value |
+|---|---|
+| Preconditions | procd config with `respawn 3600 5 5`; Xray crashes repeatedly; controlled environment |
+| Actions | crash Xray 6 times rapidly; check procd respawn count; verify that respawn stops after 5 attempts in 3600 s; check that state reflects failure |
+| Expected result | procd respawns up to 5 times in 3600 s, then stops; state shows failure; no infinite loop |
 | Success signs | respawn count ≤5 per 3600 s; state shows failure |
-| Failure signs | infinite respawn; no limit; crash loop |
+| Failure signs | infinite respawn; no limit; crash loop; state remains active |
 | Status | **not executed** [Т] |
 | Related | REQ-169; No. 52 §7 |
 
-#### 145. Singleton via `flock`
+#### 145. Respawn counter reset after at least 3600 seconds of operation
 
 | Field | Value |
 |---|---|
-| Preconditions | two vpnmand instances started |
-| Actions | start second instance; check lock file; verify refusal |
-| Expected result | second instance refuses to start; error recorded; no duplicate |
-| Success signs | lock prevents second instance; clear error |
+| Preconditions | procd config with `respawn 3600 5 5`; Xray running stably for ≥3600 s; then crashes |
+| Actions | let Xray run ≥3600 s; crash it; check that the respawn counter resets; verify that respawn is available again |
+| Expected result | after ≥3600 s of stable operation the respawn counter resets; Xray can be respawned again |
+| Success signs | counter reset; respawn works after the stable period |
+| Failure signs | counter not reset; no respawn after the stable period; counter stuck |
+| Status | **not executed** [Т] |
+| Related | REQ-169; No. 52 §7 |
+
+#### 146. Two concurrent launcher starts
+
+| Field | Value |
+|---|---|
+| Preconditions | two launcher instances started simultaneously; lock file path known; isolated environment |
+| Actions | start two launchers concurrently; check lock acquisition; verify that only one succeeds; check the error message of the other |
+| Expected result | first acquires the lock and starts Xray; second fails with a clear error; no duplicate Xray process |
+| Success signs | lock prevents the second instance; clear error; single process |
 | Failure signs | both start; duplicate processes; lock not checked |
 | Status | **not executed** [Т] |
-| Related | REQ-135; No. 52 §7 |
+| Related | REQ-172; No. 52 §7; No. 20 §8.1 |
 
-#### 146. `xray -test` on valid config
-
-| Field | Value |
-|---|---|
-| Preconditions | valid generated config |
-| Actions | run `xray -test`; check exit code and output |
-| Expected result | exit code 0; no errors; config accepted |
-| Success signs | exit 0; no warnings |
-| Failure signs | nonzero exit; errors; config rejected |
-| Status | **not executed** [Т] |
-| Related | REQ-166; No. 18 §7.3.1 |
-
-#### 147. `xray -test` on invalid config
+#### 147. Start attempt while the lock is held
 
 | Field | Value |
 |---|---|
-| Preconditions | config with syntax error |
-| Actions | run `xray -test`; check exit code and error message |
-| Expected result | nonzero exit; clear error message; config rejected |
-| Success signs | nonzero exit; error identifies problem |
-| Failure signs | exit 0; no error; invalid config accepted |
+| Preconditions | Xray running and holding the lock; second launcher attempt |
+| Actions | attempt to start a second instance while the lock is held; check refusal; verify that the first instance is unaffected; check the error |
+| Expected result | second instance refuses to start; error recorded; no duplicate; first instance continues |
+| Success signs | lock prevents the second instance; clear error; first unaffected |
+| Failure signs | second starts; duplicate; lock ignored; first disrupted |
 | Status | **not executed** [Т] |
-| Related | REQ-166; No. 18 §7.3.1 |
+| Related | REQ-172; No. 52 §7 |
 
-#### 148. Config with missing `outbounds[0]`
+#### 148. Lock release after Xray terminates
 
 | Field | Value |
 |---|---|
-| Preconditions | config with empty outbounds array |
-| Actions | run `xray -test`; check rejection |
-| Expected result | config rejected; error about missing outbound |
-| Success signs | nonzero exit; clear error |
-| Failure signs | accepted; no error |
+| Preconditions | Xray running with the lock; then Xray terminates normally |
+| Actions | stop Xray; check lock file release; attempt to start a new instance; verify success |
+| Expected result | lock released after termination; new instance can start; no stale lock |
+| Success signs | lock released; new instance starts; no stale lock |
+| Failure signs | lock remains held; new instance cannot start; stale lock persists |
 | Status | **not executed** [Т] |
-| Related | G1; REQ-166; No. 18 §7.3.1 |
+| Related | REQ-172; No. 20 §8.1; No. 21 §4.5; scenario 146 |
 
-#### 149. Config with DIRECT as `outbounds[0]`
+#### 149. Restart after the lock is released
 
 | Field | Value |
 |---|---|
-| Preconditions | config with DIRECT as first outbound |
-| Actions | run `xray -test`; check behavior |
-| Expected result | config may be syntactically valid but violates G1; static check must reject |
-| Success signs | static check rejects; no apply |
-| Failure signs | accepted and applied; G1 violated |
+| Preconditions | lock released after Xray termination; launcher available |
+| Actions | start a new instance after release; check success; verify that Xray is running and the lock is held |
+| Expected result | new instance starts successfully; lock reacquired; Xray running |
+| Success signs | new instance running; lock held; no errors |
+| Failure signs | start fails; lock not reacquired; error |
 | Status | **not executed** [Т] |
-| Related | G1; REQ-166; No. 18 §7.3.1 |
+| Related | REQ-172; No. 20 §8.1; scenario 148 |
 
-#### 150. Config with `balancerTag` referencing nonexistent outbound
+#### 150. PID file is not a locking mechanism
 
 | Field | Value |
 |---|---|
-| Preconditions | config with balancer referencing tag not in outbounds |
-| Actions | run `xray -test`; check rejection |
-| Expected result | config rejected; error about missing outbound |
-| Success signs | nonzero exit; clear error |
-| Failure signs | accepted; runtime error or silent failure |
+| Preconditions | Xray running; lock held via flock; PID file exists |
+| Actions | delete the PID file while Xray is running; check that Xray continues; attempt a second start; check refusal via flock; recreate the PID file |
+| Expected result | Xray continues running; second start refused by flock, not the PID file; PID file absence does not affect singleton |
+| Success signs | Xray unaffected by PID deletion; flock enforces singleton |
+| Failure signs | Xray stops; second starts due to missing PID; PID file treated as a lock |
 | Status | **not executed** [Т] |
-| Related | G5; REQ-166; No. 18 §7.3 |
+| Related | REQ-172; No. 20 §8.1 |
 
-#### 151. Config with `fallbackTag` referencing nonexistent outbound
+#### 151. FD and lock preserved across `execve`
 
 | Field | Value |
 |---|---|
-| Preconditions | config with fallbackTag not in outbounds |
-| Actions | run `xray -test`; check rejection |
-| Expected result | config rejected; error about missing outbound |
-| Success signs | nonzero exit; clear error |
-| Failure signs | accepted; fallback never fires; silent failure |
+| Preconditions | isolated stand; launcher on the target language/build; access to `ls -l /proc/<pid>/fd` or equivalent; known Go Xray binary of the target build |
+| Actions | start Xray via launcher; check presence of the inherited lock file descriptor and absence of `FD_CLOEXEC`; hold the process for an extended time; attempt to acquire the lock externally; check that the Go runtime does not close the descriptor on start |
+| Expected result | descriptor persists after `execve`; lock held for the entire Xray lifetime; external acquisition impossible; after termination the lock is released |
+| Success signs | descriptor visible in the Xray process; external flock fails; lock lives until termination |
+| Failure signs | descriptor closed on start; lock released immediately after `execve`; singleton held only on a PID file or a port check |
 | Status | **not executed** [Т] |
-| Related | G5; REQ-166; No. 18 §7.3 |
+| Related | REQ-172; No. 20 §8.1; No. 21 §4.5; scenarios 146, 148 |
 
-#### 152. Config with empty `subjectSelector` but valid otherwise
+#### 152. Bypass launch paths and `/var/run/vpn-manager` permissions
 
 | Field | Value |
 |---|---|
-| Preconditions | config with empty subjectSelector; all other fields valid |
-| Actions | run static validation; check rejection |
-| Expected result | static check rejects before `xray -test`; clear error about empty selector |
-| Success signs | rejected by generator; no need for Xray |
-| Failure signs | passes to Xray; Xray warning only; not caught |
+| Preconditions | installed package and init script; runtime directory created on service start; access to the list of all Xray launch locations |
+| Actions | check the init script, boot sequence, restart/respawn handlers and maintenance scripts for direct Xray launch; check owner and permissions of the directory and lock file; check behavior after reboot |
+| Expected result | all standard launch and recovery paths use one launcher; no direct launch bypassing the launcher; runtime directory created with privilege-model permissions; after reboot the directory and file are recreated; lock file is not deleted while a holder may exist |
+| Success signs | package search finds no bypass launch; permissions match the launcher; singleton preserved after boot |
+| Failure signs | second launch path; world-writable directory; lock file deleted and recreated while a process is alive |
 | Status | **not executed** [Т] |
-| Related | G4; REQ-166; No. 18 §7.2 |
+| Related | REQ-172; No. 20 §8.1; No. 10 §13; scenario 146 |

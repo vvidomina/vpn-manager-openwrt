@@ -800,68 +800,78 @@ Re-running `--all` after successful cleanup: if manifest and data are absent, th
 
 ## 8. APK lifecycle
 
-### 8.1. Purpose and boundaries
+### 8.1. General model
 
-APK lifecycle describes standard delivery of package `vpnmanager` with the project build of Xray. This is not Test Build; it uses standard APK hooks and the package database. The specification sets a **project** `[П]`/`[Т]`, not a confirmed fact, until Test Build and SDK verification are performed.
+APK `vpnmanager` ships:
 
-Contract:
-
-- one package `vpnmanager`, containing `vpnmand` and the project build of standard upstream Xray;
-- hard conflict with external package `xray-core`;
-- **does not** remove a foreign package automatically;
-- APK does not install or run a second Xray service;
-- procd controls only `vpnmand`.
-
-### 8.2. Package files and ownership
-
-The package ships at minimum:
-
-- `/usr/sbin/vpnmand`;
-- `/usr/bin/xray` (project build; conflicts with `xray-core`);
+- `/usr/sbin/vpnmand`, `/usr/bin/xray`;
 - `/etc/init.d/vpnmanager`;
-- `/etc/logrotate.d/vpnmanager`;
-- `/lib/upgrade/keep.d/vpnmanager`;
 - `/usr/share/vpnmanager/defaults/settings.json`;
-- ACL/LuCI/menu/www (if included in the current build).
+- ACL and LuCI files;
+- `/lib/upgrade/keep.d/vpnmanager`;
+- `/etc/logrotate.d/vpnmanager`, if the W-15 decision is accepted for implementation;
+- package hooks, if needed.
 
-APK **does not** ship:
+APK **does not** ship `/etc/vpnmanager/settings.json`, `/etc/vpnmanager/xray/config.json`, subscriptions, audit, backup, logs and runtime. These files are created by the application.
 
-- `/etc/vpnmanager/settings.json` (user data);
-- `/etc/vpnmanager-test/manifest.json`;
-- runtime, locks, logs;
-- `/etc/config/vpnmanager`.
+### 8.2. First installation
 
-File ownership is fixed by the APK database. Test Build must not overwrite APK-owned files; on detection — refusal.
+**Expected result:** files installed; autostart enabled per Q-1; `settings.json` created by Bootstrap/Storage on first initialization; service started; no data except defaults/first start created.
 
-### 8.3. Installation (`postinst`)
+**Role of APK hooks.** In OpenWrt 25.12.6 `package-pack.mk` generates `post-install`, which calls `default_postinst`, then user `postinst-pkg` (if present). `default_postinst` for non-offline installation:
 
-1. Create runtime, lock and log directories if absent: `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager` with approved permissions. Do not delete them recursively. On error — installation error.
-2. Do not create `/etc/vpnmanager` and `settings.json`: that is Bootstrap/Storage on first daemon start.
-3. Enable autostart through standard `default_postinst` (`/etc/rc.d/S95vpnmanager` or actual name).
-4. Do not start the service automatically unless standard `default_postinst` and an explicit owner decision provide for it. If started, it must be standard and must not create a second instance.
-5. Do not execute `apk add xray-core` and do not remove a foreign package.
-6. Do not change UCI, firewall, nftables, DNS, routing, IPv6.
-7. Run `default_postinst`; hook errors are installation errors, without partial success.
+1. creates package user/group;
+2. performs `enable` for init scripts (if not upgrade);
+3. performs `start` for init scripts.
 
-### 8.4. Upgrade (`pre-upgrade` / `post-upgrade`)
+User `postinst-pkg` in this scheme runs **after** `default_postinst`, that is after `enable`/`start`; on upgrade — after `start`, with `PKG_UPGRADE=1`.
 
-1. `pre-upgrade`: stop the service normally via init (if running), wait for actual termination of `vpnmand` and Xray/lock, do not delete data.
-2. `post-upgrade`: write new package files (APK), create runtime directories if lost, preserve `/etc/vpnmanager/` and `settings.json`.
-3. `post-upgrade` may perform `restart` via init; this is a daemon restart, not a hot reload. Active connections may be interrupted.
-4. If the new version requires migration of `settings.json` schema, migration is performed by Bootstrap/Storage on first start, not by a hook.
-5. If upgrade fails, APK rolls back package files; data in `/etc/vpnmanager/` is not rolled back automatically and is not deleted. Data recovery is a separate owner procedure.
-6. Upgrade does not execute `apk del xray-core`; package conflict remains and requires explicit owner intervention.
-7. Upgrade must not overwrite `settings.json` even if package defaults changed; defaults are applied only when the file is absent or through explicit migration.
+**Role of init.d.** `start` prepares only runtime, lock and log directories and launches `vpnmand`; `/etc/vpnmanager` and `settings.json` are created by Bootstrap/Storage during early daemon initialization, so the daemon always sees the configuration. Init does not create `/etc/vpnmanager`, does not create or validate `settings.json` or packaged defaults, and does not refuse to start because of unsuitable defaults. If defaults are missing/damaged, Bootstrap reports an error and the daemon remains in diagnostic mode: `config=Invalid`, readiness false, API available, VPN not enabled. This is a diagnosable state, not a reason to create an empty JSON.
 
-### 8.5. Removal (`prerm` / `postrm`)
+**Order:**
 
-1. `prerm`: stop the service normally, wait for termination of `vpnmand` and Xray/lock; on failure — removal error, do not delete files.
-2. `postrm`: delete package files, including init, binaries, LuCI, ACL, defaults, keep.d, logrotate.
-3. `/etc/vpnmanager/` **is not deleted** on removal or on `--purge` (APK must not use purge for user data).
-4. `/etc/vpnmanager-test/` and Test Build manifest are not part of APK and are not deleted by APK lifecycle.
-5. rc.d links are deleted by standard `default_prerm`.
-6. After package removal data remains for possible reinstallation; owner may delete it manually or through a separate procedure (not via APK).
-7. APK does not remove a foreign `xray-core`; conflict remains.
+1. APK unpacks files (defaults, init, binaries).
+2. `default_postinst` performs `enable` (creates rc.d link) and `start`.
+3. `start` prepares runtime, lock and log directories and launches `vpnmand`; `/etc/vpnmanager` and `settings.json` created by Bootstrap/Storage before API opens.
+4. `vpnmand` reads configuration, raises API; Xray starts only if `intent != disabled`.
+5. User `postinst-pkg`, if present, checks result and does not overwrite data.
+
+Exact order and actual execution on 25.12.6 is `[Т]`; the contract must not depend on whether the hook is called before or after `start`: the init script is self-sufficient, and the hook does not create user data.
+
+### 8.3. Upgrade
+
+**Expected result:** package files updated; `/etc/vpnmanager/` preserved; `settings.json` not overwritten; autostart preserved; service works in consistent state.
+
+**Role of APK hooks.** On upgrade `default_postinst` does not perform `enable` (autostart state preserved), but performs `start`. User `postinst-pkg` receives `PKG_UPGRADE=1` and runs after `start`. Proposed `[П]`: in `postinst-pkg` when `PKG_UPGRADE=1` perform `restart` to guarantee the new binary starts, and check `running`; on failure — diagnostics and nonzero exit (package already updated, but service not working).
+
+**Role of init.d.** `start` does not overwrite existing `settings.json`; if file is damaged — does not replace defaults, daemon reports `ConfigInvalid`. Settings schema is versioned; data migration is a separate task, not No. 71.
+
+**Running service.** During APK unpacking the old `vpnmand` and its child Xray continue running on old inodes; replacing files on disk does not change already running processes. `start` during upgrade may see an already running instance and not replace the process. Therefore explicit `restart` in `post-upgrade`/`postinst-pkg` is mandatory to apply the new binary. Exact procd behavior of `start` over a running instance is `[Т]`.
+
+**If service was disabled for autostart.** `default_postinst` still performs `start` (that is how OpenWrt works), so after upgrade the service will run until reboot, but autostart remains disabled. This is not "enabling autostart"; it is standard package behavior. If the owner wants otherwise, a separate solution is needed; No. 71 does not change `default_postinst`.
+
+### 8.4. Normal APK removal
+
+**Expected result:** service stopped and disabled; package files removed; `/etc/vpnmanager/` preserved; logs/runtime are not persistent data.
+
+**Role of APK hooks.** In 25.12.6 `pre-deinstall` calls `default_prerm`, then user `prerm-pkg`. `default_prerm`:
+
+- performs `disable` for init scripts (on normal removal, not upgrade);
+- performs `stop` for running services.
+
+User `prerm-pkg` runs after this; proposed `[П]`: verify that `vpnmand` has terminated, and if necessary repeat `stop`; if process remains — exit 1, so APK removal is not considered successful. Do not delete data in `prerm`/`postrm`.
+
+**Role of init.d.** `stop` terminates `vpnmand`; `disable` only removes the rc.d link, does not stop the process. After package removal no init script exists; `vpnmand` must not remain running. If `stop` did not work, `prerm-pkg` must detect it.
+
+**Data.** `/etc/vpnmanager/` and `settings.json` are not part of APK conffiles and are not removed by the package manager. The package must not declare them as conffiles or payload. Data deletion is a separate explicitly confirmed administrative operation; in v1 no separate tool for APK is designed (`[О]`).
+
+### 8.5. APK reinstallation
+
+**Expected result:** existing `/etc/vpnmanager/` and `settings.json` are used; data is not considered a "fresh installation"; autostart enabled per Q-1; service starts.
+
+**Behavior.** After `apk del` data remains. A new `apk add` is a first installation for the package manager: `default_postinst` will perform `enable` and `start`. Init will see the existing `settings.json` and will not overwrite it. The daemon will read the data; if JSON is damaged — `ConfigInvalid`, without automatic defaults.
+
+**Autostart.** The previous autostart state was lost together with the rc.d link during removal. The new installation enables autostart per Q-1. This is consistent with "first installation", but does not preserve the previous `disable`. If the owner requires preserving autostart between removal and installation, a separate solution `[О]` is needed.
 
 ### 8.6. Hook order and safe contract
 
@@ -899,7 +909,6 @@ In No. 72 the actual order is verified on the target system: `apk add`, `apk upg
 - Do not delete data and do not perform `sysupgrade`.
 - A hook error must not be masked; but it must not lead to data deletion either.
 - The exact mechanism of `PKG_UPGRADE` and availability of `default_postinst`/`default_prerm` functions — `[Т]`.
-
 ## 9. `sysupgrade` and persistent data
 
 ### 9.1. Approved decision

@@ -233,9 +233,11 @@ independent-review findings recorded in the governance audit. Batch 2A does not
 authorize implementation.
 
 **Batch 2B (this batch)** translated documents 23, 52 and 71 into English.
-Documents 23, 52 and 71 are now English pending independent review. Their
-identifiers, structure, tables, values, status markers and traceability were
-preserved in translation. Task 77 is not complete until Batch 2B has passed
-independent review and received explicit owner acceptance. Task 78 covers
-historical documents only after Task 77 is completed and accepted. Documentation
-migration does not authorize implementation.
+The initial translation commit `ba7658ba2c5210bf6efd627684e9e359238bb823` is
+historical. Independent review found document 23 scenario duplication, reuse and
+missing content, and a non-faithful rewrite of document 71 §8. Corrective pass 1
+is addressing these findings. Documents 23, 52 and 71 remain English pending
+independent review. Their identifiers, structure, tables, values, status markers
+and traceability were preserved in translation. Batch 2B is not yet accepted.
+Task 77 is incomplete. Task 78 remains blocked until Task 77 is completed and
+accepted. Documentation migration does not authorize implementation.

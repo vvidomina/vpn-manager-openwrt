@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B translated documents 23, 52 and 71, pending independent review. Task 77 is not yet complete.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B corrective pass 1 pending independent verification. Task 77 is not yet complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -1092,3 +1092,103 @@ Batch 2B is ready for independent review only. It is not accepted by this pass.
 Task 77 remains incomplete until Batch 2B passes independent review and receives
 explicit owner acceptance. Task 78 (historical documents) does not start until
 Task 77 is completed and accepted. Batch 2B does not authorize implementation.
+
+## 24. Batch 2B corrective pass 1
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Corrective scope: `analysis/23-test-plan.md`, `analysis/71-lifecycle-scripts-spec.md`,
+`analysis/00-README.md`, `analysis/77-documentation-governance-audit.md`.
+
+### 24.1 Document 23 — section 6 scenario table
+
+Initial Batch 2B contained 93 data rows in §6: scenario IDs 1–68 plus duplicate copies
+of IDs 35–59. Corrective pass 1 removed the 25 duplicate rows. Final §6 contains
+exactly 68 data rows, IDs 1–68 once each, in original order. No new scenario rows
+were introduced.
+
+### 24.2 Document 23 — scenarios 109, 120 and 130
+
+- Scenario 109 was missing failure signs, status and related references; restored.
+- Scenario 120 was truncated after the expected result; restored.
+- Scenario 130 contained only the table header and separator; full original card
+  restored.
+
+### 24.3 Document 23 — scenarios 133–152
+
+Initial Batch 2B reused IDs 133–152 for different test cases. Corrective pass 1
+restored the original scenario identities and complete cards:
+
+| ID | Original scenario |
+|---|---|
+| 133 | Allowed and rejected gRPC services without Reflection |
+| 134 | Local gRPC access from different UID/GID values |
+| 135 | Freshness calculation and `stale` state |
+| 136 | Actual route of a controlled connection |
+| 137 | Two Xray instances and `SO_REUSEPORT` |
+| 138 | Empty `api.listen` is rejected |
+| 139 | Unix socket and invalid `api.listen` addresses |
+| 140 | `ObservatoryService` without the `observatory` block |
+| 141 | Finite `GetOutboundStatus` deadline |
+| 142 | No automatic RPC retry after `deadline_exceeded` |
+| 143 | `grace = 2 s` in TTL using controlled data |
+| 144 | Repeated fast procd failures and respawn termination |
+| 145 | Respawn counter reset after at least 3600 seconds of operation |
+| 146 | Two concurrent launcher starts |
+| 147 | Start attempt while the lock is held |
+| 148 | Lock release after Xray terminates |
+| 149 | Restart after the lock is released |
+| 150 | PID file is not a locking mechanism |
+| 151 | FD and lock preserved across `execve` |
+| 152 | Bypass launch paths and `/var/run/vpn-manager` permissions |
+
+All original fields were restored for each card: preconditions, actions, expected
+result, success signs, failure signs where present, status and related references.
+
+### 24.4 Document 23 — requirement traceability
+
+Source REQ set and final REQ set now match exactly:
+
+`REQ-070`, `REQ-088`, `REQ-090`, `REQ-110`, `REQ-124`, `REQ-130`, `REQ-131`,
+`REQ-132`, `REQ-133`, `REQ-140`, `REQ-150`, `REQ-153`, `REQ-165`, `REQ-166`,
+`REQ-168`, `REQ-169`, `REQ-171`, `REQ-172`.
+
+Missing references restored: `REQ-133`, `REQ-172`.
+
+Unapproved references introduced by the initial replacement content were removed:
+`REQ-018`, `REQ-019`, `REQ-089`, `REQ-135`. `REQ-135` is not present in the
+accepted source; references in scenarios 131, 137, 146 and 147 were corrected to
+the source values.
+
+### 24.5 Document 71 — section 8
+
+Initial Batch 2B rewrote §8 with a different structure and semantics. Corrective
+pass 1 restored the original subsection structure:
+
+- §8.1 General model.
+- §8.2 First installation.
+- §8.3 Upgrade.
+- §8.4 Normal APK removal.
+- §8.5 APK reinstallation.
+- §8.6 Hook order and safe contract.
+- §8.7 Technical limitations of APK hooks.
+
+First-installation `default_postinst` behavior, upgrade `enable`/`start` behavior,
+`PKG_UPGRADE=1` and hook ordering, normal-removal `default_prerm` behavior,
+reinstallation semantics, the W-15 conditionality of
+`/etc/logrotate.d/vpnmanager`, and `[П]`/`[Т]` markers were restored. The
+unapproved pre-upgrade stop requirement and changed automatic-start condition
+were removed. No new lifecycle semantics were added.
+
+### 24.6 Verification
+
+- Document 23 §6 now has exactly 68 data rows, IDs 1–68, no duplicates.
+- Document 23 scenarios 101–152 are present in order; scenarios 109, 120 and 130
+  restored; scenarios 133–152 restored to their original identities.
+- Document 23 identifier comparison against the accepted source matches.
+- Document 71 §8.1–§8.7 restored against the accepted source.
+- `git diff --check`: exit 0.
+- Changed files in this corrective pass are limited to the four permitted files.
+
+Batch 2B corrective pass 1 is ready for independent review only. It is not
+accepted by this pass. Task 77 remains incomplete. Task 78 remains blocked.
