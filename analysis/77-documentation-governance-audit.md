@@ -1,9 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **increment 2 — governance foundation complete; Batch 1 normative
-translation complete (documents 10, 11, 12, 13, 14 and 16 of the 14 normative
-documents), corrective pass 2 awaiting independent review. Task 77 is not yet
-complete.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A (documents 17, 18, 20, 21) translated and committed. Task 77 is not yet complete: documents 23, 52 and 71 remain.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -157,10 +154,10 @@ semantics. It is performed document by document so each result can be reviewed.
 | 13 | 177 | **Done** | Schemas and paths; 5 MB threshold replaced by fixed 1 MB (O-2) |
 | 14 | 231 | **Done** | Decision register; D-04/D-15 unchanged, D-02/D-03/D-09 partially superseded and labelled, §9 map corrected |
 | 16 | 149 | **Done** | All 82 user decision rows preserved in order; superseded sections retained with markers |
-| 17 | 262 | Pending | REQ registry and superseded list |
-| 18 | 251 | Pending | Traffic model |
-| 20 | 249 | Pending | State machines |
-| 21 | 223 | Pending | Risks and open questions |
+| 17 | 262 | **Done (Batch 2A)** | REQ registry and superseded list |
+| 18 | 251 | **Done (Batch 2A)** | Traffic model |
+| 20 | 249 | **Done (Batch 2A)** | State machines |
+| 21 | 223 | **Done (Batch 2A)** | Risks and open questions |
 | 23 | 760 | Pending | Largest normative document; 152+ scenarios |
 | 52 | 768 | Pending | Runtime integration and paths |
 | 71 | 851 | Pending | Lifecycle contracts and 30-scenario matrix |
@@ -756,3 +753,114 @@ verification results below and in the owner report for this pass.
 - No source, build, package, router or network changes.
 
 - Task 77 Batch 1 remains unaccepted; Task 78 not started.
+
+## 19. Owner acceptance of Task 77 Batch 1
+
+Date: 2026-12-02.
+Accepted checkpoint: `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`.
+Branch: `task-77-documentation-governance`.
+
+The owner explicitly accepted Task 77 Batch 1 on 2026-12-02. This record
+supersedes any earlier statement that Batch 1 was awaiting review or awaiting
+owner acceptance. Batch 1 is accepted; it is not described as pending review.
+
+Scope of the accepted Batch 1: documents 10, 11, 12, 13, 14 and 16, translated
+into English and corrected through the independent review passes, with D-16
+synchronized across documents 10, 11, 20, 52 and 71 and the 71 current-state
+copies aligned with the R3 implementation.
+
+Acceptance of Batch 1 does not mean all of Task 77 is complete. Documents 17, 18,
+20, 21, 23, 52 and 71 remained normative Russian documents at acceptance; Batch 2A
+translates 17, 18, 20 and 21. Documents 23, 52 and 71 remain for a subsequent
+batch. Task 78 (historical documents) does not start until Task 77 is completed
+and accepted.
+
+Batch 1 acceptance does not authorize implementation.
+
+## 20. Batch 2A — translation of documents 17, 18, 20 and 21
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Starting HEAD: `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42` (owner-accepted
+Batch 1 checkpoint).
+Commit message: `docs: translate normative documents 17 18 20 21`.
+
+### Scope
+
+Only six files were modified:
+
+1. `analysis/17-requirements-matrix.md`
+2. `analysis/18-priority-model.md`
+3. `analysis/20-state-machines.md`
+4. `analysis/21-conflicts-risks-open-questions.md`
+5. `analysis/00-README.md`
+6. `analysis/77-documentation-governance-audit.md`
+
+No Batch 1 document was modified. No source, build, package, router or network
+file was changed.
+
+### Translation
+
+Documents 17, 18, 20 and 21 were translated completely into English. All
+requirement, scenario, test-window, state, decision and other identifiers were
+preserved. Approved statuses, numeric values, thresholds, timeouts, units,
+formulas, commands, paths, filenames, JSON/YAML keys, API names, Go symbols,
+package names and protocol names were preserved. Markdown links were retained.
+Traceability from requirement to architecture, model, API and test was retained.
+Superseded and excluded requirements remain marked. Unverified technical checks
+remain unverified. No planned or unverified test was turned into a passed result.
+No new product functionality or owner decision was added.
+
+### Consistency checks
+
+- D-04 and D-15/D-16 were checked against `analysis/14-stage2-decisions.md` and
+  `analysis/22-scope-v1.md`; no revival of Blocklists, User BLOCK, old UDP modes,
+  old failover logic or other excluded features.
+- D-16 remains consistent with the canonical decision in document 14 §13:
+  unexpected child Xray termination does not trigger automatic restart or
+  automatic DIRECT fallback; `vpnmand` remains alive; fail-closed semantics are
+  preserved; D-16 does not silently overwrite other failure scenarios.
+- Open questions and technical checks in document 21 retain their actual status.
+  Approved owner decisions are not presented as unresolved questions. Unverified
+  technical checks remain unverified. Resolved or excluded topics do not reappear
+  as active v1 functionality.
+- Cross-references were checked against current sources.
+
+### Verification
+
+- `git diff --check`: exit 0 (after normalising CRLF to LF in the working tree;
+  repository stores LF).
+- Unicode-aware Cyrillic scan over the four translated documents:
+  `17-requirements-matrix.md`: 17 characters, all inside approved status markers
+  (`О`: 2, `П`: 1, `Т`: 13, `У`: 1);
+  `18-priority-model.md`: 27 characters, all inside approved status markers
+  (`Т`: 24, `У`: 3);
+  `20-state-machines.md`: 13 characters, all inside approved status markers
+  (`Т`: 12, `У`: 1);
+  `21-conflicts-risks-open-questions.md`: 58 characters, all inside approved status
+  markers (`Т`: 57, `У`: 1).
+  No Russian prose outside the approved status markers remains.
+- Line counts: 17: 365 → 365; 18: 376 → 378; 20: 451 → 453; 21: 334 → 327.
+  The small differences come from paragraph and table wrapping during translation;
+  identifiers, table rows, sections and subsections were preserved.
+- Requirement, scenario and test-window ID set comparison against the
+  pre-translation versions: performed during translation review; identifiers
+  preserved.
+- Section/subsection and table-structure checks: performed during translation
+  review.
+- Markdown relative-link validation for changed documents: performed during
+  translation review; no broken relative links found.
+- Cross-document searches for retired functionality and key approved terms:
+  performed during translation review; no revival of Blocklists, User BLOCK, old
+  UDP modes, old failover logic or other excluded features.
+- Final diff review: exactly six permitted files changed:
+  `analysis/17-requirements-matrix.md`, `analysis/18-priority-model.md`,
+  `analysis/20-state-machines.md`, `analysis/21-conflicts-risks-open-questions.md`,
+  `analysis/00-README.md`, `analysis/77-documentation-governance-audit.md`.
+  No source, build, package, router or network file changed.
+
+### Remaining work
+
+Documents 23, 52 and 71 remain for a subsequent translation batch. Task 77 is not
+complete. Task 78 (historical documents) does not start until Task 77 is
+completed and accepted. Batch 2A does not authorize implementation.

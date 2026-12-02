@@ -1,365 +1,365 @@
-# Документ №17. Матрица требований, зависимостей и критериев приёмки
+# Document 17. Requirements Matrix, Dependencies and Acceptance Criteria
 
-**Актуализация U9 (26.11.2026, ред. 2).** Разделы §3–§5 и §7 заменены: собственный failover, DNS Manager, Quick Block/три режима UDP и Blocklists в U9 не реализуются. Дополнительно выведены статистика, общий журнал событий, аналитический экспорт и мониторинг ресурсов (REQ-092…REQ-095, REQ-098, REQ-102). Требование о трафике роутера получило действующий ID **REQ-165**; прежняя редакция REQ-035 остаётся superseded. Реестр superseded — §15, действующие требования U9 — §16. ID прежних требований не переиспользуются и не перенумеровываются.
+**U9 actualization (26.11.2026, revision 2).** Sections §3–§5 and §7 have been replaced: custom failover, DNS Manager, Quick Block/three UDP modes and Blocklists are not implemented in U9. Statistics, the general event log, analytics export and resource monitoring have additionally been removed (REQ-092…REQ-095, REQ-098, REQ-102). The router-traffic requirement received the active ID **REQ-165**; the previous revision REQ-035 remains superseded. The superseded registry is §15; active U9 requirements are §16. IDs of previous requirements are not reused or renumbered.
 
-Дата: 22.11.2026
-Основание: ТЗ v1.0 §18.8 (матрица требований) и §19 (критерии приёмки); решения №1–82 (документ №16).
-Статусы: **[У]** утверждено, **[П]** предлагается агентом, **[Т]** требует измерения/теста, **[О]** открытый вопрос.
-Класс объёма: **v1** — обязательно; **lite** — облегчённая реализация; **meas** — после измерений; **defer** — отложено (документ №22).
-Этапы — по ТЗ §16: 0 актуализация, 1 skeleton (daemon + LuCI, без реальных сетевых функций), 2 локальная разработка/эмуляция, 3 контролируемые сетевые функции, 4 тесты на AX3000T.
+Date: 22.11.2026
+Basis: specification v1.0 §18.8 (requirements matrix) and §19 (acceptance criteria); decisions No. 1–82 (Document 16).
+Statuses: **[У]** approved, **[П]** proposed by the agent, **[Т]** requires measurement/test, **[О]** open question.
+Scope class: **v1** — mandatory; **lite** — reduced implementation; **meas** — after measurements; **defer** — deferred (Document 22).
+Stages follow specification §16: 0 actualization, 1 skeleton (daemon + LuCI, without real network functions), 2 local development/emulation, 3 controlled network functions, 4 tests on AX3000T.
 
 ---
 
-## 1. Платформа, границы, владение
+## 1. Platform, boundaries, ownership
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-001 | Целевая среда: OpenWrt 25.12.6, APK, aarch64_cortex-a53, fw4/nftables, rpcd+libubus, LuCI без Lua | №1 | пакет | — | Пакет собирается и устанавливается на AX3000T; ни одной Lua-зависимости | 1 | v1 |
-| REQ-002 | Учитывать RAM/CPU/overlay/`/tmp`/conntrack/flowtable; оценки только по измерениям | №2 | Core | W-02, W-03, W-09 | Замеры записаны; лимиты в конфиге совпадают с замеренными | 4 | meas |
-| REQ-003 | Не предполагать `jq`, `python3`, `openssl` CLI, `iptables`, `https-dns-proxy` | №3 | все | — | `grep` по зависимостям пакета не находит этих утилит | 1 | v1 |
-| REQ-004 | Один демон — единый источник истины конфигурации и состояния | №4 | Core | — | Нет второго процесса, пишущего состояние; ревью + тест перезапуска | 1 | v1 |
-| REQ-005 | LuCI не выполняет shell и не управляет политикой напрямую | №5 | LuCI | REQ-006 | В JS нет вызовов shell; все действия — ubus-методы | 1 | v1 |
-| REQ-006 | ubus/rpcd — единственный канал; ACL + повторная авторизация в демоне | №6 | API | — | Нет слушателей TCP/UDP; методы закрыты ACL; прямой вызов в обход ACL отвергается | 1 | v1 |
-| REQ-007 | Policy Manager — единственный владелец nft/fwmark/ip rule/ip route | №7 | Policy | REQ-004 | Инвентаризация показывает одного писателя; чужие правила только читаются | 3 | v1 |
-| REQ-008 | DNS — штатный DNS роутера/OpenWrt для всех устройств; собственной DNS-подсистемы нет | U9 (26.11.2026) | Policy | — | Приложение не перехватывает и не переопределяет DNS; в UI нет DNS-настроек проекта | 3 | v1 |
-| REQ-009 | Xray не владеет системной политикой | №9 | Xray | REQ-007 | В конфиге Xray нет TProxy/iptables-эмуляции; маршруты ставит Policy | 3 | v1 |
-| REQ-010 | v1 обрабатывает пользовательский VPN-трафик только по IPv4 | №10 | Policy | — | Ни одной IPv4-политики на IPv6-адреса; IPv6-цепочки проекта отсутствуют | 3 | v1 |
-| REQ-011 | Риск IPv6 bypass принят; IPv6-подсистема и её настройки не меняются; IPv6 Guard/детект не реализуются | №11–14 | — | — | Проект не пишет в `network`/`dhcp` по IPv6; риск зафиксирован в документации (обязательного UI-предупреждения об IPv6 в v1 нет) | 0 | v1 |
-| REQ-012 | Read-only инвентаризация таблиц/fwmark/ip rule перед назначением; свободные значения предлагаются | №15 | Policy, preflight | W-02 | Отчёт инвентаризации до первого применении; конфликт блокирует apply | 3 | v1 |
-| REQ-013 | Никакой набор kernel-объектов не считается атомарным; описаны последовательность, промежуточные состояния, anti-leak, откат | №17 | Transaction | — | Для каждой фазы есть состояние и откат; тест обрыва на каждой фазе | 3 | v1 |
-| REQ-014 | Идентичность вызывающего: только действительный SID rpcd в `ubus_rpc_session` (SID-only); SID обязателен для HTTP и локального CLI; без SID — отказ, включая локальный root; UID/GID, `SO_PEERCRED`, `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` и `req.acl.*` полномочий не дают; Go daemon проверяет разрешения сам; поля `user`, `username`, `actor`, `uid` в JSON игнорируются; дополнительный daemon token не вводится (**OQ-11 закрыт 24.11.2026, вариант А; W-11 PASSED 12/12 — №69 §17.4**) | №9 (ТЗ §4), решение по OQ-11 | API | W-11 PASSED (12/12, 50/0/0, 13 объектов/48 методов); L-2 (login с ACL-файлом) остаётся [Т] | Метод без SID/с чужой сессией отвергается; локальный root без SID отвергается; UID и peer credentials не повышают прав; поле `user` не влияет на авторизацию; при ненадёжной передаче identity молчаливый переход к слабой схеме запрещён | 1 | v1 |
-| REQ-015 | Системные UCI-зоны — только чтение; запись запрещена | №9 | все | — | Diff `uci show` до/после работы не меняется | 3 | v1 |
+| REQ-001 | Target environment: OpenWrt 25.12.6, APK, aarch64_cortex-a53, fw4/nftables, rpcd+libubus, LuCI without Lua | No. 1 | package | — | Package builds and installs on AX3000T; no Lua dependencies | 1 | v1 |
+| REQ-002 | Account for RAM/CPU/overlay/`/tmp`/conntrack/flowtable; estimates only by measurement | No. 2 | Core | W-02, W-03, W-09 | Measurements recorded; limits in configuration match measured values | 4 | meas |
+| REQ-003 | Do not assume `jq`, `python3`, `openssl` CLI, `iptables`, `https-dns-proxy` | No. 3 | all | — | `grep` over package dependencies finds none of these utilities | 1 | v1 |
+| REQ-004 | One daemon — single source of truth for configuration and state | No. 4 | Core | — | No second process writing state; review + restart test | 1 | v1 |
+| REQ-005 | LuCI does not execute shell commands and does not control policy directly | No. 5 | LuCI | REQ-006 | No shell calls in JS; all actions are ubus methods | 1 | v1 |
+| REQ-006 | ubus/rpcd is the only channel; ACL + repeated authorization in the daemon | No. 6 | API | — | No TCP/UDP listeners; methods protected by ACL; direct calls bypassing ACL are rejected | 1 | v1 |
+| REQ-007 | Policy Manager is the sole owner of nft/fwmark/ip rule/ip route | No. 7 | Policy | REQ-004 | Inventory shows one writer; foreign rules are only read | 3 | v1 |
+| REQ-008 | DNS is the router's/OpenWrt's standard DNS for all devices; no own DNS subsystem | U9 (26.11.2026) | Policy | — | The application does not intercept or redefine DNS; no project DNS settings in the UI | 3 | v1 |
+| REQ-009 | Xray does not own system policy | No. 9 | Xray | REQ-007 | No TProxy/iptables emulation in the Xray configuration; routes are set by Policy | 3 | v1 |
+| REQ-010 | v1 processes user VPN traffic only over IPv4 | No. 10 | Policy | — | No IPv4 policy applied to IPv6 addresses; no project IPv6 chains | 3 | v1 |
+| REQ-011 | The IPv6 bypass risk is accepted; IPv6 subsystem and settings are not changed; IPv6 Guard/detection is not implemented | No. 11–14 | — | — | The project does not write to `network`/`dhcp` for IPv6; the risk is recorded in documentation (no mandatory IPv6 warning in the v1 UI) | 0 | v1 |
+| REQ-012 | Read-only inventory of tables/fwmark/ip rule before assignment; free values are proposed | No. 15 | Policy, preflight | W-02 | Inventory report before first apply; conflict blocks apply | 3 | v1 |
+| REQ-013 | No kernel-object set is considered atomic; sequence, intermediate states, anti-leak and rollback are described | No. 17 | Transaction | — | Every phase has a state and rollback; test of interruption at every phase | 3 | v1 |
+| REQ-014 | Caller identity: only a valid rpcd SID in `ubus_rpc_session` (SID-only); SID is required for HTTP and local CLI; without SID — refusal, including local root; UID/GID, `SO_PEERCRED`, `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` and `req.acl.*` grant no authority; the Go daemon checks permissions itself; `user`, `username`, `actor`, `uid` fields in JSON are ignored; no additional daemon token is introduced (**OQ-11 closed 24.11.2026, variant A; W-11 PASSED 12/12 — No. 69 §17.4**) | No. 9 (specification §4), OQ-11 decision | API | W-11 PASSED (12/12, 50/0/0, 13 objects/48 methods); L-2 (login with ACL file) remains [Т] | A method without SID/with another session is rejected; local root without SID is rejected; UID and peer credentials do not raise rights; the `user` field does not affect authorization; no silent fall-back to a weaker scheme on unreliable identity transfer | 1 | v1 |
+| REQ-015 | System UCI zones — read-only only; writing is forbidden | No. 9 | all | — | Diff of `uci show` before/after work does not change | 3 | v1 |
 
-## 2. Подписки, серверы, профили
+## 2. Subscriptions, servers, profiles
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-020 | Одна активная подписка; несколько серверов внутри | №18 | Subscription | — | Вторая подписка не активна одновременно; статус однозначен | 3 | v1 |
-| REQ-021 | Выбор сервера отделён от выбора подписки; серверы и профили — самостоятельные сущности | №19 | Subscription, Profile | — | Смена сервера не меняет подписку и наоборот | 3 | v1 |
-| REQ-022 | Приоритет профиля: назначенный пользовательский → профиль подписки → без профиля; Always DIRECT выше правил DIRECT/PROXY профиля | U9 (26.11.2026) | Profile, Device | REQ-063, REQ-154 | Матрица комбинаций профилей; Always DIRECT выше профиля подписки и пользовательского профиля | 3 | v1 |
-| REQ-023 | Профили независимы от подписок и сохраняются при удалении/обновлении подписки и сервера | №21 | Profile, Storage | — | Удаление подписки не удаляет ни одного профиля; назначения сервера сняты | 3 | v1 |
-| REQ-024 | Внутренний ID сервера (`srv_id`) служит только для ссылки на сервер в текущем наборе; при успешной замене подписки набор и ID создаются заново; `identity_fields` и `credential_fingerprint` не используются; для сохранения override допускается только точное сравнение нормализованной конфигурации подключения в рамках текущего обновления (№13 §3.1) | U9 (26.11.2026); заменяет OQ-03 в части сопоставления | Subscription, Storage | — | Обновление подписки не требует общего сопоставления; fingerprint между версиями не хранится | 3 | v1 |
-| REQ-025 | Общее сопоставление серверов между версиями подписки и автоматический перенос назначений и приоритетов не выполняются; единственное исключение — точное сравнение конфигурации выбранного сервера для сохранения override (REQ-133) | U9 (26.11.2026); **superseded**: прежний алгоритм сопоставления отменён | Subscription | REQ-024, REQ-133 | Успешное обновление заменяет набор атомарно; ссылки на исчезнувшие ID отклоняются | 1 | v1 (описание) |
-| REQ-026 | Restricted JSON: ≤1 provider-профиль, неизменяемый; запрет создания/копирования/импорта/правки/переключения/переименования/ручного назначения; Restricted запрещает переключать **только активный профиль**, но не подписку (**OQ-10 закрыт 24.11.2026, вариант А**) | №24–25, решение по OQ-10 | Profile, API | формат признака [Т] | Попытка изменить provider-профиль или переключить профиль → `VM_ERR_FORBIDDEN`; переключение подписки разрешено; UI объясняет причину недоступности | 3 | v1 |
-| REQ-027 | Provider DnsHosts игнорируются; DNS-поля туннеля не переопределяют глобальный DNS | №26 | Subscription, DNS | — | Импорт с DnsHosts не меняет DNS-политику; событие в журнале | 3 | v1 |
-| REQ-028 | Профиль, требующий отсутствующие Geo-данные (например, после restore без Geo), получает статус `Invalid` с предупреждением и причиной; Geo-правила не исключаются молча; профиль не применяется до появления Geo; после восстановления Geo — повторная валидация; последняя рабочая сетевая политика сохраняется; автоматический PROXY→DIRECT запрещён (**OQ-12 закрыт 24.11.2026, вариант А**) | решение по OQ-12 | Profile, Storage, UI | — | Restore без Geo не меняет маршрутизацию незаметно; профиль помечен `Invalid`, предупреждение видно; после добавления Geo профиль перевалидируется | 3 | v1 |
+| REQ-020 | One active subscription; multiple servers inside it | No. 18 | Subscription | — | A second subscription is not active at the same time; status is unambiguous | 3 | v1 |
+| REQ-021 | Server selection is separated from subscription selection; servers and profiles are independent entities | No. 19 | Subscription, Profile | — | Changing the server does not change the subscription and vice versa | 3 | v1 |
+| REQ-022 | Profile priority: assigned user profile → subscription profile → no profile; Always DIRECT above DIRECT/PROXY profile rules | U9 (26.11.2026) | Profile, Device | REQ-063, REQ-154 | Matrix of profile combinations; Always DIRECT above subscription profile and user profile | 3 | v1 |
+| REQ-023 | Profiles are independent of subscriptions and survive subscription/server deletion and update | No. 21 | Profile, Storage | — | Deleting a subscription does not delete any profile; server assignments are removed | 3 | v1 |
+| REQ-024 | Internal server ID (`srv_id`) serves only as a reference to a server in the current set; on a successful subscription replacement the set and IDs are recreated; `identity_fields` and `credential_fingerprint` are not used; for override preservation only an exact comparison of the normalized connection configuration within the current update is allowed (No. 13 §3.1) | U9 (26.11.2026); replaces OQ-03 in the matching part | Subscription, Storage | — | Subscription update requires no global matching; no fingerprint is stored between versions | 3 | v1 |
+| REQ-025 | Global matching of servers between subscription versions and automatic transfer of assignments and priorities is not performed; the only exception is exact comparison of the selected server's configuration for override preservation (REQ-133) | U9 (26.11.2026); **superseded**: previous matching algorithm cancelled | Subscription | REQ-024, REQ-133 | Successful update replaces the set atomically; references to disappeared IDs are rejected | 1 | v1 (description) |
+| REQ-026 | Restricted JSON: ≤1 provider profile, immutable; creation/copy/import/edit/switch/rename/manual assignment forbidden; Restricted forbids switching **only the active profile**, but not the subscription (**OQ-10 closed 24.11.2026, variant A**) | No. 24–25, OQ-10 decision | Profile, API | format indicator [Т] | Attempt to change a provider profile or switch a profile → `VM_ERR_FORBIDDEN`; subscription switching is allowed; the UI explains the unavailable reason | 3 | v1 |
+| REQ-027 | Provider DnsHosts are ignored; tunnel DNS fields do not override global DNS | No. 26 | Subscription, DNS | — | Import with DnsHosts does not change DNS policy; event in the log | 3 | v1 |
+| REQ-028 | A profile requiring missing Geo data (for example after restore without Geo) receives `Invalid` status with a warning and reason; Geo rules are not silently excluded; the profile is not applied until Geo is present; after Geo is restored — revalidation; the last working network policy is preserved; automatic PROXY→DIRECT is forbidden (**OQ-12 closed 24.11.2026, variant A**) | OQ-12 decision | Profile, Storage, UI | — | Restore without Geo does not change routing unnoticed; the profile is marked `Invalid`, warning visible; after Geo is added the profile is revalidated | 3 | v1 |
 
-## 3. Доступность серверов и состояния (U9)
+## 3. Server availability and states (U9)
 
-**Актуализация U9.** Собственный failover удалён. Доступность определяет штатный Xray Observatory; состояния сервиса — №20 §2–§3.
+**U9 actualization.** Custom failover has been removed. Availability is determined by the standard Xray Observatory; service states are No. 20 §2–§3.
 
-**Superseded (не действуют):** REQ-029, REQ-030, REQ-031, REQ-032, REQ-034, REQ-036 (собственный failover, пороги 2/3 отказа, `server_health`, `last_working_server`, per-device `PROXY_FALLBACK_DIRECT`). REQ-033 сохраняется по смыслу (WAN отдельно от сервера) и переформулирован ниже.
+**Superseded (not in force):** REQ-029, REQ-030, REQ-031, REQ-032, REQ-034, REQ-036 (custom failover, 2/3-failure thresholds, `server_health`, `last_working_server`, per-device `PROXY_FALLBACK_DIRECT`). REQ-033 is preserved in meaning (WAN separately from server) and reformulated below.
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-130 | В UI один выпадающий список стратегии: «Случайный выбор» (`random`, по умолчанию), «Распределять по очереди» (`roundRobin`), «По минимальному пингу» (`leastPing`), «`leastLoad` — выбор по доступной оценке Xray» (`leastLoad`); упорядоченный список приоритетов серверов отсутствует | U9 (26.11.2026); подпись `leastLoad` уточнена 27.11.2026 (OQ-15, вариант A) | Xray Manager, UI | поддерживаемая версия Xray [Т] | Все четыре значения передаются в конфиг; подписи не содержат внутренних идентификаторов; `roundRobin` описан как распределение по кругу; подпись `leastLoad` не обещает измерение нагрузки или стабильности сервера (сценарии 126–127) | 3 | v1 |
-| REQ-131 | Observatory: `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `subjectSelector` охватывает только серверные outbound подписки | U9 (26.11.2026) | Xray Manager | версия Xray [Т] | Конфигурация проходит `xray -test`; посторонние outbound не захвачены; 300 с описаны как пауза после набора проверок | 3 | v1 |
-| REQ-132 | `direct_on_failure` — глобальная настройка, по умолчанию `true`; при `true` `fallbackTag` = DIRECT, при `false` = `blackhole`; fail-open и неявный fallback на default outbound запрещены | U9 (26.11.2026) | Xray Manager, Settings | `fallbackTag` в целевой версии [Т] | При `false` нет выхода VPN-предназначенного трафика в DIRECT; Always DIRECT, UDP DIRECT и трафик роутера не захватываются balancer-rule | 3 | v1 |
-| REQ-133 | Ручной выбор одного сервера — override: немедленное применение, ограничение балансировщика выбранным сервером, без перебора остальных; при недоступности — `fallbackTag`. Override реализуется **сужением `selector`** балансировщика до тега закреплённого сервера; runtime-override Xray (`SetOverrideTarget`) не используется, так как он обходит `fallbackTag` (№18 §7.4.1). После успешного обновления подписки override сохраняется, если выбранный сервер найден в новом наборе по точному совпадению нормализованной конфигурации подключения, и сбрасывается в `auto` только при его исчезновении | U9 (26.11.2026; уточнено 26.11.2026, U9-14; механизм — U9-H1) | Xray Manager, Subscription, UI | REQ-132 | В UI видно, активен автоматический режим или закреплён сервер; сервер остался в подписке — override сохранён; сервер исчез — режим `auto`; в конфиге `selector` содержит только закреплённый сервер, `SetOverrideTarget` не вызывается (сценарий 109) | 3 | v1 |
-| REQ-033 | WAN L3/link/default route проверяются отдельно от доступности серверов; при потере WAN серверы не считаются виновными | №30 (сохраняется) | Core, Diagnostics | — | `WAN_DOWN` имеет приоритет над `FALLBACK_*`; массового «все серверы мертвы» нет | 3 | v1 |
-| REQ-165 | Собственный трафик роутера не перехватывается VPN-приложением и использует штатную маршрутизацию OpenWrt; проверка только read-only, без изменения UCI, `network`, `firewall`, маршрутов и DNS на роутере | U9 (26.11.2026); заменяет прежнюю редакцию REQ-035 | Policy, Xray Manager | — | Read-only аудит фиксирует, что локальные подключения роутера (подписка, проба, внешнее соединение туннеля, DNS upstream) не попадают в перехват и балансировщик; при обнаружении попадания реализация останавливается до отдельного решения | 4 | v1 |
-| REQ-166 | Fail-closed инварианты `FALLBACK_BLOCK` (G1–G7, №18 §7.3.1): финальное catch-all-правило в `balancerTag`, отсутствие DIRECT-правила для VPN-предназначенного трафика, не-DIRECT outbound по умолчанию, `selector` ровно из серверов подписки без префиксных коллизий и без DIRECT/`blackhole`/технических outbound, `fallbackTag=blackhole` при `false` и наличие outbound с этим тегом | U9-H (26.11.2026; проверки G3–G5 уточнены U9-H1) | Xray Manager, Policy, Diagnostics | REQ-132 | Обязательные статические проверки генератора: G3 (сценарий 113), G4 с учётом префиксного сопоставления тегов (114), G5 включая существование outbound (115), G1–G2 (101); при `false` ни один перехваченный VPN-предназначенный поток не уходит DIRECT; `xray -test` проходит. После реализации эти проверки становятся unit-тестами генератора | 3 | v1 |
-| REQ-167 | DNS остаётся вне Xray и вне `FALLBACK_BLOCK`: штатный DNS роутера продолжает работать при недоступности всех серверов; приложение не заявляет блокировку DNS и не обещает скрытие имён | U9-H (26.11.2026) | — (граница), UI | REQ-140, REQ-132 | Сценарий 102: VPN-трафик блокирован, DNS-ответы приходят; ни один текст UI не утверждает блокировку DNS | 3 | v1 |
-| REQ-168 | Наблюдаемость состояния Xray (OQ-14, вариант B): единственный источник данных об outbound — локальный gRPC `ObservatoryService.GetOutboundStatus`; listener только на `127.0.0.1`, в `api.services` только `ObservatoryService`; `metrics`, `/debug/vars` и HTTP-слушатель не используются; доступ из LAN/WAN запрещён; новый внешний API приложения не создаётся. `servers` публикуются как полученные наблюдения со свежестью; `fallback` — только как вычисленное производное состояние с явной пометкой, не как прямое наблюдение | U9-H (26.11.2026); OQ-14 закрыт 27.11.2026 (вариант B) | Core, Xray Manager, UI, Diagnostics | REQ-130, REQ-132 | `status` различает отсутствие результатов, ошибку вызова API при работающем Xray и отказ запуска/остановку движка; ошибка создания listener относится к отказу запуска (`ENGINE_DOWN`), а не к `api_error`; нет утверждения о фактическом использовании `fallbackTag`; listener недоступен из LAN/WAN; локальный доступ фиксируется по факту (владелец процесса, UID/GID, фактическая возможность TCP/gRPC-подключения; файловых прав у TCP-listener нет), защита от локальных процессов не заявляется; статически отклоняются пустой `api.tag`, пустой `api.listen`, `localhost`, IPv6 и `0.0.0.0`, LAN/WAN-адрес, unix socket, некорректный порт и список сервисов, отличный от одного `ObservatoryService`; блок `observatory` обязателен; дедлайн RPC — 2 с на весь вызов без автоматических повторов; свежесть считается по `last_try_time` по формуле №20 §7.2 (`TTL = T_cycle + grace`, с `N` и режимом), смешанная свежесть — по правилу §7.2 п.1–7; `max_probe_time` — расчётная граница времени одной пробы, а не поле конфигурации (в v26.9.9 таймаут HTTP-клиента — константа 5 с, охватывающая TLS-handshake), `probeInterval` берётся эффективный (при нулевом значении v26.9.9 использует 10 с; U9 задаёт 300 с явно), `grace` утверждён 2 с: до 1 с покрывает усечение секундного `last_try_time`, остаток — запас на накладные расходы; это проектное значение, измерениями целевой сборки не подтверждено; оценки не выдаются за строгие гарантии реального времени; при недоступном API `observability=error` с кодом `unimplemented`/`deadline_exceeded`/`api_error`, а не отказ VPN; `engine_down` — состояние процесса, а не код ошибки API (сценарии 119–125, 131–143); технические проверки остаются [Т] | 3 | v1 |
-| REQ-169 | Рестарт и восстановление: один экземпляр Xray, идемпотентные правила, сохранение `intent` и last-good, `interrupted` для прерванных операций, отсутствие автоматического DIRECT при падении; единственность обеспечивается остановкой старого процесса до запуска нового, а не проверкой свободного порта (`SO_REUSEPORT`); неудачный откат на last-good по той же причине не объявляется успешным; `EMERGENCY_DIRECT` включается только отдельным явным аварийным действием и не является следствием неудачного отката | №20 §8.1, §8.2 | Core, Policy | REQ-038 | Сценарии 107, 108, 131, 137: после рестарта нет дублей правил и второго процесса; при отказе запуска и неудачном откате на last-good — `DEGRADED/ENGINE_DOWN`, политика сохранена, незапланированного DIRECT нет, `EMERGENCY_DIRECT` не выставляется, last-good не объявлен работающим по факту записи файла (сценарий 131 — отказ bind listener и повторный отказ по той же причине) | 3 | v1 |
-| REQ-170 | Allowlist-UDP не имеет DIRECT-правила: при отсутствии поддержки UDP сервером нет молчаливого DIRECT; при недоступности серверов действует `fallbackTag` | №18 §5, §7.3.1 | Xray Manager, Policy | REQ-151, REQ-132 | Сценарий 106: поведение зафиксировано, утечки в DIRECT нет | 3 | v1 |
-| REQ-134 | Автообновление подписки: выключено по умолчанию; интервалы 6 / 12 / 24 часа, по умолчанию 24; первый плановый запуск — по выбранному интервалу (немедленный первый запрос не утверждён), далее штатный `crond`; ручная загрузка доступна всегда; расписание не показывается в UI; собственного планировщика нет | U9 (26.11.2026; уточнено 26.11.2026) | Subscription, UI | наличие `crond` [Т] | Настройка переживает ребут; после включения нет внепланового немедленного запроса; после ошибки нет цикла повторов | 3 | v1 |
-| REQ-135 | Обновление подписки: успешный непустой ответ атомарно заменяет набор; ошибка, HTTP-ошибка, ошибка разбора и 0 серверов сохраняют предыдущий набор | U9 (26.11.2026) | Subscription, Storage | — | Предыдущий набор используется после ошибки; неполные данные не применяются | 3 | v1 |
-| REQ-136 | Показ только двух Xray-логов (`access.log`, `error.log`), `logLevel` со штатными значениями, выбор 20/50/100 строк | U9 (26.11.2026) | Xray Manager, UI | — | Системные логи и события приложения в UI отсутствуют; `logLevel=none` отключает оба журнала | 3 | v1 |
-| REQ-137 | Ротация журнала демона и обоих Xray-логов штатным `logrotate`: отдельная конфигурация, `daily` + `minsize` (не `size`), фиксированный порог 1 MB для каждого файла (O-2, 29.11.2026; не настраивается), одна сжатая архивная копия на файл, `copytruncate`, без перезапуска Xray; потеря части записей в окне `copytruncate` не отрицается | U9 (26.11.2026; уточнено 26.11.2026) | Пакет, Xray Manager | `logrotate` в сборке, место на flash [Т] | Ротация не чаще раза в сутки и только при превышении порога; `size` не используется; оба файла ротируются независимо; глобальный `logrotate.conf` не изменяется; Xray продолжает писать после усечения | 3 | v1 |
-| REQ-138 | Ручная очистка логов и отдельная кнопка удаления отсутствуют | U9 (26.11.2026) | UI | — | В UI нет операций очистки; объём регулируется порогом и ротацией | 3 | v1 |
-| REQ-139 | Dashboard показывает только критические ошибки Xray-сервиса (остановлен/упал, не запустился после применения); строки `error.log` не превращаются в аварийный статус | U9 (26.11.2026) | Core, UI | — | Ошибки серверов и подписки видны в своих разделах | 3 | v1 |
-| REQ-037 | `DISABLED_BY_USER` не равен отказу Xray и падению демона; состояние вычисляется по совокупности признаков (процесс, конфиг, политика, трафик) | D-14 (сохраняется) | Core | — | Ручное выключение не даёт `DEGRADED` и не запускает recovery | 1 | v1 |
-| REQ-038 | При падении демона политика сохраняется, procd перезапускает демон, правила не удаляются | D-14 (сохраняется) | Core, Policy | — | `kill -9` демона не рвёт трафик и не оставляет систему без правил | 3 | v1 |
-| REQ-039 | Общий статус: normal / connecting / partial failure / critical error / disabled by user / maintenance | ТЗ §7 (сохраняется) | Core, UI | — | Значения различимы в UI и API | 1 | v1 |
+| REQ-130 | In the UI one strategy dropdown: “Random choice” (`random`, default), “Distribute in turn” (`roundRobin`), “By minimum ping” (`leastPing`), “`leastLoad` — selection by Xray's available estimate” (`leastLoad`); no ordered server priority list | U9 (26.11.2026); `leastLoad` label clarified 27.11.2026 (OQ-15, variant A) | Xray Manager, UI | supported Xray version [Т] | All four values are passed to the configuration; labels contain no internal identifiers; `roundRobin` is described as round-robin distribution; the `leastLoad` label does not promise load or server-stability measurement (scenarios 126–127) | 3 | v1 |
+| REQ-131 | Observatory: `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `subjectSelector` covers only subscription server outbound | U9 (26.11.2026) | Xray Manager | Xray version [Т] | Configuration passes `xray -test`; foreign outbound are not captured; 300 s described as a pause after a set of probes | 3 | v1 |
+| REQ-132 | `direct_on_failure` is a global setting, default `true`; when `true` `fallbackTag` = DIRECT, when `false` = `blackhole`; fail-open and implicit fallback to default outbound are forbidden | U9 (26.11.2026) | Xray Manager, Settings | `fallbackTag` in the target version [Т] | When `false` no VPN-intended traffic exits to DIRECT; Always DIRECT, UDP DIRECT and router traffic are not captured by the balancer rule | 3 | v1 |
+| REQ-133 | Manual selection of one server is an override: immediate apply, balancer restricted to the selected server, no trying the rest; if unavailable — `fallbackTag`. The override is implemented by **narrowing the balancer `selector`** to the pinned server's tag; Xray runtime override (`SetOverrideTarget`) is not used because it bypasses `fallbackTag` (No. 18 §7.4.1). After a successful subscription update the override is preserved if the selected server is found in the new set by exact match of the normalized connection configuration, and is reset to `auto` only when it disappears | U9 (26.11.2026; clarified 26.11.2026, U9-14; mechanism — U9-H1) | Xray Manager, Subscription, UI | REQ-132 | The UI shows whether automatic mode is active or a server is pinned; if the server remained in the subscription — override preserved; if it disappeared — `auto` mode; in the configuration `selector` contains only the pinned server, `SetOverrideTarget` is not called (scenario 109) | 3 | v1 |
+| REQ-033 | WAN L3/link/default route are checked separately from server availability; on WAN loss servers are not treated as guilty | No. 30 (preserved) | Core, Diagnostics | — | `WAN_DOWN` has priority over `FALLBACK_*`; no mass “all servers dead” | 3 | v1 |
+| REQ-165 | The router's own traffic is not intercepted by the VPN application and uses OpenWrt's standard routing; verification is read-only only, without changing UCI, `network`, `firewall`, routes or DNS on the router | U9 (26.11.2026); replaces the previous revision of REQ-035 | Policy, Xray Manager | — | A read-only audit records that local router connections (subscription, probe, tunnel's external connection, DNS upstream) do not enter interception or the balancer; if entry is found implementation stops until a separate decision | 4 | v1 |
+| REQ-166 | Fail-closed invariants of `FALLBACK_BLOCK` (G1–G7, No. 18 §7.3.1): final catch-all rule in `balancerTag`, absence of a DIRECT rule for VPN-intended traffic, non-DIRECT default outbound, `selector` exactly from subscription servers without prefix collisions and without DIRECT/`blackhole`/technical outbound, `fallbackTag=blackhole` when `false` and existence of an outbound with that tag | U9-H (26.11.2026; checks G3–G5 clarified U9-H1) | Xray Manager, Policy, Diagnostics | REQ-132 | Mandatory static checks of the generator: G3 (scenario 113), G4 accounting for tag prefix matching (114), G5 including outbound existence (115), G1–G2 (101); when `false` no intercepted VPN-intended stream exits to DIRECT; `xray -test` passes. After implementation these checks become unit tests of the generator | 3 | v1 |
+| REQ-167 | DNS remains outside Xray and outside `FALLBACK_BLOCK`: the router's standard DNS keeps working when all servers are unavailable; the application does not claim DNS blocking or promise name hiding | U9-H (26.11.2026) | — (boundary), UI | REQ-140, REQ-132 | Scenario 102: VPN traffic blocked, DNS responses arrive; no UI text asserts DNS blocking | 3 | v1 |
+| REQ-168 | Xray state observability (OQ-14, variant B): the only source of outbound data is local gRPC `ObservatoryService.GetOutboundStatus`; listener only on `127.0.0.1`; only `ObservatoryService` in `api.services`; `metrics`, `/debug/vars` and an HTTP listener are not used; access from LAN/WAN is forbidden; no new external application API is created. `servers` are published as received observations with freshness; `fallback` is published only as a computed derived state with an explicit mark, not as a direct observation | U9-H (26.11.2026); OQ-14 closed 27.11.2026 (variant B) | Core, Xray Manager, UI, Diagnostics | REQ-130, REQ-132 | `status` distinguishes absence of results, API call error with Xray running, and engine start/stop failure; listener creation error is treated as start failure (`ENGINE_DOWN`), not `api_error`; no assertion about actual `fallbackTag` use; the listener is unavailable from LAN/WAN; local access recorded by fact (process owner, UID/GID, actual TCP/gRPC connection ability; TCP listeners have no file permissions), protection from local processes is not claimed; statically rejected are empty `api.tag`, empty `api.listen`, `localhost`, IPv6 and `0.0.0.0`, LAN/WAN address, unix socket, invalid port and a service list different from a single `ObservatoryService`; the `observatory` block is mandatory; RPC deadline is 2 s for the whole call without automatic retries; freshness is computed from `last_try_time` by the formula in No. 20 §7.2 (`TTL = T_cycle + grace`, with `N` and mode), mixed freshness by the rules of §7.2 items 1–7; `max_probe_time` is the calculated boundary of one probe's time, not a configuration field (in v26.9.9 the HTTP client timeout is a 5 s constant covering TLS handshake), `probeInterval` is the effective one (v26.9.9 uses 10 s on zero; U9 sets 300 s explicitly), `grace` approved as 2 s: up to 1 s covers second-level truncation of `last_try_time`, the remainder is margin for overhead; this is a design value not confirmed by target-build measurements; estimates are not presented as strict real-time guarantees; on unavailable API `observability=error` with code `unimplemented`/`deadline_exceeded`/`api_error`, not VPN failure; `engine_down` is a process state, not an API error code (scenarios 119–125, 131–143); technical checks remain [Т] | 3 | v1 |
+| REQ-169 | Restart and recovery: one Xray instance, idempotent rules, preservation of `intent` and last-good, `interrupted` for interrupted operations, no automatic DIRECT on failure; uniqueness is ensured by stopping the old process before starting a new one, not by checking a free port (`SO_REUSEPORT`); a failed rollback to last-good for the same reason is not declared successful; `EMERGENCY_DIRECT` is enabled only by a separate explicit emergency action and is not a consequence of a failed rollback | No. 20 §8.1, §8.2 | Core, Policy | REQ-038 | Scenarios 107, 108, 131, 137: after restart no duplicate rules and no second process; on start failure and failed rollback to last-good — `DEGRADED/ENGINE_DOWN`, policy preserved, no unplanned DIRECT, `EMERGENCY_DIRECT` not set, last-good not declared working merely because the file was written (scenario 131 — bind-listener failure and repeated failure for the same reason) | 3 | v1 |
+| REQ-170 | Allowlist-UDP has no DIRECT rule: on missing UDP support by the server there is no silent DIRECT; when all servers are unavailable `fallbackTag` applies | No. 18 §5, §7.3.1 | Xray Manager, Policy | REQ-151, REQ-132 | Scenario 106: behavior recorded, no leak to DIRECT | 3 | v1 |
+| REQ-134 | Subscription auto-update: disabled by default; intervals 6 / 12 / 24 hours, default 24; first scheduled run is after the selected interval (immediate first request not approved), then standard `crond`; manual download is always available; the schedule is not shown in the UI; no own scheduler | U9 (26.11.2026; clarified 26.11.2026) | Subscription, UI | presence of `crond` [Т] | Setting survives reboot; after enabling there is no unplanned immediate request; after an error there is no retry loop | 3 | v1 |
+| REQ-135 | Subscription update: a successful non-empty response atomically replaces the set; error, HTTP error, parse error and 0 servers preserve the previous set | U9 (26.11.2026) | Subscription, Storage | — | The previous set is used after an error; incomplete data is not applied | 3 | v1 |
+| REQ-136 | Display only two Xray logs (`access.log`, `error.log`), `logLevel` with standard values, selection of 20/50/100 lines | U9 (26.11.2026) | Xray Manager, UI | — | System logs and application events are absent from the UI; `logLevel=none` disables both journals | 3 | v1 |
+| REQ-137 | Rotation of the daemon journal and both Xray logs by standard `logrotate`: separate configuration, `daily` + `minsize` (not `size`), fixed 1 MB threshold for each file (O-2, 29.11.2026; not configurable), one compressed archived copy per file, `copytruncate`, without restarting Xray; loss of part of the records in the `copytruncate` window is not denied | U9 (26.11.2026; clarified 26.11.2026) | Package, Xray Manager | `logrotate` in the build, flash space [Т] | Rotation occurs no more than once per day and only when the threshold is exceeded; `size` is not used; both files rotate independently; global `logrotate.conf` is not changed; Xray keeps writing after truncation | 3 | v1 |
+| REQ-138 | Manual log cleanup and a separate delete button are absent | U9 (26.11.2026) | UI | — | No cleanup operations in the UI; volume is regulated by threshold and rotation | 3 | v1 |
+| REQ-139 | Dashboard shows only critical Xray service errors (stopped/crashed, did not start after apply); `error.log` lines do not become an emergency status | U9 (26.11.2026) | Core, UI | — | Server and subscription errors are visible in their own sections | 3 | v1 |
+| REQ-037 | `DISABLED_BY_USER` is not equal to Xray failure or daemon crash; the state is computed from a set of signs (process, configuration, policy, traffic) | D-14 (preserved) | Core | — | Manual shutdown does not produce `DEGRADED` and does not start recovery | 1 | v1 |
+| REQ-038 | On daemon crash the policy is preserved, procd restarts the daemon, rules are not removed | D-14 (preserved) | Core, Policy | — | `kill -9` of the daemon does not break traffic and does not leave the system without rules | 3 | v1 |
+| REQ-039 | General status: normal / connecting / partial failure / critical error / disabled by user / maintenance | specification §7 (preserved) | Core, UI | — | Values are distinguishable in UI and API | 1 | v1 |
 
 ## 4. DNS (U9)
 
-**Актуализация U9.** DNS-подсистема исключена. **Superseded:** REQ-040, REQ-041, REQ-042, REQ-043, REQ-044, REQ-045, REQ-046, REQ-047, REQ-049 (DNS Manager, DoH-цепочки, fallback, перехват 53, блокировка DoT/DoH, NXDOMAIN-фильтрация, TTL). REQ-048 (FakeDNS) остаётся `defer`.
+**U9 actualization.** The DNS subsystem is excluded. **Superseded:** REQ-040, REQ-041, REQ-042, REQ-043, REQ-044, REQ-045, REQ-046, REQ-047, REQ-049 (DNS Manager, DoH chains, fallback, port 53 interception, DoT/DoH blocking, NXDOMAIN filtering, TTL). REQ-048 (FakeDNS) remains `defer`.
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-140 | Все устройства, включая Always DIRECT, используют штатный DNS роутера/OpenWrt; приложение не перехватывает и не переопределяет DNS | U9 (26.11.2026) | — (граница) | — | Ни одна операция приложения не меняет DNS-ответ и upstream | 3 | v1 |
-| REQ-141 | Не создаются: DNS Manager, собственный DNS fallback, `https-dns-proxy` как схема v1, Xray DNS как действующая схема, отдельный DNS-кеш и его инвалидация, DNS-фильтрация, индивидуальная DNS-атрибуция | U9 (26.11.2026) | — | — | В конфигурации и коде нет DNS-подсистемы; в UI нет DNS-настроек | 1 | v1 |
-| REQ-142 | Перед выпуском — неблокирующее напоминание пересмотреть DNS-архитектуру (DoH, Xray native DNS vs `https-dns-proxy`, Google/Cloudflare/Quad9, Yandex для RU/Always DIRECT, ISP DNS как резерв); это перечень для оценки, а не выбор провайдера | U9 (26.11.2026) | Документация, UI (напоминание) | — | Напоминание зафиксировано; альтернативный DNS не внедрён | 0 | v1 (напоминание) |
-| REQ-048 | FakeDNS не реализуется в v1 (отложено) | решение №44 (сохраняется) | — | — | В v1 отсутствует | — | defer |
+| REQ-140 | All devices, including Always DIRECT, use the router's/OpenWrt's standard DNS; the application does not intercept or redefine DNS | U9 (26.11.2026) | — (boundary) | — | No application operation changes a DNS answer or upstream | 3 | v1 |
+| REQ-141 | The following are not created: DNS Manager, own DNS fallback, `https-dns-proxy` as the v1 scheme, Xray DNS as the active scheme, a separate DNS cache and its invalidation, DNS filtering, individual DNS attribution | U9 (26.11.2026) | — | — | No DNS subsystem in configuration and code; no DNS settings in the UI | 1 | v1 |
+| REQ-142 | Before release — a non-blocking reminder to reconsider DNS architecture (DoH, Xray native DNS vs `https-dns-proxy`, Google/Cloudflare/Quad9, Yandex for RU/Always DIRECT, ISP DNS as a reserve); this is a list for evaluation, not a provider choice | U9 (26.11.2026) | Documentation, UI (reminder) | — | The reminder is recorded; alternative DNS is not introduced | 0 | v1 (reminder) |
+| REQ-048 | FakeDNS is not implemented in v1 (deferred) | decision No. 44 (preserved) | — | — | Absent in v1 | — | defer |
 
 ## 5. UDP (U9)
 
-**Актуализация U9.** Три режима UDP и Quick Block удалены. **Superseded:** REQ-050, REQ-051, REQ-052, REQ-053, REQ-054, REQ-055.
+**U9 actualization.** The three UDP modes and Quick Block have been removed. **Superseded:** REQ-050, REQ-051, REQ-052, REQ-053, REQ-054, REQ-055.
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-150 | UDP по умолчанию не направляется в VPN/Xray-туннель; не попавший в allowlist UDP идёт DIRECT и не блокируется firewall | U9 (26.11.2026) | Policy | — | UDP вне allowlist выходит DIRECT; firewall-блокировки UDP нет | 3 | v1 |
-| REQ-151 | Пользователь может разрешить отдельные UDP-порты и диапазоны для отправки через туннель; значения валидируются | U9 (26.11.2026) | Policy, UI | поддержка UDP сервером [Т] | Разрешённые порты уходят в туннель при поддержке сервером; невалидные диапазоны отклоняются | 3 | v1 |
-| REQ-152 | Always DIRECT имеет приоритет над UDP allowlist: для такого устройства весь трафик остаётся DIRECT | U9 (26.11.2026) | Policy | REQ-150, REQ-063 | Устройство Always DIRECT не получает туннель ни для одного UDP-порта | 3 | v1 |
-| REQ-153 | TCP и DNS не меняют своего поведения из-за UDP-правила; отдельного исключения UDP/443 по умолчанию нет | U9 (26.11.2026) | Policy | — | QUIC без allowlist идёт DIRECT; TCP-маршрутизация не меняется | 3 | v1 |
+| REQ-150 | UDP by default is not sent through the VPN/Xray tunnel; UDP not included in the allowlist goes DIRECT and is not blocked by the firewall | U9 (26.11.2026) | Policy | — | UDP outside the allowlist exits DIRECT; no firewall blocking of UDP | 3 | v1 |
+| REQ-151 | The user may allow separate UDP ports and port ranges for sending through the tunnel; values are validated | U9 (26.11.2026) | Policy, UI | server UDP support [Т] | Allowed ports go to the tunnel when supported by the server; invalid ranges are rejected | 3 | v1 |
+| REQ-152 | Always DIRECT has priority over the UDP allowlist: for such a device all traffic remains DIRECT | U9 (26.11.2026) | Policy | REQ-150, REQ-063 | An Always DIRECT device receives no tunnel for any UDP port | 3 | v1 |
+| REQ-153 | TCP and DNS do not change their behavior because of the UDP rule; there is no separate default UDP/443 exception | U9 (26.11.2026) | Policy | — | QUIC without allowlist goes DIRECT; TCP routing is unchanged | 3 | v1 |
 
-## 6. Устройства и группы
+## 6. Devices and groups
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-060 | ID устройства — MAC; источники: DHCP leases, ARP/neigh, Wi-Fi association, bridge FDB | №51 | Device | — | Устройство найдено из каждого источника | 3 | v1 |
-| REQ-061 | Офлайн-устройства сохраняются; авто-объединение MAC запрещено; невидимое устройство не обнаруживается | №52 | Device | — | Новый MAC — новая запись; предупреждение о рандомизации | 3 | v1 |
-| REQ-062 | Ручное объединение MAC с выбором сохраняемых значений; история/статистика объединяются по описанному правилу | №53 | Device | — | После объединения нет «потерянных» данных; правило задокументировано | 3 | v1 |
-| REQ-063 | Режимы устройства: Follow common rules и Always DIRECT; Always DIRECT обходит правила DIRECT/PROXY профиля, UDP-политику и VPN-балансировщик; трафик не блокируется; DNS остаётся штатным DNS роутера | U9 (26.11.2026) | Device, Policy | REQ-152, REQ-022, REQ-154 | Always DIRECT побеждает правила профиля, UDP-allowlist и балансировщик; блокировки нет; UI не обещает DNS-блокировку | 3 | v1 |
-| REQ-064 | Переименование: метка > DHCP hostname; исходные данные, ID, правила, группы, статистика сохраняются | №55 | Device | — | Смена метки не меняет ID и не сбрасывает назначения | 3 | v1 |
-| REQ-065 | Группы: ручное членство, одно устройство в одной группе, без собственных routing rules в v1 | №56 | Device | — | Группа не влияет на маршрутизацию напрямую | 3 | v1 |
-| REQ-066 | Массовые операции через Dry Run, проверку зависимостей и аудит; назначение/снятие профиля; Always DIRECT выше профиля | №57 | Device, API | — | Dry Run не меняет состояние; аудит содержит инициатора | 3 | lite |
-| REQ-067 | Временный DIRECT 5/15/30/60/бессрочно — overlay с таймером и аудитом, не третий режим; бессрочный — `expires=null`, снимается вручную или при смене основного режима; автоматическое превращение в постоянный DIRECT запрещено (**OQ-04 закрыт 24.11.2026, вариант А**) | №57, решение по OQ-04 | Device | — | Таймер снимает overlay; `mode` не меняется; `expires=null` не становится новым режимом; в UI — «временный DIRECT без срока окончания» | 3 | v1 |
-| REQ-068 | Неактивные: 90 дней — кандидаты на очистку, tombstone 30 дней, сущности с зависимостями не удаляются | №57 | Device, Storage | — | Удаление невозможно при назначениях/правилах | 3 | v1 |
+| REQ-060 | Device ID is the MAC; sources: DHCP leases, ARP/neigh, Wi-Fi association, bridge FDB | No. 51 | Device | — | A device is found from each source | 3 | v1 |
+| REQ-061 | Offline devices are preserved; automatic MAC merging is forbidden; an invisible device is not detected | No. 52 | Device | — | A new MAC is a new record; warning about randomization | 3 | v1 |
+| REQ-062 | Manual MAC merging with selection of preserved values; history/statistics are merged by the described rule | No. 53 | Device | — | No “lost” data after merging; the rule is documented | 3 | v1 |
+| REQ-063 | Device modes: Follow common rules and Always DIRECT; Always DIRECT bypasses DIRECT/PROXY profile rules, UDP policy and the VPN balancer; traffic is not blocked; DNS remains the router's standard DNS | U9 (26.11.2026) | Device, Policy | REQ-152, REQ-022, REQ-154 | Always DIRECT wins over profile rules, UDP allowlist and the balancer; no blocking; the UI does not promise DNS blocking | 3 | v1 |
+| REQ-064 | Rename: label > DHCP hostname; original data, ID, rules, groups, statistics are preserved | No. 55 | Device | — | Changing the label does not change the ID and does not reset assignments | 3 | v1 |
+| REQ-065 | Groups: manual membership, one device in one group, no own routing rules in v1 | No. 56 | Device | — | A group does not directly affect routing | 3 | v1 |
+| REQ-066 | Bulk operations through Dry Run, dependency check and audit; assignment/removal of a profile; Always DIRECT above the profile | No. 57 | Device, API | — | Dry Run does not change state; audit contains the initiator | 3 | lite |
+| REQ-067 | Temporary DIRECT for 5/15/30/60/unlimited — overlay with a timer and audit, not a third mode; unlimited — `expires=null`, removed manually or on change of the main mode; automatic conversion to permanent DIRECT is forbidden (**OQ-04 closed 24.11.2026, variant A**) | No. 57, OQ-04 decision | Device | — | The timer removes the overlay; `mode` does not change; `expires=null` does not become a new mode; UI shows “temporary DIRECT without an end date” | 3 | v1 |
+| REQ-068 | Inactive: 90 days — candidates for cleanup, tombstone 30 days, entities with dependencies are not deleted | No. 57 | Device, Storage | — | Deletion is impossible with assignments/rules | 3 | v1 |
 
-## 7. Blocklists — **исключены (superseded U9)**
+## 7. Blocklists — **excluded (superseded U9)**
 
-Собственная подсистема Blocklists в U9 не реализуется и не откладывается. **Superseded, не действуют:** REQ-070, REQ-071, REQ-072, REQ-073, REQ-074, REQ-075, REQ-076, REQ-077, REQ-078, REQ-079, REQ-080, REQ-081, REQ-082, REQ-083, REQ-084, REQ-085, REQ-086, REQ-087, REQ-088.
+The custom Blocklists subsystem is not implemented in U9 and is not retained as a deferred feature. **Superseded, not in force:** REQ-070, REQ-071, REQ-072, REQ-073, REQ-074, REQ-075, REQ-076, REQ-077, REQ-078, REQ-079, REQ-080, REQ-081, REQ-082, REQ-083, REQ-084, REQ-085, REQ-086, REQ-087, REQ-088.
 
-Причины: Blocklists (AdBlock, реклама/трекеры, Malware/Phishing, whitelist, `temp_blocklist_off`, DNS-фильтрация, индивидуальные наборы, статистика, Quick Block) исключены решением владельца U9; P4/User BLOCK и System Protected List также исключены. ID сохранены как история и не переиспользуются.
+Reasons: Blocklists (AdBlock, ads/trackers, Malware/Phishing, whitelist, `temp_blocklist_off`, DNS filtering, individual sets, statistics, Quick Block) are excluded by owner decision U9; P4/User BLOCK and System Protected List are also excluded. IDs are preserved as history and are not reused.
 
-Замена: пользователь ставит специализированные пакеты OpenWrt (Adblock, AdGuard Home) самостоятельно; VPN Manager не является DNS-фильтром. Действующая модель — №18 (L1–L4, без блокирующих уровней).
+Replacement: the user installs specialized OpenWrt packages (Adblock, AdGuard Home) independently; VPN Manager is not a DNS filter. The active model is No. 18 (L1–L4, without blocking levels).
 
-## 8. Диагностика и аудит
+## 8. Diagnostics and audit
 
-**Актуализация U9.** Статистика, аналитический экспорт, общий журнал событий, лента событий и аномалии выведены из v1. **Superseded:** REQ-092, REQ-093, REQ-094, REQ-095, REQ-098 (реестр — §15.1). Действующие требования раздела: REQ-090, REQ-091, REQ-096, REQ-097, REQ-099. Аудит настроек — не журнал событий.
+**U9 actualization.** Statistics, analytics export, the general event log, the event feed and anomalies have been removed from v1. **Superseded:** REQ-092, REQ-093, REQ-094, REQ-095, REQ-098 (registry — §15.1). Active requirements of the section: REQ-090, REQ-091, REQ-096, REQ-097, REQ-099. Audit of settings is not an event log.
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-090 | Внешние сервисные проверки настраиваемые, отдельно DIRECT и PROXY, throttling; один неуспех не меняет маршрутизацию | №67 | Diagnostics | — | Проверка не влияет на failover | 3 | v1 |
-| REQ-091 | Диагностика устройства: эффективная политика, причина, профиль, правила, Always DIRECT, UDP, ошибки и предупреждения; только информирование, без статистики и DNS-состояний | №67 (уточнено U9) | Diagnostics | №18 | Для любого устройства воспроизводимый расчёт | 3 | v1 |
-| REQ-096 | Аудит настроек: старое/новое, время, настройка, источник (LuCI/import/automatic/recovery), результат; маскирование; аудит — не общий журнал событий | №70 | Audit | — | Каждое изменение имеет запись с источником | 3 | v1 |
-| REQ-097 | Undo безопасных изменений с проверкой зависимостей; критический auto-rollback — отдельный механизм | №70 | Transaction, Audit | — | Undo недоступен при зависимостях; откат журналируется | 3 | lite |
-| REQ-099 | Уведомления только внутри VPN Manager (Overview, индикатор, Diagnostics); без event log, Telegram/push/popups | №71 (уточнено U9) | UI | — | Внешних каналов и ленты событий нет | 1 | v1 |
-| REQ-171 | Диагностический экспорт: фиксированный состав, только по подтверждению пользователя, без автоотправки; маскирование IP не считается удалением доменных имён; `access.log` по умолчанию не включается | U9-H (26.11.2026) | Diagnostics | REQ-110 | Предпросмотр показывает состав; имена удаляются отдельно; сетевого получателя и расписания нет | 3 | v1 |
-| REQ-172 | Единственный управляемый экземпляр Xray: запуск только через единственный launcher с kernel `flock(LOCK_EX \| LOCK_NB)` на `/var/run/vpn-manager/xray.lock`, блокировка удерживается через `execve` всё время жизни процесса; второй экземпляр не запускается, работающий не завершается; PID-файл — только диагностика, не блокировка и не доказательство жизни; procd управляет одним instance с утверждённым `respawn 3600 5 5`; после исчерпания retry сервис остаётся остановленным, состояние `DEGRADED/ENGINE_DOWN`, политика сохраняется, DIRECT не включается, причина и факт исчерпания видимы, восстановление — только явным действием | Решения владельца №3 и №4 (27.11.2026); U9-H3 | Core, Xray Manager | REQ-169 | Сценарии 137, 142–152: параллельный запуск не даёт второго процесса; lock освобождается после завершения и повторно захватывается; PID-файл не используется как lock; шестой быстрый отказ прекращает respawn при `DEGRADED/ENGINE_DOWN` и сохранённой политике; после ≥3600 с работы счётчик сбрасывается; сохранение FD через exec, удержание lock Go-процессом и доставка причины отказа приложению — [Т] | 3 | v1 |
+| REQ-090 | External service checks are configurable, separately DIRECT and PROXY, throttled; one failure does not change routing | No. 67 | Diagnostics | — | The check does not affect failover | 3 | v1 |
+| REQ-091 | Device diagnostics: effective policy, reason, profile, rules, Always DIRECT, UDP, errors and warnings; information only, without statistics and DNS states | No. 67 (clarified U9) | Diagnostics | No. 18 | Reproducible calculation for any device | 3 | v1 |
+| REQ-096 | Audit of settings: old/new, time, setting, source (LuCI/import/automatic/recovery), result; masking; audit is not a general event log | No. 70 | Audit | — | Every change has a record with a source | 3 | v1 |
+| REQ-097 | Undo of safe changes with dependency check; critical auto-rollback is a separate mechanism | No. 70 | Transaction, Audit | — | Undo is unavailable with dependencies; rollback is logged | 3 | lite |
+| REQ-099 | Notifications only inside VPN Manager (Overview, indicator, Diagnostics); without event log, Telegram/push/popups | No. 71 (clarified U9) | UI | — | No external channels and no event feed | 1 | v1 |
+| REQ-171 | Diagnostic export: fixed composition, only on user confirmation, no auto-send; masking IP is not considered removal of domain names; `access.log` is not included by default | U9-H (26.11.2026) | Diagnostics | REQ-110 | Preview shows the composition; names are removed separately; no network recipient or schedule | 3 | v1 |
+| REQ-172 | Single managed Xray instance: launch only through the single launcher with kernel `flock(LOCK_EX \| LOCK_NB)` on `/var/run/vpn-manager/xray.lock`, the lock is held through `execve` for the whole process lifetime; a second instance is not launched, a running one is not terminated; the PID file is diagnostics only, not a lock and not proof of life; procd manages one instance with the approved `respawn 3600 5 5`; after retry exhaustion the service remains stopped, state `DEGRADED/ENGINE_DOWN`, policy is preserved, DIRECT is not enabled, the reason and fact of exhaustion are visible, recovery is only by explicit action | Owner decisions No. 3 and No. 4 (27.11.2026); U9-H3 | Core, Xray Manager | REQ-169 | Scenarios 137, 142–152: parallel launch produces no second process; the lock is released after termination and reacquired; the PID file is not used as a lock; the sixth fast failure stops respawn at `DEGRADED/ENGINE_DOWN` with preserved policy; after ≥3600 s of operation the counter resets; preservation of the FD through exec, holding the lock by the Go process and delivery of the failure reason to the application — [Т] | 3 | v1 |
 
-## 9. Надёжность, backup, обновление, безопасность
+## 9. Reliability, backup, update, security
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-100 | JSON-конфигурация: temp + проверка + атомарная замена; schema version и миграции; защита от параллельной записи; при повреждении — последняя валидная копия, иначе safe mode без «придуманной» политики | №72 | Storage | — | Повреждённый файл не приводит к произвольной политике | 1 | v1 |
-| REQ-101 | При reboot восстанавливается намерение; выключенный пользователем VPN не включается; WAN не готов → повтор проверок, не `ACTIVE`; PROXY не уходит в DIRECT молча | №73 | Core | — | Ребут при `intent=disabled` не поднимает VPN | 3 | v1 |
-| REQ-103 | Оптимистическая блокировка конфигурации по версии | №75 | API, Storage | — | Устаревшая запись → `VM_ERR_CONFLICT` | 1 | v1 |
-| REQ-104 | Опасные операции: план, последствия, подтверждение, проверка, аудит; Dry Run тем же валидатором без побочных эффектов | №76 | Transaction, API | — | Dry Run и apply дают одинаковый вердикт | 3 | v1 |
-| REQ-105 | Maintenance Mode: сохраняет конфигурацию и политику, ограничивает операции, при выходе проверяет daemon/Xray/policy; сам не отключает VPN | №76 | Core, UI | — | Вход/выход не меняет политику | 3 | v1 |
-| REQ-106 | Авто-копия перед критическими изменениями + ручной backup/export; лимит копий, единственная рабочая не удаляется; без шифрования с предупреждением; проверка схемы/целостности; Geo не включаются | №77 | Backup | W-08 | Restore невалидного архива отклонён; предупреждение видно | 3 | v1 |
-| REQ-107 | Права: каталог 0700, секреты 0600 root, временные файлы 0600 | №78 | Storage | — | Проверка `ls -l` на устройстве | 3 | v1 |
-| REQ-108 | Self-update: preflight, совместимость, backup, установка, проверка daemon/config/health, rollback бинарников/данных/миграций; без молчаливой смены настроек | №78 | Update | R3-05 | Неудачное обновление возвращает прежнюю версию | 3 | v1 (ограничено) |
-| REQ-109 | Доверие пакетам: официальный источник, проверка версии/архитектуры/целостности; подпись/provenance отложены, риск документирован | №78 | Update | — | Риск в документации; проверка версии и архитектуры есть | 3 | v1 |
-| REQ-110 | Диагностический экспорт вручную, с предпросмотром и маскированием секретов/IP/доменов/идентификаторов | №78 | Diagnostics | — | Автоотправки нет; маскирование проверено | 3 | v1 |
-| REQ-111 | Доступ только admin/root-субъектам, подтверждённым rpcd; ACL rpcd + повторная авторизация; UID root сам по себе прав не даёт; ролевой модели в v1 нет | №78 | API | REQ-014 (W-11 PASSED; технические группы rpcd `read`/`control`/`admin` проверены через `session.grant`; login с ACL-файлом — L-2) | Иных ролей нет; доступ без прав отвергнут | 1 | v1 |
+| REQ-100 | JSON configuration: temp + check + atomic replacement; schema version and migrations; protection from parallel writes; on corruption — the last valid copy, otherwise safe mode without an “invented” policy | No. 72 | Storage | — | A corrupted file does not lead to an arbitrary policy | 1 | v1 |
+| REQ-101 | On reboot the intent is restored; a VPN disabled by the user is not enabled; WAN not ready → repeated checks, not `ACTIVE`; PROXY does not silently go to DIRECT | No. 73 | Core | — | Reboot with `intent=disabled` does not raise VPN | 3 | v1 |
+| REQ-103 | Optimistic configuration locking by version | No. 75 | API, Storage | — | Stale write → `VM_ERR_CONFLICT` | 1 | v1 |
+| REQ-104 | Dangerous operations: plan, consequences, confirmation, check, audit; Dry Run with the same validator without side effects | No. 76 | Transaction, API | — | Dry Run and apply give the same verdict | 3 | v1 |
+| REQ-105 | Maintenance Mode: preserves configuration and policy, limits operations, on exit checks daemon/Xray/policy; does not turn off VPN itself | No. 76 | Core, UI | — | Enter/exit does not change policy | 3 | v1 |
+| REQ-106 | Auto-copy before critical changes + manual backup/export; copy limit, the single working copy is not deleted; without encryption with a warning; schema/integrity check; Geo is not included | No. 77 | Backup | W-08 | Invalid archive restore is rejected; warning is visible | 3 | v1 |
+| REQ-107 | Permissions: directory 0700, secrets 0600 root, temporary files 0600 | No. 78 | Storage | — | Check with `ls -l` on the device | 3 | v1 |
+| REQ-108 | Self-update: preflight, compatibility, backup, installation, daemon/config/health check, rollback of binaries/data/migrations; no silent change of settings | No. 78 | Update | R3-05 | Failed update returns the previous version | 3 | v1 (limited) |
+| REQ-109 | Trust in packages: official source, version/architecture/integrity check; signature/provenance deferred, risk documented | No. 78 | Update | — | Risk is in the documentation; version and architecture checks exist | 3 | v1 |
+| REQ-110 | Diagnostic export manually, with preview and masking of secrets/IP/domains/identifiers | No. 78 | Diagnostics | — | No auto-send; masking verified | 3 | v1 |
+| REQ-111 | Access only for admin/root subjects confirmed by rpcd; rpcd ACL + repeated authorization; UID root alone grants no rights; no role model in v1 | No. 78 | API | REQ-014 (W-11 PASSED; technical groups rpcd `read`/`control`/`admin` verified through `session.grant`; login with ACL file — L-2) | No other roles; access without rights is rejected | 1 | v1 |
 
 ## 10. UI
 
-| ID | Требование | Источник | Модуль | Зависимости | Критерий приёмки | Этап | Класс |
+| ID | Requirement | Source | Module | Dependencies | Acceptance criterion | Stage | Class |
 |---|---|---|---|---|---|---|---|
-| REQ-120 | Шесть вкладок: Overview, Subscriptions & Servers, Devices, Routing, Diagnostics, System; отдельной вкладки DNS нет (DNS — штатный) | U9 (26.11.2026) | UI | — | Ровно шесть; разделов Blocklists и DNS-настроек нет | 1 | v1 |
-| REQ-121 | Постоянный верхний статус (компактный на мобильных); один источник истины для настройки; элементов Quick Block нет | U9 (26.11.2026) | UI | — | Нет двух управляющих элементов одной настройки; Quick Block отсутствует | 1 | v1 |
-| REQ-122 | Saved / Applied / Pending reconnect; предупреждение перед прерыванием; оценка времени только после измерений; audit trail | №81 | UI | W-04 | Состояния различимы; оценок без замеров нет | 1 | v1 |
-| REQ-123 | Адаптивные интервалы обновления: 2–5 с / ~5 с / 5–10 с / 30–60 с | №76 | UI | W-13 | Интервалы соответствуют статусу; нет лишних опросов | 3 | meas |
-| REQ-124 | Список серверов показывает то, что сообщает Xray через gRPC `ObservatoryService` (доступность, delay, время последней проверки), выбранную стратегию и закреплённый сервер; ping влияет на выбор только при стратегии «По минимальному пингу» (`leastPing`), в остальных режимах выбор определяет выбранная стратегия Xray; при отсутствии свежих данных — «Неизвестно», а не «доступен»/«недоступен»; ручная проверка не меняет стратегию и не закрепляет сервер | U9 (26.11.2026; уточнено 26.11.2026; источник данных — OQ-14 вариант B, 27.11.2026) | UI, Xray Manager, Diagnostics | REQ-168 | Нет отображения устаревшего ping как актуального; выбор выполняет Xray; список не выдаёт отсутствие данных за недоступность (сценарии 122, 129) | 3 | v1 |
+| REQ-120 | Six tabs: Overview, Subscriptions & Servers, Devices, Routing, Diagnostics, System; no separate DNS tab (DNS is standard) | U9 (26.11.2026) | UI | — | Exactly six; no Blocklists and DNS settings sections | 1 | v1 |
+| REQ-121 | Permanent top status (compact on mobile); one source of truth for a setting; no Quick Block elements | U9 (26.11.2026) | UI | — | No two controls for one setting; Quick Block absent | 1 | v1 |
+| REQ-122 | Saved / Applied / Pending reconnect; warning before interruption; time estimates only after measurements; audit trail | No. 81 | UI | W-04 | States are distinguishable; no estimates without measurements | 1 | v1 |
+| REQ-123 | Adaptive update intervals: 2–5 s / ~5 s / 5–10 s / 30–60 s | No. 76 | UI | W-13 | Intervals match status; no excessive polling | 3 | meas |
+| REQ-124 | The server list shows what Xray reports through gRPC `ObservatoryService` (availability, delay, time of last check), the selected strategy and the pinned server; ping affects selection only with the “By minimum ping” strategy (`leastPing`), in other modes selection is determined by the selected Xray strategy; when there are no fresh data — “Unknown”, not “available”/“unavailable”; a manual check does not change the strategy and does not pin a server | U9 (26.11.2026; clarified 26.11.2026; data source — OQ-14 variant B, 27.11.2026) | UI, Xray Manager, Diagnostics | REQ-168 | No display of stale ping as current; selection is performed by Xray; the list does not treat absence of data as unavailability (scenarios 122, 129) | 3 | v1 |
 
-**Актуализация (U9-H3).** Источник данных утверждён: OQ-14, вариант B — локальный gRPC `ObservatoryService.GetOutboundStatus`. REQ-124 выполняется по полученным данным: доступность и `delay` показываются со временем проверки и признаком свежести; при отсутствии свежих данных — «Неизвестно», а не «доступен»/«недоступен». Собственная проба не создаётся. Прежняя формулировка «до решения владельца UI показывает „Неизвестно“ и не выводит ping» относится к периоду до 27.11.2026 и более не действует.
----
-
-## 11. Сводка матрицы (до U9; действующие — §15–§16)
-
-| Класс | Кол-во | Комментарий |
-|---|---|---|
-| v1 | 93 | Обязательно для первой версии (включая REQ-011, 025, 028, 029, 049, 124, 039 с уточняющими пометками) |
-| lite | 7 | Облегчённая реализация (REQ-047, 066, 082, 085, 092, 097, 098) |
-| meas | 5 | Требует измерений до включения (REQ-002, 046, 084, 088, 123) |
-| defer | 1 | FakeDNS (REQ-048); IPv6 Guard/детект в v1 отсутствуют по ТЗ §5 |
-| **Всего** | **106** | Каждое требование имеет критерий приёмки и этап |
-
-Разбивка по этапам (ТЗ §16):
-
-| Этап | Требования | Смысл |
-|---|---|---|
-| 0 | REQ-011, 025, 039 | Документация, решения, открытые вопросы |
-| 1 | REQ-001, 003–006, 014, 037, 039, 100, 103, 111, 120–122 | Skeleton: структура, API, ACL, модели, журналирование — без реальных маршрутов/nft/DNS/Xray |
-| 2 | — (тесты skeleton) | Локальная разработка и эмуляция |
-| 3 | Основная масса сетевых и UI-требований | Контролируемые сетевые функции, каждое окно — отдельно |
-| 4 | REQ-002, 084, 088, 123 + все [Т] | Тесты на AX3000T по утверждённым планам |
-
-### 11.1 Машинная и ручная сверка матрицы (второе ревью, 23.11.2026)
-
-| Проверка | Команда/метод | Результат |
-|---|---|---|
-| Число определений требований | `grep -cE '^\| REQ-[0-9]{3}'` по таблицам §1–§10 (до §11) | **106** — совпадает с заявленным (добавлены REQ-028, 029, 049, 124) |
-| Уникальные REQ-ID | `sort -u` по определениям | **106**, дублей определений нет |
-| Дубликаты в файле | `uniq -d` | 7 совпадений — это **перекрёстные ссылки** в таблице §12 (REQ-002, 012, 032, 046, 084, 088, 123), а не вторые определения |
-| Ссылки из №22 и №23 | сравнение множеств | все REQ-ID из №22/№23 существуют в матрице |
-| Ссылки на несуществующие REQ | `comm -13` | найдена одна: REQ-054 ссылалась на несуществующий REQ-058 → исправлено на REQ-050, REQ-053 |
-| Классы v1/lite/meas/defer | подсчёт по столбцу «Класс» | v1 **93** (90 чистых + 3 с уточнением), lite **7**, meas **5**, defer **1** = 106 |
-| Соответствие этапам ТЗ §16 | сверка столбца «Этап» с §16 | этапы 0, 1, 3, 4 заполнены; этап 2 — тесты skeleton — требований не требует |
-| Пробелы в нумерации | перечень ID | пропуски (016–019, 028–029, 049, 056–059, 067, 086–089, 112–119 и др.) — следствие отказа от добавления новых требований при ревью, а не потеря строк |
-
-**Ограничение:** проверка машинная по разметке Markdown; смысловое соответствие каждого требования разделу ТЗ проверено выборочно (все строки, затронутые замечаниями ревью) и не перепроверялось построчно повторно.
+**Actualization (U9-H3).** The data source is approved: OQ-14, variant B — local gRPC `ObservatoryService.GetOutboundStatus`. REQ-124 is implemented from received data: availability and `delay` are shown with check time and freshness indicator; when there are no fresh data — “Unknown”, not “available”/“unavailable”. No own probe is created. The previous wording “until the owner's decision the UI shows ‘Unknown’ and does not display ping” refers to the period before 27.11.2026 and is no longer in force.
 
 ---
 
-## 12. Требования, зависящие от измерений (не выдавать за подтверждённые)
+## 11. Matrix summary (before U9; active — §15–§16)
 
-| Требование | Параметр | Чем измеряется | Что изменится при отрицательном результате |
+| Class | Count | Comment |
+|---|---|---|
+| v1 | 93 | Mandatory for the first version (including REQ-011, 025, 028, 029, 049, 124, 039 with clarifying notes) |
+| lite | 7 | Reduced implementation (REQ-047, 066, 082, 085, 092, 097, 098) |
+| meas | 5 | Requires measurements before enabling (REQ-002, 046, 084, 088, 123) |
+| defer | 1 | FakeDNS (REQ-048); IPv6 Guard/detection absent from v1 by specification §5 |
+| **Total** | **106** | Every requirement has an acceptance criterion and a stage |
+
+Stage breakdown (specification §16):
+
+| Stage | Requirements | Meaning |
+|---|---|---|
+| 0 | REQ-011, 025, 039 | Documentation, decisions, open questions |
+| 1 | REQ-001, 003–006, 014, 037, 039, 100, 103, 111, 120–122 | Skeleton: structure, API, ACL, models, logging — without real routes/nft/DNS/Xray |
+| 2 | — (skeleton tests) | Local development and emulation |
+| 3 | Most network and UI requirements | Controlled network functions, each window separately |
+| 4 | REQ-002, 084, 088, 123 + all [Т] | Tests on AX3000T under approved plans |
+
+### 11.1 Machine and manual matrix check (second review, 23.11.2026)
+
+| Check | Command/method | Result |
+|---|---|---|
+| Number of requirement definitions | `grep -cE '^\| REQ-[0-9]{3}'` over tables §1–§10 (before §11) | **106** — matches the stated value (REQ-028, 029, 049, 124 added) |
+| Unique REQ IDs | `sort -u` over definitions | **106**, no duplicate definitions |
+| Duplicates in the file | `uniq -d` | 7 matches are **cross-references** in the §12 table (REQ-002, 012, 032, 046, 084, 088, 123), not second definitions |
+| References from No. 22 and No. 23 | set comparison | all REQ IDs from No. 22/No. 23 exist in the matrix |
+| References to non-existent REQs | `comm -13` | one found: REQ-054 referenced non-existent REQ-058 → corrected to REQ-050, REQ-053 |
+| Classes v1/lite/meas/defer | count by “Class” column | v1 **93** (90 clean + 3 with clarification), lite **7**, meas **5**, defer **1** = 106 |
+| Correspondence to stages of specification §16 | check of the “Stage” column against §16 | stages 0, 1, 3, 4 are filled; stage 2 — skeleton tests — requires no requirements |
+| Gaps in numbering | list of IDs | gaps (016–019, 028–029, 049, 056–059, 067, 086–089, 112–119 etc.) are the result of refusing to add new requirements during review, not lost rows |
+
+**Limitation:** the check is machine-based over Markdown markup; semantic correspondence of each requirement to the specification section was checked selectively (all rows affected by review comments) and was not rechecked line by line.
+
+---
+
+## 12. Requirements depending on measurements (do not present as confirmed)
+
+| Requirement | Parameter | Measured by | What changes on a negative result |
 |---|---|---|---|
-| REQ-002 | Лимиты RAM/CPU/Flash | W-03, W-09 | Лимиты сущностей и частота опроса снижаются |
-| REQ-012 | Свободные mark/table/priority | preflight (read-only) | Выбираются другие значения; политика не меняется |
-| REQ-130/REQ-131 | Поддержка `observatory`, `probeUrl`, `enableConcurrency`, четырёх стратегий и точная периодика циклов | W-03 | При отсутствии функции часть реализации останавливается до отдельного решения; собственный менеджер не вводится |
-| REQ-132 | Поддержка `fallbackTag` и outbound `blackhole` | W-03 | При отсутствии — остановка реализации отказа без fail-open |
-| REQ-137 | `logrotate`: пакет, `daily` + `minsize`, `copytruncate`, место на flash | W-15 | Пакет есть в официальном feed; при невозможности установки — отдельное решение, собственная ротация не создаётся |
-| REQ-134 | Наличие штатного `crond` и пригодного расписания | проверка сборки | При отсутствии — автообновление не включается; собственный планировщик не создаётся |
-| REQ-123 | Интервалы UI | W-13 | Интервалы увеличиваются |
+| REQ-002 | RAM/CPU/Flash limits | W-03, W-09 | Entity limits and polling frequency are reduced |
+| REQ-012 | Free mark/table/priority values | preflight (read-only) | Other values are chosen; policy does not change |
+| REQ-130/REQ-131 | Support for `observatory`, `probeUrl`, `enableConcurrency`, four strategies and exact cycle periodicity | W-03 | If the function is absent, part of the implementation stops until a separate decision; no own manager is introduced |
+| REQ-132 | Support for `fallbackTag` and outbound `blackhole` | W-03 | If absent — stop of the failure implementation without fail-open |
+| REQ-137 | `logrotate`: package, `daily` + `minsize`, `copytruncate`, flash space | W-15 | The package exists in the official feed; if installation is impossible — a separate decision, no own rotation is created |
+| REQ-134 | Presence of standard `crond` and a suitable schedule | build check | If absent — auto-update is not enabled; no own scheduler is created |
+| REQ-123 | UI intervals | W-13 | Intervals are increased |
 
 ---
 
-## 13. Критерии приёмки ТЗ §19 — чем подтверждаются
+## 13. Acceptance criteria of specification §19 — what confirms them
 
-| Критерий ТЗ | Чем подтверждается в этом пакете |
+| Specification criterion | Confirmed in this package by |
 |---|---|
-| Все решения №1–82 учтены или отмечены как конфликтующие | №16 (82 строки) + №21 (C3-xx, OQ-xx); сверка номеров — №16 §4 |
-| Нет самостоятельного изменения утверждённой архитектуры | №15 §3.2: каждое изменение атрибутировано разделом ТЗ |
-| У каждого модуля один владелец зоны | №10 §9, №11 §15 |
-| Для новых функций есть зависимости, ограничения и критерии | №17 (эта таблица), №22 |
-| Неподтверждённое помечено | статусы [Т] в №10–№23; открытых [О] нет — все OQ закрыты 24.11.2026 |
-| Нет реализации, сборки, установки, изменения роутера, тестов | отчёт: ни одна команда на устройстве не выполнялась |
-| Старый проект и файлы роутера не изменены | `router/`, `reports/` не трогались; внесены в `.gitignore` |
-| Секретов в документации и Git нет | проверка шаблонов секретов; `.gitignore` исключает дампы и вложения |
-| Документы согласованы, README ссылается на все актуальные | №0 (32 документа), перекрёстные ссылки проверены |
+| All decisions No. 1–82 are accounted for or marked as conflicting | No. 16 (82 rows) + No. 21 (C3-xx, OQ-xx); number check — No. 16 §4 |
+| No independent change of the approved architecture | No. 15 §3.2: every change is attributed to a specification section |
+| One owner of the zone per module | No. 10 §9, No. 11 §15 |
+| For new functions there are dependencies, constraints and criteria | No. 17 (this table), No. 22 |
+| Unconfirmed items are marked | statuses [Т] in No. 10–No. 23; no open [О] — all OQs closed 24.11.2026 |
+| No implementation, build, installation, router change, tests | report: no command was executed on the device |
+| The old project and router files are unchanged | `router/`, `reports/` were not touched; added to `.gitignore` |
+| No secrets in documentation and Git | check of secret templates; `.gitignore` excludes dumps and attachments |
+| Documents are consistent, README references all current ones | No. 0 (32 documents), cross-references checked |
 
 ---
 
-## 14. Трассировка решений владельца 24.11.2026 (OQ-01…OQ-13) — **история; часть требований superseded U9**
+## 14. Traceability of owner decisions 24.11.2026 (OQ-01…OQ-13) — **history; part of the requirements superseded by U9**
 
-Таблица показывает, где решение было закреплено на 24.11.2026. Требования, помеченные superseded в §15, для действующей архитектуры не используются; действующие требования U9 — §16.
+The table shows where the decision was recorded on 24.11.2026. Requirements marked superseded in §15 are not used for the active architecture; active U9 requirements are §16.
 
-| OQ | Требования | Где детали |
+| OQ | Requirements | Where details are |
 |---|---|---|
-| OQ-01 | REQ-010, REQ-011 | №5 D-01, №22 §5, №23 W-01 |
-| OQ-02 | — (мета-решение о нумерации, не функциональное требование) | №16 §4 |
-| OQ-03 | REQ-024, REQ-025 | №13 §3 |
-| OQ-04 | REQ-067, REQ-080 | №18 §4, №20 §6 |
-| OQ-05 | REQ-079, REQ-081 | №18 §3.0, №19 §6 |
-| OQ-06 | REQ-052, REQ-053, REQ-054 | №18 §6 |
-| OQ-07 | REQ-085 | №19 §6, №23 W-14 |
-| OQ-08 | REQ-049, REQ-073, REQ-075 | №18 §5, №19 §6.2 |
-| OQ-09 | REQ-063, REQ-078, REQ-080 | №18 §3.0/§4, №19 §6.1 |
-| OQ-10 | REQ-026 | №12 §9 |
-| OQ-11 | REQ-014, REQ-111 | №12 §9 |
-| OQ-12 | REQ-028 | №20 §2 |
-| OQ-13 | REQ-029, REQ-036, REQ-124, REQ-032 | №20 §2.1/§3/§11/§12 |
+| OQ-01 | REQ-010, REQ-011 | No. 5 D-01, No. 22 §5, No. 23 W-01 |
+| OQ-02 | — (meta-decision on numbering, not a functional requirement) | No. 16 §4 |
+| OQ-03 | REQ-024, REQ-025 | No. 13 §3 |
+| OQ-04 | REQ-067, REQ-080 | No. 18 §4, No. 20 §6 |
+| OQ-05 | REQ-079, REQ-081 | No. 18 §3.0, No. 19 §6 |
+| OQ-06 | REQ-052, REQ-053, REQ-054 | No. 18 §6 |
+| OQ-07 | REQ-085 | No. 19 §6, No. 23 W-14 |
+| OQ-08 | REQ-049, REQ-073, REQ-075 | No. 18 §5, No. 19 §6.2 |
+| OQ-09 | REQ-063, REQ-078, REQ-080 | No. 18 §3.0/§4, No. 19 §6.1 |
+| OQ-10 | REQ-026 | No. 12 §9 |
+| OQ-11 | REQ-014, REQ-111 | No. 12 §9 |
+| OQ-12 | REQ-028 | No. 20 §2 |
+| OQ-13 | REQ-029, REQ-036, REQ-124, REQ-032 | No. 20 §2.1/§3/§11/§12 |
 
-**C3-15 (закрыто 24.11.2026, вариант Б):** REQ-029/REQ-032, D-02 в №14 §1.1, №20 §2.1/§3/§11/§12, сценарии 42–44 в №23. Отдельного OQ-номера C3-15 не имеет.
+**C3-15 (closed 24.11.2026, variant B):** REQ-029/REQ-032, D-02 in No. 14 §1.1, No. 20 §2.1/§3/§11/§12, scenarios 42–44 in No. 23. C3-15 has no separate OQ number.
 
-**Корректирующий diff 24.11.2026 (R-01…R-10), история U8 (часть формулировок заменена U9):** R-01 — P4 выше P1 (REQ-022/063/078); R-02/R-04 — `last_working_server` и разделение `server_health`/`excluded` (REQ-029/032); R-06 — P0 не доказан до технического gate (REQ-035); R-07 — TTL отрицательного ответа не определён (REQ-049); R-05 — существующие UDP-сессии остаются открытым вопросом (REQ-029, №21 §8).
+**Corrective diff 24.11.2026 (R-01…R-10), U8 history (part of wording replaced by U9):** R-01 — P4 above P1 (REQ-022/063/078); R-02/R-04 — `last_working_server` and separation of `server_health`/`excluded` (REQ-029/032); R-06 — P0 not proven until the technical gate (REQ-035); R-07 — negative-answer TTL undefined (REQ-049); R-05 — existing UDP sessions remain an open question (REQ-029, No. 21 §8).
 
-**Ограничение:** трассировка показывает, где решение закреплено в требованиях; она не означает, что поведение реализовано или проверено на устройстве.
+**Limitation:** traceability shows where the decision was recorded in requirements; it does not mean the behavior is implemented or verified on the device.
 
 ---
 
-## 15. Реестр superseded (U9, 26.11.2026)
+## 15. Superseded registry (U9, 26.11.2026)
 
-Требования ниже **не действуют**. ID сохранены, не переиспользуются и не перенумеровываются.
+The requirements below **are not in force**. IDs are preserved, not reused and not renumbered.
 
-| Группа | ID | Причина | Замена |
+| Group | ID | Reason | Replacement |
 |---|---|---|---|
-| Blocklists и связанное | REQ-070…REQ-088 | подсистема исключена полностью | нет (внешние пакеты OpenWrt) |
-| P0 как подсистема | REQ-035 (прежняя редакция) | подсистемы нет | REQ-165 |
-| DNS Manager и цепочки | REQ-040…REQ-047, REQ-049 | DNS — штатный DNS роутера | REQ-140…REQ-142 |
-| Quick Block и режимы UDP | REQ-050…REQ-055 | модель заменена | REQ-150…REQ-153 |
-| Собственный failover | REQ-029…REQ-032, REQ-034, REQ-036 | заменён Observatory и стратегиями | REQ-130…REQ-133 |
-| Сопоставление серверов | REQ-025 (прежняя редакция) | не выполняется | REQ-024/REQ-025 в редакции U9 |
-| Per-device `proxy_fallback` | входило в REQ-029/REQ-036 | глобальный `direct_on_failure` | REQ-132 |
+| Blocklists and related | REQ-070…REQ-088 | subsystem excluded entirely | none (external OpenWrt packages) |
+| P0 as a subsystem | REQ-035 (previous revision) | no subsystem | REQ-165 |
+| DNS Manager and chains | REQ-040…REQ-047, REQ-049 | DNS is the router's standard DNS | REQ-140…REQ-142 |
+| Quick Block and UDP modes | REQ-050…REQ-055 | model replaced | REQ-150…REQ-153 |
+| Custom failover | REQ-029…REQ-032, REQ-034, REQ-036 | replaced by Observatory and strategies | REQ-130…REQ-133 |
+| Server matching | REQ-025 (previous revision) | not performed | REQ-024/REQ-025 in the U9 revision |
+| Per-device `proxy_fallback` | included in REQ-029/REQ-036 | global `direct_on_failure` | REQ-132 |
 
+### 15.1 Registry by ID
 
-### 15.1 Реестр по ID
+Every ID has a status record; active requirements are §3–§4, §16.
 
-Каждый ID имеет запись о статусе; действующие требования — §3–§4, §16.
-
-| ID | Статус | Что было | Замена |
+| ID | Status | What it was | Replacement |
 |---|---|---|---|
-| REQ-029 | superseded | собственный failover и fallback-состояние | REQ-130…REQ-133 |
-| REQ-030 | superseded | preferred/active собственного failover | REQ-130…REQ-133 |
-| REQ-031 | superseded | авто-переключение серверов | REQ-130…REQ-133 |
-| REQ-032 | superseded | пороги 2/3 отказа и `server_health` | REQ-130…REQ-133 |
-| REQ-034 | superseded | сервисные пробы как критерий отказа | REQ-130…REQ-133 |
+| REQ-029 | superseded | custom failover and fallback state | REQ-130…REQ-133 |
+| REQ-030 | superseded | preferred/active of custom failover | REQ-130…REQ-133 |
+| REQ-031 | superseded | automatic server switching | REQ-130…REQ-133 |
+| REQ-032 | superseded | 2/3-failure thresholds and `server_health` | REQ-130…REQ-133 |
+| REQ-034 | superseded | service probes as a failure criterion | REQ-130…REQ-133 |
 | REQ-036 | superseded | per-device `PROXY_FALLBACK_DIRECT` | REQ-130…REQ-133 |
-| REQ-035 | superseded | P0 как подсистема (прежняя редакция) | REQ-165 |
-| REQ-040 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-041 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-042 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-043 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-044 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-045 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-046 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-047 | superseded | DNS Manager и DNS-цепочки | REQ-140…REQ-142 |
-| REQ-049 | superseded | NXDOMAIN-фильтрация, TTL и инвалидация кеша | REQ-140…REQ-142 |
-| REQ-050 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-051 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-052 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-053 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-054 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-055 | superseded | Quick Block и три режима UDP | REQ-150…REQ-153 |
-| REQ-070 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-071 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-072 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-073 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-074 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-075 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-076 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-077 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-078 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-079 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-080 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-081 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-082 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-083 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-084 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-085 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-086 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-087 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-088 | superseded | Blocklists и связанные функции | нет (внешние пакеты OpenWrt) |
-| REQ-092 | superseded | статистика трафика | нет (defer, вне v1) |
-| REQ-093 | superseded | хранение и агрегирование статистики | нет (defer, вне v1) |
-| REQ-094 | superseded | аналитический экспорт CSV/JSON | нет (defer, вне v1) |
-| REQ-095 | superseded | журнал событий RAM-first и Flash | нет (defer, вне v1) |
-| REQ-098 | superseded | аномалии по порогам | нет (defer, вне v1) |
-| REQ-102 | superseded | мониторинг RAM/CPU/conntrack | нет (defer, вне v1) |
+| REQ-035 | superseded | P0 as a subsystem (previous revision) | REQ-165 |
+| REQ-040 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-041 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-042 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-043 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-044 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-045 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-046 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-047 | superseded | DNS Manager and DNS chains | REQ-140…REQ-142 |
+| REQ-049 | superseded | NXDOMAIN filtering, TTL and cache invalidation | REQ-140…REQ-142 |
+| REQ-050 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-051 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-052 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-053 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-054 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-055 | superseded | Quick Block and three UDP modes | REQ-150…REQ-153 |
+| REQ-070 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-071 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-072 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-073 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-074 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-075 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-076 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-077 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-078 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-079 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-080 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-081 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-082 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-083 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-084 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-085 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-086 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-087 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-088 | superseded | Blocklists and related functions | none (external OpenWrt packages) |
+| REQ-092 | superseded | traffic statistics | none (defer, outside v1) |
+| REQ-093 | superseded | storage and aggregation of statistics | none (defer, outside v1) |
+| REQ-094 | superseded | analytics export CSV/JSON | none (defer, outside v1) |
+| REQ-095 | superseded | RAM-first event log and Flash | none (defer, outside v1) |
+| REQ-098 | superseded | anomalies by thresholds | none (defer, outside v1) |
+| REQ-102 | superseded | RAM/CPU/conntrack monitoring | none (defer, outside v1) |
 
-Сохранены без изменения смысла: REQ-001…REQ-007, REQ-009…REQ-023, REQ-026…REQ-028, REQ-033, REQ-037…REQ-039, REQ-048, REQ-060…REQ-068, REQ-090…REQ-111, REQ-122, REQ-123.
+Preserved without change of meaning: REQ-001…REQ-007, REQ-009…REQ-023, REQ-026…REQ-028, REQ-033, REQ-037…REQ-039, REQ-048, REQ-060…REQ-068, REQ-090…REQ-111, REQ-122, REQ-123.
 
-## 16. Требования U9 (действующие)
+## 16. U9 requirements (active)
 
-| ID | Требование | Класс | Этап |
+| ID | Requirement | Class | Stage |
 |---|---|---|---|
-| REQ-130 | Четыре стратегии Xray в одном списке; `random` по умолчанию; без приоритетного списка | v1 | 3 |
-| REQ-131 | Observatory: `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl` (декодер принимает и `probeURL`), корректный префикс селектора | v1 | 3 |
-| REQ-132 | `direct_on_failure` по умолчанию `true`; при `false` — `blackhole`; без fail-open | v1 | 3 |
-| REQ-133 | Ручной override одного сервера; сохраняется, если сервер остался в подписке, сбрасывается только при исчезновении | v1 | 3 |
-| REQ-134 | Автообновление: выключено по умолчанию; 6 / 12 / 24 часа; первый запуск по интервалу; `crond`; расписание не в UI | v1 | 3 |
-| REQ-135 | Атомарная замена подписки; сохранение предыдущего набора при ошибке/пустом ответе | v1 | 3 |
-| REQ-136 | Два Xray-лога, `logLevel`, 20/50/100 строк | v1 | 3 |
-| REQ-137 | `logrotate`: `daily` + `minsize`, фиксированный порог 1 MB для журнала демона и двух Xray-логов (O-2), `rotate 1`, сжатие, `copytruncate` | v1 | 3 |
-| REQ-138 | Ручной очистки логов нет | v1 | 3 |
-| REQ-139 | Dashboard — только критические ошибки Xray | v1 | 3 |
-| REQ-140 | Штатный DNS роутера для всех устройств | v1 | 3 |
-| REQ-141 | DNS-подсистемы, фильтрации и атрибуции нет | v1 | 1 |
-| REQ-142 | Неблокирующее напоминание пересмотреть DNS перед выпуском | v1 | 0 |
-| REQ-150 | UDP по умолчанию DIRECT, без firewall-блокировки | v1 | 3 |
-| REQ-151 | UDP allowlist портов/диапазонов | v1 | 3 |
-| REQ-152 | Always DIRECT выше UDP allowlist | v1 | 3 |
-| REQ-153 | TCP и DNS не меняются из-за UDP-правила | v1 | 3 |
-| REQ-154 | Модель L1–L4 (№18) и Dry Run с кодами конфликтов U9 | v1 | 3 |
-| REQ-160 | Два Xray-лога отображаются; ручной очистки нет (объединяет REQ-136/REQ-138 в трассировке) | v1 | 3 |
-| REQ-161 | Порог размера фиксирован (1 MB, O-2) и пользователем не задаётся; `get_rotation` только чтение, `set_rotation` отсутствует; порог — не жёсткий лимит в реальном времени | v1 | 3 |
-| REQ-162 | Ровно одна сжатая архивная копия на файл; число архивов не настраивается | v1 | 3 |
-| REQ-163 | Ошибка ротации не повреждает лог и не останавливает Xray; фиксируется в диагностике | v1 | 3 |
-| REQ-164 | Мониторинг RAM/CPU/conntrack, лента событий, Telegram, аналитика в v1 не реализуются (defer; отдельное решение) | defer | — |
-| REQ-165 | Собственный трафик роутера не перехватывается VPN-приложением; штатная маршрутизация OpenWrt; проверка только read-only | v1 | 4 |
-| REQ-166 | Fail-closed инварианты `FALLBACK_BLOCK` G1–G7 | v1 | 3 |
-| REQ-167 | DNS вне Xray и вне `FALLBACK_BLOCK`; нет заявлений о блокировке DNS | v1 | 3 |
-| REQ-168 | Наблюдаемость состояния Xray из локального gRPC (`ObservatoryService`); `fallback` — производное; отказ запуска отделён от ошибки API | v1 | 3 |
-| REQ-169 | Рестарт: один экземпляр, идемпотентные правила, `intent`, last-good, без автоматического DIRECT | v1 | 3 |
-| REQ-170 | Allowlist-UDP без DIRECT-правила; нет молчаливого DIRECT при отсутствии поддержки UDP | v1 | 3 |
-| REQ-171 | Состав диагностического экспорта, подтверждение пользователя, маскирование имён отдельно от IP | v1 | 3 |
-| REQ-172 | Singleton Xray через единственный launcher и `flock`; PID-файл только для диагностики; `respawn 3600 5 5` и поведение после исчерпания retry | v1 | 3 |
+| REQ-130 | Four Xray strategies in one list; `random` by default; no priority list | v1 | 3 |
+| REQ-131 | Observatory: `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl` (the decoder also accepts `probeURL`), correct selector prefix | v1 | 3 |
+| REQ-132 | `direct_on_failure` default `true`; when `false` — `blackhole`; no fail-open | v1 | 3 |
+| REQ-133 | Manual override of one server; preserved if the server remained in the subscription, reset only when it disappears | v1 | 3 |
+| REQ-134 | Auto-update: disabled by default; 6 / 12 / 24 hours; first run by interval; `crond`; schedule not in UI | v1 | 3 |
+| REQ-135 | Atomic subscription replacement; preservation of the previous set on error/empty response | v1 | 3 |
+| REQ-136 | Two Xray logs, `logLevel`, 20/50/100 lines | v1 | 3 |
+| REQ-137 | `logrotate`: `daily` + `minsize`, fixed 1 MB threshold for the daemon journal and two Xray logs (O-2), `rotate 1`, compression, `copytruncate` | v1 | 3 |
+| REQ-138 | No manual log cleanup | v1 | 3 |
+| REQ-139 | Dashboard — only critical Xray errors | v1 | 3 |
+| REQ-140 | Router's standard DNS for all devices | v1 | 3 |
+| REQ-141 | No DNS subsystem, filtering or attribution | v1 | 1 |
+| REQ-142 | Non-blocking reminder to reconsider DNS before release | v1 | 0 |
+| REQ-150 | UDP by default DIRECT, without firewall blocking | v1 | 3 |
+| REQ-151 | UDP allowlist of ports/ranges | v1 | 3 |
+| REQ-152 | Always DIRECT above UDP allowlist | v1 | 3 |
+| REQ-153 | TCP and DNS do not change because of the UDP rule | v1 | 3 |
+| REQ-154 | Model L1–L4 (No. 18) and Dry Run with U9 conflict codes | v1 | 3 |
+| REQ-160 | Two Xray logs are displayed; no manual cleanup (combines REQ-136/REQ-138 in traceability) | v1 | 3 |
+| REQ-161 | Size threshold is fixed (1 MB, O-2) and not set by the user; `get_rotation` read-only, `set_rotation` absent; threshold is not a hard real-time limit | v1 | 3 |
+| REQ-162 | Exactly one compressed archived copy per file; number of archives is not configurable | v1 | 3 |
+| REQ-163 | Rotation error does not damage the log and does not stop Xray; recorded in diagnostics | v1 | 3 |
+| REQ-164 | Monitoring of RAM/CPU/conntrack, event feed, Telegram, analytics are not implemented in v1 (defer; separate decision) | defer | — |
+| REQ-165 | The router's own traffic is not intercepted by the VPN application; standard OpenWrt routing; verification read-only only | v1 | 4 |
+| REQ-166 | Fail-closed invariants `FALLBACK_BLOCK` G1–G7 | v1 | 3 |
+| REQ-167 | DNS outside Xray and outside `FALLBACK_BLOCK`; no claims about DNS blocking | v1 | 3 |
+| REQ-168 | Xray state observability from local gRPC (`ObservatoryService`); `fallback` is derived; start failure is separated from API error | v1 | 3 |
+| REQ-169 | Restart: one instance, idempotent rules, `intent`, last-good, without automatic DIRECT | v1 | 3 |
+| REQ-170 | Allowlist-UDP without a DIRECT rule; no silent DIRECT when UDP support is absent | v1 | 3 |
+| REQ-171 | Composition of diagnostic export, user confirmation, masking of names separately from IP | v1 | 3 |
+| REQ-172 | Singleton Xray through the single launcher and `flock`; PID file only for diagnostics; `respawn 3600 5 5` and behavior after retry exhaustion | v1 | 3 |
 
-**Сводка (ред. 3, 26.11.2026).** Действующих определений — 84; из них 31 новое U9/U9-H (REQ-130…REQ-142, REQ-150…REQ-154, REQ-160…REQ-172). В реестре superseded — 47 ID (§15.1). Историческое число 106 относилось к редакции до U9 и как арифметическая база не используется. Каждое действующее требование имеет критерий приёмки и этап.
+**Summary (revision 3, 26.11.2026).** Active definitions — 84; of them 31 are new U9/U9-H (REQ-130…REQ-142, REQ-150…REQ-154, REQ-160…REQ-172). The superseded registry contains 47 IDs (§15.1). The historical count 106 referred to the revision before U9 and is not used as an arithmetic base. Every active requirement has an acceptance criterion and a stage.
