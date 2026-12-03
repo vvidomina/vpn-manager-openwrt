@@ -27,10 +27,10 @@ module task78/observatory-client
 
 go 1.27.4
 
-require (
-	github.com/xtls/xray-core v26.11.9
-	google.golang.org/grpc v1.79.0
-)
+# The upstream module path carries no major-version suffix, so the pinned tag is
+# not a valid module version; the local replace makes the version irrelevant and
+# pins the client to exactly the verified source tree.
+require github.com/xtls/xray-core v0.0.0
 
 replace github.com/xtls/xray-core => $SOURCE_DIR
 EOF
