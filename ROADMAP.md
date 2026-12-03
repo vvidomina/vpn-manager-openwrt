@@ -1,0 +1,274 @@
+# VPN Manager Development Roadmap
+
+**Status:** Proposed execution roadmap based on the repository state at `main` commit `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613` (2026-12-03).  
+**Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.  
+**Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
+
+## 1. Product outcome
+
+Deliver a LuCI-based VPN Manager that lets a user import one VLESS subscription, select a server strategy/profile, enable VPN for client devices, and understand the actual service and routing state without managing Xray or OpenWrt internals.
+
+Xray is the VPN engine. VPN Manager owns subscription parsing, server/profile data, Xray configuration generation, process lifecycle, device policy, network policy, transactions, persistence, diagnostics, and the LuCI experience.
+
+The first complete product path is:
+
+`Subscription → Server Registry → Profile → Xray Config → Xray Validation → Xray Process → Transactional Network Policy → Verified Client Traffic`
+
+The sequence is deliberate: do not build configuration-management UI or a large API surface ahead of a working Xray integration. Do not build installers for components that do not yet exist.
+
+## 2. Verified starting point
+
+The current `main` already contains a useful foundation:
+
+- Go daemon `vpnmand`, Core/component contracts, state model, typed errors, logging, and configuration validation.
+- Persistent Storage, atomic writes, bootstrap/default publication, legacy configuration migration, and runtime storage separation.
+- Foreground init.d/procd integration and a pure-Go ubus transport.
+- rpcd session-based authorization and ACL definitions. W-11 was reported PASS on the target router for its defined scope.
+- LuCI ACL/menu files and a minimal Overview page.
+- Go host/cross-build setup and tests. The build contract currently uses Go 1.27.4, `CGO_ENABLED=0`, and stripped binaries.
+
+The following are **not implemented** in current `main` and must not be treated as working features:
+
+- Xray binary integration, Xray configuration generation, process launcher/supervision, singleton lock, and Observatory gRPC client.
+- Subscription download/import and VLESS parsing; server registry.
+- Profile persistence/compilation and real server/profile selection.
+- Device discovery from OpenWrt and device-mode persistence.
+- nftables/fwmark/ip-rule/route policy implementation.
+- Transaction execution, trial, commit, rollback, and crash recovery.
+- Business ubus handlers. The registry exists, but dispatch still returns an unsupported response instead of invoking real feature handlers.
+- Functional LuCI screens beyond the initial Overview.
+- Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
+
+The repository currently has `main` at the baseline commit above. Task76 has been integrated. Task77 (`task-77-documentation-governance`) is still a separate branch at the time this roadmap was written; this roadmap does not assume its contents are present in `main`. Task72 is a parked prototype and is not an implementation base.
+
+## 3. Execution rules and completion evidence
+
+### 3.1. Work-unit discipline
+
+- Every implementation task starts in a new branch from the latest `main`.
+- One task should deliver one coherent, testable increment. Avoid combining independent subsystems.
+- All code, tests, and directly relevant documentation changes belong in that task branch.
+- ChatGPT independently audits the actual diff, code, tests, security implications, regressions, and requirement traceability. An agent report is evidence to inspect, not proof of correctness.
+- The owner explicitly accepts the task before it is merged into `main`. Only after the merge is confirmed is the task branch deleted.
+- No task may silently change an approved decision or expand scope. Raise a concrete decision request first.
+- The owner retains control of router test windows and all changes to the target device.
+
+### 3.2. Evidence levels
+
+Use these labels precisely; one does not imply the next:
+
+1. **Specified** — requirement and behavior are defined.
+2. **Implemented** — code exists and unit tests cover it.
+3. **Integration-verified** — real components interact successfully in a controlled environment.
+4. **Build-verified** — reproducible target artifact builds with the intended SDK/toolchain.
+5. **Target-verified** — the exact behavior is tested on the target OpenWrt router.
+6. **Release-verified** — install, upgrade, removal, recovery, and sysupgrade behavior are verified for the actual package.
+
+A UI control, API method, interface, stub, mock, generated file, or successful compilation alone is not evidence that the underlying feature works.
+
+### 3.3. Vertical-slice rule
+
+Every feature must be implemented through the layers it needs: business logic, persistence, API handler, LuCI interaction, tests, and relevant diagnostics. Add ubus handlers only when their real operation exists. Do not pre-register a broad collection of methods that all return `VM_ERR_UNSUPPORTED`.
+
+Keep the UI incremental: add the real screen and user flow alongside the feature, then refine navigation and visual consistency as the product grows. Do not postpone all UI work to a final phase.
+
+## 4. Development phases
+
+Phases are ordered dependencies, not fixed task numbers. Each phase may be split into several small tasks/branches. Later work must not start by assuming an earlier phase passed its exit gate.
+
+### Phase 0 — Baseline and integration contracts
+
+**Purpose:** Start from the actual accepted code and remove ambiguity before implementing the engine.
+
+Work:
+- Reconfirm the current `main` SHA and inspect any newly merged work before each task.
+- Use the approved U9 scope, architecture, component contracts, data models, state machines, ubus API/ACL, and test plan as normative sources.
+- Reconcile implementation details only where current code demonstrably differs from those sources. Do not reopen closed product decisions.
+- Confirm the exact Xray upstream revision and build contract from the accepted Xray build study.
+- Define the minimal end-to-end test configuration and test harness needed for Xray runtime work. Keep test listeners loopback-only; do not expose a diagnostic proxy to LAN/WAN.
+- Preserve the existing daemon, Storage, ubus transport, and procd foundation unless a concrete defect blocks integration.
+
+**Exit gate:** A small, explicit implementation task can be started without unresolved architectural ambiguity. This phase is not a request for another broad documentation audit.
+
+### Phase 1 — Xray build integration
+
+**Purpose:** Produce and verify the actual engine before building manager features on top of it.
+
+Work:
+- Build the approved upstream Xray `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, using the standard upstream `main/distro/all` registry. The rejected Minimal experiment and local feature trimming must not be revived.
+- Pin and verify the source revision and source archive checksum; record provenance limitations honestly.
+- Build the target ARM64 binary with the approved Go/toolchain settings and OpenWrt SDK context.
+- Verify ELF architecture, static/dynamic linkage, version/build metadata, required VLESS/REALITY/XHTTP/TPROXY/Observatory capabilities, and binary size.
+- Run host-side functional checks and validate representative configurations with the real Xray binary using `xray run -test -c`.
+- Verify that the exact target build exposes the required `ObservatoryService` and its expected response fields. Do not infer this from upstream documentation alone.
+- Measure binary size and resource use where practical; do not claim throughput or router performance from a build-only test.
+
+**Not in this phase:** APK packaging, install/remove scripts, network policy, or a full LuCI configuration interface.
+
+**Exit gate:** Reproducible target binary; verified source identity; required features and config validation work; no unsupported claims about target runtime.
+
+### Phase 2 — Xray runtime and process ownership
+
+**Purpose:** Make VPN Manager genuinely control one Xray process.
+
+Work:
+- Implement the real Xray Manager and launcher behind the existing contract.
+- Define and enforce a single process owner: `vpnmand` owns the Xray child process; procd owns only `vpnmand`.
+- Implement the approved singleton lock using `flock`, including descriptor inheritance/close-on-exec behavior required by the approved design.
+- Implement start, stop, status, graceful shutdown, child exit detection, bounded waits, and cleanup of stale process state.
+- Keep the daemon alive if an already-running Xray process unexpectedly exits. Follow the approved D-16 behavior: publish the defined degraded/engine-down state, do not silently restart Xray, and require an explicit administrator recovery action.
+- Implement the local, loopback-only gRPC client for Xray `ObservatoryService`; no metrics endpoint, debug HTTP endpoint, or additional Xray API service.
+- Exercise process crashes, invalid config, missing binary, lock contention, daemon shutdown, and restart/reboot recovery in controlled tests.
+- Perform the target procd integration check (E-05) in an explicitly approved router test window.
+
+**Exit gate:** Real Xray process starts and stops under daemon ownership; singleton and failure semantics pass; target procd behavior is verified or explicitly remains a release blocker.
+
+### Phase 3 — Subscription import and server registry
+
+**Purpose:** Turn user input into real, validated server records.
+
+Work:
+- Implement the approved v1 subscription scope: one active subscription and supported `vless://` entries. Do not add VMess/Trojan or other formats without a new owner decision.
+- Support URL and local-file input as defined by the API contract.
+- Parse, validate, normalize, and report accepted/rejected entries with actionable reasons.
+- Generate stable server IDs using the approved canonical identity rules; preserve manual override semantics where required.
+- Persist subscription metadata and server records atomically.
+- Replace a server set only with a valid, non-empty update. On network, parse, or empty-response failure, preserve the last valid set.
+- Mask subscription URLs, credentials, UUIDs, keys, and other secrets in logs, diagnostics, audit output, and UI.
+- Implement only the real subscription/server ubus handlers and the corresponding LuCI import/list/detail flow.
+
+**Exit gate:** Importing a real test subscription produces stable server records; malformed/empty updates cannot destroy working data; persistence and secret masking tests pass.
+
+### Phase 4 — Profile model and Xray configuration compiler
+
+**Purpose:** Convert a selected server and approved profile into a configuration that the integrated engine accepts.
+
+Work:
+- Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
+- Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
+- Generate the required server outbounds, balancer, selector, routing rules, DIRECT/blackhole behavior, and Observatory configuration exactly as specified.
+- Implement the approved strategies: `random` (default), `roundRobin`, `leastPing`, and `leastLoad`; use Xray's native mechanisms rather than a custom health/failover subsystem.
+- Implement the single-server manual override by the approved selector narrowing mechanism. Do not introduce a user-defined server priority list.
+- Respect `direct_on_failure` semantics and its approved default. Do not silently convert a blocked/failure state into DIRECT.
+- Add static generator invariants for the approved routing guarantees (including balancer membership, final catch-all, selector contents, fallback target, and absence of unintended DIRECT routes).
+- Validate every generated configuration with the real Xray binary before it can be applied.
+- Implement the Observatory view with honest labels and freshness/error states. Do not claim that Xray's API identifies the actually selected outbound when it does not.
+
+**Exit gate — first complete engine slice:** Import subscription → choose server/strategy/profile → generate config → validate with real Xray → start Xray → observe real process/outbound state. Use a loopback-only test path to verify a real connection before system-wide routing exists.
+
+### Phase 5 — Device Manager
+
+**Purpose:** Discover and manage client devices without owning firewall policy.
+
+Work:
+- Read device identity and presence from appropriate OpenWrt sources (DHCP leases, neighbor table, bridge FDB, and other approved sources); verify precedence and stale/offline behavior.
+- Use MAC as the stable identity. Do not merge records automatically.
+- Implement rename, online/offline/last-seen, groups where specified, and Always DIRECT mode.
+- Persist user-controlled device metadata independently from ephemeral IP/hostname observations.
+- Expose resolved assignments to Policy Manager; Device Manager must not create nftables rules or routes.
+- Implement real ubus handlers and LuCI device list/detail/mode controls.
+
+**Exit gate:** Device identity remains stable across IP changes and reconnects; offline devices remain represented correctly; Always DIRECT assignments are deterministic and tested.
+
+### Phase 6 — Policy Manager and network transaction engine
+
+**Purpose:** Route only the intended client traffic, with fail-closed behavior and recoverable changes.
+
+This is the highest-risk phase. It must not be rushed or combined with unrelated UI/maintenance work.
+
+Work:
+- Implement Policy Manager as the sole owner of the application's nftables rules, fwmark, `ip rule`, and routing table. Do not compete with fw4/netifd or write UCI network/firewall configuration.
+- Implement preflight checks for collisions, existing rules, interfaces, routes, and required kernel/userspace capabilities. Never overwrite unknown external state.
+- Implement policy staging, syntax/check-only validation, atomic application where supported, status inspection, and exact cleanup of only application-owned objects.
+- Implement Transaction Manager phases from the approved P0–P8 model: prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, and rollback.
+- Persist enough transaction intent/last-good state to recover after daemon crash or reboot. Test failure injection at every phase.
+- Preserve the approved routing priorities: Always DIRECT first; UDP defaults DIRECT and only the approved allowlist enters the tunnel; non-UDP traffic follows the approved profile; router-originated traffic remains on normal OpenWrt routing.
+- Ensure Xray server connections and Observatory probes cannot be recaptured by the application policy.
+- Enforce fail-closed behavior when Xray is unavailable. Apply only the specifically approved Xray `fallbackTag`/DIRECT behavior; do not invent a separate manager-side automatic DIRECT path.
+- Implement Dry Run and display the effective policy/reason without applying changes.
+- Build namespace/virtual-network tests and fault-injection tests before target-device testing.
+- Integrate the real device assignments and real transaction API/UI; do not simulate successful application.
+
+**Required target checks:** G1–G7, nftables/fw4 interaction, offload/flowtable (W-02), router-originated traffic exclusion, Xray self-connection exclusion, UDP behavior (W-06), fallback behavior, rollback/recovery (W-04), and resource limits. Run only in owner-approved test windows with a recovery path.
+
+**Exit gate:** Automated tests prove ownership, ordering, rollback, and failure semantics; target-router tests confirm the real network behavior. Any unresolved release-blocking W/RB item remains explicitly open.
+
+### Phase 7 — Operational features and product-complete LuCI
+
+**Purpose:** Complete the user experience and safe operation around working engine and routing features.
+
+Implement only the U9 v1 items that remain in scope:
+- Overview with actual daemon, Xray, policy, and Observatory states; distinguish unavailable, stale, and API-error data.
+- Subscription/server/profile screens, strategy selection, manual override, and explicit enable/disable/recovery actions.
+- Device screens with Always DIRECT and clear effective-mode explanation.
+- Settings with Saved/Applied/Pending semantics and safe apply/discard flows.
+- Logs: daemon and the two approved Xray log files, approved levels/tail sizes, and the approved OpenWrt `logrotate` mechanism. Do not create a custom log manager or manual clear feature.
+- Diagnostics and masked export.
+- Persistent settings audit and the approved limited Undo behavior.
+- Backup/restore with integrity checks and the approved unencrypted-backup warning.
+- Maintenance Mode and recovery UX.
+- Self-update only after package lifecycle and rollback are implemented and verified.
+
+Every screen must consume real API data. No placeholder buttons, fake state, unsupported controls, or claims that exceed measured behavior.
+
+**Exit gate:** The principal user flows work end-to-end in LuCI; API/ACL permissions match the registry; accessibility, errors, pending state, and secret masking are tested.
+
+### Phase 8 — Package, install, upgrade, and removal
+
+**Purpose:** Package the real product only after its installed payload and runtime contract are stable.
+
+Work:
+- Derive the APK manifest from the actual final components, paths, permissions, dependencies, services, defaults, and logrotate integration. Do not copy the parked Task72 manifest or scripts.
+- Build the single approved `vpnmanager` APK containing the project's Xray build; verify the approved conflict with external `xray-core` using the real target SDK/package resolver.
+- Validate dependencies against the actual OpenWrt 25.12.6 feeds and APK metadata. Do not infer package dependencies from host builds or old recipes.
+- Implement install, upgrade, removal, and sysupgrade preservation only for files and state that actually exist.
+- Ensure removal stops services, removes only package-owned runtime/network objects, preserves or deletes user data according to the approved uninstall policy, and never damages unrelated OpenWrt configuration.
+- Generate a manifest/checksum from the real package payload and test it against installed files.
+- Test fresh install, upgrade from previous package, interrupted install/upgrade, removal, reinstall, backup restore, and sysupgrade preservation.
+- Create test-install/test-remove tooling only when it tests this real package and real file manifest.
+
+**Exit gate:** Reproducible APK; resolver and dependency checks pass; install/upgrade/remove/sysupgrade tests pass on the target; no missing payload files or orphaned system state.
+
+### Phase 9 — Release candidate and target acceptance
+
+**Purpose:** Demonstrate that the complete product is safe and usable on the actual router.
+
+Work:
+- Build a clean Release Candidate from the accepted source revision and pinned SDK/toolchain.
+- Run the full automated suite, static checks, security review, package checks, and end-to-end scenarios.
+- Execute the complete target test plan on Xiaomi AX3000T: boot/reboot, service lifecycle, real VPN traffic, device modes, DNS behavior, UDP allowlist, server failure/fallback, Xray crash, daemon crash, rollback, backup/restore, logs/rotation, upgrade/removal, and sysupgrade.
+- Measure RAM, CPU, flash, throughput, MTU, and recovery timing where required. Report actual values and limitations; do not extrapolate from a different device.
+- Verify no IPv6 policy was introduced and no excluded U9 feature has reappeared.
+- Review user-visible claims against observed behavior and close all release blockers.
+
+**Exit gate:** Owner accepts the target-router evidence and Release Candidate. A successful host build or emulator test alone cannot satisfy this gate.
+
+## 5. Explicitly excluded from this roadmap
+
+Unless the owner makes a new decision, do not implement or plan as v1 work:
+
+- IPv6 routing/Guard or changes to the router's IPv6 configuration.
+- DNS Manager, Xray DNS, DoH/DoT interception, DNS filtering, or per-device DNS attribution.
+- Blocklists, AdBlock, Malware/Phishing filtering, Quick Block, User BLOCK, or System Protected Lists.
+- A custom server health/failover/failback manager, custom probe scheduler, server priority list, or automatic retry loop outside Xray's approved native behavior.
+- A custom event bus, event journal, resource dashboard, traffic analytics, Telegram/push notifications, or custom log rotation.
+- HTTP/REST listeners, WAN exposure, extra daemons, shell-command bridges, or UCI ownership of network/firewall configuration.
+- Automatic MAC merging, unsupported subscription protocols, or unapproved routing modes.
+
+## 6. Cross-cutting acceptance requirements
+
+Every implementation task must include the checks relevant to its scope:
+
+- Unit tests for parsing, validation, deterministic generation, state transitions, and error paths.
+- Integration tests against real Xray/OpenWrt interfaces where practical; mocks are supplemental, not substitutes.
+- Negative tests: malformed input, missing dependencies, permission denial, partial writes, empty subscription response, stale state, process exit, lock contention, and interrupted operations.
+- Security tests for secret redaction, path validation, permissions, authorization, loopback-only API exposure, and least privilege.
+- Resource checks appropriate to the target router; avoid unbounded goroutines, retries, buffers, and persistent writes.
+- Tests proving that failure never produces an unapproved DIRECT bypass or falsely reports ACTIVE.
+- Documentation updates limited to the changed implementation and its verified status. Do not create documentation-only tasks unless the owner explicitly requests one.
+
+## 7. Roadmap maintenance
+
+This is a sequencing document, not a substitute for the normative requirements and architecture documents. When implementation changes the actual dependency order or exposes a material design constraint, update this roadmap in the same accepted task as the relevant code/documentation change. Record completed phases with evidence and commit references; do not mark a phase complete based only on task titles or agent summaries.
+
+The roadmap does not authorize implementation, package installation, or router-side testing. Each task and each target-device test window still requires the owner's explicit approval.
