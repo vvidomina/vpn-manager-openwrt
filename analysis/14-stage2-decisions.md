@@ -1,323 +1,389 @@
-# Документ №14. Этап 2: решения, противоречия, зависимость от измерений, готовность
+# Document №14. Stage 2: decisions, contradictions, measurement dependency, readiness
 
-Дата: 22.11.2026
-Основание: задание на этап 2, пп. 5.3, 6, 7.
-Статусы: **[У]** утверждено, **[П]** предлагается, **[Т]** требует теста, **[О]** открытый вопрос.
-Кодирование и изменение роутера не выполнялись.
+Date: 2026-11-22
+Basis: stage 2 assignment, items 5.3, 6, 7.
+Statuses: **[У]** approved, **[П]** proposed, **[Т]** requires testing, **[О]** open question.
+No coding was performed and the router was not modified.
 
 ---
 
-## 1. Реестр решений
+## 1. Decision registry
 
-### 1.1 Ранее утверждённые (не менялись)
+### 1.1 Previously approved (unchanged)
 
-| № | Решение | Статус |
+| № | Decision | Status |
 |---|---|---|
-| D-01 | IPv4-only по внешней маршрутизации; IPv6-подсистема не изменяется | [У] в части IPv4-only; **IPv6-часть (детект + страж) заменена решением №11 ТЗ v1.0** |
-| D-02 | Мониторинг 30 с / 8 с / ≤3; **2 последовательных отказа → сервер `DEGRADED` (failover не запускается), 3 → недоступность и переключение** (уточнено 24.11.2026, C3-15 вариант Б) | [У] (интервалы [Т]) |
-| D-03 | Ручной выбор немедленно; автовозврат 3 × 5 мин; неудача не ломает текущее | [У] |
-| D-04 | VLESS+REALITY, VMess, Trojan работают в v1 | [У] |
-| D-05 | ubus/rpcd + ACL, сетевого порта нет | [У] |
-| D-06 | Staged apply: валидация, preflight, trial с проверкой трафика, commit/rollback | [У] |
-| D-07 | Restricted — явный признак или выбор пользователя, без эвристик | [У] (форматы — [Т]) |
-| D-08 | Pre-flight только обнаруживает; очистка отдельно, с подтверждением и бэкапом | [У] |
-| D-09 | RAM — подробные логи; Flash — кольцо 256 КБ + 1, rate limit, без секретов | [У] (объём — [Т]) |
-| D-10 | Состав backup; без шифрования; Geo/логи/время исключены | [У] |
-| D-11 | Conntrack — только диагностика | [У] |
-| D-12 | Offload не отключать глобально без доказанной необходимости | [У] |
-| D-13 | Порядок подписок/серверов пользовательский; Restricted не назначает профиль; Pending reconnect | [У] |
-| D-14 | «VPN выключен пользователем» — отдельное штатное состояние; состояние по шести признакам | [У] |
+| D-01 | IPv4-only for external routing; the IPv6 subsystem is not modified | [У] for the IPv4-only part; **the IPv6 part (detection + guard) is replaced by decision №11 of the v1.0 specification** |
+| D-02 | Monitoring 30 s / 8 s / ≤3; **2 consecutive failures → server `DEGRADED` (no failover), 3 → unavailability and switchover** (refined 2026-11-24, C3-15 variant B) | [У] as historical D-02 (intervals [Т]); **superseded for v1 by U9**: this own monitoring model, its 30 s / 8 s / ≤3 attempts parameters and the 2/3 thresholds are historical values only — they are not Xray parameters and not a current project contract. Current U9 uses standard Xray Observatory and strategies (№18 §7) |
+| D-03 | Manual selection immediately; auto-return 3 × 5 min; failure does not break the current one | [У]; **reworded by U9**: manual selection is an override of one server (№18 §7.4); there is no auto-return timer |
+| D-04 | VLESS+REALITY, VMess, Trojan work in v1 | [У] (unchanged, confirmed by D-15) |
+| D-05 | ubus/rpcd + ACL, no network port | [У] |
+| D-06 | Staged apply: validation, preflight, trial with traffic verification, commit/rollback | [У] |
+| D-07 | Restricted — an explicit flag or the user's choice, without heuristics | [У] (formats — [Т]) |
+| D-08 | Pre-flight only detects; cleanup is separate, with confirmation and a backup | [У] |
+| D-09 | RAM — detailed logs; Flash — a 256 KB ring + 1, rate limit, no secrets | [У] (volume — [Т]); **partially superseded by U9**: the Flash ring journal is replaced by the log model of O-2/№20 §7 (three rotated files, one compressed copy, no event ring) |
+| D-10 | Backup composition; unencrypted; Geo/logs/time excluded | [У] |
+| D-11 | Conntrack — diagnostics only | [У] |
+| D-12 | Do not disable offload globally without proven necessity | [У] |
+| D-13 | Subscription/server order is the user's; Restricted does not assign a profile; Pending reconnect | [У] |
+| D-14 | "VPN disabled by the user" is a separate normal state; state from six signals | [У] |
 
-### 1.2 Проектные решения этапа 2
+### 1.2 Stage 2 design decisions
 
-| № | Решение | Статус | Основание / что зависит |
+| № | Decision | Status | Basis / what depends on it |
 |---|---|---|---|
-| S2-01 | Собственная таблица `inet vpnmanager`; fw4 не изменяется | **[П]** | A2/A9, D-08; порядок с fw4 — [Т] |
-| S2-02 | Таблица маршрутизации 1000, fwmark `0x1000` (проверка занятости в preflight) | **[П]** | 100 занята `zeroblock`; при занятости — выбрать следующую |
-| S2-03 | Приоритет hook prerouting −150 (TPROXY); forward −5 **не применяется** — цепочек forward в v1 нет | **[Т]** | Проверка только на conflict с fw4 и offload (W-02) |
-| S2-04 | DoH-транспорт — собственный в Go (без `https-dns-proxy`) | **[П]** | Пакет не установлен; зависимость от APK снижается |
-| S2-05 | Переключение DNS-цепочки без полного рестарта dnsmasq (reload/SIGHUP), рестарт — крайняя мера с rate limit | **[Т]** | P-05 старого проекта; проверить на прошивке |
-| S2-06 | Состояние VPN — производное; `ACTIVE` только при свежих шести признаках | **[У]** | D-14 |
-| S2-07 | `DISABLED_BY_USER` не является ошибкой и не запускает recovery | **[У]** | D-14 |
-| S2-08 | Данные — JSON-файлы в `/etc/vpnmanager`, атомарная запись; UCI — только чтение (кроме своей секции dnsmasq) | **[П]** | Нет `jq`, есть Go; LuCI не пишет UCI |
-| S2-09 | Устойчивый ID сервера — хэш нормализованной детерминированной canonical-строки; стабильные признаки идентичности документированы; изменяемые параметры (IP) не меняют ID при сохранении идентичности; существенное изменение → старая запись + новая отдельно; неоднозначность → остановка и отчёт без переноса назначений | **[У]** (OQ-03, 24.11.2026) | №13 §3, №17 REQ-024/REQ-025 |
-| S2-10 | Одна очередь изменяющих операций + один mutex сети | **[П]** | A10, ТЗ §17.3 |
-| S2-11 | Last-good snapshot + журнал фаз + recovery при старте | **[П]** | D-06; проверка T-06 |
-| S2-12 | API version 1, `client_token` для идемпотентности, длительные операции через `op_id` | **[П]** | Документ №12 |
-| S2-13 | Лимиты: 512 серверов, 16 подписок, 64 профиля, 256 устройств | **[Т]** | Проверить RAM/время старта |
-| S2-14 | Offline-устройства 90 дней, tombstone сервера 30 дней | **[П]** | Целостность назначений |
-| S2-15 | Диагностика read-only и без секретов; backup/restore — отдельная ACL-группа | **[П]** | D-09/D-10 |
-| S2-16 | IPv6 Guard и детект глобального IPv6 — **отложены (вне v1)** | **[З]** решением №11 (ТЗ §5) | задел v2; риск R3-01 |
-| S2-17 | ~~`PRESENT_UNGUARDED`/`GUARD_UNKNOWN`~~ — состояния не существуют в v1 | **[З]** решением №11 | — |
+| S2-01 | Own `inet vpnmanager` table; fw4 is not modified | **[П]** | A2/A9, D-08; ordering with fw4 — [Т] |
+| S2-02 | Routing table 1000, fwmark `0x1000` (occupancy check in preflight) | **[П]** | 100 is taken by `zeroblock`; if occupied, choose the next free one |
+| S2-03 | Prerouting hook priority −150 (TPROXY); forward −5 is **not used** — there are no forward chains in v1 | **[Т]** | Verify only for conflicts with fw4 and offload (W-02) |
+| S2-04 | DoH transport — the project's own in Go (no `https-dns-proxy`) | **[П]**; **superseded by U9**: there is no DNS subsystem, DNS is the standard router DNS (№18 §6) | the package is not installed; dependence on APK is reduced |
+| S2-05 | DNS chain switching without a full dnsmasq restart (reload/SIGHUP), restart only as a last resort with rate limiting | **[Т]**; **superseded by U9**: no DNS chains | P-05 of the old project; to be verified on firmware |
+| S2-06 | VPN state is derived; `ACTIVE` only with six fresh signals | **[У]** | D-14 |
+| S2-07 | `DISABLED_BY_USER` is not an error and does not start recovery | **[У]** | D-14 |
+| S2-08 | Data are JSON files in `/etc/vpnmanager`, atomic writes; UCI is read-only (except the project's own dnsmasq section) | **[П]**; **corrected by U9/decision №62**: UCI is read-only with no exception, there is no dnsmasq section of the project, and the ACL grants no UCI permissions | no `jq`, Go is available; LuCI does not write UCI |
+| S2-09 | Stable server ID — a hash of a normalized deterministic canonical string; stable identity attributes documented; mutable parameters (IP) do not change the ID while identity is preserved; a material change → old record + a separate new one; ambiguity → stop and report without moving assignments | **[У]** (OQ-03, 2026-11-24); **superseded by U9**: `srv_id` is an identifier within the current set, re-created on every successful update; identity history and fingerprints are not used; override preservation uses an exact comparison of the normalized connection configuration (№13 §3) | №13 §3, №17 REQ-024/REQ-025 |
+| S2-10 | One queue of mutating operations + one network mutex | **[П]** | A10, spec §17.3 |
+| S2-11 | Last-good snapshot + phase journal + recovery at startup | **[П]** | D-06; verification T-06 |
+| S2-12 | API version 1, `client_token` for idempotency, long operations via `op_id` | **[П]** | Document №12 |
+| S2-13 | Limits: 512 servers, 16 subscriptions, 64 profiles, 256 devices | **[Т]** | Verify RAM/startup time |
+| S2-14 | Offline devices 90 days, server tombstone 30 days | **[П]** (preserved under U9 — retention/tombstones, not Blocklists) | assignment integrity |
+| S2-15 | Diagnostics read-only and without secrets; backup/restore is a separate ACL group | **[П]** | D-09/D-10 |
+| S2-16 | IPv6 Guard and global IPv6 detection — **deferred (outside v1)** | **[З]** by decision №11 (spec §5) | v2 reserve; risk R3-01 |
+| S2-17 | ~~`PRESENT_UNGUARDED`/`GUARD_UNKNOWN`~~ — these states do not exist in v1 | **[З]** by decision №11 | — |
 
-### 1.3 Открытые вопросы
+### 1.3 Open questions
 
-| № | Вопрос | Почему открыт | Что нужно |
+| № | Question | Why it is open | What is needed |
 |---|---|---|---|
-| ~~P-01~~ | ~~Вариант ограничения клиентского IPv6~~ — **закрыт как «вне v1»** | ТЗ §5 исключает Guard и детект; риск принят | При возврате в v2 — заново (W-01) |
-| P-02 | AAAA-политика DNS | **в v1 не применяется**: AAAA не фильтруются (решение №11) | задел v2 |
-| P-03 | Restricted JSON | Нет реальных форматов провайдера | T-07 |
-| P-04 | Длительность trial и бюджет отката | Не измерено | W-04 |
-| P-06 | Размер/формат кольцевого журнала | Ориентир есть, объём не измерен | W-07 |
-| ~~OQ-09~~ | ~~Always DIRECT и внешние Blocklists~~ — **закрыт 24.11.2026** | Утверждено: обычные категории обходятся; `Malware`/`Phishing` — нет | — |
-| ~~OQ-06~~ | ~~Quick Block: UDP или весь трафик~~ — **закрыт 24.11.2026, вариант А** | Утверждено: только UDP выбранного устройства; TCP — обычная маршрутизация; системный трафик не затрагивается | Влияние на существующие UDP-сессии — проверить при реализации |
+| ~~P-01~~ | ~~Client IPv6 restriction option~~ — **closed as "outside v1"** | spec §5 excludes the Guard and detection; the risk is accepted | on return in v2 — from scratch (W-01) |
+| P-02 | AAAA DNS policy | **not applied in v1**: AAAA is not filtered (decision №11) | v2 reserve |
+| P-03 | Restricted JSON | no real provider formats | T-07 |
+| P-04 | Trial duration and rollback budget | not measured | W-04 |
+| ~~P-06~~ | ~~Size/format of the ring journal~~ — **superseded by U9: there is no event journal**; the log model is fixed by O-2 (three files, 1 MB, one compressed copy) and the actual RAM use is W-15 | the event ring is excluded | W-15 |
+| ~~OQ-09~~ | ~~Always DIRECT and external Blocklists~~ — **closed 2026-11-24** | approved: ordinary categories are bypassed; `Malware`/`Phishing` are not. **Superseded by U9**: Blocklists are excluded | — |
+| ~~OQ-06~~ | ~~Quick Block: UDP or all traffic~~ — **closed 2026-11-24, variant A** | approved at the time: only UDP of the selected device. **Superseded by U9**: Quick Block is excluded; UDP is DIRECT-by-default + allowlist | — (№17 REQ-053) |
 
-### 1.4 Решения владельца по Xray
+### 1.4 Owner decisions on Xray
 
-| № | Решение | Статус |
+| № | Decision | Status |
 |---|---|---|
-| D-15 | Xray поставляется только полной штатной upstream-сборкой `XTLS/Xray-core` (`v26.11.9`, commit `676eaf66…`, registry `main/distro/all`, без локальных патчей); урезанные сборки, включая Minimal из №73, отвергнуты; продуктовый компонент называется `xray` | [У] (01.12.2026, детали — §12) |
+| D-15 | Xray is shipped only as the complete standard upstream build `XTLS/Xray-core` (`v26.11.9`, commit `676eaf66…`, registry `main/distro/all`, no local patches); trimmed builds, including the Minimal one from №73, are rejected; the product component is called `xray` | [У] (2026-12-01, details — §12) |
+| D-16 | Unexpected Xray child-process termination strategy: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action; fail-closed preserved; no automatic DIRECT; parent/child restart semantics are closed — `vpnmand` stays alive, no indirect respawn via parent exit | [У] (2026-12-02, details — §13) |
 
 ---
 
-## 2. Противоречия и неразрешённые места
+## 2. Contradictions and unresolved points
 
-| № | Что противоречит / не сходится | Оценка | Как закрыть |
+| № | What contradicts / does not add up | Assessment | How to close |
 |---|---|---|---|
-| C2-01 | D-01 (страж) ↔ ТЗ §5 (нет стража в v1) | **Закрыто:** более новое решение №11 | №21 C3-01, R3-01 |
-| C2-02 | D-08 запрещает менять firewall; в v1 в forward ничего не пишется | **Снято:** цепочек forward нет | S2-03 |
-| C2-03 | Offload может обходить per-device/Guard | Не проверено | W-02 |
-| C2-04 | Backup без шифрования содержит токены (D-10) | Утверждено, но риск остаётся | Предупреждение + права 0600 |
-| C2-05 | Restore исключает Geo, но профили на Geo ссылаются | После restore возможен `Invalid` | Проверка наличия geo при restore |
-| C2-06 | ТЗ §13 говорит о трёх состояниях настройки, D-14 добавляет системные | Разные оси, не конфликт | Терминология в документе №10 §5 |
-| C2-07 | Переключение DNS без рестарта dnsmasq не доказано | Может потребоваться рестарт | S2-05, тест |
-| C2-08 | «PRESENT_GUARDED» зависит от корректности собственного правила | Само правило может не встать | `GUARD_UNKNOWN` + проверка |
-| C2-09 | Лимиты сущностей не проверены на RAM | Риск OOM | S2-13, тест |
-| C2-10 | Restricted-признак может отсутствовать у провайдера | Ручной выбор — утверждён | T-07 |
+| C2-01 | D-01 (guard) ↔ spec §5 (no guard in v1) | **Closed:** the newer decision №11 | №21 C3-01, R3-01 |
+| C2-02 | D-08 forbids changing firewall; in v1 nothing is written into forward | **Withdrawn:** there are no forward chains | S2-03 |
+| C2-03 | Offload may bypass per-device/Guard | not verified | W-02 |
+| C2-04 | An unencrypted backup contains tokens (D-10) | approved, but the risk remains | warning + mode 0600 |
+| C2-05 | Restore excludes Geo, but profiles reference Geo | `Invalid` is possible after a restore | check that geo is present at restore |
+| C2-06 | Spec §13 speaks of three configuration states, D-14 adds system states | different axes, not a conflict | terminology in document №10 §5 |
+| C2-07 | DNS switching without a dnsmasq restart is not proven | a restart may be required. **Superseded by U9**: no DNS chains | S2-05, test |
+| C2-08 | "PRESENT_GUARDED" depends on the correctness of the project's own rule | the rule itself may fail to install. **Outside v1** (decision №11) | — |
+| C2-09 | Entity limits are not verified for RAM | OOM risk | S2-13, test |
+| C2-10 | The Restricted flag may be absent from a provider | manual selection — approved | T-07 |
 
 ---
 
-## 3. Зависимость архитектуры от W-02…W-09 (W-01 запрещён в v1 и ничего не обусловливает)
+## 3. Architecture dependency on W-02…W-09 (W-01 is forbidden in v1 and conditions nothing)
 
-| Тест | Какое решение зависит | Можно ли принять проектный вариант временно | Что изменится при отрицательном результате |
+| Test | Which decision depends on it | Can the design variant be adopted temporarily | What changes on a negative result |
 |---|---|---|---|
-| **W-01** клиентский IPv6-выход | ~~P-01/S2-16~~ — **запрещён в v1** (ТЗ §5; OQ-01 закрыт) | Теста в v1 нет и не планируется | При возврате IPv6-стража — заново, только в v2 |
-| **W-02** offload A/B | D-12, per-device | Да: проектируем без глобального отключения offload | Точечное исключение трафика из flowtable; изменение приоритетов цепочек |
-| **W-03** 3 параллельные пробы | D-02 (нагрузка) | Да: 30/8/3 как утверждённые значения; пороги 2/3 отказа — утверждённая логика C3-15, не измеряемый параметр | Снижение параллельности/таймаута, иная частота; правка S2-13 |
-| **W-04** trial и время старта Xray | D-06, P-04, бюджет отката | Да: консервативное окно как параметр конфигурации | Изменение длительности trial, таймаутов фаз, UX ожидания |
-| **W-05** ручное переключение | D-03, S2-11 | Да: «без разрыва» как цель | Если разрыв неизбежен — явное предупреждение и короткое окно; правка контракта Switch |
-| **W-06** протоколы | D-04 | Нет: функциональность утверждена | При проблеме — ограничение протокола в v1 с явным статусом (потребует согласования) |
-| **W-07** журнал | D-09, S2-15 | Да: 256 КБ + 1 | Другой размер/формат, чаще ротация |
-| **W-08** размер backup | D-10 | Да: ≤ 1 МБ | Лимит/предупреждение, возможно исключение части данных |
-| **W-09** throughput/MTU | S2-13, UX | Да: без обещаний скорости | Ограничения в UI, иные лимиты; на архитектуру почти не влияет |
+| **W-01** client IPv6 egress | ~~P-01/S2-16~~ — **forbidden in v1** (spec §5; OQ-01 closed) | there is no test in v1 and none is planned | on return of the IPv6 guard — from scratch, v2 only |
+| **W-02** offload A/B | D-12, per-device | yes: design without globally disabling offload | targeted exclusion of traffic from the flowtable; chain priority changes |
+| **W-03** standard Xray Observatory load and behavior | U9 (Observatory and strategies); D-02 historical only | yes: the approved U9 configuration `enableConcurrency: true` and `probeInterval: 300s`; no old 30/8/3 values are current | record actual parallel-probe load, cycle time, CPU and RAM on AX3000T; if resources are insufficient, a separate owner decision is required; W-03 verifies the selected upstream implementation and its resource cost, not the old project timers |
+| **W-04** trial and Xray startup time | D-06, P-04, rollback budget | yes: a conservative window as a configuration parameter | change of trial duration, phase timeouts, waiting UX |
+| **W-05** manual switchover | D-03, S2-11 | yes: "without a disconnect" as the goal | if a disconnect is unavoidable — an explicit warning and a short window; edit the Switch contract |
+| **W-06** protocols | D-04 | no: the functionality is approved | on a problem — limit the protocol in v1 with an explicit status (requires agreement) |
+| **W-07** journal | D-09, S2-15 | yes: 256 KB + 1 — **superseded by U9**: the log model is O-2 (1 MB, one compressed copy, no ring) | another size/format, more frequent rotation |
+| **W-08** backup size | D-10 | yes: ≤ 1 MB | limit/warning, possibly excluding part of the data |
+| **W-09** throughput/MTU | S2-13, UX | yes: no speed promises | UI limitations, other limits; almost no effect on the architecture |
 
-**Правило:** ни один результат W-02…W-09 не считается полученным; W-01 в v1 не выполняется и результата не даёт (строка выше оставлена только как архив v2); все связанные параметры в документах помечены [Т] и не выдаются за подтверждённые.
+**Rule:** no W-02…W-09 result is considered obtained; W-01 is not executed in v1 and yields no result (the row above is kept only as a v2 archive); all related parameters are marked [Т] in the documents and are not presented as confirmed.
 
 ---
 
-## 4. Матрица требований и критериев приёмки
+## 4. Requirements and acceptance criteria matrix
 
-| Требование | Компонент | Критерий | Проверка |
+| Requirement | Component | Criterion | Verification |
 |---|---|---|---|
-| Один демон, один владелец ресурса (ТЗ §3.1/§3.4) | Core, Policy, DNS, Xray | Нет второго писателя nft/route/DNS/конфига | Ревью + T-06 |
-| VPN выключен пользователем — штатное состояние (D-14) | Core, UI | `DISABLED_BY_USER` отображается, recovery не запускается | T-14 |
-| Состояние по шести признакам (D-14) | Core | `ACTIVE` только при свежих признаках | T-14 |
-| Намеренное выключение ≠ отказ (D-14) | Core, Journal | Событие `disabled_by_user`, нет `DEGRADED` | T-14 |
-| IPv6-выход клиентов **не ограничивается** (риск принят) | — | Риск зафиксирован в документации; обязательного UI-предупреждения об IPv6 в v1 нет | №21 R3-01 |
-| Отсутствие маршрута не считается защитой (S1-01) | — (Guard вне v1) | В v1 факт не отслеживается; защита не обеспечивается, риск принят | — (T-01 не выполняется) |
-| Внутренний IPv6 не изменён (D-01) | — | Проект не пишет IPv6-настройки; LAN→LAN IPv6 работает | ревью + снимок UCI |
-| Staged apply с trial и откатом (D-06) | Transaction, Xray, Policy | Новая конфигурация не постоянна до успеха; откат работает | T-06 |
-| Нет трафика в мёртвый порт (B-05) | Policy, Xray | Ни одного правила на закрытый порт | T-06 |
-| ubus/rpcd + ACL (D-05) | API | Нет сетевого порта; права разделены | T-05 |
-| Секреты не утекают (ТЗ §17.1) | API, Journal, Backup | Нет секретов в API/логах/отчётах | T-09 |
-| Журналы RAM/Flash (D-09) | Journal | Кольцо работает, важные события переживают ребут | T-09, W-07 |
-| Backup по D-10 | Backup | Состав, права, предупреждение, restore-валидация | T-10, W-08 |
-| Conntrack — диагностика (D-11) | Failover, Diagnostics | Не влияет на переключение | T-11 |
-| Offload не отключается глобально (D-12) | Policy | Политика корректна либо точечное исключение | T-12, W-02 |
-| Подписки и приоритеты (D-13) | Subscription, Profile | Порядок соблюдается, Pending сохраняется | T-13 |
-| Протоколы VLESS/VMess/Trojan (D-04) | Xray, Subscription | Все три работают | T-04, W-06 |
-| Restricted без эвристик (D-07) | Profile, Subscription | Явный признак или выбор пользователя | T-07 |
-| Устройства и Always DIRECT (ТЗ §7/§8) | Device, Policy | Always DIRECT обходит правила DIRECT/PROXY профиля, но не пользовательский BLOCK (R-01) | тесты №11–13, №51 |
-| DNS: единый владелец, наблюдаемый upstream (ТЗ §9) | DNS | Доказуемый upstream, fallback виден | тесты №14–15 |
-| Failover 30/8/3; 2 отказа → `DEGRADED`, 3 → переключение; ручной выбор (D-02/D-03) | Failover | Нет ложного failover после 2 отказов; переключение только после 3-го; ручной немедленно | T-02, T-03, сценарии 42–44 |
-| Диагностика read-only (ТЗ §19) | Diagnostics | Не меняет состояние | T-09 |
-| LuCI без дублирования настроек (тест №27) | UI | Один источник истины | №27 |
+| One daemon, one resource owner (spec §3.1/§3.4) | Core, Policy, Xray | no second writer of nft/route/config | review + T-06 |
+| VPN disabled by the user is a normal state (D-14) | Core, UI | `DISABLED_BY_USER` is displayed, recovery is not started | T-14 |
+| State from six signals (D-14) | Core | `ACTIVE` only with fresh signals | T-14 |
+| Deliberate shutdown ≠ failure (D-14) | Core, Journal | `disabled_by_user` event, no `DEGRADED` | T-14 |
+| Client IPv6 egress **is not restricted** (risk accepted) | — | the risk is recorded in the documentation; there is no mandatory IPv6 UI warning in v1 | №21 R3-01 |
+| Absence of a route is not protection (S1-01) | — (Guard outside v1) | not tracked in v1; protection is not provided, the risk is accepted | — (T-01 not executed) |
+| Internal IPv6 unchanged (D-01) | — | the project writes no IPv6 settings; LAN→LAN IPv6 keeps working | review + UCI snapshot |
+| Staged apply with trial and rollback (D-06) | Transaction, Xray, Policy | the new configuration is not persistent before success; rollback works | T-06 |
+| No traffic to a dead port (B-05) | Policy, Xray | no rule pointing at a closed port | T-06 |
+| ubus/rpcd + ACL (D-05) | API | no network port; rights are separated | T-05 |
+| Secrets do not leak (spec §17.1) | API, Journal, Backup | no secrets in API/logs/reports | T-09 |
+| RAM/Flash logs (D-09) | Journal | **superseded by U9**: the O-2 log model (three rotated files, 1 MB, one compressed copy) applies; no secrets | T-09, W-15 |
+| Backup per D-10 | Backup | composition, modes, warning, restore validation | T-10, W-08 |
+| Conntrack is diagnostics (D-11) | Failover, Diagnostics | does not affect switchover | T-11 |
+| Offload is not disabled globally (D-12) | Policy | the policy is correct, or a targeted exclusion | T-12, W-02 |
+| Subscriptions and priorities (D-13) | Subscription, Profile | the order is respected, Pending is preserved | T-13 |
+| VLESS/VMess/Trojan protocols (D-04) | Xray, Subscription | all three work | T-04, W-06 |
+| Restricted without heuristics (D-07) | Profile, Subscription | an explicit flag or the user's choice | T-07 |
+| Devices and Always DIRECT (spec §7/§8) | Device, Policy | Always DIRECT bypasses the profile's DIRECT/PROXY rules; **the user BLOCK part is superseded by U9** — there is no user BLOCK level | tests №11–13, №51 |
+| DNS: single owner, observable upstream (spec §9) | DNS | **superseded by U9**: DNS is the standard router DNS, the application does not manage it (№18 §6) | — |
+| Failover 30/8/3 (historical D-02 model); 2 failures → `DEGRADED`, 3 → switchover; manual selection (D-02/D-03) | Historical failover | **superseded by U9**: availability and switching are provided by Xray Observatory, balancer strategies and the single-server override (№18 §7) | T-02, T-03, scenarios 42–44 |
+| Diagnostics read-only (spec §19) | Diagnostics | does not change state | T-09 |
+| LuCI without duplicated settings (test №27) | UI | one source of truth | №27 |
 
 ---
 
-## 5. Что нужно утвердить до реализации
+## 5. What must be approved before implementation
 
-| № | Вопрос | Варианты | Рекомендация |
+| № | Question | Options | Recommendation |
 |---|---|---|---|
-| 1 | ~~Вариант IPv6 Guard~~ | снято | вне v1 (решение №11) |
-| 2 | ~~Потеря IPv6-выхода у DIRECT-устройств~~ | снято | в v1 IPv6-политики нет вообще |
-| 2a | ~~OQ-09: Always DIRECT обходит внешние Blocklists?~~ | — | **ЗАКРЫТО 24.11.2026:** обычные категории (реклама, трекеры, прочие) обходятся; `Malware` и `Phishing` блокируются всегда (№18 §3.0, №30) |
-| 2b | ~~OQ-06: Quick Block — только UDP?~~ | — | **ЗАКРЫТО 24.11.2026:** только UDP выбранного устройства; TCP не блокируется; системный трафик не затрагивается; UI не обещает полную блокировку (№18 §6) |
-| 3 | Номер таблицы и mark | 1000/0x1000 или иные | **1000/0x1000** с проверкой занятости |
-| 4 | Приоритеты nft-цепочек | −150/−5 или иные | **−150/−5**, подтвердить тестом |
-| 5 | DoH: свой клиент или пакет | Go / `https-dns-proxy` | **Go** |
-| 6 | DNS без рестарта dnsmasq | reload / restart | **reload**, рестарт — крайняя мера |
-| 7 | Лимиты сущностей | предложенные / иные | **предложенные** после теста |
-| 8 | TTL offline-устройств и tombstone | 90/30 дней | **90/30** |
-| 9 | Разрешить чтение UCI-зон в ACL | да / нет | **да** (только чтение) |
-| 10 | Добавить W-10 (перезагрузка DNS без рестарта) | да / нет | **да**, отдельным пунктом окна |
+| 1 | ~~IPv6 Guard option~~ | withdrawn | outside v1 (decision №11) |
+| 2 | ~~Loss of IPv6 egress for DIRECT devices~~ | withdrawn | there is no IPv6 policy at all in v1 |
+| 2a | ~~OQ-09: does Always DIRECT bypass external Blocklists?~~ | — | **CLOSED 2026-11-24; superseded by U9** — Blocklists are excluded from the project |
+| 2b | ~~OQ-06: Quick Block — UDP only?~~ | — | **CLOSED 2026-11-24; superseded by U9** — Quick Block is excluded; UDP is DIRECT-by-default + allowlist |
+| 3 | Table number and mark | 1000/0x1000 or others | **1000/0x1000** with an occupancy check |
+| 4 | nft chain priorities | −150/−5 or others | **−150 only** (there are no forward chains); confirm by test |
+| 5 | DoH: own client or a package | Go / `https-dns-proxy` | **none** — DNS is not managed by the application (U9) |
+| 6 | DNS without a dnsmasq restart | reload / restart | **not applicable** (U9); retained as history |
+| 7 | Entity limits | proposed / others | **proposed** after the test |
+| 8 | Offline device TTL and tombstone | 90/30 days | **90/30** |
+| 9 | Allow reading UCI zones in the ACL | yes / no | **no**: decision №62 forbids any UCI permissions in the application ACL (read or write); supersedes the earlier "yes" |
+| 10 | Add W-10 (DNS reload without a restart) | yes / no | **no**: DNS is not managed (U9); W-10 is retained as the DNS-related window only in the historical sense |
 
 ---
 
-## 6. Готовность архитектуры к проверке
+## 6. Architecture readiness for review
 
-| Условие | Состояние |
+| Condition | State |
 |---|---|
-| Архитектурная схема | **есть** (№10 §3) |
-| Диаграммы взаимодействия и последовательностей | **есть** (№10 §7–§8: 6 сценариев + apply) |
-| Контракты 13 компонентов по 9 аспектам | **есть** (№11) |
-| API и ACL | **есть** (№12); ACL-файл разобран и двусторонне сверен с №12 §6 (13 объектов, 48 методов, расхождений нет); загрузка ACL при login — [Т], L-2 |
-| Модели данных и состояний | **есть** (№13) |
-| Таблица владения ресурсами | **есть** (№10 §9) |
-| Матрица ошибок и восстановления | **есть** (№10 §10) |
-| Матрица требований и приёмки | **есть** (§4 выше) |
-| Перечень решений со статусами | **есть** (§1, §5) |
-| Кодирование | Go-каркас, E2 (ubus-транспорт) и E3 (`session.access`) реализованы и проверены; остальные компоненты (полная procd-интеграция, Xray Manager, gRPC, сетевая политика, Storage) не начаты; базовый procd init-скрипт существует |
-| Изменения роутера | **нет** |
-| W-02…W-09 (W-01 запрещён в v1) | **не запускались** |
-| Блокирует ли что-то начало реализации | Нет для этапа 1 и уже выполненных E2/E3: W-11 PASSED (12/12, №69 §17.4), архитектура и разрешение на этап 1 получены. Остаются отдельные технические окна W-02, W-10, W-15 и проверки Xray/procd/пакетирования; параметры [Т] каркас не блокируют |
+| Architecture diagram | **present** (№10 §3) |
+| Interaction and sequence diagrams | **present** (№10 §7–§8: 6 scenarios + apply) |
+| Contracts of 13 components across 9 aspects | **present** (№11) |
+| API and ACL | **present** (№12); the ACL file has been parsed and cross-checked both ways against №12 §6 (13 objects, 48 methods, no discrepancies); ACL loading at login — [Т], L-2 |
+| Data and state models | **present** (№13) |
+| Resource ownership table | **present** (№10 §9) |
+| Error and recovery matrix | **present** (№10 §10) |
+| Requirements and acceptance matrix | **present** (§4 above) |
+| Decision list with statuses | **present** (§1, §5) |
+| Coding | Go skeleton, E2 (ubus transport) and E3 (`session.access`) are implemented and verified; the remaining components (full procd integration, Xray Manager, gRPC, network policy, Storage) are not started; a basic procd init script exists |
+| Router changes | **none** |
+| W-02…W-09 (W-01 forbidden in v1) | **not started** |
+| Does anything block the start of implementation | Nothing for stage 1 and the completed E2/E3: W-11 PASSED (12/12, №69 §17.4), the architecture and permission for stage 1 are in place. Separate technical windows W-02, W-10, W-15 and the Xray/procd/packaging checks remain; [Т] parameters do not block the skeleton |
 
-**Вывод (актуализация №70).** Архитектура проверена владельцем; этап 1 разрешён и принят, E2/E3 реализованы, W-11 PASSED (№69 §17.4). Следующие компоненты реализуются в рамках отдельных заданий; параметры, зависящие от W-02…W-15, остаются проектными допущениями до тестового окна. Историческая формулировка о запрете кодирования относилась к редакции до выдачи разрешения на этап 1.
+**Conclusion (actualization №70).** The architecture has been reviewed by the owner; stage 1 is authorized and accepted, E2/E3 are implemented, W-11 PASSED (№69 §17.4). The next components are implemented under separate assignments; parameters depending on W-02…W-15 remain design assumptions until the test window. The historical wording prohibiting coding referred to the revision before the stage 1 authorization.
 
 ---
 
-## 7. Актуализация по ТЗ v1.0 (волна решений №1–82)
+## 7. Actualization for specification v1.0 (decision wave №1–82)
 
-Документ дополнен 22.11.2026. Решения S2-01…S2-19 **не отменяются**, кроме S2-16/S2-17 (IPv6, вне v1). Новые проектные решения ниже.
+The document was extended on 2026-11-22. Decisions S2-01…S2-19 are **not revoked**, except S2-16/S2-17 (IPv6, outside v1). New design decisions follow.
 
-| № | Решение | Статус | Основание / зависимость |
+| № | Decision | Status | Basis / dependency |
 |---|---|---|---|
-| S3-01 | Авто-переключение серверов вкл по умолчанию, подписок — выкл; при полном отказе и выкл. подписках — `PROXY_FALLBACK_DIRECT` с постоянным баннером; границы режима утверждены 24.11.2026 (OQ-13) | **[У]** (ТЗ §7, OQ-13) | №20 §2.1, §11, §12 |
-| S3-02 | Модель приоритетов S1–S3 (защищённый контур) + P0–P9 (L3) и D0–D5 (DNS), First Match Wins | **[У]** для S-контура и отношения Always DIRECT↔Blocklists (24.11.2026); **[П]** для остальной модели | №18; №30 |
-| S3-03 | Blocklists — подсистема в Routing, исполнение только через DNS/Policy Manager | **[У]** (решение №58) | №19 |
-| S3-04 | Версионирование списков с указателем `active.json`, минимум одна предыдущая версия сохраняется | **[П]** | №19 §5 |
-| S3-05 | Аномалии обновления → `needs_confirmation`, автоматическое применение запрещено | **[У]** (решение №60) | №19 §4 |
-| S3-06 | Whitelist не отменяет пользовательский BLOCK, `Malware`, `Phishing`; системный список неудаляем и имеет приоритет (OQ-05 закрыт) | **[У]** (решения №63–64; 24.11.2026) | №18 §3, №17 REQ-078/079 |
-| S3-07 | Статистика: hourly 48 ч, daily 30 дней, агрегат старше; запись контролируется бюджетом Flash | **[У]** (решение №68) | №13 §8a |
-| S3-08 | Аудит настроек с источником и маскированием; Undo только для `undoable` без зависимостей | **[У]** (решение №70) | №13 §8b |
-| S3-09 | Maintenance Mode — явный режим, не отключает VPN и не чистит правила | **[У]** (решение №76) | №20 §5 |
-| S3-10 | Внутренняя модель состояний — единственный источник; UI показывает шесть ярлыков ТЗ §13 | **[П]** | №21 §3 |
-| S3-11 | Идентичность вызывающего — только действительный SID rpcd (SID-only); UID/GID, peer credentials и `req.acl.*` полномочий не дают; поле `user` в запросе игнорируется; дополнительный daemon token не вводится; SID обязателен и для CLI. Первоначальная формулировка OQ-11 упоминала UID; действует SID-only | **[У]** как архитектура (OQ-11, 24.11.2026); W-11 **PASSED** 12/12 (№69 §17.4); L-2 (login с ACL-файлом) остаётся | №12 §9 |
-| S3-12 | L3-блокировки списков (nft-наборы) — только после W-12 | **[Т]** | REQ-084 |
+| S3-01 | Server auto-switch on by default, subscriptions off; on a complete failure with subscriptions off — `PROXY_FALLBACK_DIRECT` with a permanent banner; the mode boundaries were approved 2026-11-24 (OQ-13) | **[У]** (spec §7, OQ-13); **superseded by U9**: `PROXY_FALLBACK_DIRECT` and the mode are replaced by `direct_on_failure` / `FALLBACK_DIRECT` (№18 §7.3, №20 §3) | №20 §2.1, §11, §12 |
+| S3-02 | Priority model S1–S3 (protected contour) + P0–P9 (L3) and D0–D5 (DNS), First Match Wins | **[У]** for the S contour and the Always DIRECT↔Blocklists relation (2026-11-24); **[П]** for the rest of the model; **superseded by U9**: the contour reduces to router traffic not tunneled + Always DIRECT + UDP allowlist; there are no L3 lists or DNS levels | №18; №30 |
+| S3-03 | Blocklists — an Routing subsystem, enforcement only through DNS/Policy Manager | **[У]** (decision №58); **superseded by U9**: the subsystem is excluded | №19 |
+| S3-04 | Versioning of lists with an `active.json` pointer, at least one previous version kept | **[П]**; **superseded by U9** | №19 §5 |
+| S3-05 | Update anomalies → `needs_confirmation`, automatic apply forbidden | **[У]** (decision №60); **superseded by U9** | №19 §4 |
+| S3-06 | The whitelist does not override a user BLOCK, `Malware`, `Phishing`; the system list is undeletable and has priority (OQ-05 closed) | **[У]** (decisions №63–64; 2026-11-24); **superseded by U9** | №18 §3, №17 REQ-078/REQ-079 |
+| S3-07 | Statistics: hourly 48 h, daily 30 days, older aggregated; recording controlled by a flash budget | **[У]** (decision №68); **superseded by U9**: statistics are excluded (№13 §8.3) | №13 §8a |
+| S3-08 | Settings audit with source and masking; Undo only for `undoable` without dependencies | **[У]** (decision №70); **preserved** (№13 §8.2) | №13 §8b |
+| S3-09 | Maintenance Mode is an explicit mode; it does not disable the VPN and does not clean rules | **[У]** (decision №76); **preserved** (№20 §5) | №20 §5 |
+| S3-10 | The internal state model is the only source; the UI shows the six spec §13 labels | **[П]** | №21 §3 |
+| S3-11 | Caller identity is only a valid rpcd SID (SID-only); UID/GID, peer credentials and `req.acl.*` grant no authority; the `user` field in a request is ignored; no additional daemon token is introduced; a SID is mandatory for the CLI as well. The original OQ-11 wording mentioned the UID; SID-only applies | **[У]** as architecture (OQ-11, 2026-11-24); W-11 **PASSED** 12/12 (№69 §17.4); L-2 (login with the ACL file) remains | №12 §9 |
+| S3-12 | L3 blocking by lists (nft sets) — only after W-12 | **[Т]**; **superseded by U9** | REQ-084 |
 
-**Что изменилось в матрице приёмки:** строки про IPv6-страж заменены на «риск принят»; добавлены Blocklists, приоритеты, статистика/аудит, Maintenance, `PROXY_FALLBACK_DIRECT` — см. №17.
+**What changed in the acceptance matrix:** the IPv6 guard rows are replaced by "risk accepted"; Blocklists, priorities, statistics/audit, Maintenance and `PROXY_FALLBACK_DIRECT` rows were added at the time — see №17. Under U9 the Blocklists, priorities, statistics and `PROXY_FALLBACK_DIRECT` rows are struck from the v1 scope.
 
 ---
 
-## 8. Решения владельца по OQ-01…OQ-13 (24.11.2026)
+## 8. Owner decisions on OQ-01…OQ-13 (2026-11-24)
 
-Все проектные вопросы закрыты. Ниже — только сводка для трассировки; формулировки решений и адреса деталей — №21 §4/§6, профильные документы указаны в таблице. На дату решений (24.11.2026) кодирование не начиналось; на 30.11.2026 Go-каркас, E2 и E3 реализованы, W-11 PASSED (№69).
+All design questions are closed. Below is only a traceability summary; the decision wording and detail locations are in №21 §4/§6, and the profile documents are named in the table. On the decision date (2026-11-24) coding had not started; as of 2026-11-30 the Go skeleton, E2 and E3 are implemented and W-11 PASSED (№69).
 
-| OQ | Решение (вариант) | Что меняется в этом документе и связанных |
+| OQ | Decision (variant) | What changes in this document and related ones |
 |---|---|---|
-| OQ-01 | IPv4-only; IPv6-подсистема не меняется; W-01 запрещён; риск принят | §1.1 D-01, §1.2 S2-16/S2-17, §3 W-01 — без изменений (уже закрыто) |
-| OQ-02 | Вариант Б: восстановленная нумерация №1–82 — рабочие идентификаторы с оговорками | ссылки «№N» остаются номерами строк №16; №16 §4 |
-| OQ-03 | Вариант А с ограничениями: устойчивый ID, отчёт о неоднозначностях, без автопереноса | S2-09 — [У]; №13 §3, №17 REQ-024/025 |
-| OQ-04 | Вариант А: overlay с `expires=null`, `mode` не меняется, третьего режима нет | №18 §4, №20 §6, №17 REQ-067 |
-| OQ-05 | Системный защищённый список имеет приоритет над пользовательским BLOCK | S3-06 — [У]; №18 §3.0, №17 REQ-079 |
-| OQ-06 | Вариант А: только UDP, TCP не блокируется, системный трафик не затрагивается | §1.3, §5 2b; №18 §6, №17 REQ-053 |
-| OQ-07 | Вариант Б: только общие Blocklists при ненадёжной привязке; индивидуальные — после **W-14** (W-11 — identity) | №19 §6, №17 REQ-085, №23 W-14 |
-| OQ-08 | Вариант А: `NXDOMAIN`, ограниченный TTL, точечная инвалидация кеша | №18 §5, №19 §6.2, №17 REQ-049 |
-| OQ-09 | Always DIRECT обходит обычные категории, но не S1/S2/S3 | S3-02/S3-06 — [У]; №18 §3.0, №19 §6.1 |
-| OQ-10 | Вариант А: Restricted запрещает только смену активного профиля | №17 REQ-026, №12 §9 |
-| OQ-11 | Вариант А: SID-only; UID/GID и peer credentials не являются полномочиями; `user` игнорируется; токена нет. Первоначальная формулировка упоминала UID; уточнено E3/W-11 | S3-11 — [У]; W-11 PASSED 12/12 (№69 §17.4) |
-| OQ-12 | Вариант А: `Invalid` + предупреждение, повторная валидация после Geo, без авто PROXY→DIRECT | №17 REQ-028, №20 §2 |
-| OQ-13 | Вариант В + параметры (область, failover, соединения, длительность, право отключения, проверки, аудит, ручное управление, исключения, ping). Порог недоступности уточнён C3-15 (вариант Б): 2 отказа → `DEGRADED` без failover, 3 → недоступность и переключение | S3-01 — [У] с границами; §1.1 D-02; №20 §2.1/§3/§11/§12, №17 REQ-029/032/036/124, №23 сценарии 42–44 |
+| OQ-01 | IPv4-only; the IPv6 subsystem is not modified; W-01 forbidden; risk accepted | §1.1 D-01, §1.2 S2-16/S2-17, §3 W-01 — unchanged (already closed) |
+| OQ-02 | Variant B: the restored numbering №1–82 — working identifiers with caveats | "№N" references remain row numbers of №16; №16 §4 |
+| OQ-03 | Variant A with limitations: stable ID, ambiguity report, no automatic transfer | S2-09 — [У]; **superseded by U9** (№13 §3: identity within the current set) |
+| OQ-04 | Variant A: overlay with `expires=null`, `mode` unchanged, no third mode | №18 §4, №20 §6, №17 REQ-067 |
+| OQ-05 | The system protected list has priority over a user BLOCK | S3-06 — [У]; **superseded by U9** (both functions excluded) |
+| OQ-06 | Variant A: UDP only, TCP is not blocked, system traffic untouched | §1.3, §5 2b; №17 REQ-053; **superseded by U9** (Quick Block excluded) |
+| OQ-07 | Variant B: only common Blocklists with unreliable attribution; individual ones after **W-14** (W-11 is identity) | №19 §6, №17 REQ-085, №23 W-14; **superseded by U9**; W-14 is not in the v1 scope |
+| OQ-08 | Variant A: `NXDOMAIN`, limited TTL, targeted cache invalidation | №17 REQ-049, №19 §6.2; **superseded by U9** (DNS is not managed) |
+| OQ-09 | Always DIRECT bypasses ordinary categories but not S1/S2/S3 | S3-02/S3-06 — [У]; **superseded by U9** |
+| OQ-10 | Variant A: Restricted forbids only changing the active profile | №17 REQ-026, №12 §9 (preserved) |
+| OQ-11 | Variant A: SID-only; UID/GID and peer credentials are not authority; `user` is ignored; no token. The original wording mentioned the UID; refined by E3/W-11 | S3-11 — [У]; W-11 PASSED 12/12 (№69 §17.4) |
+| OQ-12 | Variant A: `Invalid` + warning, re-validation after Geo, no automatic PROXY→DIRECT | №17 REQ-028, №20 §2 |
+| OQ-13 | Variant B + parameters (scope, failover, connections, duration, right to disable, checks, audit, manual control, exclusions, ping). The unavailability threshold was refined by C3-15 (variant B): 2 failures → `DEGRADED` without failover, 3 → unavailability and switchover | S3-01 — [У] with boundaries, **superseded by U9**; D-02 partially superseded; №20 §2.1/§3/§11/§12, №17 REQ-029/032/036/124, №23 scenarios 42–44 |
 
-**Статусы.** Закрытые OQ больше не помечаются [О]. W-11 проверен и PASSED (12/12, №69 §17.4); это не отменяет L-1…L-5 и не расширяется на бизнес-логику API. Технически непроверенные места (W-02, W-10, W-15, параметры [Т]) сохраняют статус [Т] и не переводятся в «проверено» из-за утверждения архитектурного решения.
+**Statuses.** Closed OQs are no longer marked [О]. W-11 is verified and PASSED (12/12, №69 §17.4); this does not revoke L-1…L-5 and does not extend to API business logic. Technically unverified points (W-02, W-10, W-15, [Т] parameters) keep the [Т] status and are not turned into "verified" because an architectural decision was approved.
 
 ---
 
-## 9. Актуализация U9 (26.11.2026)
+## 9. U9 actualization (2026-11-26)
 
-Решения S2/S3 предыдущих редакций сохраняются, кроме перечисленных ниже. Замены внесены решением владельца, а не агентом.
+The S2/S3 decisions of previous revisions are preserved except for those listed below. The replacements were made by an owner decision, not by the agent.
 
-| Прежнее решение/конструкция | Статус U9 | Замена |
+| Previous decision/construct | U9 status | Replacement |
 |---|---|---|
-| Blocklists как подсистема (S2-14 и связанные) | **superseded** | функции нет (№22 §5) |
-| DNS Manager и DNS-цепочки (S2-06/S2-07) | **superseded** | штатный DNS роутера (№18 §6) |
-| Собственный failover, пороги 2/3, `server_health`, `last_working_server` | **superseded** | Xray Observatory и стратегии (№18 §7) |
-| Per-device `proxy_fallback` | **superseded** | глобальный `direct_on_failure` (№18 §7.3) |
-| Quick Block и три режима UDP | **superseded** | UDP DIRECT-by-default + allowlist (№18 §5) |
-| Ручная очистка логов с сохранением N строк | **superseded** | суточный `logrotate`, фиксированный порог 1 MB (O-2), `copytruncate` (№20 §7) |
-| Автообновление подписки раз в 24 часа без выбора | **superseded** | выбор 6 / 12 / 24 часа, по умолчанию 24 (№20 §5) |
-| P0 как подсистема | **superseded** | одно требование «трафик роутера не туннелируется» (№18 §2) |
-| P4/User BLOCK, System Protected List | **superseded** | функций нет |
-| Ручной выбор сервера как часть failover | **уточнено** | override одного сервера (№18 §7.4) |
+| S2-04/S2-05: DoH transport of its own and DNS chain switching (plus DNS Manager and DNS chains generally) | **superseded** | standard router DNS; the application has no DNS API or state (№18 §6) |
+| S2-09: stable cross-version server identity, identity history, fingerprints | **superseded** | `srv_id` within the current set, re-created on update; exact comparison of the normalized connection configuration for the override (№13 §3) |
+| S3-03…S3-07 and related: Blocklists subsystem, list versioning, update confirmation, whitelist/system list, statistics | **superseded** | no such functions; Blocklists and statistics are excluded (№22 §5, №13 §8.3) |
+| S3-01/S3-02: `PROXY_FALLBACK_DIRECT` mode, S1–S3/P0–P9/D0–D5 priorities, First Match Wins, Always DIRECT↔Blocklists relation | **superseded** | `direct_on_failure` / `FALLBACK_DIRECT`; router traffic not tunneled + Always DIRECT + UDP allowlist (№18 §2, §7.3) |
+| S3-12: L3 blocking by lists (nft sets) | **superseded** | no list blocking in v1 |
+| Own failover, the 2/3 thresholds, `server_health`, `last_working_server` (D-02, C3-15) | **superseded** | Xray Observatory and strategies (№18 §7) |
+| Per-device `proxy_fallback` | **superseded** | global `direct_on_failure` (№18 §7.3) |
+| Quick Block and three UDP modes (OQ-06) | **superseded** | UDP DIRECT-by-default + allowlist (№18 §5) |
+| Manual log clearing keeping N lines, Flash ring journal (D-09) | **superseded** | daily `logrotate`, fixed 1 MB threshold (O-2), `copytruncate` (№20 §7) |
+| Subscription auto-update once per 24 hours without a choice | **superseded** | choice of 6 / 12 / 24 hours, default 24 (№20 §5) |
+| P0 as a subsystem | **superseded** | one requirement "router traffic is not tunneled" (№18 §2) |
+| P4/User BLOCK, System Protected List | **superseded** | no such functions |
+| Manual server selection as part of failover | **refined** | override of one server (№18 §7.4) |
+| S2-14: offline devices 90 days, server tombstone 30 days | **preserved** | retention/tombstones only — not Blocklists (№13 §6) |
+| S3-08: settings audit with source and masking, Undo | **preserved** | №13 §8.2 |
+| S3-09: Maintenance Mode | **preserved** | №20 §5 |
+| S3-11: SID-only identity | **preserved** | №12 §9 |
 
-Сохранены без изменений: D-01 (IPv6 вне v1), D-04 (протоколы), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (остатки сторонних стеков), D-09 (журналы), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (подписки/профили), D-14 (выключение пользователем).
+Preserved unchanged: D-01 (IPv6 outside v1), D-04 (protocols), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (leftovers of third-party stacks), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (subscriptions/profiles), D-14 (user shutdown), D-15 (full Xray build), D-16 (Xray child-process failure policy).
 
 ---
 
-## 10. Решения владельца по runtime-интеграции Q-1…Q-10 (29.11.2026)
+## 10. Owner decisions on runtime integration Q-1…Q-10 (2026-11-29)
 
-Задание №57. Решения ниже **заменяют** соответствующие предложения и открытые вопросы документов №52 и №20; код, init-скрипт, ACL и UCI не изменялись. Детали — №52 (ред. 2).
+Assignment №57. The decisions below **replace** the corresponding proposals and open questions of documents №52 and №20; code, init script, ACL and UCI were not changed. Details — №52 (rev. 2).
 
-| ID | Вопрос | Решение владельца | Статус | Где закреплено |
+| ID | Question | Owner decision | Status | Where recorded |
 |---|---|---|---|---|
-| Q-1 | Разделение «включено» | UCI `option enabled` как самостоятельный переключатель удаляется; автозапуск — штатный rc.common; intent — только `/etc/vpnmanager/settings.json`; состояние — через Snapshot; автозапуск включается при первой установке эксплуатационного APK и сохраняется при обновлении; при `intent=disabled` демон работает, VPN не включается | **[У]** | №52 §7.3, §9.5 |
-| Q-2 | Владение Xray | `procd → vpnmand → Xray Manager → launcher → xray`; Xray собирается проектом из официального upstream `XTLS/Xray-core` (tag + commit SHA + контрольная сумма исходников); собственный fork не создаётся без доказанной необходимости; независимой procd-службы и `xray.enabled` нет; Xray Manager — единственный владелец жизненного цикла; `flock` сохраняется, PID-файл — только диагностика | **[У]**; один APK `vpnmanager` со встроенным Xray, конфликт с внешним `xray-core` (№52 §11.6) | №52 §8.3, §11.3.1, §11.6; №20 §8.1 (исправлено) |
-| Q-3 | Путь конфигурации Xray | `/etc/vpnmanager/xray/config.json` — постоянная сгенерированная конфигурация; `root:root`, `0600`, явный `-config`, атомарная замена после валидации той же версией Xray; выбор пути закрыт решением владельца 29.11.2026 | **[У]** по пути; измерение восстановления после перезагрузки — **[Т]** | №52 §9.4 (ADR-01), §9.4.1 |
-| Q-4 | Логи | `/var/log/vpnmanager/` с `vpnmanager.log` и `xray/{access,error}.log`; на OpenWrt `/var` ведёт в `/tmp` → RAM; `persistent-var` не включается; простая ротация и лимиты; секретов в логах нет | **[У]** путь и лимиты (O-2: 1 MB на файл) | №52 §9.6 |
-| Q-5 | gRPC/protobuf | `google.golang.org/grpc` и `google.golang.org/protobuf` разрешены; версии и транзитивные зависимости фиксированы в `go.mod`/`go.sum`; стабы генерируются из `.proto` выбранной версии Xray и хранятся в Git; генераторы на роутере не нужны; reflection и лишние сервисы не добавляются | **[У]**; совместимость с Go toolchain SDK, лицензии, размер и воспроизводимость — **[Т]** | №52 §10.4 |
-| Q-6 | Память и размер | Цели: бинарник `vpnmand` 12 МБ, RSS `vpnmand` 25 МБ; это бюджеты, а не разрешённые пределы; при недостижении — отчёт с размерами stripped-бинарника, APK, RSS idle и пика, RSS Xray, суммарным пиком и вкладом функций; превышение — отдельное решение владельца | **[У]** цели; измерение — **[Т]** | №52 §11.5 |
-| Q-7 | Локальный root CLI и W-11 | **Историческое направление Q-7** допускало локальный root CLI без SID только для достоверно подтверждённого локального root; это направление не реализовано. LuCI/uhttpd — всегда действительная rpcd-сессия и повторная проверка в демоне; поле `user` не доверенное; root-процесс uhttpd не получает прав CLI автоматически; при невозможности безопасного различения — строгий fallback: сессия требуется для всех операций, включая CLI | **[У]** направление; W-11 **PASSED**; фактически действует строгий режим — SID обязателен и для CLI, root CLI bypass отсутствует; возможный bypass остаётся отдельным вопросом Q-7 для будущего явного решения | №52 §6.3, §6.5 |
-| Q-8 | Осиротевший Xray | Вариант C — Refuse: второй экземпляр не стартует, существующий не принимается под управление и не завершается, PID-файл не доказывает принадлежность, состояние `DEGRADED`, причина в Report, восстановление — явное действие администратора; демон остаётся доступным, бесконечного respawn-цикла нет | **[У]**; наследование FD, падение vpnmand, parent-death signal и процедура ручной остановки — **[Т]** | №52 §8.2.1 |
-| Q-9 | LuCI и события | Polling: `vpnmanager.status` и `vpnmanager.operation.status`; адаптивная частота, без параллельных одинаковых запросов, полный запрос status после восстановления связи; ubus events остаются для локальных подписчиков; HTTP API, SSE, WebSocket не добавляются; истории событий нет | **[У]** | №52 §5.5 |
-| Q-10 | Пути | `/etc/vpnmanager/` — постоянные данные; `/var/log/vpnmanager/` — журналы; `/tmp/vpnmanager/` — runtime; `/var/run/vpn-manager/` — блокировки; `/var/lib/vpnmanager` не используется; Storage — единственный писатель; единственное доказательство применённого изменения не хранится только в RAM (`tx/` в `/tmp` → восстановление по last-good) | **[У]** | №52 §9.1, §9.3 |
+| Q-1 | The "enabled" separation | UCI `option enabled` as a separate switch is removed; autostart is standard rc.common; intent is only `/etc/vpnmanager/settings.json`; state through Snapshot; autostart is enabled on the first installation of the operational APK and preserved on upgrade; with `intent=disabled` the daemon runs and the VPN is not enabled | **[У]** | №52 §7.3, §9.5 |
+| Q-2 | Xray ownership | `procd → vpnmand → Xray Manager → launcher → xray`; Xray is built by the project from the official upstream `XTLS/Xray-core` (tag + commit SHA + source checksum); no own fork without proven necessity; there is no independent procd service and no `xray.enabled`; Xray Manager is the only lifecycle owner; `flock` is preserved, the PID file is diagnostics only | **[У]**; one APK `vpnmanager` with embedded Xray, a conflict with an external `xray-core` (№52 §11.6) | №52 §8.3, §11.3.1, §11.6; №20 §8.1 (corrected) |
+| Q-3 | Xray configuration path | `/etc/vpnmanager/xray/config.json` — the permanent generated configuration; `root:root`, `0600`, explicit `-config`, atomic replacement after validation with the same Xray version; the path choice was closed by the owner decision of 2026-11-29 | **[У]** for the path; measuring recovery after a reboot — **[Т]** | №52 §9.4 (ADR-01), §9.4.1 |
+| Q-4 | Logs | `/var/log/vpnmanager/` with `vpnmanager.log` and `xray/{access,error}.log`; on OpenWrt `/var` maps to `/tmp` → RAM; `persistent-var` is not enabled; simple rotation and limits; no secrets in logs | **[У]** path and limits (O-2: 1 MB per file) | №52 §9.6 |
+| Q-5 | gRPC/protobuf | `google.golang.org/grpc` and `google.golang.org/protobuf` are allowed; versions and transitive dependencies are pinned in `go.mod`/`go.sum`; stubs are generated from the `.proto` of the selected Xray version and kept in Git; no generators are needed on the router; reflection and extra services are not added | **[У]**; compatibility with the Go toolchain of the SDK, licences, size and reproducibility — **[Т]** | №52 §10.4 |
+| Q-6 | Memory and size | Targets: `vpnmand` binary 12 MB, `vpnmand` RSS 25 MB; these are budgets, not permitted limits; on a miss — a report with the stripped binary size, APK size, idle and peak RSS, Xray RSS, total peak and feature contribution; exceeding them is a separate owner decision | **[У]** targets; measurement — **[Т]** | №52 §11.5 |
+| Q-7 | Local root CLI and W-11 | The **historical Q-7 direction** allowed a local root CLI without a SID only for a reliably confirmed local root; that direction was not implemented. LuCI/uhttpd — always a valid rpcd session plus a re-check in the daemon; the `user` field is untrusted; the uhttpd root process does not automatically gain CLI rights; when safe distinction is impossible — a strict fallback: a session is required for all operations, including the CLI | **[У]** direction; W-11 **PASSED**; the strict mode is in effect — a SID is mandatory for the CLI as well, there is no root CLI bypass; a possible bypass remains separate question Q-7 for a future explicit decision | №52 §6.3, §6.5 |
+| Q-8 | Orphaned Xray | Variant C — Refuse: a second instance does not start, the existing one is neither adopted nor terminated, the PID file does not prove ownership, state `DEGRADED`, the cause is in the Report, recovery is an explicit administrator action; the daemon stays available and there is no endless respawn loop | **[У]**; FD inheritance, a vpnmand crash, parent-death signal and the manual stop procedure — **[Т]** | №52 §8.2.1 |
+| Q-9 | LuCI and events | Polling: `vpnmanager.status` and `vpnmanager.operation.status`; adaptive rate, no parallel identical requests, a full status request after connectivity is restored; ubus events remain for local subscribers; no HTTP API, SSE or WebSocket is added; there is no event history | **[У]** | №52 §5.5 |
+| Q-10 | Paths | `/etc/vpnmanager/` — persistent data; `/var/log/vpnmanager/` — logs; `/tmp/vpnmanager/` — runtime; `/var/run/vpn-manager/` — locks; `/var/lib/vpnmanager` is not used; Storage is the only writer; the only proof of an applied change is not kept only in RAM (`tx/` in `/tmp` → recovery from last-good) | **[У]** | №52 §9.1, §9.3 |
 
-### 10.1. Что заменено этими решениями
+### 10.1. What these decisions replaced
 
-| Прежняя конструкция | Статус | Замена |
+| Previous construct | Status | Replacement |
 |---|---|---|
-| `option enabled` в `/etc/config/vpnmanager` (C-6) | **superseded** | rc.common + `settings.json` (Q-1) |
-| Независимая procd-служба Xray, формулировка №20 §8.1 | **superseded** | procd управляет `vpnmand`, Xray — дочерний процесс launcher (Q-2) |
-| `xray-core` из feed как источник бинарника | **superseded** | собственная сборка из upstream по закреплённому тегу (Q-2) |
-| `/var/lib/vpnmanager` | **superseded** | `/tmp/vpnmanager`; `-state-dir` → `-runtime-dir` при реализации (Q-10) |
-| `/var/log/Xray/*` (AGENTS §6) и `/tmp/vpnmanager/logs/*` (№13) | **superseded** | `/var/log/vpnmanager/{vpnmanager.log,xray/*}` (Q-4) |
-| Осиротевший Xray: открытый выбор adopt/stop/refuse | **закрыто** | Refuse (Q-8) |
-| Подписка UI на ubus-события | **закрыто** | Polling (Q-9) |
+| `option enabled` in `/etc/config/vpnmanager` (C-6) | **superseded** | rc.common + `settings.json` (Q-1) |
+| Independent procd service for Xray, wording of №20 §8.1 | **superseded** | procd manages `vpnmand`, Xray is a child process of the launcher (Q-2) |
+| `xray-core` from the feed as the binary source | **superseded** | the project's own build from upstream at the pinned tag (Q-2) |
+| `/var/lib/vpnmanager` | **superseded** | `/tmp/vpnmanager`; `-state-dir` → `-runtime-dir` in the implementation (Q-10) |
+| `/var/log/Xray/*` (AGENTS §6) and `/tmp/vpnmanager/logs/*` (№13) | **superseded** | `/var/log/vpnmanager/{vpnmanager.log,xray/*}` (Q-4) |
+| Orphaned Xray: the open adopt/stop/refuse choice | **closed** | Refuse (Q-8) |
+| UI subscription to ubus events | **closed** | Polling (Q-9) |
 
-### 10.2. Что остаётся открытым
+### 10.2. What remains open
 
-1. ~~**Q-3** — окончательный путь конфигурации Xray~~ — **закрыто 29.11.2026** (см. §11): путь `/etc/vpnmanager/xray/config.json`. Измерение восстановления после перезагрузки (№52 §9.4.1) остаётся обязательным.
-2. ~~**Разделение пакетов**~~ — **закрыто 29.11.2026** (§11, O-1): один APK `vpnmanager`.
-3. ~~**Лимиты логов**~~ — **закрыто 29.11.2026** (§11, O-2): 1 MB на каждый из трёх файлов.
-4. **W-11** — **PASSED** (12/12, №69 §17.4); блокирующее условие снято. Действует строгий режим: `session.access` обязательна, SID обязателен и для CLI, без SID root-полномочий нет; L-2 (полноценный login с ACL-файлом) остаётся отдельной проверкой.
-5. **Инструменты Test Build** (`test-install.sh`, `test-remove.sh`, общий install manifest) — требования зафиксированы, реализация отдельным заданием.
-6. **Версия Xray** — тег `v26.11.9` утверждён; полный commit SHA и SHA256 исходников не зафиксированы, сборка не выполнялась. Это остаётся условием до сборки, но не открытым архитектурным вопросом.
-7. **Непроверенные требования O-1…O-5** — конфликт пакетов, defaults/миграции, сохранение при `sysupgrade`, расход RAM при ротации: проверки на SDK и роутере не выполнялись.
+1. ~~**Q-3** — final Xray configuration path~~ — **closed 2026-11-29** (see §11): the path `/etc/vpnmanager/xray/config.json`. Measuring recovery after a reboot (№52 §9.4.1) remains mandatory.
+2. ~~**Package separation**~~ — **closed 2026-11-29** (§11, O-1): one APK `vpnmanager`.
+3. ~~**Log limits**~~ — **closed 2026-11-29** (§11, O-2): 1 MB for each of the three files.
+4. **W-11** — **PASSED** (12/12, №69 §17.4); the blocking condition is removed. The strict mode is in effect: `session.access` is mandatory, a SID is mandatory for the CLI as well, and there are no root powers without a SID; L-2 (a full login with the ACL file) remains a separate check.
+5. **Test Build tooling** (`test-install.sh`, `test-remove.sh`, a common install manifest) — the requirements are fixed, implementation is a separate assignment.
+6. **Xray version** — the tag `v26.11.9` and commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` are approved and recorded; the source archive SHA-256 is recorded in report №73. The Release APK build and router verification were not performed. This remains a precondition for the build, but not an open architectural question.
+7. **Unverified O-1…O-5 requirements** — package conflict, defaults/migrations, `sysupgrade` preservation, RAM use during rotation: checks on the SDK and the router were not performed.
 
 ---
 
-## 11. Решения владельца по пакету, хранению и логам O-1…O-5 (29.11.2026)
+## 11. Owner decisions on packaging, storage and logs O-1…O-5 (2026-11-29)
 
-Задание №59. Решения ниже **заменяют** прежние предварительные варианты и закрывают O-1…O-3; код, Makefile, ACL, procd, UCI и `test-install`/`test-remove` не изменялись, сборка и действия на роутере не выполнялись. Детали — №52 (ред. 3).
+Assignment №59. The decisions below **replace** the earlier preliminary variants and close O-1…O-3; code, Makefile, ACL, procd, UCI and `test-install`/`test-remove` were not changed, and no build or router action was performed. Details — №52 (rev. 3).
 
-| ID | Вопрос | Решение владельца | Статус | Где закреплено |
+| ID | Question | Owner decision | Status | Where recorded |
 |---|---|---|---|---|
-| O-1 | Состав пакета | Один APK `vpnmanager`: внутри `vpnmand` и собственная сборка Xray из официального upstream (`tag` + commit SHA + контрольная сумма исходников; fork не используется без отдельного решения). Отдельного APK `xray-core` для нашего Xray и отдельной procd-службы Xray нет. Пакет обязан конфликтовать с внешним пакетом OpenWrt `xray-core`; совместная установка запрещена на уровне фактического пакетного менеджера, одной декларации `CONFLICTS` недостаточно. Автоматическое удаление чужого `xray-core` не предполагается — конфликт даёт понятный отказ установки. Синтаксис записи, попадающей в метаданные APK 25.12.6, не объявляется проверенным | **[У]** состав; проверка метаданных и resolver — **[Т]** | №52 §11.3, §11.4, §11.6 |
-| O-2 | Логи | Для всех трёх файлов (`/var/log/vpnmanager/vpnmanager.log`, `xray/access.log`, `xray/error.log`) — фиксированный порог ротации 1 MB, одна сжатая архивная копия; пользователь порог не меняет; `get_rotation` — только чтение; `set_rotation` удаляется из API-контракта и LuCI. 1 MB — условие запуска ротации (`daily` + `minsize`), а не строгий максимальный размер файла | **[У]**; фактический расход RAM — **[Т]** (W-15) | №52 §5.1, §9.6; №12 §3.10, §6; №20 §7 |
-| O-3 | `/etc/config/vpnmanager` | В v1 не создаётся и не поставляется. Единственный источник конфигурации VPN Manager — JSON в `/etc/vpnmanager/`: `settings.json` содержит `intent` и основные настройки, остальные данные — в соответствующих файлах каталога. UCI не является вторым источником; LuCI управляет настройками через ubus API; `procd` управляет жизненным циклом; автозапуск через `enable`/`disable` не смешивается с VPN intent; параметр `enabled` не возвращается | **[У]**; удаление файла из пакета и init — R3 | №52 §7.3, §9.5, §11.4 |
-| O-4 | Defaults и миграции настроек | Defaults поставляются в APK: `/usr/share/vpnmanager/defaults/settings.json`; рабочий файл — `/etc/vpnmanager/settings.json`. При первой установке создаётся из defaults; при обновлении существующий файл не перезаписывается; при неожиданном отсутствии может быть восстановлен; повреждённый JSON не заменяется автоматически (файл сохраняется, ошибка сообщается); изменения схемы — версионированными миграциями с резервной копией; defaults не содержат секретов; настройки готовы до штатного запуска `vpnmand` | **[У]**; порядок install hook и procd — **[Т]** | №52 §9.7 |
-| O-5 | Сохранение при `sysupgrade` | `/etc/vpnmanager/` (settings, подписки, серверы, профили и назначения, устройства, audit, `last-good/`, `xray/config.json` и прочие постоянные данные) обязан сохраняться при штатном `sysupgrade`. Целевой механизм — `/lib/upgrade/keep.d/vpnmanager` с содержимым `/etc/vpnmanager/`. Данные не удаляются при обновлении и обычном удалении APK; удаление — отдельная явно подтверждённая административная операция | **[У]**; `sysupgrade -l`, `sysupgrade -b`, восстановление — **[Т]** | №52 §11.4 |
+| O-1 | Package composition | One APK `vpnmanager`: it contains `vpnmand` and the project's own Xray build from the official upstream (`tag` + commit SHA + source checksum; no fork without a separate decision). There is no separate `xray-core` APK for our Xray and no separate procd service for Xray. The package must conflict with the external OpenWrt `xray-core` package; co-installation is forbidden at the level of the actual package manager, and a single `CONFLICTS` declaration is not enough. Automatic removal of someone else's `xray-core` is not implied — the conflict gives a clear installation refusal. The syntax of the record that ends up in APK 25.12.6 metadata is not declared verified | **[У]** composition; metadata and resolver verification — **[Т]** | №52 §11.3, §11.4, §11.6 |
+| O-2 | Logs | For all three files (`/var/log/vpnmanager/vpnmanager.log`, `xray/access.log`, `xray/error.log`) — a fixed rotation threshold of 1 MB and one compressed archive copy; the user does not change the threshold; `get_rotation` is read-only; `set_rotation` is removed from the API contract and LuCI. 1 MB is the rotation trigger condition (`daily` + `minsize`), not a strict maximum file size | **[У]**; actual RAM use — **[Т]** (W-15) | №52 §5.1, §9.6; №12 §3.10, §6; №20 §7 |
+| O-3 | `/etc/config/vpnmanager` | Not created and not shipped in v1. The only configuration source of VPN Manager is the JSON in `/etc/vpnmanager/`: `settings.json` holds `intent` and the main settings, the rest of the data is in the corresponding files of the directory. UCI is not a second source; LuCI manages settings through the ubus API; `procd` manages the lifecycle; autostart via `enable`/`disable` is not mixed with the VPN intent; the `enabled` parameter does not return | **[У]**; removing the file from the package and the init — R3 | №52 §7.3, §9.5, §11.4 |
+| O-4 | Defaults and settings migrations | Defaults are shipped in the APK: `/usr/share/vpnmanager/defaults/settings.json`; the working file is `/etc/vpnmanager/settings.json`. It is created from the defaults on the first installation; on upgrade an existing file is not overwritten; if it is unexpectedly missing it may be restored; a corrupted JSON is not replaced automatically (the file is kept and the error is reported); schema changes are versioned migrations with a backup; the defaults contain no secrets; the settings are ready before the standard `vpnmand` start | **[У]**; the install hook and procd ordering — **[Т]** | №52 §9.7 |
+| O-5 | Preservation across `sysupgrade` | `/etc/vpnmanager/` (settings, subscriptions, servers, profiles and assignments, devices, audit, `last-good/`, `xray/config.json` and other persistent data) must be preserved by a standard `sysupgrade`. The target mechanism is `/lib/upgrade/keep.d/vpnmanager` containing `/etc/vpnmanager/`. The data is not deleted on upgrade or on a normal APK removal; deletion is a separate, explicitly confirmed administrative operation | **[У]**; `sysupgrade -l`, `sysupgrade -b`, restore — **[Т]** | №52 §11.4 |
 
-**Что остаётся открытым после №69:** проверки O-1…O-5 на целевом SDK и роутере, `sysupgrade` и package resolver, инструменты Test Build, procd/Xray/gRPC/сетевая политика, audit persistence, L-2 (login с ACL-файлом) и интеграция Xray. Commit SHA Xray зафиксирован, сборка ARM64 и host-проверки выполнены в исследовании №73 (D-15, §12); ARM64 runtime на роутере, end-to-end соединение и Release APK не проверялись. W-11 PASSED; C-7 закрыт в №70 после двусторонней сверки ACL-файла с №12 §6 (13 объектов, 48 методов, расхождений нет). Ни одно непроверенное требование не переводится в «проверено» из-за утверждения решения.
+**What remains open after №69:** O-1…O-5 checks on the target SDK and router, `sysupgrade` and the package resolver, Test Build tooling, procd/Xray/gRPC/network policy, audit persistence, L-2 (login with the ACL file) and Xray integration. The Xray commit SHA is fixed, and the ARM64 build plus host checks were performed in study №73 (D-15, §12); ARM64 runtime on the router, an end-to-end connection and the Release APK were not verified. W-11 PASSED; C-7 was closed in №70 after a two-way check of the ACL file against №12 §6 (13 objects, 48 methods, no discrepancies). No unverified requirement is turned into "verified" because a decision was approved.
 
 ---
 
-## 12. Решение владельца о единственном варианте Xray D-15 (01.12.2026)
+## 12. Owner decision on the single Xray variant D-15 (2026-12-01)
 
-Дополнение к заданию №73. Решение фиксирует выбор варианта сборки Xray по итогам исследования №73 и **не** разрешает интеграцию Xray в продукт, сборку Release APK или продолжение lifecycle №72.
+An addition to assignment №73. The decision records the choice of the Xray build variant following study №73 and does **not** authorize Xray integration into the product, a Release APK build or continuation of lifecycle №72.
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Источник | официальный upstream `XTLS/Xray-core`; собственный fork не создаётся |
-| Версия | тег `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` |
-| Registry | штатный upstream `main/distro/all` |
-| Локальные патчи | не применяются; протоколы и функции не исключаются |
-| Продуктовый бинарник | `xray`, путь `/usr/bin/xray` |
-| Название варианта | «Xray»; `Full Xray`, `Xray Full`, `xray-full` не используются |
+| Source | the official upstream `XTLS/Xray-core`; no own fork is created |
+| Version | tag `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` |
+| Registry | the standard upstream `main/distro/all` |
+| Local patches | none applied; protocols and features are not excluded |
+| Product binary | `xray`, path `/usr/bin/xray` |
+| Variant name | "Xray"; `Full Xray`, `Xray Full`, `xray-full` are not used |
 
-**D-15 [У].** Для VPN Manager применяется только полная штатная сборка Xray из официального upstream. Урезанные сборки, локальные registry, исключение VMess, Trojan или иных модулей и локальные feature-removal patches не допускаются. Вариант Minimal из исследования №73 рассмотрен, измерен и **отвергнут**; он остаётся историческим материалом исследования и в продукт не входит.
+**D-15 [У].** Only the complete standard Xray build from the official upstream is used for VPN Manager. Trimmed builds, local registries, exclusion of VMess, Trojan or other modules and local feature-removal patches are not allowed. The Minimal variant from study №73 was considered, measured and **rejected**; it remains historical study material and is not part of the product.
 
-**D-04 сохраняется без изменений.** В v1 работают VLESS + REALITY, VMess и Trojan; связанные требования, модели подписок, валидаторы, UI, API и тестовые сценарии не затрагиваются. Полная сборка Xray — основание не сужать протоколы, а не повод пересматривать функциональный состав v1.
+**D-04 is preserved unchanged.** VLESS + REALITY, VMess and Trojan work in v1; the related requirements, subscription models, validators, UI, API and test scenarios are not affected. The complete Xray build is a reason not to narrow the protocols, not a reason to revisit the v1 feature set.
 
-**Основание.** Исследование №73: экономия урезанной сборки — 655 360 байт бинарника (1,99 %) и 197 499 байт тестового APK (1,63 %) при потере двух утверждённых протоколов и появлении патча, который нужно сопровождать при каждом обновлении upstream.
+**Basis.** Study №73: the saving from the trimmed build is 655 360 bytes of binary (1.99 %) and 197 499 bytes of the test APK (1.63 %) at the cost of losing two approved protocols and introducing a patch that must be maintained on every upstream update.
 
-**Состояние проверок.** Сборка ARM64 на host и host-проверки (`xray -test`, запуск процесса, `ObservatoryService.GetOutboundStatus`) выполнены в исследовании №73. ARM64 runtime на роутере, end-to-end соединение с VLESS+REALITY+XHTTP сервером, Release APK, procd-интеграция и lifecycle не проверены. Отчёт №73 не является проверкой интеграции.
+**Verification state.** The ARM64 build on the host and the host checks (`xray -test`, process start, `ObservatoryService.GetOutboundStatus`) were performed in study №73. ARM64 runtime on the router, an end-to-end connection to a VLESS+REALITY+XHTTP server, the Release APK, procd integration and the lifecycle were not verified. Report №73 is not an integration verification.
+
+## 13. Owner decision on Xray child-process failure policy D-16 (2026-12-02)
+
+An addition to Task 77. The decision records the approved strategy for unexpected
+termination of the child `xray` process while `vpnmand` is running. It does **not**
+authorize implementation work, integration of the Task 72 prototype into `main`, or
+any router-side change.
+
+**D-16 [У].** When an already running child `xray` process terminates unexpectedly:
+
+1. `vpnmand` continues to run and does not terminate because of this event.
+2. `procd` must not receive `vpnmand` termination as a way to recover Xray.
+3. Automatic Xray restart is forbidden.
+4. VPN Manager state becomes `DEGRADED/ENGINE_DOWN`.
+5. The daemon remains available for diagnostics and administrative management.
+6. The cause and result of Xray termination must be available for diagnostics within
+   the approved contract.
+7. User `intent=enabled` is not automatically reset to `disabled`.
+8. Xray restart is allowed only after an explicit administrative action.
+9. Before such action, no automatic retry/restart or recovery that results in a
+   new Xray start is allowed.
+10. Fail-closed is preserved. Xray termination does not allow VPN-bound traffic
+    to go to `DIRECT` automatically.
+11. The protective routing policy is not removed solely because Xray terminated.
+12. Existing user DIRECT exceptions remain within their previously approved scope.
+
+**This decision closes the following questions permanently:**
+
+- Whether `vpnmand` should terminate because of unexpected child Xray termination:
+  **No.** `vpnmand` stays alive.
+- Whether `procd` should restart `vpnmand` as an indirect way to restart Xray:
+  **No.** Procd respawn of the parent is not a recovery path for Xray.
+- Whether the system should wait for the next operation or perform automatic recovery:
+  **No automatic recovery.** Recovery requires explicit admin action.
+- Whether keeping `vpnmand` alive after Xray crash is an owner choice:
+  **Yes, it is the approved strategy.**
+
+The parent/child restart semantics are no longer an open question. The approved
+answer is fixed: `vpnmand` stays alive, Xray is not restarted automatically,
+recovery requires explicit admin action.
+
+**Scope boundary.** D-16 applies only to unexpected termination of an already
+running child `xray` process while `vpnmand` is running. It does not override
+existing behavior for: initial Xray start failure, normal Xray stop, explicit
+Stop/Disable VPN, `vpnmand` crash, system reboot, orphaned/unknown Xray
+discovery, or staged apply errors. Those cases keep their own scenarios and
+existing decisions.
+
+**Relation to Q-8.** Unknown or orphaned Xray is still handled by Refuse: no
+adopt, no automatic kill, no automatic second Xray. D-16 does not change Q-8.
+
+**Relation to outbound selection.** D-16 does not cancel the approved Xray
+Observatory and routing/balancer logic inside a running Xray. Switching
+outbound/server inside a live Xray according to approved configuration is not
+the same as restarting the Xray process. D-16 forbids only automatic process
+restart after unexpected termination.
+
+**Basis.** Task 77, owner approval 2026-12-02. Reviewed in corrective passes 1-4.

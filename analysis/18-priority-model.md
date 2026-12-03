@@ -1,376 +1,379 @@
-# Документ №18. Модель маршрутизации клиентского трафика (U9)
+# Document 18. Client Traffic Routing Model (U9)
 
-Дата: 26.11.2026 (редакция U9).
-Основание: решения владельца, зафиксированные в задании U9 (26.11.2026), и сохраняемые решения U8. Нормативная архитектура — эта редакция; предыдущая редакция U8 (уровни P0 → S1–S3 → P4 → P1–P9, DNS-уровень D0–D5, Blocklists) заменена полностью.
-Статус: **[У]** архитектурно согласовано; **[Т]** требует технической проверки на целевой сборке. Документ не является подтверждением работоспособности на AX3000T.
+Date: 26.11.2026 (U9 revision).
+Basis: owner decisions recorded in assignment U9 (26.11.2026) and preserved U8 decisions. The normative architecture is this revision; the previous U8 revision (levels P0 → S1–S3 → P4 → P1–P9, DNS levels D0–D5, Blocklists) has been fully replaced.
+Status: **[У]** architecturally agreed; **[Т]** requires technical verification on the target build. The document is not proof of operability on AX3000T.
 
-Назначение: одно место, где для любого пакета клиентского устройства вычисляется **единственный** результат и его причина. Модель используется Policy Manager, Xray-конфигурацией и диагностикой («Why this route»).
+Purpose: one place where for any packet of a client device the **single** result and its reason are computed. The model is used by Policy Manager, the Xray configuration and diagnostics (“Why this route”).
 
 ---
 
-## 1. Что изменилось в U9
+## 1. What changed in U9
 
-| Прежняя конструкция (U8 и ранее) | Решение U9 |
+| Previous construction (U8 and earlier) | U9 decision |
 |---|---|
-| P0 — отдельная подсистема маркировки служебного трафика (UID/GID, `SO_MARK`, статические наборы, цепочка `output`) | Подсистемы нет. Остаётся одно сетевое требование: собственный трафик роутера не идёт через VPN-туннель приложения (§2). Проверка — read-only в составе сетевого аудита |
-| S1 — собственный системный защищённый список | Списка нет. Если на роутере есть штатные механизмы — приложение их не присваивает и не дублирует |
-| S2/S3 — Malware/Phishing | Исключены вместе с Blocklists (§1.1) |
-| P2 — Quick Block (UDP-проверка) | Исключён. UDP-семантика задана одним правилом (§5) |
-| P3 — `temp_blocklist_off` | Исключён вместе с Blocklists |
-| P4 — пользовательский BLOCK | Исключён. Пользовательской блокировки в U9 нет |
-| P5/P6 — whitelist и внешние списки | Исключены вместе с Blocklists |
-| DNS-уровень D0–D5 (`decide(domain, device)`) | Отсутствует. DNS — штатный DNS роутера (§6) |
-| Приоритеты серверов, `server_health`, `last_working_server`, пороги 2/3 отказа, failback «3 успешные проверки × 5 минут» | Заменены штатным Xray Observatory и четырьмя стратегиями balancer (§7) |
+| P0 — a separate subsystem for marking service traffic (UID/GID, `SO_MARK`, static sets, `output` chain) | No subsystem. One network requirement remains: the router's own traffic does not go through the application's VPN tunnel (§2). Verification is read-only as part of the network audit |
+| S1 — own system protected list | No list. If the router has standard mechanisms, the application does not assign or duplicate them |
+| S2/S3 — Malware/Phishing | Excluded together with Blocklists (§1.1) |
+| P2 — Quick Block (UDP check) | Excluded. UDP semantics are defined by one rule (§5) |
+| P3 — `temp_blocklist_off` | Excluded together with Blocklists |
+| P4 — user BLOCK | Excluded. There is no user blocking in U9 |
+| P5/P6 — whitelist and external lists | Excluded together with Blocklists |
+| DNS level D0–D5 (`decide(domain, device)`) | Absent. DNS is the router's standard DNS (§6) |
+| Server priorities, `server_health`, `last_working_server`, 2/3-failure thresholds, failback “3 successful checks × 5 minutes” | Replaced by the standard Xray Observatory and four balancer strategies (§7) |
 
-### 1.1 Blocklists и связанные функции исключены полностью
+### 1.1 Blocklists and related functions are excluded entirely
 
-Собственная подсистема Blocklists в U9 не реализуется и не сохраняется как отложенная функция: нет AdBlock и списков рекламы/трекеров, нет Malware/Phishing, нет загрузки/обновления/слияния/дедупликации/валидации списков, нет whitelist, нет `temp_blocklist_off`, нет DNS-фильтрации, нет индивидуальных наборов по устройствам и группам, нет статистики, истории и Quick Block. Пользователь при необходимости ставит специализированные пакеты OpenWrt (например, Adblock или AdGuard Home) самостоятельно; VPN Manager не является DNS-фильтром и не управляет этими пакетами.
+The custom Blocklists subsystem is not implemented in U9 and is not retained as a deferred feature: no AdBlock and no ads/tracker lists, no Malware/Phishing, no downloading/updating/merging/deduplication/validation of lists, no whitelist, no `temp_blocklist_off`, no DNS filtering, no individual sets per device and group, no statistics, history or Quick Block. If needed, the user installs specialized OpenWrt packages (for example Adblock or AdGuard Home) independently; VPN Manager is not a DNS filter and does not manage those packages.
 
-Защита от Malware/Phishing не обещается. Документ №19 сохранён как исторический материал и нормативным источником не является.
+Protection from Malware/Phishing is not promised. Document 19 is retained as historical material and is not a normative source.
 
 ---
 
-## 2. Граница: собственный трафик роутера
+## 2. Boundary: the router's own traffic
 
-**Требование [У]:** трафик, генерируемый самим роутером, не направляется через VPN-туннель приложения и использует штатную маршрутизацию OpenWrt. VPN-политика применяется к клиентским устройствам.
+**Requirement [У]:** traffic generated by the router itself is not sent through the application's VPN tunnel and uses OpenWrt's standard routing. VPN policy applies to client devices.
 
-**Что это значит для модели:**
+**What this means for the model:**
 
-1. Это **не уровень приоритета** и не результат `decide()` для клиента. Это граница области применения: перехват и VPN-балансировщик проектируются так, чтобы локально сгенерированный трафик роутера в них не попадал.
-2. Приложение не создаёт собственную подсистему маркировки системного трафика, не заводит отдельного менеджера системного трафика и не проектирует специальную цепочку `output` как функцию приложения.
-3. Конкретный штатный механизм исключения (поведение fw4, отсутствие перехвата для локальных подключений, штатные средства OpenWrt) **не выбран и не подтверждён**: это техническая проверка [Т] (№23 §4.2). До проверки требование считается согласованным архитектурно, но не подтверждённым на устройстве.
+1. This is **not a priority level** and not a result of `decide()` for a client. It is a boundary of scope: interception and the VPN balancer are designed so that locally generated router traffic does not enter them.
+2. The application does not create its own subsystem for marking system traffic, does not create a separate system-traffic manager and does not design a special `output` chain as an application function.
+3. The specific standard mechanism of exclusion (fw4 behavior, absence of interception for local connections, standard OpenWrt means) **is not chosen or verified**: it is a technical check [Т] (No. 23 §4.2). Until it is checked, the requirement is architecturally agreed but not device-verified.
 
-**3.1. Какие подключения роутера обязаны остаться вне туннеля.** Проверяется полный список потоков, а не один пример:
+**3.1. Which router connections must remain outside the tunnel.** The full list of flows is checked, not one example:
 
-| Поток | Кто создаёт | Ожидаемый путь |
+| Flow | Who creates it | Expected path |
 |---|---|---|
-| Загрузка подписки и первичный bootstrap | демон приложения (HTTP-клиент) | WAN, штатная таблица маршрутизации |
-| Плановое обновление подписки | `crond` → тот же код загрузки | то же |
-| Пробы Observatory | сам Xray (HTTP-запрос через каждый outbound) | наружу через выбранный outbound; внешнее соединение к серверу — по штатной маршрутизации |
-| Внешнее соединение самого туннеля | Xray outbound | WAN напрямую, без повторного перехвата |
-| DNS-запросы `dnsmasq` к upstream | `dnsmasq` | WAN, штатный DNS (§6.1) |
-| NTP, обновление пакетов, прочие системные обращения | OpenWrt | вне области приложения, не перехватываются |
+| Subscription download and initial bootstrap | application daemon (HTTP client) | WAN, standard routing table |
+| Scheduled subscription update | `crond` → the same download code | same |
+| Observatory probes | Xray itself (HTTP request through each outbound) | outward through the selected outbound; the external connection to the server uses standard routing |
+| External connection of the tunnel itself | Xray outbound | WAN directly, without repeated interception |
+| `dnsmasq` DNS queries to upstream | `dnsmasq` | WAN, standard DNS (§6.1) |
+| NTP, package updates, other system requests | OpenWrt | outside the application scope, not intercepted |
 
-**3.2. Риск повторного захвата.** Если внешнее соединение Xray к VPN-серверу попадёт в собственный прозрачный прокси, образуется петля: туннель пойдёт внутрь себя. Симптомы (рост задержки, «все серверы недоступны», обрыв) неотличимы от отказа серверов, поэтому проверка обязана включать трассировку одного соединения к серверу и подтверждение, что оно уходит в WAN без метки перехвата. Официальная документация Xray отдельно предупреждает, что в режиме прозрачного прокси проверочный запрос может быть захвачен и вернуться в Xray; для v1 это относится и к пробам Observatory. Конкретный механизм исключения (отдельная `ip rule` для адресов серверов, исключение в `output`, cgroup/pid-маршрутизация) **не выбран** и входит в ту же проверку [Т].
-4. Проверка выполняется только read-only, в составе аудита основной VPN-маршрутизации, и не расширяется до разработки менеджера системного трафика.
+**3.2. Risk of repeated capture.** If Xray's external connection to the VPN server enters its own transparent proxy, a loop is created: the tunnel goes into itself. Symptoms (growing delay, “all servers unavailable”, break) are indistinguishable from server failure, so the check must include tracing one connection to a server and confirming that it leaves to WAN without an interception mark. Xray's official documentation separately warns that in transparent-proxy mode a probe request can be captured and return into Xray; for v1 this also applies to Observatory probes. The specific exclusion mechanism (a separate `ip rule` for server addresses, exclusion in `output`, cgroup/pid routing) **is not chosen** and is part of the same check [Т].
 
-**Запрещено:** выдавать это требование за «белый список» пользовательских доменов; распространять его на клиентский трафик; трактовать его как разрешение менять сетевые настройки роутера в ходе аудита.
+4. Verification is read-only only, as part of the audit of the main VPN routing, and is not extended to development of a system-traffic manager.
+
+**Forbidden:** presenting this requirement as a “whitelist” of user domains; applying it to client traffic; treating it as permission to change router network settings during the audit.
 
 ---
 
-## 3. Порядок принятия решения (First Match Wins)
+## 3. Decision order (First Match Wins)
 
-Для пакета клиентского устройства уровни проверяются в фиксированной последовательности; первое совпадение выигрывает:
+For a packet of a client device the levels are checked in a fixed sequence; the first match wins:
 
 **L1 → L2 → L3 → L4**
 
-| Уровень | Условие | Результат | Владелец | Изменяемо пользователем |
+| Level | Condition | Result | Owner | Changeable by user |
 |---|---|---|---|---|
-| **L1** | `device.mode = always_direct` **или** активен `device.temp_direct` (overlay до `expires`) | **DIRECT**. Обход правил DIRECT/PROXY профиля, UDP-политики и VPN-балансировщика | Device Manager | да (режим, таймер) |
-| **L2** | пакет UDP, порт не входит в `udp.allowlist` | **DIRECT** (без блокировки firewall) | Policy Manager | да (allowlist) |
-| **L3** | правило профиля `direct` или `proxy` совпало (домен, суффикс, IP/CIDR, geo, порт) | **DIRECT** либо **PROXY** (в балансировщик Xray) | Profile Manager | да |
-| **L4** | ничего не совпало | **PROXY** — трафик идёт в VPN-балансировщик с выбранной стратегией; если VPN выключен пользователем — DIRECT | Settings / Subscription | да (стратегия, `direct_on_failure`) |
+| **L1** | `device.mode = always_direct` **or** active `device.temp_direct` (overlay until `expires`) | **DIRECT**. Bypasses DIRECT/PROXY profile rules, UDP policy and the VPN balancer | Device Manager | yes (mode, timer) |
+| **L2** | UDP packet, port not in `udp.allowlist` | **DIRECT** (without firewall blocking) | Policy Manager | yes (allowlist) |
+| **L3** | a profile rule `direct` or `proxy` matched (domain, suffix, IP/CIDR, geo, port) | **DIRECT** or **PROXY** (into the Xray balancer) | Profile Manager | yes |
+| **L4** | nothing matched | **PROXY** — traffic goes to the VPN balancer with the selected strategy; if VPN is disabled by the user — DIRECT | Settings / Subscription | yes (strategy, `direct_on_failure`) |
 
-Служебный трафик роутера в эту последовательность не входит: он не перехватывается (§2), поэтому L1–L4 к нему не применяются.
+Service traffic of the router is not part of this sequence: it is not intercepted (§2), so L1–L4 do not apply to it.
 
-**Правило единственного ответа:** для каждой пары (пакет, устройство) модель возвращает ровно один результат и `reason` — идентификатор уровня и сработавшего правила. Два разных ответа для одного входа — дефект модели.
+**Single-answer rule:** for each pair (packet, device) the model returns exactly one result and `reason` — an identifier of the level and the matched rule. Two different answers for one input is a model defect.
 
-**Порядок внутри профиля (`route_order`).** `profile.route_order` задаёт порядок только **неблокирующих** категорий (`direct`, `proxy`) и порядок правил внутри одной категории. Глобальную последовательность L1–L4 он не меняет: никакое значение `route_order` не может поставить правило `direct`/`proxy` выше Always DIRECT или выше UDP-правила. Блокирующих категорий в профиле U9 нет, поэтому вопрос «block против direct» не возникает. Правила одного уровня упорядочиваются пользователем, первое совпадение выигрывает; более специфичное правило не сильнее общего автоматически. Dry Run обязан показать, какое правило сработает.
+**Order inside a profile (`route_order`).** `profile.route_order` sets the order only of **non-blocking** categories (`direct`, `proxy`) and the order of rules inside one category. It does not change the global sequence L1–L4: no value of `route_order` can put a `direct`/`proxy` rule above Always DIRECT or above the UDP rule. U9 has no blocking categories in profiles, so the question “block versus direct” does not arise. Rules of one level are ordered by the user, the first match wins; a more specific rule is not automatically stronger than a general one. Dry Run must show which rule matches.
 
 ---
 
-## 4. Always DIRECT: точная семантика
+## 4. Always DIRECT: exact semantics
 
-1. `always_direct` — режим устройства; применяется к клиентским устройствам, а не к трафику роутера.
-2. Always DIRECT обходит: правила DIRECT/PROXY профиля, UDP-политику и VPN-балансировщик. Устройство не попадает в туннель ни при каком состоянии серверов.
-3. Always DIRECT **не блокирует** трафик: результат всегда DIRECT, а не BLOCK.
-4. Временный DIRECT (`temp_direct`) — overlay с таймером (5/15/30/60 минут или бессрочно), не третий режим. По истечении таймера устройство возвращается к своему `mode`; `mode` при этом не меняется. Бессрочный overlay (`expires = null`) снимается вручную или при смене основного режима.
-5. Always DIRECT не влияет на доступность серверов, на выбранную стратегию и на `direct_on_failure`.
-6. DNS у устройства Always DIRECT — тот же штатный DNS роутера, что у остальных устройств (§6). Отдельной DNS-атрибуции нет.
-7. UI при включении Always DIRECT показывает: устройство не использует VPN; DNS остаётся общим; трафик не блокируется.
+1. `always_direct` is a device mode; it applies to client devices, not to router traffic.
+2. Always DIRECT bypasses: DIRECT/PROXY profile rules, UDP policy and the VPN balancer. The device does not enter the tunnel in any server state.
+3. Always DIRECT **does not block** traffic: the result is always DIRECT, not BLOCK.
+4. Temporary DIRECT (`temp_direct`) is an overlay with a timer (5/15/30/60 minutes or unlimited), not a third mode. When the timer expires the device returns to its `mode`; `mode` itself does not change. An unlimited overlay (`expires = null`) is removed manually or on change of the main mode.
+5. Always DIRECT does not affect server availability, the selected strategy or `direct_on_failure`.
+6. DNS of an Always DIRECT device is the same standard DNS of the router as for other devices (§6). There is no separate DNS attribution.
+7. When enabling Always DIRECT the UI shows: the device does not use VPN; DNS remains common; traffic is not blocked.
 
 ---
 
 ## 5. UDP
 
-Действующее правило [У]:
+Active rule [У]:
 
-1. UDP по умолчанию **не** отправляется через VPN/Xray-туннель.
-2. Пользователь может разрешить отдельные UDP-порты или диапазоны портов для отправки через туннель (`udp.allowlist`).
-3. UDP, не попавший в allowlist, идёт **DIRECT** и **не блокируется** firewall.
-4. Always DIRECT имеет приоритет над allowlist: для устройства Always DIRECT весь трафик остаётся DIRECT, даже если порт указан в allowlist.
-5. TCP и DNS подчиняются своим правилам (L3/L4 и §6); UDP-правило их не меняет.
-6. «Блокировать UDP» в прежних материалах означает «не направлять UDP в туннель», а не firewall-блокировку.
-7. Отдельного исключения UDP/443 по умолчанию нет. QUIC подчиняется общему правилу: без порта в allowlist — DIRECT.
-8. Если сервер не поддерживает UDP, разрешённый порт всё равно не создаёт «умного» обхода: для allowlist-UDP не существует DIRECT-правила, поэтому молчаливый уход в DIRECT архитектурно невозможен. Фактически наблюдаемое поведение (ошибка outbound, отброшенные датаграммы, отсутствие ответа у клиента) **не подтверждено** и фиксируется как ограничение [Т] (№23 сценарий 106). Это не `fallbackTag`: outbound выбирается до попытки передать датаграмму.
-9. Для allowlist-UDP при недоступности всех серверов действует тот же `fallbackTag`: при `direct_on_failure=false` — `blackhole`, а не DIRECT. UDP не является исключением из fail-closed (§7.3.1).
+1. UDP by default is **not** sent through the VPN/Xray tunnel.
+2. The user may allow separate UDP ports or port ranges for sending through the tunnel (`udp.allowlist`).
+3. UDP not included in the allowlist goes **DIRECT** and is **not blocked** by the firewall.
+4. Always DIRECT has priority over the allowlist: for an Always DIRECT device all traffic remains DIRECT, even if the port is listed in the allowlist.
+5. TCP and DNS follow their own rules (L3/L4 and §6); the UDP rule does not change them.
+6. “Block UDP” in earlier material means “do not send UDP to the tunnel”, not firewall blocking.
+7. There is no separate default UDP/443 exception. QUIC follows the general rule: without a port in the allowlist — DIRECT.
+8. If the server does not support UDP, an allowed port still does not create a “smart” bypass: for allowlist-UDP there is no DIRECT rule, so silent fall-back to DIRECT is architecturally impossible. The actually observed behavior (outbound error, dropped datagrams, no client response) is **not confirmed** and is recorded as a limitation [Т] (No. 23 scenario 106). This is not `fallbackTag`: the outbound is chosen before an attempt to send the datagram.
+9. For allowlist-UDP when all servers are unavailable the same `fallbackTag` applies: when `direct_on_failure=false` — `blackhole`, not DIRECT. UDP is not an exception from fail-closed (§7.3.1).
 
-Прежние три режима UDP (`controlled`, `block_all`, `all_vpn`) и Quick Block **не действуют**.
+The previous three UDP modes (`controlled`, `block_all`, `all_vpn`) and Quick Block **are not in force**.
 
 ---
 
-## 6. DNS: граница модели
+## 6. DNS: boundary of the model
 
-В v1 используется **штатный DNS роутера/OpenWrt** для всех устройств, включая Always DIRECT.
+In v1 the router's/OpenWrt's **standard DNS** is used for all devices, including Always DIRECT.
 
-1. Модель **не содержит DNS-уровня**: `decide()` не принимает решений по домену и не меняет DNS-ответ.
-2. Нет DNS Manager, собственного DNS fallback, переключения DNS между провайдерами, собственных DNS-скриптов, `https-dns-proxy` как схемы v1, отдельного DNS-кеша и собственной инвалидации кеша.
-3. Xray DNS как действующая схема v1 не используется.
-4. Нет DNS-фильтрации, блокировки доменов и индивидуальной DNS-атрибуции устройств.
-5. Перед выпуском остаётся **неблокирующее напоминание** пересмотреть DNS-архитектуру отдельным решением: DoH, сравнение Xray native DNS и `https-dns-proxy`, кандидаты Google/Cloudflare/Quad9, для RU/Always DIRECT — Yandex, ISP DNS как возможный резерв. Это перечень для будущей оценки, а не выбор провайдера и не разрешение включать дополнительный DNS в v1.
-6. Обычное кеширование штатного DNS — ответственность OpenWrt. TTL 300 секунд и любой другой собственный TTL не утверждены.
+1. The model **contains no DNS level**: `decide()` makes no decisions by domain and does not change the DNS answer.
+2. There is no DNS Manager, own DNS fallback, switching DNS between providers, own DNS scripts, `https-dns-proxy` as the v1 scheme, separate DNS cache and own cache invalidation.
+3. Xray DNS as the active v1 scheme is not used.
+4. There is no DNS filtering, domain blocking and individual DNS attribution of devices.
+5. Before release a **non-blocking reminder** remains to reconsider DNS architecture as a separate decision: DoH, comparison of Xray native DNS and `https-dns-proxy`, candidates Google/Cloudflare/Quad9, for RU/Always DIRECT — Yandex, ISP DNS as a possible reserve. This is a list for future evaluation, not a provider choice and not permission to include additional DNS in v1.
+6. Ordinary caching of the standard DNS is OpenWrt's responsibility. A TTL of 300 seconds and any other own TTL are not approved.
 
-Следствие: запрет домена, «блокировка рекламы» и «защита от фишинга» на DNS-уровне в U9 отсутствуют как функция.
+Consequence: domain blocking, “ad blocking” and “phishing protection” at the DNS level are absent in U9 as a function.
 
-### 6.1 Маршрут DNS и границы `FALLBACK_BLOCK`
+### 6.1 DNS route and `FALLBACK_BLOCK` boundaries
 
-| Запрос | Кто обрабатывает | Проходит через Xray | Поведение при `FALLBACK_BLOCK` |
+| Request | Who processes it | Passes through Xray | Behavior under `FALLBACK_BLOCK` |
 |---|---|---|---|
-| Клиент → DNS роутера (LAN, порт 53) | `dnsmasq` | нет | работает; ответы не блокируются |
-| `dnsmasq` → upstream-резолвер | `dnsmasq` (трафик роутера) | нет, если выполнен §2 | работает, пока доступен WAN |
-| Клиент → внешний резолвер по UDP/53 | клиент | нет: UDP вне allowlist → L2 DIRECT | работает DIRECT (по политике) |
-| Клиент → внешний резолвер по TCP/53 | клиент | да: TCP → L3/L4 | при недоступности всех серверов — `blackhole`; запрос этого клиента не проходит |
-| Клиент → DoH/DoT (TCP/443) | клиент | да: TCP → L3/L4 | то же; отдельной блокировки DoH/DoT в v1 нет |
+| Client → router DNS (LAN, port 53) | `dnsmasq` | no | works; responses are not blocked |
+| `dnsmasq` → upstream resolver | `dnsmasq` (router traffic) | no, if §2 is satisfied | works while WAN is available |
+| Client → external resolver over UDP/53 | client | no: UDP outside allowlist → L2 DIRECT | works DIRECT (by policy) |
+| Client → external resolver over TCP/53 | client | yes: TCP → L3/L4 | when all servers are unavailable — `blackhole`; that client's request does not pass |
+| Client → DoH/DoT (TCP/443) | client | yes: TCP → L3/L4 | same; no separate DoH/DoT blocking in v1 |
 
-**Условие таблицы.** Строка «UDP/53 → L2 DIRECT» верна, пока порт 53 не добавлен в `udp.allowlist`. Если пользователь включил 53 в allowlist, UDP/53 клиента попадает в общую UDP-политику U9 и уходит в VPN-балансировщик: скрытого исключения DNS-порта нет. Штатный DNS роутера это не затрагивает — `dnsmasq` относится к трафику роутера (§2). Проверка — сценарий 118.
+**Condition of the table.** The row “UDP/53 → L2 DIRECT” is true while port 53 is not added to `udp.allowlist`. If the user enables 53 in the allowlist, the client's UDP/53 enters the general U9 UDP policy and goes to the VPN balancer: there is no hidden DNS-port exception. Standard router DNS is not affected — `dnsmasq` is router traffic (§2). Verification — scenario 118.
 
-**Что из этого следует:**
+**What follows from this:**
 
-1. `FALLBACK_BLOCK` — не «выключение интернета» и не «блокировка DNS». Он гарантирует отсутствие DIRECT только для перехваченного VPN-предназначенного трафика (§7.3.1). Имена, разрешаемые через штатный DNS, продолжают разрешаться.
-2. При недоступности всех VPN-серверов клиент, использующий DNS роутера, получает ответы; недоступны только соединения, предназначенные VPN. Ошибка загрузки страницы в браузере — следствие `blackhole`, а не отказ DNS.
-3. **Приватность.** DNS-запросы уходят upstream-резолверу провайдера или выбранному в OpenWrt. Приложение не скрывает имена доменов и не является DNS-фильтром. Это ограничение v1, а не обещание.
-4. Гарантия «DNS не затронут» **зависит от §2**: если трафик роутера, включая `dnsmasq`, попадёт в перехват, то при `blackhole` DNS перестанет работать. Поэтому §2 — обязательный технический gate.
-5. DNS **не** используется для маршрутизации: решения L3 по домену опираются на данные, извлечённые из соединения (sniffing), а не на DNS-ответ. Необходимость, режим (`routeOnly`/`destOverride`) и поведение при неудачном извлечении — техническая проверка [Т] (№23 §4.2).
+1. `FALLBACK_BLOCK` is not “turning off the internet” and not “blocking DNS”. It guarantees absence of DIRECT only for intercepted VPN-intended traffic (§7.3.1). Names resolved through standard DNS keep resolving.
+2. When all VPN servers are unavailable, a client using router DNS receives answers; only connections intended for VPN are unavailable. A browser page-load failure is a consequence of `blackhole`, not DNS failure.
+3. **Privacy.** DNS queries go to the provider's or OpenWrt-selected upstream resolver. The application does not hide domain names and is not a DNS filter. This is a v1 limitation, not a promise.
+4. The guarantee “DNS is not affected” **depends on §2**: if router traffic, including `dnsmasq`, enters interception, then under `blackhole` DNS stops working. Therefore §2 is a mandatory technical gate.
+5. DNS **is not used for routing**: L3 decisions by domain rely on data extracted from the connection (sniffing), not on the DNS answer. The need, mode (`routeOnly`/`destOverride`) and behavior on failed extraction are a technical check [Т] (No. 23 §4.2).
 
 ---
 
-## 7. Выбор сервера: штатный Xray
+## 7. Server selection: standard Xray
 
-Собственный список приоритетов серверов, собственная логика последовательного failover, `server_health`, `last_working_server` и собственный failback **удалены**. Выбор выполняет Xray.
+The custom server priority list, custom sequential failover logic, `server_health`, `last_working_server` and custom failback are **removed**. Selection is performed by Xray.
 
-### 7.1 Стратегии
+### 7.1 Strategies
 
-В UI под списком серверов подписки — один выпадающий список; подписи понятные, без внутренних идентификаторов:
+Under the subscription's server list there is one dropdown; labels are understandable, without internal identifiers:
 
-| Подпись в UI | Значение | Требования |
+| Label in UI | Value | Requirements |
 |---|---|---|
-| «Случайный выбор» | `random` | стратегия по умолчанию; начальное значение |
-| «Распределять по очереди» | `roundRobin` | распределяет **новые соединения** по кругу между подходящими outbound; не приоритетный список |
-| «По минимальному пингу» | `leastPing` | требует Observatory и пригодных результатов наблюдения |
-| «`leastLoad` — выбор по доступной оценке Xray» | `leastLoad` | требует Observatory; при стандартной конфигурации U9 выбор опирается на доступные данные задержки; отдельное измерение нагрузки или стабильности сервера не гарантируется (OQ-15, вариант A) |
+| “Random choice” | `random` | default strategy; initial value |
+| “Distribute in turn” | `roundRobin` | distributes **new connections** in round-robin among suitable outbound; not a priority list |
+| “By minimum ping” | `leastPing` | requires Observatory and suitable observation results |
+| “`leastLoad` — selection by Xray's available estimate” | `leastLoad` | requires Observatory; with the standard U9 configuration selection relies on available delay data; separate measurement of load or server stability is not guaranteed (OQ-15, variant A) |
 
-Пользователь выбирает одну стратегию. Упорядоченный список приоритетных серверов не показывается и не редактируется. Дополнительные `settings` для `leastLoad` в UI не вводятся до проверки поведения с документированными значениями по умолчанию [Т].
+The user chooses one strategy. An ordered list of priority servers is not shown or edited. Additional `settings` for `leastLoad` are not introduced in the UI before checking behavior with documented default values [Т].
 
-**Ограничение формулировок (OQ-15, вариант A; 27.11.2026).** `burstObservatory` не добавляется, действует обычный `observatory`. Запрещено описывать `leastLoad` как «самый стабильный сервер», «наименьшую загрузку» или «минимальную нагрузку»: таких показателей в этой конфигурации нет. В UI и диагностике показывается оговорка: «При стандартном Observatory выбор основывается на доступных данных задержки. Отдельное измерение загрузки и стабильности сервера не гарантируется».
+**Formulation limitation (OQ-15, variant A; 27.11.2026).** `burstObservatory` is not added; the ordinary `observatory` applies. It is forbidden to describe `leastLoad` as “the most stable server”, “the least load” or “minimum load”: such indicators do not exist in this configuration. The UI and diagnostics show the caveat: “With the standard Observatory, selection is based on available delay data. Separate measurement of server load and stability is not guaranteed.”
 
 ### 7.2 Observatory
 
-- `enableConcurrency: true` — проверки всех совпавших outbound параллельно;
-- `probeInterval: "300s"` — пауза **после завершения всего набора проверок**, а не гарантированный строгий интервал между стартами циклов;
-- `probeUrl: "http://cp.cloudflare.com/generate_204"` — начальный probe endpoint из рассмотренного примера; фактический HTTP-ответ и доступность через Xray подтвердить на целевой сборке [Т]. В конфигурации используется `probeUrl` по официальной документации. В исходнике v26.9.9 JSON-тег поля — `probeURL`, а декодер Go сопоставляет имена без учёта регистра, поэтому оба написания принимаются; утверждение «`probeURL` неверно» не подтверждается. Обязательна проверка `xray -test`.
-- `subjectSelector` (Observatory) и `selector` (балансировщик) сопоставляют теги **по префиксу**, а не по строгому равенству. Различаются четыре случая:
-  1. **пустой** `subjectSelector` — дефект конфигурации: цикл проверок не запускается, статусов нет, `fallbackTag` не срабатывает. Warning Xray не является способом обнаружения — нужна явная статическая проверка непустого значения;
-  2. **непустой, но не совпавший** — тот же результат, но без какого-либо признака в самой конфигурации;
-  3. **префиксные коллизии** — селектор `srv` захватывает `srv2` и `srv-backup`; набор кандидатов шире ожидаемого;
-  4. **захват несерверных outbound** — селектор не должен совпадать с `direct`, `blackhole` и техническими outbound.
-  Итоговый набор кандидатов обязан совпадать с набором серверов подписки ровно (G4, §7.3.1). Проверка статическая и обязательная, а не «при случае» [Т].
-- **Наблюдаемость (OQ-14, вариант B; 27.11.2026).** Приложение читает статусы outbound через локальный gRPC `ObservatoryService.GetOutboundStatus` на `127.0.0.1`; в Xray включён только этот сервис; `metrics`/`/debug/vars` не используются. API сообщает результаты наблюдения, но не выбранный outbound и не факт применения `fallbackTag` (№21 §4.3, №20 §3.1, REQ-168).
+- `enableConcurrency: true` — probes of all outbound matched by `subjectSelector` run in parallel; this is not a limit of three parallel probes and there is no `maxParallel=3`;
+- `probeInterval: "300s"` — in concurrent mode the pause starts **after completion of the whole set of probes**, not after each individual outbound and not as a strict 300-second interval between the probes of one outbound;
+- `probeUrl: "http://cp.cloudflare.com/generate_204"` — initial probe endpoint from the considered example; the actual HTTP response and availability through Xray must be confirmed on the target build [Т]. The configuration uses `probeUrl` per the official documentation. In source v26.11.9 (commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`) the JSON tag of the field is `probeURL`, while the Go decoder matches names case-insensitively, so both spellings are accepted; the assertion “`probeURL` is wrong” is not supported. `xray -test` is mandatory.
+- `subjectSelector` (Observatory) and `selector` (balancer) match tags **by prefix**, not by strict equality. Four cases differ:
+  1. **empty** `subjectSelector` — a configuration defect: the probe cycle does not start, there are no statuses, `fallbackTag` does not trigger. An Xray warning is not a detection method — an explicit static check of a non-empty value is needed;
+  2. **non-empty but non-matching** — the same result, but with no sign in the configuration itself;
+  3. **prefix collisions** — selector `srv` captures `srv2` and `srv-backup`; the candidate set is wider than expected;
+  4. **capture of non-server outbound** — the selector must not match `direct`, `blackhole` and technical outbound.
+  The final candidate set must match the subscription server set exactly (G4, §7.3.1). The check is static and mandatory, not “when convenient” [Т].
+- **Observability (OQ-14, variant B; 27.11.2026).** The application reads outbound status through local gRPC `ObservatoryService.GetOutboundStatus` on `127.0.0.1`; only this service is enabled in Xray; `metrics`/`/debug/vars` are not used. The API reports observation results, but not the selected outbound and not the fact of applying `fallbackTag` (No. 21 §4.3, No. 20 §3.1, REQ-168).
 
-Ограничения, которые нельзя замалчивать:
+Limitations that must not be concealed:
 
-1. Для `random`/`roundRobin` outbound без результатов наблюдения считаются доступными. При холодном старте балансировщик может выбрать ещё не проверенный сервер; собственной блокировки старта до первого обхода не вводится — это штатное поведение принимается в v1.
-2. `leastPing`/`leastLoad` используют только узлы, охваченные Observatory и имеющие пригодные результаты; до первых результатов их поведение нельзя приравнивать к `random`/`roundRobin`. Если пригодных результатов нет вовсе (в том числе сразу после старта), выбор может отсутствовать и применяется `fallbackTag`: при `direct_on_failure=true` VPN-предназначенный трафик в этом окне идёт **DIRECT**. Это известное следствие конфигурации, а не подтверждённая защищённая работа VPN; отражено в диагностике (`COLD_START`) и проверяется сценарием 116.
-3. Если сервер упал сразу после успешной проверки, Xray может считать его доступным до следующего цикла. Обнаружение отказа не мгновенное; задержка зависит от положения отказа относительно цикла, времени HTTP-пробы и паузы 300 секунд. Мгновенный failover не обещается.
-4. Судьба уже открытых соединений при переходе в `fallbackTag` и после восстановления серверов проверяется отдельно [Т]; перенос открытого соединения из DIRECT обратно в VPN не обещается.
+1. For `random`/`roundRobin`, outbound without observation results are considered available. On a cold start the balancer may choose a server not yet probed; no own blocking of startup until the first pass is introduced — this is standard behavior accepted in v1.
+2. `leastPing`/`leastLoad` use only nodes covered by Observatory and having suitable results; before the first results their behavior must not be equated to `random`/`roundRobin`. If there are no suitable results at all (including immediately after start), selection may be absent and `fallbackTag` applies: with `direct_on_failure=true` VPN-intended traffic in that window goes **DIRECT**. This is a known consequence of the configuration, not confirmed protected VPN operation; it is reflected in diagnostics (`COLD_START`) and verified by scenario 116.
+3. If a server fails immediately after a successful probe, Xray may consider it available until the next cycle. Failure detection is not instantaneous; delay depends on the position of the failure relative to the cycle, HTTP probe time and the 300-second pause. Instant failover is not promised.
+4. The fate of already open connections on transition to `fallbackTag` and after server recovery is checked separately [Т]; moving an open connection from DIRECT back to VPN is not promised.
 
-#### 7.2.1 Проверенные свойства поддерживаемой версии
+#### 7.2.1 Verified properties of the supported version
 
-Сверено с официальной документацией Xray и исходником v26.9.9 (`infra/conf/observatory.go`, `infra/conf/api.go`, `app/observatory/observer.go`, `app/observatory/command/*`, `app/commander/commander.go`, `app/router/*`). Это подтверждение **поведения механизма**, а не работы на AX3000T.
+Checked against the official Xray documentation and source v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` (`infra/conf/observatory.go`, `infra/conf/api.go`, `app/observatory/observer.go`, `app/observatory/command/*`, `app/commander/commander.go`, `app/router/*`). This confirms **mechanism behavior**, not operation on AX3000T.
 
-| Свойство | Подтверждено | Следствие для U9 |
+| Property | Confirmed | Consequence for U9 |
 |---|---|---|
-| `probeInterval` при `enableConcurrency: true` | документация: пауза после завершения **всех** проверок; исходник: sleep после сбора результатов | 300 с — пауза между циклами, а не «каждые 300 с новый опрос каждого сервера». Интервал между двумя обновлениями одной записи ≤ `probeInterval + 2 × max_probe_time`: проба может быть последней в одном цикле и первой в следующем (№20 §7.2) |
-| `probeInterval` при `false` | пауза после **каждого** outbound | `T_cycle ≤ N × (probeInterval + max_probe_time)` — та же нормативная формула, что в №20 §7.2 и REQ-168; для больших подписок `true` обязателен |
-| `N` | число outbound, фактически попавших в `HandlerSelector.Select` после префиксного сопоставления `subjectSelector` | это не число литеральных элементов массива: один префикс может соответствовать нескольким серверным outbound; в TTL входит фактическое `N` |
-| Таймаут пробы | `http.Client.Timeout` = 5 с и `TLSHandshakeTimeout` = 5 с — константы исходника v26.9.9; полей конфигурации для их изменения нет; `Client.Timeout` ограничивает **весь** запрос, включая TLS-handshake, поэтому значения не складываются; редиректы не выполняются (`ErrUseLastResponse`); фактическая верхняя граница на целевой сборке — `[Т]` | сервер, не ответивший в пределах этой границы, помечается недоступным; `max_probe_time` — расчётное обозначение верхней границы одной пробы, а не поле конфигурации и не измеренная длительность |
-| `fallbackTag` и Observatory | исходник: балансировщик с `fallbackTag` требует feature Observatory; без неё ядро не стартует | Observatory обязательна при любой настройке `direct_on_failure`; отсутствие обнаруживается `xray -test` |
-| `ObservatoryService` без блока `observatory` | `app/observatory/command/command.go` запрашивает `extension.Observatory` через `RequireFeatures(..., false)`; зависимость остаётся неразрешённой, и `core.New` возвращает ошибку «not all dependencies are resolved.» — процесс не стартует (panic не подтверждён) | генератор обязан проверять наличие блока `observatory` статически, а не полагаться на запуск ядра (сценарий 140) |
-| `api.listen` пустой | `app/commander/commander.go`: при пустом `listen` TCP-listener не создаётся, вместо него регистрируется outbound с тегом `api.tag` | значение запрещено; генератор отклоняет пустой `api.listen` (сценарий 138) |
-| `api.listen` с `/` или `@` | трактуется как `net.UnixAddr` — unix socket | запрещено утверждённым вариантом OQ-14; генератор отклоняет (сценарий 139) |
-| `api.tag` | `infra/conf/api.go` возвращает ошибку `API tag can't be empty.` | пустой тег отклоняется и Xray, и генератором |
-| `SO_REUSEPORT` на listener | `setReusePort` вызывается безусловно в `lc.Control`; ошибка установки только логируется | второй экземпляр Xray с тем же UID может занять тот же `127.0.0.1:<порт>`; проверка порта не заменяет требование единственного экземпляра (№20 §8.1, сценарий 137) |
-| `probeInterval` при нулевом значении | `observer.go`, `background()`: `sleepTime := time.Second * 10`, затем подменяется значением конфигурации, если оно не ноль | 10 с — поведение Xray по умолчанию, а не параметр U9; TTL считается по эффективному интервалу, U9 задаёт 300 с явно (№20 §7.2) |
-| Пустой или несовпавший `subjectSelector` | Observatory не запускает цикл и пишет warning; статусов нет | для `random`/`roundRobin` все outbound считаются живыми, `fallbackTag` не срабатывает — это дефект конфигурации, а не норма |
-| `random`/`roundRobin` без статуса узла | отсутствующий в отчёте outbound считается живым | холодный старт не блокируется; отказ до первого цикла не обнаруживается |
-| `leastPing` | живой узел с минимальной задержкой; узлы вне Observatory исключены | до первого цикла выбора нет → `fallbackTag` |
-| `leastLoad` | v26.9.9: `HealthPing` берётся из `OutboundStatus`, но заполняется только **burstObservatory**; при обычной `observatory` поля нет → `RTTDeviation` = `delay`; `expected=0` → `1`, пустые `baselines` → `nodes[:1]`, `maxRTT`/`tolerance` = 0 отключают фильтры | при стандартной конфигурации U9 выбирается один узел по доступной задержке; полная эквивалентность `leastPing` не утверждается (различаются фильтры, порядок и ничьи). Подпись «по стабильности» не подтверждается → **OQ-15 закрыт вариантом A** (№21 §4.4) |
-| `blackhole` как `fallbackTag` | штатный outbound, выбирается при отсутствии живых | fail-closed без собственных firewall-правил [Т] |
-| `grace` | утверждённое проектное значение 2 с (решение владельца №2, 27.11.2026): до 1 с покрывает усечение секундного `last_try_time`, остаток — запас на накладные расходы планировщика; измерением на целевой сборке не подтверждено | `TTL = T_cycle + grace`; формулы остаются расчётными верхними оценками, а не строгими гарантиями реального времени (№20 §7.2, сценарий 135) |
-| Дедлайн gRPC | параметр приложения, а не Xray: 2 с на весь вызов `GetOutboundStatus`, без автоматических повторов (решение владельца №1, 27.11.2026) | `deadline_exceeded` — отдельный результат; таймаут RPC не означает остановку процесса и не смешивается с `engine_down` (№12 §4.1, сценарий 141) |
-| `respawn` procd | массив из трёх чисел: `threshold timeout retry`; утверждено `3600 5 5` (решение владельца №3, 27.11.2026). В исходнике procd счётчик растёт на каждом быстром отказе, сбрасывается при runtime ≥ threshold; при `count > retry` автоматический respawn прекращается и отправляется `instance.fail` | после исчерпания retry сервис остановлен, состояние `DEGRADED/ENGINE_DOWN`, политика сохранена, DIRECT не включается (№20 §8.2, сценарии 144–145) |
+| `probeInterval` with `enableConcurrency: true` | documentation: pause after completion of **all** probes; source: sleep after collecting results | 300 s is a pause between cycles, not “a new poll of every server every 300 s”. The interval between two updates of one record is ≤ `probeInterval + 2 × max_probe_time`: a probe may be last in one cycle and first in the next (No. 20 §7.2) |
+| `probeInterval` with `false` | pause after **each** outbound | `T_cycle ≤ N × (probeInterval + max_probe_time)` — the same normative formula as in No. 20 §7.2 and REQ-168; for large subscriptions `true` is mandatory |
+| `N` | number of outbound actually included in `HandlerSelector.Select` after prefix matching of `subjectSelector` | this is not the number of literal array elements: one prefix may match several server outbound; actual `N` enters the TTL |
+| Probe timeout | `http.Client.Timeout` = 5 s and `TLSHandshakeTimeout` = 5 s are constants of source v26.11.9; there are no configuration fields to change them; `Client.Timeout` limits the **whole** request, including TLS handshake, so the values are not added; redirects are not performed (`ErrUseLastResponse`); the actual upper bound on the target build is [Т] | a server that does not respond within this bound is marked unavailable; `max_probe_time` is a calculated designation of the upper bound of one probe, not a configuration field and not a measured duration |
+| `fallbackTag` and Observatory | source: a balancer with `fallbackTag` requires the Observatory feature; without it the core does not start | Observatory is mandatory for any `direct_on_failure` setting; absence is detected by `xray -test` |
+| `ObservatoryService` without the `observatory` block | `app/observatory/command/command.go` requests `extension.Observatory` through `RequireFeatures(..., false)`; the dependency remains unresolved and `core.New` returns an error “not all dependencies are resolved.” — the process does not start (panic not confirmed) | the generator must check the presence of the `observatory` block statically, not rely on core startup (scenario 140) |
+| `api.listen` empty | `app/commander/commander.go`: on an empty `listen` the TCP listener is not created; instead an outbound with tag `api.tag` is registered | the value is forbidden; the generator rejects an empty `api.listen` (scenario 138) |
+| `api.listen` with `/` or `@` | interpreted as `net.UnixAddr` — unix socket | forbidden by the approved OQ-14 variant; the generator rejects it (scenario 139) |
+| `api.tag` | `infra/conf/api.go` returns the error `API tag can't be empty.` | an empty tag is rejected by both Xray and the generator |
+| `SO_REUSEPORT` on the listener | `setReusePort` is called unconditionally in `lc.Control`; an error setting it is only logged | a second Xray instance with the same UID may occupy the same `127.0.0.1:<port>`; port checking does not replace the requirement of a single instance (No. 20 §8.1, scenario 137) |
+| `probeInterval` on zero value | `observer.go`, `background()`: `sleepTime := time.Second * 10`, then replaced by the configuration value if it is non-zero | 10 s is Xray's default behavior, not a U9 parameter; TTL is computed from the effective interval, U9 sets 300 s explicitly (No. 20 §7.2) |
+| Empty or non-matching `subjectSelector` | Observatory does not start the cycle and writes a warning; there are no statuses | for `random`/`roundRobin` all outbound are considered alive, `fallbackTag` does not trigger — this is a configuration defect, not the norm |
+| `random`/`roundRobin` without node status | an outbound absent from the report is considered alive | cold start is not blocked; failure before the first cycle is not detected |
+| `leastPing` | live node with minimum delay; nodes outside Observatory are excluded | before the first cycle there is no selection → `fallbackTag` |
+| `leastLoad` | v26.11.9: `HealthPing` is taken from `OutboundStatus`, but filled only by **burstObservatory**; with ordinary `observatory` the field is absent → `RTTDeviation` = `delay`; `expected=0` → `1`, empty `baselines` → `nodes[:1]`, `maxRTT`/`tolerance` = 0 disable the filters | with the standard U9 configuration one node is selected by available delay; full equivalence to `leastPing` is not claimed (filters, order and ties differ). The label “by stability” is not supported → **OQ-15 closed by variant A** (No. 21 §4.4) |
+| `blackhole` as `fallbackTag` | standard outbound, selected when no live nodes exist | fail-closed without own firewall rules [Т] |
+| `grace` | approved design value 2 s (owner decision No. 2, 27.11.2026): up to 1 s covers truncation of the second-level `last_try_time`, the remainder is margin for scheduler overhead; not confirmed by measurement on the target build | `TTL = T_cycle + grace`; the formulas remain calculated upper estimates, not strict real-time guarantees (No. 20 §7.2, scenario 135) |
+| gRPC deadline | application parameter, not Xray: 2 s for the whole `GetOutboundStatus` call, without automatic retries (owner decision No. 1, 27.11.2026) | `deadline_exceeded` is a separate result; RPC timeout does not mean process stop and is not mixed with `engine_down` (No. 12 §4.1, scenario 141) |
+| procd `respawn` | array of three numbers: `threshold timeout retry`; approved `3600 5 5` (owner decision No. 3, 27.11.2026). In the procd source the counter grows on every fast failure, resets when runtime ≥ threshold; when `count > retry` automatic respawn stops and `instance.fail` is sent | after retry exhaustion the service is stopped, state `DEGRADED/ENGINE_DOWN`, policy preserved, DIRECT not enabled (No. 20 §8.2, scenarios 144–145) |
 
-### 7.3 `fallbackTag` и `direct_on_failure`
+### 7.3 `fallbackTag` and `direct_on_failure`
 
-Глобальная настройка подписки/конфигурации (не per-device):
+Global subscription/configuration setting (not per-device):
 
-**«Разрешить прямое подключение при недоступности всех серверов»** — `direct_on_failure`, по умолчанию **включена** (`true`).
+**“Allow direct connection when all servers are unavailable”** — `direct_on_failure`, enabled by default (`true`).
 
-| Значение | `fallbackTag` | Поведение трафика, который в обычном режиме должен идти через VPN |
+| Value | `fallbackTag` | Behavior of traffic that normally should go through VPN |
 |---|---|---|
-| `true` | штатный Xray outbound **DIRECT** | при недоступности всех подходящих серверов трафик может перейти DIRECT |
-| `false` | штатный Xray outbound **blackhole** | трафик не выходит DIRECT и не переключается на default outbound; безопасный отказ, без fail-open |
+| `true` | standard Xray outbound **DIRECT** | when no suitable servers are available, traffic may go DIRECT |
+| `false` | standard Xray outbound **blackhole** | traffic does not exit DIRECT and is not switched to default outbound; safe failure, no fail-open |
 
-Собственный механизм блокировки не создаётся. Неявный fallback на default outbound, который может оказаться DIRECT, не допускается. Общий `balancerTag`-rule без условий не должен перехватывать трафик, который обязан идти DIRECT (Always DIRECT, UDP по умолчанию, системный трафик роутера).
+No own blocking mechanism is created. Implicit fallback to a default outbound that may turn out to be DIRECT is not allowed. A general `balancerTag` rule without conditions must not intercept traffic that must go DIRECT (Always DIRECT, UDP by default, router system traffic).
 
-`direct_on_failure` не путать с Always DIRECT, с UDP-правилом «по умолчанию DIRECT» и с другими системными исключениями: он касается только трафика, который в обычном режиме предназначен для VPN.
+`direct_on_failure` must not be confused with Always DIRECT, with the UDP rule “DIRECT by default” and with other system exceptions: it concerns only traffic that in normal mode is intended for VPN.
 
-### 7.3.1 Что именно гарантирует `FALLBACK_BLOCK`
+### 7.3.1 What `FALLBACK_BLOCK` guarantees exactly
 
-Гарантия формулируется условно. При `direct_on_failure=false` перехваченный VPN-предназначенный IPv4-трафик клиента не выходит в WAN напрямую, только если выполнены **все** условия:
+The guarantee is formulated conditionally. With `direct_on_failure=false`, intercepted VPN-intended IPv4 client traffic does not exit to WAN directly only if **all** conditions are met:
 
-| № | Условие | Чем проверяется |
+| No. | Condition | Checked by |
 |---|---|---|
-| G1 | Перехват охватывает ровно VPN-предназначенный клиентский трафик и не захватывает трафик роутера (§2) | [Т], №23 §4.2 |
-| G2 | VPN-предназначенный поток совпадает с правилом, ведущим в `balancerTag`; финальное catch-all-правило существует и стоит последним | [Т], №23 сценарий 101 |
-| G3 | Ни одно правило, совпадающее с VPN-предназначенным трафиком, не выдаёт DIRECT-outbound и не выводит поток из `balancerTag` | обязательная статическая проверка генератора + `xray -test` (сценарий 113) |
-| G4 | В `selector` балансировщика входят ровно серверные outbound подписки; DIRECT, `blackhole` и технические outbound в набор не входят и указываются только как `fallbackTag`; префиксных коллизий тегов нет (Xray сопоставляет теги по префиксу) | обязательная статическая проверка генератора (сценарий 114) |
-| G5 | При `false` `fallbackTag` указывает на `blackhole`, при `true` — на DIRECT, и outbound с этим тегом существует в конфигурации; отсутствие outbound — дефект, даже если DIRECT не возник случайно | обязательная статическая проверка (сценарий 115) |
-| G6 | Outbound по умолчанию (первый в `outbounds`) не является DIRECT-выходом либо недостижим из-за G2 | конфигурация + сценарий 101 |
-| G7 | Xray запущен и слушает перехват; при остановленном процессе новые пакеты не уходят в обход политики — это отказ перехвата (`DEGRADED/ENGINE_DOWN`), а не `blackhole`. Конкретный тип ответа (RST, ICMP, таймаут) не утверждается до измерения; основной критерий — отсутствие незапланированного DIRECT | [Т], сценарий 108 |
+| G1 | Interception covers exactly VPN-intended client traffic and does not capture router traffic (§2) | [Т], No. 23 §4.2 |
+| G2 | The VPN-intended stream matches a rule leading to `balancerTag`; a final catch-all rule exists and stands last | [Т], No. 23 scenario 101 |
+| G3 | No rule matching VPN-intended traffic yields a DIRECT outbound or takes the stream out of `balancerTag` | mandatory static generator check + `xray -test` (scenario 113) |
+| G4 | The balancer `selector` contains exactly subscription server outbound; DIRECT, `blackhole` and technical outbound are not in the set and are specified only as `fallbackTag`; there are no tag prefix collisions (Xray matches tags by prefix) | mandatory static generator check (scenario 114) |
+| G5 | When `false`, `fallbackTag` points to `blackhole`; when `true`, to DIRECT; the outbound with that tag exists in the configuration; absence of an outbound is a defect, even if DIRECT did not occur accidentally | mandatory static check (scenario 115) |
+| G6 | The default outbound (first in `outbounds`) is not a DIRECT exit or is unreachable because of G2 | configuration + scenario 101 |
+| G7 | Xray is running and listens for interception; with a stopped process new packets do not bypass policy — this is an interception failure (`DEGRADED/ENGINE_DOWN`), not `blackhole`. The specific response type (RST, ICMP, timeout) is not asserted before measurement; the main criterion is absence of unplanned DIRECT | [Т], scenario 108 |
 
-**Почему G6 отдельно.** Штатное поведение Xray: если ни одно routing-правило не совпало, используется outbound по умолчанию — первый в списке `outbounds`, а не «ничего». Поэтому одной ссылки на `fallbackTag` недостаточно: нужны и catch-all-правило (G2), и не-DIRECT default (G6). Это две независимые защиты от одной ошибки.
+**Why G6 separately.** Standard Xray behavior: if no routing rule matched, the first outbound in the `outbounds` list is used, not “nothing”. Therefore one reference to `fallbackTag` is not enough: both a catch-all rule (G2) and a non-DIRECT default (G6) are needed. These are two independent protections against one error.
 
-**Что `FALLBACK_BLOCK` не гарантирует:**
+**What `FALLBACK_BLOCK` does not guarantee:**
 
-1. **DNS** — штатный DNS роутера остаётся вне Xray и продолжает работать (§6.1). Это не «блокировка всего интернета».
-2. **IPv6** — вне v1: IPv6-трафик клиентов не перехватывается и идёт по штатной маршрутизации. Риск принят решением по ТЗ §5 (R3-01) и `FALLBACK_BLOCK` его не закрывает.
-3. **Always DIRECT и UDP вне allowlist** — по модели обязаны идти DIRECT (L1/L2); при `blackhole` их доступность не меняется.
-4. **Трафик вне перехвата** — другие зоны и интерфейсы, пакеты, обошедшие netfilter (offload установившихся потоков). Полнота перехвата — [Т] (R3-07, W-02).
-5. **Уже установленные соединения** — при переходе в `blackhole` они не переносятся; их судьба фиксируется сценарием 83.
-6. **Собственный трафик роутера** — он не должен блокироваться, он должен не перехватываться (§2). При нарушении G1 `blackhole` заблокирует и его, включая DNS и обновление подписки.
+1. **DNS** — the router's standard DNS remains outside Xray and keeps working (§6.1). This is not “blocking all internet”.
+2. **IPv6** — outside v1: client IPv6 traffic is not intercepted and goes by standard routing. The risk is accepted by the decision on specification §5 (R3-01) and `FALLBACK_BLOCK` does not close it.
+3. **Always DIRECT and UDP outside the allowlist** — by model they must go DIRECT (L1/L2); their availability does not change under `blackhole`.
+4. **Traffic outside interception** — other zones and interfaces, packets that bypassed netfilter (offload of established flows). Completeness of interception is [Т] (R3-07, W-02).
+5. **Already established connections** — on transition to `blackhole` they are not moved; their fate is fixed by scenario 83.
+6. **The router's own traffic** — it must not be blocked, it must not be intercepted (§2). If G1 is violated, `blackhole` blocks it too, including DNS and subscription updates.
 
-**Границы формулировок в UI.** Запрещено писать «весь трафик заблокирован», «DNS заблокирован», «интернет отключён». Допустимо: «VPN недоступен; трафик, предназначенный VPN, не выходит напрямую». Это правило дополняет §12.
+**UI wording boundaries.** It is forbidden to write “all traffic is blocked”, “DNS is blocked”, “internet is off”. Allowed: “VPN is unavailable; traffic intended for VPN does not exit directly”. This rule complements §12.
 
-### 7.4 Ручной выбор сервера (override)
+### 7.4 Manual server selection (override)
 
-Ручной выбор **сохраняется** как отдельное действие пользователя, а не как стратегия и не как приоритетный список:
+Manual selection is **preserved** as a separate user action, not as a strategy and not as a priority list:
 
-1. В списке серверов можно явно выбрать один сервер для немедленного использования.
-2. Автоматический балансировщик ограничивается выбранным сервером: генератор конфигурации сужает `selector` балансировщика до тега закреплённого сервера, другие серверы в набор кандидатов не попадают. Механизм и его границы — §7.4.1.
-3. Возврат в автоматический режим восстанавливает выбранную стратегию.
-4. Если выбранный сервер недоступен, стратегия не возвращает тег и срабатывает тот же `fallbackTag` — DIRECT или `blackhole` по настройке. Это обеспечивается только сужением `selector` (§7.4.1); штатный runtime-override Xray такой гарантии не даёт.
-5. При успешном обновлении подписки override **сохраняется**, если выбранный сервер найден в новом наборе по точному совпадению нормализованной конфигурации подключения (№13 §3.1): `manual_server_id` перепривязывается к новому `srv_id`. Если сервер исчез — режим `auto` и выбранная стратегия. Нечёткое сопоставление, история идентичностей и `identity_fields` не используются.
-6. В UI очевидно, активен автоматический выбор или вручную закреплён конкретный сервер.
+1. One server can be explicitly selected in the server list for immediate use.
+2. The automatic balancer is restricted to the selected server: the configuration generator narrows the balancer `selector` to the pinned server's tag, other servers do not enter the candidate set. Mechanism and its boundaries — §7.4.1.
+3. Returning to automatic mode restores the selected strategy.
+4. If the selected server is unavailable, the strategy does not return a tag and the same `fallbackTag` triggers — DIRECT or `blackhole` per the setting. This is ensured only by narrowing `selector` (§7.4.1); Xray's standard runtime override does not provide this guarantee.
+5. On a successful subscription update the override is **preserved** if the selected server is found in the new set by exact match of the normalized connection configuration (No. 13 §3.1): `manual_server_id` is rebound to the new `srv_id`. If the server disappeared — `auto` mode and the selected strategy. Fuzzy matching, identity history and `identity_fields` are not used.
+6. In the UI it is obvious whether automatic selection is active or a specific server is pinned.
 
-Ручной выбор и автоматическая стратегия — два независимых режима; объединять их в один список запрещено.
+Manual selection and automatic strategy are two independent modes; combining them into one list is forbidden.
 
-#### 7.4.1 Механизм override: проверено по исходнику
+#### 7.4.1 Override mechanism: verified against source
 
-Закрепить один сервер можно двумя технически разными способами. Они **не эквивалентны**:
+A single server can be pinned in two technically different ways. They are **not equivalent**:
 
-| Вариант | Как устроен | `fallbackTag` при отказе | Нужен локальный API Xray | Вердикт |
+| Variant | How it works | `fallbackTag` on failure | Local Xray API needed | Verdict |
 |---|---|---|---|---|
-| **A. Сужение `selector`** | генератор собирает балансировщик, в `selector` которого входит только тег закреплённого сервера | **срабатывает**: стратегия не находит живого кандидата и возвращает пустой тег | нет | **обязательное ограничение генератора** |
-| **B. `BalancerOverrider` / `SetOverrideTarget`** | тег подставляется в обход стратегии; состояние живёт только в памяти `Balancer` | **не срабатывает** | да (gRPC-хендлер на loopback) | **в v1 не используется** |
+| **A. Narrowing `selector`** | the generator builds a balancer whose `selector` includes only the pinned server's tag | **triggers**: the strategy finds no live candidate and returns an empty tag | no | **mandatory generator constraint** |
+| **B. `BalancerOverrider` / `SetOverrideTarget`** | the tag is substituted bypassing the strategy; state lives only in `Balancer` memory | **does not trigger** | yes (gRPC handler on loopback) | **not used in v1** |
 
-Последовательность выбора в `Balancer.PickOutbound` (`app/router/balancing.go`):
+Selection sequence in `Balancer.PickOutbound` (`app/router/balancing.go`):
 
-1. `SelectOutbounds()` — набор кандидатов по `selector`. Сопоставление тегов в `Manager.Select` — **префиксное** (`strings.HasPrefix`), не строгое равенство.
-2. Если `override` непустой — `tag = override`, **без проверки принадлежности набору кандидатов и без проверки живости**.
-3. Иначе `tag = strategy.PickOutbound(candidates)`.
-4. Ветка `tag == ""` применяет `fallbackTag`; при пустом `fallbackTag` возвращается ошибка и используется outbound по умолчанию (см. G2 и G6).
+1. `SelectOutbounds()` — candidate set by `selector`. Tag matching in `Manager.Select` is **prefix-based** (`strings.HasPrefix`), not strict equality.
+2. If `override` is non-empty — `tag = override`, **without checking membership in the candidate set and without checking liveness**.
+3. Otherwise `tag = strategy.PickOutbound(candidates)`.
+4. The `tag == ""` branch applies `fallbackTag`; with an empty `fallbackTag` an error is returned and the default outbound is used (see G2 and G6).
 
-Отсюда следует:
+It follows that:
 
-1. **Когда `PickOutbound` возвращает пустой тег.** Только если `SelectOutbounds` вернул ошибку либо стратегия не дала ни одного кандидата. При непустом `fallbackTag` наружу возвращается он, а не пустая строка. При активном override ветка `tag == ""` **недостижима**: `fallbackTag` не применяется ни при каком отказе закреплённого сервера.
-2. **Вариант B не даёт ни DIRECT, ни `blackhole`** из `fallbackTag`. Отказ закреплённого сервера проявляется как ошибка самого outbound, а при `direct_on_failure=false` пропадает fail-closed. Дополнительно вариант B требует локального API Xray (тот же разрыв, что OQ-14), не сохраняется в конфигурации и теряется при перезапуске Xray.
-3. **Вариант A сохраняет штатную обработку недоступности.** Стратегия фильтрует кандидатов по Observatory (`random`/`roundRobin` — при непустом `fallbackTag`; `leastPing`/`leastLoad` — всегда) и при отсутствии живого закреплённого сервера возвращает пустой тег → `fallbackTag`. Перебора других серверов нет, потому что их нет в `selector`.
-4. **Ограничение варианта A — холодный старт.** Для `random`/`roundRobin` непроверенный закреплённый сервер считается живым и выбирается; если он фактически мёртв, соединение завершается ошибкой без `fallbackTag` до первого цикла Observatory. Для `leastPing`/`leastLoad` до первых результатов кандидатов нет — сразу `fallbackTag` (§7.2).
-5. **Обязательное ограничение генератора.** Тег закреплённого сервера в `selector` не должен давать префиксных коллизий с другими outbound (G4, §7.3.1): иначе в кандидаты попадут посторонние теги.
+1. **When `PickOutbound` returns an empty tag.** Only if `SelectOutbounds` returned an error or the strategy gave no candidate. With non-empty `fallbackTag` it is returned outward, not an empty string. With an active override the `tag == ""` branch is **unreachable**: `fallbackTag` is not applied for any failure of the pinned server.
+2. **Variant B gives neither DIRECT nor `blackhole`** from `fallbackTag`. Failure of the pinned server manifests as an outbound error, and with `direct_on_failure=false` fail-closed is lost. Additionally variant B requires a local Xray API (the same gap as OQ-14), is not preserved in configuration and is lost on Xray restart.
+3. **Variant A preserves standard unavailability handling.** The strategy filters candidates by Observatory (`random`/`roundRobin` — with non-empty `fallbackTag`; `leastPing`/`leastLoad` — always) and on absence of a live pinned server returns an empty tag → `fallbackTag`. There is no trying of other servers because they are not in `selector`.
+4. **Limitation of variant A — cold start.** For `random`/`roundRobin` an unchecked pinned server is considered alive and selected; if it is actually dead, the connection ends in error without `fallbackTag` until the first Observatory cycle. For `leastPing`/`leastLoad` there are no candidates before first results — immediately `fallbackTag` (§7.2).
+5. **Mandatory generator constraint.** The pinned server's tag in `selector` must not produce prefix collisions with other outbound (G4, §7.3.1): otherwise foreign tags enter the candidate set.
 
 ---
 
-## 8. Проверочная таблица `decide()`
+## 8. Verification table `decide()`
 
-Все строки — для клиентского устройства; служебный трафик роутера вне модели (§2). «DEFAULT» = L4.
+All rows are for a client device; service traffic of the router is outside the model (§2). “DEFAULT” = L4.
 
-| № | Устройство | Пакет / правило | Результат | Причина |
+| No. | Device | Packet / rule | Result | Reason |
 |---|---|---|---|---|
-| 1 | `follow` | TCP, правило профиля не совпало | PROXY (балансировщик) | L4 |
-| 2 | `follow` | TCP, правило `direct` профиля | DIRECT | L3 |
-| 3 | `follow` | TCP, правило `proxy` профиля | PROXY | L3 |
-| 4 | `always_direct` | TCP, правило `proxy` профиля | DIRECT | L1 выше L3 |
-| 5 | `always_direct` | TCP, правило `direct` профиля | DIRECT | L1 (совпадение с L3 не меняет результат) |
-| 6 | `follow` | UDP, порт не в allowlist | DIRECT | L2 |
-| 7 | `follow` | UDP, порт в allowlist | PROXY (балансировщик), если сервер поддерживает UDP | L2 не сработал → L3/L4 |
-| 8 | `always_direct` | UDP, порт в allowlist | DIRECT | L1 выше L2 |
-| 9 | `always_direct` | UDP, порт не в allowlist | DIRECT | L1 выше L2 |
-| 10 | `follow` | UDP/443 (QUIC), в allowlist нет | DIRECT | L2 |
-| 11 | `follow`, `temp_direct` активен | TCP | DIRECT | L1 (overlay) |
-| 12 | `follow`, `temp_direct` истёк | TCP | по `mode` заново | L1 не действует |
-| 13 | `follow` | ничего не совпало, все серверы недоступны, `direct_on_failure=true` | DIRECT | L4 + `fallbackTag` DIRECT |
-| 14 | `follow` | ничего не совпало, все серверы недоступны, `direct_on_failure=false` | BLACKHOLE (без выхода в DIRECT) | L4 + `fallbackTag` blackhole |
-| 15 | `follow`, ручной сервер выбран | TCP | только выбранный сервер; при его недоступности — `fallbackTag` | L4 + override |
-| 16 | `follow`, ручной сервер выбран, обновление подписки успешно, сервер остался в наборе | TCP | тот же сервер (новый `srv_id`) | override сохранён |
-| 17 | `follow`, стратегия `roundRobin` | несколько новых TCP-соединений | распределение по кругу между доступными outbound | стратегия |
-| 18 | `follow`, стратегия `leastPing`, первый цикл Observatory не завершён | TCP | поведение не приравнивается к `random`; фиксируется как ограничение | наблюдаемость [Т] |
-| 19 | VPN выключен пользователем | TCP | DIRECT, перехват не применяется | intent |
-| 20 | Роутер, собственное подключение (подписка, проба) | любой | не перехватывается; штатная маршрутизация OpenWrt | §2 (вне L1–L4) |
-| 21 | `follow`, ручной сервер выбран, обновление подписки успешно, сервер исчез | TCP | автоматический режим, выбранная стратегия | override сброшен |
+| 1 | `follow` | TCP, no profile rule matched | PROXY (balancer) | L4 |
+| 2 | `follow` | TCP, profile `direct` rule | DIRECT | L3 |
+| 3 | `follow` | TCP, profile `proxy` rule | PROXY | L3 |
+| 4 | `always_direct` | TCP, profile `proxy` rule | DIRECT | L1 above L3 |
+| 5 | `always_direct` | TCP, profile `direct` rule | DIRECT | L1 (match with L3 does not change the result) |
+| 6 | `follow` | UDP, port not in allowlist | DIRECT | L2 |
+| 7 | `follow` | UDP, port in allowlist | PROXY (balancer), if the server supports UDP | L2 did not trigger → L3/L4 |
+| 8 | `always_direct` | UDP, port in allowlist | DIRECT | L1 above L2 |
+| 9 | `always_direct` | UDP, port not in allowlist | DIRECT | L1 above L2 |
+| 10 | `follow` | UDP/443 (QUIC), not in allowlist | DIRECT | L2 |
+| 11 | `follow`, `temp_direct` active | TCP | DIRECT | L1 (overlay) |
+| 12 | `follow`, `temp_direct` expired | TCP | by `mode` again | L1 no longer applies |
+| 13 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=true` | DIRECT | L4 + `fallbackTag` DIRECT |
+| 14 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=false` | BLACKHOLE (no exit to DIRECT) | L4 + `fallbackTag` blackhole |
+| 15 | `follow`, manual server selected | TCP | only the selected server; if unavailable — `fallbackTag` | L4 + override |
+| 16 | `follow`, manual server selected, subscription update successful, server remained in the set | TCP | the same server (new `srv_id`) | override preserved |
+| 17 | `follow`, strategy `roundRobin` | several new TCP connections | round-robin among available outbound | strategy |
+| 18 | `follow`, strategy `leastPing`, first Observatory cycle not completed | TCP | not equated to `random`; recorded as a limitation | observability [Т] |
+| 19 | VPN disabled by user | TCP | DIRECT, interception not applied | intent |
+| 20 | Router, own connection (subscription, probe) | any | not intercepted; standard OpenWrt routing | §2 (outside L1–L4) |
+| 21 | `follow`, manual server selected, subscription update successful, server disappeared | TCP | automatic mode, selected strategy | override reset |
 
-Таблица проверяет только пересечения действующих правил U9. Блокирующих уровней в модели нет, поэтому комбинации «block против direct» отсутствуют.
-
----
-
-## 9. Анализ пересечений и Dry Run
-
-Dry Run обязан объяснить до сохранения:
-
-1. какое правило профиля сработает для указанного домена/IP/порта (L3), с учётом `route_order`;
-2. попадёт ли UDP-порт в allowlist или пойдёт DIRECT (L2);
-3. останется ли устройство в Always DIRECT (L1);
-4. какой outbound и какая стратегия выберут трафик уровня L4;
-5. что произойдёт при недоступности всех серверов при текущем `direct_on_failure` (DIRECT или blackhole);
-6. активен ли ручной override и какой сервер закреплён.
-
-Коды конфликтов U9: правило профиля, недостижимое из-за Always DIRECT; UDP-порт в allowlist у устройства Always DIRECT; ручной override на сервер, отсутствующий в текущей подписке.
+The table verifies only intersections of active U9 rules. There are no blocking levels in the model, so combinations “block versus direct” are absent.
 
 ---
 
-## 10. Что модель не определяет
+## 9. Intersections and Dry Run
 
-1. Конкретный штатный механизм исключения трафика роутера (§2), включая защиту от повторного захвата внешнего соединения Xray. Техническая проверка [Т].
-2. Полноту перехвата: зоны, интерфейсы, установившиеся потоки при offload — [Т].
-3. Точное поведение уже открытых соединений при переключении на `fallbackTag` и после восстановления — [Т].
-4. Фактическую поддержку UDP выбранным сервером и наблюдаемое поведение при её отсутствии — [Т].
-5. Необходимость и режим sniffing для доменных правил L3 — [Т].
-6. Точную периодичность циклов Observatory: 300 с — пауза после набора проверок, а не строгий интервал между стартами (§7.2.1).
-7. Судьбу IPv6-трафика: IPv6 полностью вне v1; настройки IPv6 OpenWrt не меняются, IPv6-политика приложением не строится.
-8. Чтение состояния Observatory — OQ-14, вариант B: gRPC `ObservatoryService.GetOutboundStatus` на `127.0.0.1`; факт применения `fallbackTag` API не сообщает и вычисляется приложением (§7.2, №21 §4.3).
-9. Подпись `leastLoad` — OQ-15, вариант A: «выбор по доступной оценке Xray»; при стандартном `observatory` используются данные задержки (§7.1, №21 §4.4).
-10. Открытыми остаются не значения, а их измеренные характеристики: `max_probe_time` — расчётное обозначение верхней границы одной пробы (в v26.9.9 таймаут клиента — константа 5 с), фактическая длительность пробы на целевой сборке — `[Т]`. Утверждены владельцем и не являются открытыми параметрами: `grace = 2 с`, дедлайн gRPC = 2 с, `respawn 3600 5 5` (§7.2.1, №20 §7.2, §8.2). Формулы `T_cycle` остаются расчётными верхними оценками, а не строгими гарантиями реального времени: накладные расходы планировщика не ограничены исходниками, а `last_try_time` усечён до секунд.
+Dry Run must explain before saving:
 
-**Открытых вопросов владельцу в модели нет.** OQ-14 закрыт вариантом B (локальный gRPC `ObservatoryService` на `127.0.0.1`), OQ-15 — вариантом A («`leastLoad` — выбор по доступной оценке Xray») 27.11.2026. Технические проверки по ним остаются `[Т]`: gRPC-listener и локальный доступ, поля ответа, фактическое поведение `leastLoad`, измерение `max_probe_time` и фактического запаса `grace` (само значение 2 с утверждено). Остальные спорные пункты U8 закрыты удалением функций либо переведены в технические проверки.
+1. which profile rule will match for the given domain/IP/port (L3), considering `route_order`;
+2. whether the UDP port enters the allowlist or goes DIRECT (L2);
+3. whether the device remains Always DIRECT (L1);
+4. which outbound and strategy will select traffic at level L4;
+5. what happens when all servers are unavailable under the current `direct_on_failure` (DIRECT or blackhole);
+6. whether a manual override is active and which server is pinned.
 
-## 11. Критерии приёмки модели
-
-1. В действующей спецификации нет Blocklists, P4/User BLOCK, P0-подсистемы, System Protected List и Quick Block; в модели остались только L1–L4 и §2.
-2. Роутер-трафик описан одним требованием «не идёт через туннель» с read-only проверкой и полным перечнем потоков (§3.1).
-3. UDP описан правилом «по умолчанию DIRECT, в туннель только allowlist, Always DIRECT выше allowlist» без блокировки firewall; отсутствие поддержки UDP сервером не даёт молчаливого DIRECT.
-4. DNS описан как штатный DNS роутера без DNS-уровня в `decide()`; маршрут DNS и поведение при `FALLBACK_BLOCK` заданы таблицей §6.1.
-5. Выбор сервера описан четырьмя штатными стратегиями Xray с простыми подписями; стратегия по умолчанию — `random`.
-6. `direct_on_failure` включён по умолчанию; при выключении используется `blackhole`, fail-open отсутствует.
-7. Ручной выбор одного сервера описан как override, а не приоритетная очередь.
-8. Таблица §8 покрывает все пересечения действующих правил и не содержит строк для удалённых уровней.
-9. Ни одна формулировка не обещает мгновенного failover, переноса открытых соединений или защиты от Malware/Phishing.
-10. History: удалённые уровни перечислены в §1 как заменённые, а не переписаны задним числом.
-11. `FALLBACK_BLOCK` описан условной гарантией G1–G7 с явными не-гарантиями: DNS, IPv6, Always DIRECT, UDP вне allowlist, установленные соединения, трафик роутера (§7.3.1).
-12. `FALLBACK_BLOCK` нигде не заявлен как блокировка DNS или всего трафика.
-13. Свойства Observatory подтверждены ссылкой на документацию и исходник поддерживаемой версии; `probeUrl`/`probeURL` описаны без ложного утверждения (§7.2.1).
-14. Наблюдаемость `FALLBACK_*` приложением не выдаётся за подтверждённую: **OQ-14 закрыт вариантом B**, **OQ-15 — вариантом A** (27.11.2026); технические проверки gRPC-listener, локального доступа и фактического поведения `leastLoad` остаются `[Т]` (№21 §4.3–§4.4, №23 сценарии 119–136).
+U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP port in the allowlist on an Always DIRECT device; a manual override on a server absent from the current subscription.
 
 ---
 
-## 12. UI при включении Always DIRECT
+## 10. What the model does not define
 
-Перед сохранением режима UI показывает: устройство не использует VPN; DNS остаётся штатным DNS роутера; UDP-трафик устройства остаётся DIRECT независимо от allowlist; трафик не блокируется; настройки серверов и `direct_on_failure` не меняются. Предупреждение не обещает блокировку рекламы, защиту от вредоносных сайтов или индивидуальный DNS.
+1. The specific standard mechanism for excluding router traffic (§2), including protection from repeated capture of Xray's external connection. Technical check [Т].
+2. Completeness of interception: zones, interfaces, established flows under offload — [Т].
+3. Exact behavior of already open connections on switching to `fallbackTag` and after recovery — [Т].
+4. Actual UDP support by the selected server and observed behavior when it is absent — [Т].
+5. Necessity and mode of sniffing for domain rules L3 — [Т].
+6. Exact periodicity of Observatory cycles: 300 s is a pause after a set of probes, not a strict interval between starts (§7.2.1).
+7. Fate of IPv6 traffic: IPv6 is completely outside v1; OpenWrt IPv6 settings are not changed, no IPv6 policy is built by the application.
+8. Reading Observatory state — OQ-14, variant B: gRPC `ObservatoryService.GetOutboundStatus` on `127.0.0.1`; the fact of applying `fallbackTag` is not reported by the API and is computed by the application (§7.2, No. 21 §4.3).
+9. `leastLoad` label — OQ-15, variant A: “selection by Xray's available estimate”; with standard `observatory` delay data is used (§7.1, No. 21 §4.4).
+10. What remain open are not values but their measured characteristics: `max_probe_time` is a calculated designation of the upper bound of one probe (in v26.11.9 the client timeout is a 5 s constant), the actual probe duration on the target build is [Т]. Approved by the owner and not open parameters: `grace = 2 s`, gRPC deadline = 2 s, `respawn 3600 5 5` (§7.2.1, No. 20 §7.2, §8.2). The `T_cycle` formulas remain calculated upper estimates, not strict real-time guarantees: scheduler overhead is not bounded by the source, and `last_try_time` is truncated to seconds.
+
+**There are no open questions to the owner in the model.** OQ-14 is closed by variant B (local gRPC `ObservatoryService` on `127.0.0.1`), OQ-15 by variant A (“`leastLoad` — selection by Xray's available estimate”) on 27.11.2026. Technical checks for them remain [Т]: gRPC listener and local access, response fields, actual behavior of `leastLoad`, measurement of `max_probe_time` and the actual `grace` margin (the value 2 s itself is approved). Other disputed U8 points are closed by removal of functions or moved to technical checks.
+
+---
+
+## 11. Acceptance criteria of the model
+
+1. The active specification contains no Blocklists, P4/User BLOCK, P0 subsystem, System Protected List or Quick Block; only L1–L4 and §2 remain in the model.
+2. Router traffic is described by one requirement “does not go through the tunnel” with read-only verification and a full list of flows (§3.1).
+3. UDP is described by the rule “DIRECT by default, tunnel only allowlist, Always DIRECT above allowlist” without firewall blocking; absence of UDP support by the server gives no silent DIRECT.
+4. DNS is described as the router's standard DNS without a DNS level in `decide()`; the DNS route and behavior under `FALLBACK_BLOCK` are given by table §6.1.
+5. Server selection is described by four standard Xray strategies with simple labels; default strategy is `random`.
+6. `direct_on_failure` is enabled by default; when disabled `blackhole` is used, fail-open is absent.
+7. Manual selection of one server is described as an override, not a priority queue.
+8. Table §8 covers all intersections of active rules and contains no rows for removed levels.
+9. No formulation promises instant failover, transfer of open connections or protection from Malware/Phishing.
+10. History: removed levels are listed in §1 as replaced, not rewritten retroactively.
+11. `FALLBACK_BLOCK` is described as a conditional guarantee G1–G7 with explicit non-guarantees: DNS, IPv6, Always DIRECT, UDP outside the allowlist, established connections, router traffic (§7.3.1).
+12. `FALLBACK_BLOCK` is nowhere claimed to be blocking DNS or all traffic.
+13. Observatory properties are confirmed by reference to the documentation and source of the supported version; `probeUrl`/`probeURL` are described without a false assertion (§7.2.1).
+14. Observability of `FALLBACK_*` by the application is not presented as confirmed: **OQ-14 closed by variant B**, **OQ-15 by variant A** (27.11.2026); technical checks of the gRPC listener, local access and actual behavior of `leastLoad` remain [Т] (No. 21 §4.3–§4.4, No. 23 scenarios 119–136).
+
+---
+
+## 12. UI when enabling Always DIRECT
+
+Before saving the mode the UI shows: the device does not use VPN; DNS remains the router's standard DNS; UDP traffic of the device remains DIRECT regardless of the allowlist; traffic is not blocked; server settings and `direct_on_failure` are not changed. The warning does not promise ad blocking, protection from malicious sites or individual DNS.

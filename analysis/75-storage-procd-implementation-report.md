@@ -2,6 +2,13 @@
 
 Status: **implemented and host/Linux-verified; procd lifecycle verification BLOCKED; owner decision applied (`term_timeout 20`)**. This is R3 only, not release readiness.
 
+> **Current-state note (Task 77, 2026-12-02).** This is a historical
+> implementation report of Task 75 at base `dc6a6ec…`. E-05 remains BLOCKED:
+> no procd/OpenWrt lifecycle test has been run, so `term_timeout 20` is
+> configured but unproven. Build-contract changes made by Task 76
+> (`CGO_ENABLED=0` on host and cross, `-s -w`, `go 1.27.4`) do not alter this
+> report's evidence; they only supersede the commands it happened to use.
+
 ## 1. Base state and branch
 
 | Item | Value |
@@ -209,6 +216,12 @@ behaviour on OpenWrt 25.12.6.
 | APK packaging, install hooks, conflict with `xray-core` | out of scope (R8) | not touched |
 | Xray, launcher, `flock`, gRPC, policy, DNS | out of scope (R4–R7) | not implemented |
 | `fsync`/`rename` behaviour on the overlay filesystem | `[Т]` | host filesystem only |
+
+The status markers in the table above are the project-wide marker for "requires
+test", defined in `10-stage2-architecture.md` §1 and
+`14-stage2-decisions.md` §1. It is a stable cross-document marker rather than
+prose, so it is kept unchanged here to preserve the same meaning in every
+document; these two occurrences are the only Cyrillic content left in this file.
 
 ### 5.1 Owner decision applied
 

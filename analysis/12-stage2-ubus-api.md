@@ -1,89 +1,89 @@
-# Документ №12. Этап 2: ubus/rpcd API и ACL
+# Document №12. Stage 2: ubus/rpcd API and ACL
 
-**Актуализация U9 (26.11.2026, ред. 2 — по итогам независимого ревью).** Из API выведены `vpnmanager.dns.*` и `vpnmanager.blocklists.*`; удалены `servers.select`/`servers.test`/`servers.reorder`, поле `health`, три режима UDP, `diagnostics.tail` и `diagnostics.conntrack`. Добавлены `vpnmanager.logs`, стратегия, ручной override, автообновление подписки. Разделы §2, §3, §5, §6 и §10 сведены к **одному реестру** (§6): методы, права чтения/записи и события описаны один раз, ACL не содержит методов вне реестра. Идентичность вызывающего (§9) сохраняется.
+**U9 actualization (2026-11-26, rev. 2 — following independent review).** `vpnmanager.dns.*` and `vpnmanager.blocklists.*` are removed from the API; `servers.select`/`servers.test`/`servers.reorder`, the `health` field, the three UDP modes, `diagnostics.tail` and `diagnostics.conntrack` are deleted. `vpnmanager.logs`, strategy, manual override and subscription auto-update are added. Sections §2, §3, §5, §6 and §10 are consolidated into **one registry** (§6): methods, read/write rights and events are described once, and the ACL contains no method outside the registry. Caller identity (§9) is preserved.
 
-Дата: 22.11.2026.
-Основание: D-05 (единственный канал — ubus/rpcd, сетевой порт не открывается), D-14 (состояния), документ №11.
-Статусы: **[У]** утверждено, **[П]** предлагается, **[Т]** требует теста, **[О]** открытый вопрос.
-Кодирование не выполнялось; схемы ниже — контракт, а не реализация.
+Date: 2026-11-22.
+Basis: D-05 (single channel — ubus/rpcd, no network port opened), D-14 (states), document №11.
+Statuses: **[У]** approved, **[П]** proposed, **[Т]** requires testing, **[О]** open question.
+No coding was performed; the schemas below are a contract, not an implementation.
 
 ---
 
-## 1. Общие правила
+## 1. General rules
 
-| Правило | Значение |
+| Rule | Value |
 |---|---|
-| Транспорт | ubus через rpcd; демон не слушает TCP/UDP |
-| Формат | JSON; имена полей — `snake_case`; время — Unix ms UTC |
-| Версии | `api_version` в `vpnmanager.status`; несовместимое изменение — новая мажорная версия |
-| Идентификаторы | строки; `srv_id` — идентификатор сервера **в текущем наборе** (документ №13 §3), не межверсийная идентичность |
-| Идемпотентность | изменяющие методы принимают `client_token`; повтор с тем же токеном не создаёт вторую операцию |
-| Длительные операции | возвращают `op_id`; прогресс — `vpnmanager.operation.status` |
-| Ошибки | объект `{code, message, details?, retry_after?}`; `message` — для человека, `code` — для логики |
-| Ограничения | тело запроса ≤ 256 КБ; список ≤ 1000 записей; строки ≤ 4 КБ (кроме импорта — отдельный лимит) |
-| Секреты | URL подписки, UUID/ключи не возвращаются после сохранения; только маска |
-| Права | проверяются двумя независимыми уровнями: uhttpd/rpcd (ACL сессии, только HTTP-путь) и демон (повторно, для каждого защищённого метода) по реестру §6; см. §9.1 |
+| Transport | ubus through rpcd; the daemon does not listen on TCP/UDP |
+| Format | JSON; field names `snake_case`; time in Unix ms UTC |
+| Versions | `api_version` in `vpnmanager.status`; an incompatible change is a new major version |
+| Identifiers | strings; `srv_id` identifies a server **within the current set** (document №13 §3), not cross-version identity |
+| Idempotency | mutating methods accept `client_token`; a repeat with the same token does not create a second operation |
+| Long operations | return `op_id`; progress via `vpnmanager.operation.status` |
+| Errors | object `{code, message, details?, retry_after?}`; `message` for humans, `code` for logic |
+| Limits | request body ≤ 256 KB; list ≤ 1000 entries; strings ≤ 4 KB (import has a separate limit) |
+| Secrets | subscription URL, UUIDs/keys are never returned after saving; only a mask |
+| Rights | checked by two independent levels: uhttpd/rpcd (session ACL, HTTP path only) and the daemon (again, for every protected method) per the §6 registry; see §9.1 |
 
-Коды ошибок:
+Error codes:
 
-| Код | Смысл | HTTP-аналог (для понимания) |
+| Code | Meaning | HTTP analogue (for understanding) |
 |---|---|---|
-| `VM_OK` | успех | 200 |
-| `VM_ERR_INVALID_ARGUMENT` | неверный аргумент/схема | 400 |
-| `VM_ERR_FORBIDDEN` | нет права | 403 |
-| `VM_ERR_NOT_FOUND` | объект не найден | 404 |
-| `VM_ERR_CONFLICT` | конфликт ревизий/состояний | 409 |
-| `VM_ERR_BUSY` | идёт другая операция (`retry_after`) | 423 |
-| `VM_ERR_VALIDATION` | конфигурация невалидна | 422 |
-| `VM_ERR_UNSUPPORTED` | прикладная ошибка существующего метода: запрошенная возможность не поддерживается в v1 | 501 |
-| `VM_ERR_TIMEOUT` | истекло время фазы | 504 |
-| `VM_ERR_STORAGE` | ошибка записи/чтения | 500 |
-| `VM_ERR_NO_SPACE` | нет места | 507 |
-| `VM_ERR_ROLLED_BACK` | операция отменена откатом | 409 |
-| `VM_ERR_INTERNAL` | внутренняя ошибка | 500 |
+| `VM_OK` | success | 200 |
+| `VM_ERR_INVALID_ARGUMENT` | bad argument/schema | 400 |
+| `VM_ERR_FORBIDDEN` | no permission | 403 |
+| `VM_ERR_NOT_FOUND` | object not found | 404 |
+| `VM_ERR_CONFLICT` | revision/state conflict | 409 |
+| `VM_ERR_BUSY` | another operation in progress (`retry_after`) | 423 |
+| `VM_ERR_VALIDATION` | configuration invalid | 422 |
+| `VM_ERR_UNSUPPORTED` | application error of an existing method: the requested capability is not supported in v1 | 501 |
+| `VM_ERR_TIMEOUT` | phase deadline exceeded | 504 |
+| `VM_ERR_STORAGE` | read/write error | 500 |
+| `VM_ERR_NO_SPACE` | no space | 507 |
+| `VM_ERR_ROLLED_BACK` | operation cancelled by rollback | 409 |
+| `VM_ERR_INTERNAL` | internal error | 500 |
 
 ---
 
-## 2. Объекты
+## 2. Objects
 
-| Объект | Назначение | Изменяет |
+| Object | Purpose | Mutates |
 |---|---|---|
-| `vpnmanager` | состояние, включение/выключение | да |
-| `vpnmanager.config` | настройки, сохранение, apply | да |
-| `vpnmanager.servers` | серверы, стратегия, ручной override | да |
-| `vpnmanager.subscriptions` | подписки и автообновление | да |
-| `vpnmanager.profiles` | профили и назначения | да |
-| `vpnmanager.devices` | устройства и режимы | да |
-| `vpnmanager.policy` | состояние правил и UDP allowlist | да (allowlist) |
-| `vpnmanager.maintenance` | вход/выход из Maintenance Mode, проверка компонентов | да |
-| `vpnmanager.audit` | аудит изменений настроек, Undo | да (Undo) |
-| `vpnmanager.logs` | журнал демона и два Xray-лога, параметры ротации (только чтение) | нет |
-| `vpnmanager.diagnostics` | read-only отчёты, слушатели | нет |
-| `vpnmanager.backup` | копии конфигурации | да |
-| `vpnmanager.operation` | статус длительных операций | нет (кроме cancel) |
+| `vpnmanager` | state, enable/disable | yes |
+| `vpnmanager.config` | settings, saving, apply | yes |
+| `vpnmanager.servers` | servers, strategy, manual override | yes |
+| `vpnmanager.subscriptions` | subscriptions and auto-update | yes |
+| `vpnmanager.profiles` | profiles and assignments | yes |
+| `vpnmanager.devices` | devices and modes | yes |
+| `vpnmanager.policy` | rule state and UDP allowlist | yes (allowlist) |
+| `vpnmanager.maintenance` | entering/leaving Maintenance Mode, component checks | yes |
+| `vpnmanager.audit` | audit of settings changes, Undo | yes (Undo) |
+| `vpnmanager.logs` | two Xray logs and rotation parameters (read-only) | no |
+| `vpnmanager.diagnostics` | read-only reports, listeners | no |
+| `vpnmanager.backup` | configuration copies | yes |
+| `vpnmanager.operation` | long-operation status | no (except cancel) |
 
-**Не регистрируются в v1:** `vpnmanager.dns` (DNS — штатный DNS роутера), `vpnmanager.blocklists` (подсистема исключена). Имена не переиспользуются с другой семантикой; вызов любого прежнего метода → `VM_ERR_UNSUPPORTED`.
+**Not registered in v1:** `vpnmanager.dns` (DNS is the standard router DNS), `vpnmanager.blocklists` (subsystem excluded). The names are not reused with different semantics; calling any former method returns `VM_ERR_UNSUPPORTED`.
 
-**Зарезервировано (v2):** `vpnmanager.ipv6` — объект не регистрируется, состояние IPv6 не вычисляется и не публикуется.
+**Reserved (v2):** `vpnmanager.ipv6` — the object is not registered, IPv6 state is not computed and not published.
 
 ---
 
-## 3. Методы
+## 3. Methods
 
 ### 3.1 `vpnmanager`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
-| `status` | `{}` | см. §4 |
+| `status` | `{}` | see §4 |
 | `enable` | `{server_id?, profile_id?, client_token?}` | `{op_id}` |
 | `disable` | `{reason?, client_token?}` | `{op_id}` |
-| `reload` | `{}` | `{op_id}` — перечитать сохранённое и пересчитать состояние |
+| `reload` | `{}` | `{op_id}` — re-read the saved state and recompute |
 
-`disable` — штатная операция (D-14): останавливает движок, снимает правила, ставит `intent=disabled`. Ошибкой не считается.
+`disable` is a normal operation (D-14): it stops the engine, removes the rules and sets `intent=disabled`. It is not treated as an error.
 
 ### 3.2 `vpnmanager.config`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `get` | `{}` | `{revision, settings, config_state}` |
 | `set` | `{patch, expected_revision, client_token?}` | `{revision, config_state:"Saved"}` |
@@ -91,26 +91,26 @@
 | `apply` | `{expected_revision, canary_mac?, client_token?}` | `{op_id}` |
 | `discard` | `{expected_revision}` | `{revision}` |
 
-`apply` при `expected_revision` ≠ текущей → `VM_ERR_CONFLICT`. Успех — только `Applied` после trial (D-06).
+`apply` with `expected_revision` ≠ current → `VM_ERR_CONFLICT`. Success means `Applied` only after the trial (D-06).
 
 ### 3.3 `vpnmanager.servers`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
-| `list` | `{subscription_id?, offset?, limit?}` | `{total, items[]}` (без секретов) |
-| `get` | `{id}` | `{server}`; доступность показывает Observatory, приложение её не хранит |
+| `list` | `{subscription_id?, offset?, limit?}` | `{total, items[]}` (no secrets) |
+| `get` | `{id}` | `{server}`; availability is reported by Observatory, the application does not store it |
 | `get_strategy` | `{}` | `{strategy, mode, override_server_id?}` |
 | `set_strategy` | `{strategy, client_token?}` | `{op_id}` |
-| `set_override` | `{server_id?, client_token?}` | `{op_id}`; без `server_id` — возврат в `auto` |
+| `set_override` | `{server_id?, client_token?}` | `{op_id}`; without `server_id` — return to `auto` |
 
-`strategy`: `random` (по умолчанию) | `roundRobin` | `leastPing` | `leastLoad`. Неподдерживаемая версия Xray → `VM_ERR_UNSUPPORTED`.
-`mode`: `auto` | `manual`. Ручной override — один сервер из текущего набора; при недоступности действует `fallbackTag`. Сохранение override при обновлении подписки — §10 и №13 §3.
+`strategy`: `random` (default) | `roundRobin` | `leastPing` | `leastLoad`. An unsupported Xray version → `VM_ERR_UNSUPPORTED`.
+`mode`: `auto` | `manual`. A manual override pins one server from the current set; when it is unavailable, `fallbackTag` applies. Override preservation across a subscription update — §10 and №13 §3.
 
 ### 3.4 `vpnmanager.subscriptions`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
-| `list` | `{}` | `{items[]}` (URL маскирован) |
+| `list` | `{}` | `{items[]}` (URL masked) |
 | `add` | `{url?, file?, name, restricted?, client_token?}` | `{id, report}` |
 | `update` | `{id, client_token?}` | `{op_id}` |
 | `remove` | `{id, confirm:true}` | `{ok}` |
@@ -119,11 +119,11 @@
 | `get_autoupdate` | `{}` | `{enabled, interval_hours, last_run?, next_run?}` |
 | `set_autoupdate` | `{enabled, interval_hours: 6\|12\|24, client_token?}` | `{ok}` |
 
-Автообновление выключено по умолчанию; планировщик — штатный `crond`. Первый запуск — по выбранному интервалу; немедленный первый запрос не утверждён. Ручное `update` доступно всегда.
+Auto-update is disabled by default; the scheduler is the standard `crond`. The first run follows the selected interval; an immediate first request is not approved. Manual `update` is always available.
 
 ### 3.5 `vpnmanager.profiles`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `list` | `{}` | `{items[]}` |
 | `get` | `{id}` | `{profile}` |
@@ -133,66 +133,66 @@
 
 ### 3.6 `vpnmanager.devices`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `list` | `{online_only?}` | `{items[]}` |
 | `set_mode` | `{mac, mode:"default"\|"always_direct"}` | `{ok}` |
 | `merge` | `{macs[]}` | `{id}` |
 | `forget` | `{mac, confirm:true}` | `{ok}` |
 
-### 3.7 `vpnmanager.dns` — **выведен (superseded U9)**
+### 3.7 `vpnmanager.dns` — **removed (superseded U9)**
 
-Методов нет. DNS в v1 — штатный DNS роутера; приложение не предоставляет API управления DNS, не переключает upstream, не отдаёт DNS-состояний и не выполняет DNS-фильтрацию. Вызов любого прежнего метода возвращает `VM_ERR_UNSUPPORTED`.
+No methods. In v1 DNS is the standard router DNS; the application provides no DNS management API, does not switch upstreams, does not expose DNS state and does not perform DNS filtering. Calling any former method returns `VM_ERR_UNSUPPORTED`.
 
 ### 3.8 `vpnmanager.policy`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `status` | `{}` | `{applied, table, mark, mismatch}` |
 | `set_udp` | `{allowlist: [ {port \| from, to} ]}` | `{op_id}` |
 
-Единственный параметр UDP — `allowlist`. Режимов `proxy`/`block`/`direct` нет: UDP вне allowlist идёт DIRECT и не блокируется; Always DIRECT выше allowlist. Пустой список — весь UDP идёт DIRECT.
+The only UDP parameter is `allowlist`. There are no `proxy`/`block`/`direct` modes: UDP outside the allowlist goes DIRECT and is not blocked; Always DIRECT outranks the allowlist. An empty list means all UDP goes DIRECT.
 
-### 3.9 `vpnmanager.ipv6` — **RESERVED, ВНЕ v1**
+### 3.9 `vpnmanager.ipv6` — **RESERVED, OUTSIDE v1**
 
-Объект не регистрируется в v1 (ТЗ §5, решение №11). Имена методов сохранены только как задел v2, чтобы не переиспользовать их с другой семантикой. Любой вызов → `VM_ERR_UNSUPPORTED`. Состояние IPv6 не вычисляется и не публикуется.
+The object is not registered in v1 (spec §5, decision №11). The method names are kept only as a v2 reserve so they are not reused with different semantics. Any call → `VM_ERR_UNSUPPORTED`. IPv6 state is not computed and not published.
 
-### 3.9a `vpnmanager.blocklists` — **выведен (superseded U9)**
+### 3.9a `vpnmanager.blocklists` — **removed (superseded U9)**
 
-Методов нет: подсистема Blocklists исключена из проекта. Прежние `status`, `categories.*`, `sources.*`, `versions.*`, `diff`, `dry_run`, `apply`, `rollback`, `whitelist.*`, `sets.*`, `stats`, `emergency_disable` не реализуются; вызов возвращает `VM_ERR_UNSUPPORTED`. События `blocklists.*` не публикуются.
+No methods: the Blocklists subsystem is excluded from the project. The former `status`, `categories.*`, `sources.*`, `versions.*`, `diff`, `dry_run`, `apply`, `rollback`, `whitelist.*`, `sets.*`, `stats`, `emergency_disable` are not implemented; a call returns `VM_ERR_UNSUPPORTED`. The `blocklists.*` events are not published.
 
 ### 3.9b `vpnmanager.maintenance`, `vpnmanager.audit`
 
-| Объект.метод | Запрос | Ответ |
+| Object.method | Request | Response |
 |---|---|---|
-| `maintenance.status` / `enter` / `exit` | `{}` / `{reason}` / `{force?}` | состояние + результат проверок компонентов |
-| `audit.list` | `{filter, period, limit}` | записи аудита настроек (без секретов) |
-| `audit.undo` | `{entry_id, client_token}` | `op_id` или отказ при зависимостях |
+| `maintenance.status` / `enter` / `exit` | `{}` / `{reason}` / `{force?}` | state + component check result |
+| `audit.list` | `{filter, period, limit}` | settings audit records (no secrets) |
+| `audit.undo` | `{entry_id, client_token}` | `op_id` or a refusal on dependencies |
 
-Аудит — только изменения настроек. Общей ленты событий приложения в v1 нет.
+Audit covers settings changes only. There is no general application event feed in v1.
 
 ### 3.10 `vpnmanager.logs`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `list` | `{}` | `{files: [{name:"access.log"\|"error.log", size, mtime}]}` |
 | `tail` | `{file, lines: 20\|50\|100}` | `{lines[]}` |
 | `get_rotation` | `{}` | `{threshold_mb, last_run?, result?}` |
 
-Только чтение: журнал демона и два файла Xray. Ручной очистки, удаления, изменения порога и перезапуска Xray ради ротации нет. `threshold_mb` — фиксированное значение 1 для каждого из трёх файлов (O-2, 29.11.2026); поле возвращается для отображения, но не является настройкой. `set_rotation` в API отсутствует.
+Read-only: the two Xray log files only. The daemon log is rotated under the same O-2 model but is not exposed for viewing. There is no manual clearing, deletion, threshold change or Xray restart for rotation. `threshold_mb` is the fixed value 1 for each of the three files (O-2, 2026-11-29); the field is returned for display and is not a setting. `set_rotation` does not exist in the API.
 
 ### 3.11 `vpnmanager.diagnostics`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `report` | `{kind:"summary"\|"network"\|"conflicts"\|"storage"}` | `{report}` (read-only) |
 | `listeners` | `{}` | `{items[]}` |
 
-Журнала событий, `tail` и `conntrack` в API v1 нет. Вид `ipv6` не формируется.
+There is no event journal, no `tail` and no `conntrack` in the v1 API. The `ipv6` kind is not produced.
 
 ### 3.12 `vpnmanager.backup`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `create` | `{include_secrets:true, confirm:true}` | `{path, size, sha256}` |
 | `list` | `{}` | `{items[]}` |
@@ -200,14 +200,14 @@
 
 ### 3.13 `vpnmanager.operation`
 
-| Метод | Запрос | Ответ |
+| Method | Request | Response |
 |---|---|---|
 | `status` | `{op_id}` | `{op_id, type, phase, state, progress, error?}` |
-| `cancel` | `{op_id}` | `{ok}` — только до фазы применения |
+| `cancel` | `{op_id}` | `{ok}` — only before the apply phase |
 
 ---
 
-## 4. Примеры ответов
+## 4. Response examples
 
 ### 4.1 `vpnmanager.status`
 
@@ -234,27 +234,27 @@
 }
 ```
 
-Правило: `ACTIVE` невозможен при `fresh:false` у любого обязательного признака. Отдельного признака «здоровье сервера» нет: доступность сообщает Observatory.
+Rule: `ACTIVE` is impossible while any required signal has `fresh:false`. There is no separate "server health" signal: availability is reported by Observatory.
 
-**Наблюдаемость (OQ-14, вариант B — утверждён 27.11.2026).** Источник данных об outbound — локальный gRPC `ObservatoryService.GetOutboundStatus` (listener только на `127.0.0.1`, в `api.services` только `ObservatoryService`; `metrics`/`/debug/vars` не используются). `status` получает два разных по природе блока:
+**Observability (OQ-14, variant B — approved 2026-11-27).** The outbound data source is the local gRPC `ObservatoryService.GetOutboundStatus` (listener on `127.0.0.1` only; `api.services` contains `ObservatoryService` only; `metrics`/`/debug/vars` are not used). `status` receives two blocks of different nature:
 
-| Поле | Природа | Содержимое |
+| Field | Nature | Content |
 |---|---|---|
-| `observability` | служебное | `{state: ok|no_data|stale|error, last_ok_ts, error_code}` |
-| `servers[]` | **наблюдение** | `{server_id, outbound_tag, alive, delay_ms, last_seen_ts, last_try_ts, fresh}` |
-| `fallback` | **производное** | `{active, mode: direct|block, source: "derived", basis: "no_alive_outbound"}` |
+| `observability` | service | `{state: ok|no_data|stale|error, last_ok_ts, error_code}` |
+| `servers[]` | **observation** | `{server_id, outbound_tag, alive, delay_ms, last_seen_ts, last_try_ts, fresh}` |
+| `fallback` | **derived** | `{active, mode: direct|block, source: "derived", basis: "no_alive_outbound"}` |
 
-`servers[]` публикуется только из ответа API. `fallback` вычисляется по отсутствию живых outbound подписки и всегда помечается `source: "derived"`: фактический выбор балансировщика и факт применения `fallbackTag` Xray не сообщает. События `service.fallback_entered`/`service.fallback_left` допускаются только как производные переходы с той же пометкой.
+`servers[]` is published only from the API response. `fallback` is computed from the absence of live subscription outbounds and is always marked `source: "derived"`: Xray does not report the balancer's actual choice or whether `fallbackTag` was applied. The `service.fallback_entered`/`service.fallback_left` events are allowed only as derived transitions with the same marking.
 
-При `observability.state != ok` поля `servers`/`fallback` не заполняются или помечаются несвежими; подстановка `healthy`/`unavailable` запрещена. Внутренние коды единообразны: `unimplemented` (сервис не зарегистрирован), `deadline_exceeded` (истёк конечный дедлайн RPC), `api_error` (иная ошибка вызова при работающем Xray), `engine_down` (процесса нет). В `observability.error_code` публикуются только первые три; `engine_down` — состояние процесса (S2), а не код ошибки API. Имена gRPC-статусов (`Unimplemented`, `DeadlineExceeded`) в полях приложения не используются. Ошибка создания listener — отказ запуска Xray (`ENGINE_DOWN`), а не `api_error`; при работающем Xray ошибка вызова API публикуется как `observability=error` и не выдаётся за отказ VPN (№20 §3.1, §7.2, REQ-168).
+When `observability.state != ok`, the `servers`/`fallback` fields are not populated or are marked stale; substituting `healthy`/`unavailable` is forbidden. Internal codes are uniform: `unimplemented` (service not registered), `deadline_exceeded` (the finite RPC deadline expired), `api_error` (another call error while Xray is running), `engine_down` (no process). Only the first three are published in `observability.error_code`; `engine_down` is process state (S2), not an API error code. gRPC status names (`Unimplemented`, `DeadlineExceeded`) are not used in application fields. A listener creation error is an Xray start failure (`ENGINE_DOWN`), not `api_error`; while Xray is running, an API call error is published as `observability=error` and is not presented as a VPN failure (№20 §3.1, §7.2, REQ-168).
 
-**Дедлайн и свежесть (U9-H3; значение утверждено 27.11.2026).** Каждый вызов `GetOutboundStatus` выполняется с дедлайном **2 с** на весь RPC (`context.WithTimeout` или эквивалентный ограниченный контекст). Автоматических повторов одного RPC нет: после `deadline_exceeded` следующий опрос выполняется только по обычному циклу. Таймаут RPC не означает остановку процесса Xray и не переводит его в `ENGINE_DOWN`; `deadline_exceeded` остаётся отдельным результатом приложения и не смешивается с `engine_down` (REQ-168, №20 §8.2). `DeadlineExceeded` — `error_code=deadline_exceeded`, не `unimplemented` и не отказ процесса. Таймаут сам по себе не обновляет `last_try_time` (его пишет только Xray) и не делает данные свежее: свежесть продолжает считаться по `last_try_time`, поэтому после серии таймаутов данные становятся `stale`. Процесс остановлен (`connection refused` при отсутствующем процессе) — `engine_down`/`ENGINE_DOWN`, а не `api_error`. Смешанная свежесть: `fresh` вычисляется по каждой записи отдельно; `state=ok` при наличии хотя бы одной свежей записи; вердикт доступности — только по свежим записям (№20 §7.2).
+**Deadline and freshness (U9-H3; value approved 2026-11-27).** Every `GetOutboundStatus` call runs with a **2 s** deadline for the whole RPC (`context.WithTimeout` or an equivalent bounded context). There are no automatic retries of a single RPC: after `deadline_exceeded` the next poll happens on the normal cycle only. An RPC timeout does not mean the Xray process stopped and does not move it to `ENGINE_DOWN`; `deadline_exceeded` remains a separate application result and is not mixed with `engine_down` (REQ-168, №20 §8.2). `DeadlineExceeded` maps to `error_code=deadline_exceeded`, not `unimplemented` and not a process failure. A timeout does not itself update `last_try_time` (only Xray writes it) and does not make data fresher: freshness keeps being computed from `last_try_time`, so after a series of timeouts the data becomes `stale`. With the process stopped (`connection refused` when no process exists) the result is `engine_down`/`ENGINE_DOWN`, not `api_error`. Mixed freshness: `fresh` is computed per record; `state=ok` if at least one record is fresh; the availability verdict uses fresh records only (№20 §7.2).
 
-**Ограничения `api.listen` (U9-H3).** gRPC-канал Xray — внутренний локальный интерфейс, а не API приложения: допустим только явный IPv4 loopback listener `127.0.0.1:<port>`. Генератор обязан отклонять до запуска Xray: пустое значение, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, LAN/WAN-адрес, unix socket (`/path`, `@name`) и некорректный порт; список сервисов — ровно один `ObservatoryService`. Дополнительные inbound, HTTP API, dokodemo-door и отдельная маршрутизация для `api` не создаются (№21 §4.2 п.1, п.9; REQ-168; сценарии 138–139).
+**`api.listen` constraints (U9-H3).** The Xray gRPC channel is an internal local interface, not the application API: only an explicit IPv4 loopback listener `127.0.0.1:<port>` is allowed. The generator must reject, before starting Xray: an empty value, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, a LAN/WAN address, a unix socket (`/path`, `@name`) and an invalid port; the service list is exactly one `ObservatoryService`. No additional inbound, HTTP API, dokodemo-door or separate routing for `api` is created (№21 §4.2 items 1 and 9; REQ-168; scenarios 138–139).
 
-**Что именно не видно.** `status` не содержит и не может содержать две разные вещи: (1) выбранный для потока outbound и состояние балансировщика и (2) факт применения `fallbackTag` — это внутреннее состояние Xray, а не поле сервиса (№20 §3.1, уровни 2–4). Доступность отдельных outbound, наоборот, видна через API и публикуется как наблюдение. Ошибка процесса Xray (S2) и состояние сервиса по подтверждённым признакам (S1–S4, S6) от этого не зависят и публикуются раздельно.
+**What is not visible.** `status` does not contain and cannot contain two different things: (1) the outbound selected for a stream and the balancer state, and (2) whether `fallbackTag` was applied — that is Xray internal state, not a service field (№20 §3.1, levels 2–4). Availability of individual outbounds, by contrast, is visible through the API and published as an observation. An Xray process error (S2) and the service state derived from confirmed signals (S1–S4, S6) do not depend on this and are published separately.
 
-### 4.2 `vpnmanager.ipv6.status` — зарезервировано: пример задела v2 (в v1 не возвращается)
+### 4.2 `vpnmanager.ipv6.status` — reserved: v2 reserve example (not returned in v1)
 
 ```json
 {
@@ -264,16 +264,16 @@
   "client_egress": "blocked",
   "state": "ABSENT",
   "counter": 0,
-  "note": "Отсутствие default route не считается защитой"
+  "note": "The absence of a default route is not considered protection"
 }
 ```
 
-### 4.3 Ошибка
+### 4.3 Error
 
 ```json
 {
   "code": "VM_ERR_BUSY",
-  "message": "Выполняется применение конфигурации",
+  "message": "Configuration apply is in progress",
   "details": {"op_id": "op_…", "phase": "TRIAL"},
   "retry_after": 15
 }
@@ -281,78 +281,82 @@
 
 ---
 
-## 5. События
+## 5. Events
 
-Тип события: `vpnmanager.event`. Это имя **типа** ubus-события, а не объект и не метод; прослушивание — `ubus listen vpnmanager.event`, публикация — механизм отправки ubus-события. `ubus subscribe` относится к подписке на уведомления объекта и прослушивание типа событий не описывает. Конверт:
+Event type: `vpnmanager.event`. This is the **type name** of a ubus event, not an object and not a method; listening is `ubus listen vpnmanager.event`, publishing is the ubus event send mechanism. `ubus subscribe` refers to subscribing to object notifications and does not describe listening to an event type. Envelope:
 
 ```json
-{"seq": 1042, "ts": 1795344000123, "type": "state", "data": {"from": "ACTIVE", "to": "DEGRADED", "reason": "server_unreachable"}}
+{"seq": 1042, "ts": 1795344000123, "type": "state", "data": {"from": "ACTIVE", "to": "DEGRADED", "reason": "TRAFFIC_UNVERIFIED"}}
 ```
 
-| Тип | Когда | Данные |
+This example reflects the current U9 model. `TRAFFIC_UNVERIFIED` is the correct
+reason under U9 semantics; `server_unreachable` belongs to the historical example
+of the pre-U9 model and must not be restored as a current event reason.
+
+| Type | When | Data |
 |---|---|---|
-| `state` | смена состояния/подсостояния | from, to, reason, signals_hash |
+| `state` | state/substate change | from, to, reason, signals_hash |
 | `intent` | enable/disable | value, initiator |
 | `config` | saved/applied/pending/invalid | revision, state |
-| `servers` | изменение состава серверов, стратегии или override | strategy, mode, changed_ids |
-| `devices` | online/offline/назначение | mac, mode |
-| `operation` | прогресс длительной операции | op_id, phase, progress |
-| `service.fallback_entered` / `service.fallback_left` | вход/выход из `FALLBACK_*` | `FALLBACK_DIRECT`/`FALLBACK_BLOCK`; публикуются только как производные переходы (`source=derived`) при `observability.state=ok` (OQ-14 B) |
-| `subscription.updated` / `subscription.update_failed` | результат обновления | accepted, rejected |
-| `strategy.changed` | смена стратегии | from, to |
-| `override.set` / `override.preserved` / `override.reset` | ручной выбор | server_id, reason |
-| `logrotate.completed` / `logrotate.failed` | результат ротации | file, size |
+| `servers` | server set, strategy or override change | strategy, mode, changed_ids |
+| `devices` | online/offline/assignment | mac, mode |
+| `operation` | long-operation progress | op_id, phase, progress |
+| `service.fallback_entered` / `service.fallback_left` | entering/leaving `FALLBACK_*` | `FALLBACK_DIRECT`/`FALLBACK_BLOCK`; published only as derived transitions (`source=derived`) with `observability.state=ok` (OQ-14 B) |
+| `subscription.updated` / `subscription.failed` | update result | accepted, rejected |
+| `strategy.changed` | strategy change | from, to |
+| `override.set` / `override.preserved` / `override.reset` | manual selection | server_id, reason |
+| `logrotate.completed` / `logrotate.failed` | rotation result | file, size |
 
-**Не публикуются:** `dns.*`, `blocklists.*`, `server.down`/`server.up`, событие `log`. Общей пользовательской ленты событий нет; события `state`/`intent`/`config`/`operation` — транзиентные сигналы текущего статуса, а не история.
+**Not published:** `dns.*`, `blocklists.*`, `server.down`/`server.up`, the `log` event. There is no general user event feed; the `state`/`intent`/`config`/`operation` events are transient signals of the current status, not history.
 
-Требования: монотонный `seq`; события не содержат секретов; при переполнении буфера локальный подписчик получает `resync_required` и перечитывает `status`. В браузер события не доставляются: LuCI использует polling (Q-9) и опирается на `revision`/`seq` в ответе `status`.
+Requirements: monotonic `seq`; events contain no secrets; on buffer overflow a local subscriber receives `resync_required` and re-reads `status`. Events are not delivered to the browser: LuCI uses polling (Q-9) and relies on `revision`/`seq` in the `status` response.
 
 ---
 
-## 6. Единый реестр объектов, методов и прав
+## 6. Single registry of objects, methods and rights
 
-**Это единственный источник истины для API, ACL, контрактов и UI.** Метод, которого нет в таблице, не существует; ACL не может ссылаться на метод вне таблицы.
+**This is the only source of truth for the API, ACL, contracts and UI.** A method absent from the table does not exist; the ACL cannot reference a method outside the table.
 
-Группы ACL: **read** — просмотр и диагностика; **control** — управление VPN и данными; **admin** — backup/restore и удаление записей.
+ACL groups: **read** — viewing and diagnostics; **control** — managing the VPN and data; **admin** — backup/restore and record deletion.
 
-| Объект | Метод | read | control | admin |
+| Object | Method | read | control | admin |
 |---|---|---|---|---|
-| `vpnmanager` | `status` | да | да | да |
-| `vpnmanager` | `enable`, `disable`, `reload` | — | да | — |
-| `vpnmanager.config` | `get` | да | да | да |
-| `vpnmanager.config` | `set`, `apply`, `discard`, `validate` | — | да | — |
-| `vpnmanager.servers` | `list`, `get`, `get_strategy` | да | да | да |
-| `vpnmanager.servers` | `set_strategy`, `set_override` | — | да | — |
-| `vpnmanager.subscriptions` | `list`, `report`, `get_autoupdate` | да | да | да |
-| `vpnmanager.subscriptions` | `add`, `update`, `remove`, `reorder`, `set_autoupdate` | — | да | — |
-| `vpnmanager.profiles` | `list`, `get` | да | да | да |
-| `vpnmanager.profiles` | `save`, `remove`, `assign` | — | да | — |
-| `vpnmanager.devices` | `list` | да | да | да |
-| `vpnmanager.devices` | `set_mode`, `merge` | — | да | — |
-| `vpnmanager.devices` | `forget` | — | — | да |
-| `vpnmanager.policy` | `status` | да | да | да |
-| `vpnmanager.policy` | `set_udp` | — | да | — |
-| `vpnmanager.maintenance` | `status` | да | да | да |
-| `vpnmanager.maintenance` | `enter`, `exit` | — | да | — |
-| `vpnmanager.audit` | `list` | да | да | да |
-| `vpnmanager.audit` | `undo` | — | да | — |
-| `vpnmanager.logs` | `list`, `tail`, `get_rotation` | да | да | да |
-| `vpnmanager.diagnostics` | `report`, `listeners` | да | да | да |
-| `vpnmanager.backup` | `list` | да | да | да |
-| `vpnmanager.backup` | `create`, `restore` | — | — | да |
-| `vpnmanager.operation` | `status` | да | да | да |
-| `vpnmanager.operation` | `cancel` | — | да | — |
+| `vpnmanager` | `status` | yes | yes | yes |
+| `vpnmanager` | `enable`, `disable`, `reload` | — | yes | — |
+| `vpnmanager.config` | `get` | yes | yes | yes |
+| `vpnmanager.config` | `set`, `apply`, `discard`, `validate` | — | yes | — |
+| `vpnmanager.servers` | `list`, `get`, `get_strategy` | yes | yes | yes |
+| `vpnmanager.servers` | `set_strategy`, `set_override` | — | yes | — |
+| `vpnmanager.subscriptions` | `list`, `report`, `get_autoupdate` | yes | yes | yes |
+| `vpnmanager.subscriptions` | `add`, `update`, `remove`, `reorder`, `set_autoupdate` | — | yes | — |
+| `vpnmanager.profiles` | `list`, `get` | yes | yes | yes |
+| `vpnmanager.profiles` | `save`, `remove`, `assign` | — | yes | — |
+| `vpnmanager.devices` | `list` | yes | yes | yes |
+| `vpnmanager.devices` | `set_mode`, `merge` | — | yes | — |
+| `vpnmanager.devices` | `forget` | — | — | yes |
+| `vpnmanager.policy` | `status` | yes | yes | yes |
+| `vpnmanager.policy` | `set_udp` | — | yes | — |
+| `vpnmanager.maintenance` | `status` | yes | yes | yes |
+| `vpnmanager.maintenance` | `enter`, `exit` | — | yes | — |
+| `vpnmanager.audit` | `list` | yes | yes | yes |
+| `vpnmanager.audit` | `undo` | — | yes | — |
+| `vpnmanager.logs` | `list`, `tail`, `get_rotation` | yes | yes | yes |
+| `vpnmanager.diagnostics` | `report`, `listeners` | yes | yes | yes |
+| `vpnmanager.backup` | `list` | yes | yes | yes |
+| `vpnmanager.backup` | `create`, `restore` | — | — | yes |
+| `vpnmanager.operation` | `status` | yes | yes | yes |
+| `vpnmanager.operation` | `cancel` | — | yes | — |
 
-Файл `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` (имя — [П]).
+File `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` (name is [П]).
 
-Пример ниже соответствует матрице §6: read-группа содержит все методы чтения, а группы `control` и `admin` повторяют тот же ubus-read-блок, иначе сессия с правом управления не сможет прочитать состояние (решение задания №60, расхождение I-5). `vpnmanager` и `vpnmanager.operation` — разные ubus-объекты, поэтому `operation.status` и `operation.cancel` не входят в ACL-объект `vpnmanager`. UCI-разрешений нет ни в одной группе: ни read, ни write.
+The example below matches the §6 matrix: the read group contains all read methods, and the `control` and `admin` groups repeat the same ubus-read block, otherwise a session with management rights could not read the state (assignment decision №60, discrepancy I-5). `vpnmanager` and `vpnmanager.operation` are different ubus objects, so `operation.status` and `operation.cancel` are not part of the `vpnmanager` ACL object. No group has any UCI permissions: neither read nor write.
 
-**Архитектурный контракт (решение №62).** ACL приложения VPN Manager предоставляет доступ только к утверждённым ubus API-методам самого приложения. Прямые UCI-разрешения в ACL VPN Manager не выдаются: ни read, ни write. Системные UCI-разрешения штатных приложений OpenWrt/LuCI регулируются отдельными ACL и не являются частью матрицы прав VPN Manager. Необходимые сведения о состоянии сети интерфейс получает через собственные авторизованные read-only ubus-методы VPN Manager. Добавление любого UCI-пакета в ACL приложения требует отдельного архитектурного решения владельца.
+**Architectural contract (decision №62).** The VPN Manager application ACL grants access only to the application's own approved ubus API methods. Direct UCI permissions are not granted in the VPN Manager ACL: neither read nor write. The system UCI permissions of standard OpenWrt/LuCI applications are governed by separate ACLs and are not part of the VPN Manager rights matrix. The interface obtains the network state it needs through the application's own authorised read-only ubus methods. Adding any UCI package to the application ACL requires a separate owner architectural decision.
 
 ```json
 {
   "luci-app-vpnmanager": {
-    "description": "VPN Manager: просмотр состояния и диагностика",
+    "description": "VPN Manager: state view and diagnostics",
     "read": {
       "ubus": {
         "vpnmanager": ["status"],
@@ -372,7 +376,7 @@
     }
   },
   "luci-app-vpnmanager-control": {
-    "description": "VPN Manager: управление VPN и данными",
+    "description": "VPN Manager: VPN and data management",
     "read": {
       "ubus": {
         "vpnmanager": ["status"],
@@ -406,7 +410,7 @@
     }
   },
   "luci-app-vpnmanager-admin": {
-    "description": "VPN Manager: backup, restore, удаление записей",
+    "description": "VPN Manager: backup, restore, record deletion",
     "read": {
       "ubus": {
         "vpnmanager": ["status"],
@@ -434,86 +438,86 @@
 }
 ```
 
-Правила:
-1. Чтение статуса не даёт права менять. Права read-группы на `logs` включают `list`/`tail`/`get_rotation`; `set_rotation` не существует (O-2), поэтому прав на него нет ни у одной группы.
-2. Backup/restore и `devices.forget` — отдельная группа (секреты в архиве; удаление записи).
-3. Демон повторно проверяет право на каждый защищённый метод по `ubus`-сессии; при отсутствии права, отсутствии SID, ошибке или таймауте rpcd — `VM_ERR_FORBIDDEN`.
-   Проверка uhttpd/rpcd действует только на HTTP-пути и не заменяет проверку в демоне: локальный вызов `ubus call` не проходит ни через uhttpd, ни через ACL rpcd, а `ubusd` не применяет ACL к uid 0. Демон вызывает `session.access` с дедлайном 2 с, без автоматических повторов и без кэширования результата. Контракт и модель идентичности — §9.1.
-4. В ACL нет UCI-разрешений ни на чтение, ни на запись: конфигурацию меняет только демон, а сведения о сети UI получает через собственные read-only ubus-методы (`vpnmanager.diagnostics.*`) — см. архитектурный контракт выше.
-5. `diagnostics` доступна read-группе, но не содержит секретов.
-6. В JSON ACL нет повторяющихся ключей объектов; каждая группа объявляет объект один раз.
-7. `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6` в ACL отсутствуют.
-8. Read-блоки `control` и `admin` повторяют ubus-часть read-группы: право на изменение не заменяет право на чтение. Структура примера совпадает с ACL из задания №60 после корректировки №62 (коммит `f9d0fac`), где UCI-разрешений нет ни в одной группе.
-9. Прямой UCI-доступ в ACL приложения запрещён архитектурным контрактом (решение №62): ни read, ни write, ни в одной группе. Добавление UCI-пакета требует отдельного решения владельца.
+Rules:
+1. Reading status does not grant the right to change. Read rights on `logs` include `list`/`tail`/`get_rotation`; `set_rotation` does not exist (O-2), so no group has rights to it.
+2. Backup/restore and `devices.forget` are a separate group (the archive holds secrets; the record is deleted).
+3. The daemon re-checks the right for every protected method against the `ubus` session; on missing permission, missing SID, rpcd error or timeout — `VM_ERR_FORBIDDEN`.
+   The uhttpd/rpcd check applies to the HTTP path only and does not replace the daemon check: a local `ubus call` passes through neither uhttpd nor the rpcd ACL, and `ubusd` does not apply ACLs to uid 0. The daemon calls `session.access` with a 2 s deadline, without automatic retries and without caching the result. Contract and identity model — §9.1.
+4. The ACL has no UCI permissions, neither read nor write: only the daemon changes configuration, and the UI obtains network information through the application's own read-only ubus methods (`vpnmanager.diagnostics.*`) — see the architectural contract above.
+5. `diagnostics` is available to the read group but contains no secrets.
+6. The ACL JSON has no duplicate object keys; each group declares an object once.
+7. `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6` are absent from the ACL.
+8. The read blocks of `control` and `admin` repeat the ubus part of the read group: the right to change does not replace the right to read. The example structure matches the ACL from assignment №60 after correction №62 (commit `f9d0fac`), where no group has UCI permissions.
+9. Direct UCI access in the application ACL is forbidden by the architectural contract (decision №62): neither read nor write, in no group. Adding a UCI package requires a separate owner decision.
 
 ---
 
-## 7. Идемпотентность и операции
+## 7. Idempotency and operations
 
-- `client_token` (UUID) хранится 10 минут; повтор возвращает тот же `op_id`.
-- Одна изменяющая операция одновременно; вторая — `VM_ERR_BUSY` с `retry_after`.
-- Фазы операции видны в `operation.status`; UI не блокируется.
-- `cancel` разрешён до `APPLY_POLICY`; после — только rollback по завершении.
-- После перезапуска демона `op_id` прошлой операции → `state:"interrupted"`, UI перечитывает статус.
+- `client_token` (UUID) is kept for 10 minutes; a repeat returns the same `op_id`.
+- One mutating operation at a time; a second one gets `VM_ERR_BUSY` with `retry_after`.
+- Operation phases are visible in `operation.status`; the UI is not blocked.
+- `cancel` is allowed before `APPLY_POLICY`; afterwards only rollback on completion.
+- After a daemon restart, a previous operation's `op_id` → `state:"interrupted"`, and the UI re-reads the status.
 
 ---
 
-## 8. Что требует проверки
+## 8. What requires verification
 
-| Пункт | Статус |
+| Item | Status |
 |---|---|
-| Точный синтаксис ACL для вложенных объектов ubus | структура JSON и соответствие реестру §6 проверены (13 объектов, 48 методов, расхождений нет); фактическая загрузка ACL-файла при login — [Т], L-2 (№69 §17.5) |
-| Поведение rpcd при недоступном демоне | **проверено в W-11**: остановка rpcd → fail-closed отказ; watchdog восстановил rpcd (№69 §17.3) |
-| Лимит 256 КБ и размер ответов `list` | [Т] |
-| Подписка на события из LuCI JS | [Т]; доставка событий в браузер не реализуется (polling, Q-9) |
-| Разделение прав в реальной сессии LuCI (включая `logs.get_rotation`) | **PASSED в границах W-11** (12/12, 48 методов через `session.access`, №69 §17.4); проверено через `session.grant`, полноценный login с ACL-файлом — [Т], L-2 |
-| Синтаксис ACL для новых объектов `logs`/`maintenance`/`audit` | статически проверено по файлу `luci/acl.d/luci-app-vpnmanager.json`; login-загрузка — [Т], L-2 |
-| W-11: идентичность и ACL rpcd | **PASSED** — 12/12 критериев в едином прогоне, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); ограничения L-1…L-5 сохраняются |
+| Exact ACL syntax for nested ubus objects | the JSON structure and conformance to the §6 registry are verified (13 objects, 48 methods, no discrepancies); actual ACL file loading at login — [Т], L-2 (№69 §17.5) |
+| rpcd behaviour when the daemon is unavailable | **verified in W-11**: stopping rpcd → fail-closed refusal; the watchdog restored rpcd (№69 §17.3) |
+| The 256 KB limit and `list` response sizes | [Т] |
+| Subscribing to events from LuCI JS | [Т]; event delivery to the browser is not implemented (polling, Q-9) |
+| Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
+| ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
+| W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |
 
 ---
 
-## 9. Идентичность вызывающего субъекта (ТЗ §4, решение №9; OQ-11 закрыт 24.11.2026)
+## 9. Identity of the calling subject (spec §4, decision №9; OQ-11 closed 2026-11-24)
 
-**Требование:** нельзя доверять имени пользователя, переданному браузером. Механизм должен быть документирован, а не подразумеваться.
+**Requirement:** the user name supplied by the browser must not be trusted. The mechanism must be documented, not implied.
 
-**Решение владельца (OQ-11, вариант А; действующая модель уточнена реализацией E3 и W-11):** идентификация выполняется только по действительному SID rpcd в `ubus_rpc_session`; Go daemon самостоятельно проверяет разрешения; JSON-поле `user` не используется для авторизации и должно игнорироваться; дополнительный daemon token **не вводится**. UID/GID, `SO_PEERCRED`, `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` и `req.acl.*` не являются источником полномочий пользователя приложения. Первоначальная формулировка OQ-11 от 24.11.2026 упоминала системный UID; она сохранена как история, но действует SID-only. Схема ниже — утверждённая архитектура; фактическая передача identity на целевой прошивке проверена в W-11: **PASSED**, 12/12 критериев (№69 §17.4). Проверка не расширяет гарантии на бизнес-логику методов и не отменяет L-1…L-5.
+**Owner decision (OQ-11, variant A; the current model is refined by implementation E3 and W-11):** identification is performed only by a valid rpcd SID in `ubus_rpc_session`; the Go daemon checks permissions itself; the JSON `user` field is not used for authorisation and must be ignored; no additional daemon token is introduced. UID/GID, `SO_PEERCRED`, `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` and `req.acl.*` are not a source of application-user authority. The original OQ-11 wording of 2026-11-24 mentioned the system UID; it is kept as history, but SID-only applies. The scheme below is the approved architecture; actual identity transport on the target firmware was verified in W-11: **PASSED**, 12/12 criteria (№69 §17.4). The verification does not extend guarantees to method business logic and does not cancel L-1…L-5.
 
-| Уровень | Что проверяется | Источник доверия |
+| Level | What is checked | Trust source |
 |---|---|---|
-| rpcd | право на метод по ACL и сессии ubus | rpcd/ubus (не браузер) |
-| ubus | действительность SID и сессии; `ubus`-соединение от rpcd | ядро/ubus |
-| демон | наличие и действующость сессии (SID) и право на объект и метод по `session.access` | rpcd-сессия (SID); см. §9.1 |
-| демон | право на конкретный объект и операцию | повторная проверка внутри демона |
+| rpcd | method right by ACL and ubus session | rpcd/ubus (not the browser) |
+| ubus | SID and session validity; the `ubus` connection from rpcd | kernel/ubus |
+| daemon | session presence and validity (SID) and right to the object and method via `session.access` | rpcd session (SID); see §9.1 |
+| daemon | right to the specific object and operation | re-check inside the daemon |
 
-**Правила:**
-1. Единственный источник идентичности — действительный SID в `ubus_rpc_session`; SID обязателен для HTTP-вызовов и локального CLI, без SID root-полномочий нет.
-2. Любое поле вида `user`, `username`, `actor`, `uid` в теле запроса **игнорируется** для авторизации; UID/GID и peer credentials также не дают полномочий. Эти поля могут использоваться только как подсказка для аудита и всегда заменяются фактическим субъектом.
-3. Аудит пишется с `actor` из проверенной сессии, а не из запроса; actor определяется через `session.get`, при невозможности — безопасный fallback `sid:<8>`.
-4. Отсутствие SID, сессии или прав → `VM_ERR_FORBIDDEN` без раскрытия деталей.
-5. Ролевой модели в v1 нет (ТЗ §14): доступ только admin/root-субъектам, подтверждённым rpcd; UID root сам по себе прав не даёт; разделение — по группам ACL.
-6. **W-11 пройден** (12/12, №69 §17.4): механизм идентичности подтверждён на AX3000T, функциональная реализация API больше не блокируется этим окном. Если последующее изменение транспорта или авторизации потребует иной модели доверия, молчаливый переход к более слабой схеме запрещён — требуется отдельное решение владельца.
-7. Транспортные и прикладные ошибки разделены: отсутствующий объект ubus → `UBUS_STATUS_NOT_FOUND` (код 4); существующий объект без запрошенного метода → `UBUS_STATUS_METHOD_NOT_FOUND` (код 3). `VM_ERR_UNSUPPORTED` — прикладная ошибка **существующего** метода, который не поддерживает запрошенную возможность в v1; он не заменяет системные ошибки отсутствия объекта или метода. Для нерегистрируемых в v1 объектов (`vpnmanager.ipv6.*`, `vpnmanager.dns.*`, `vpnmanager.blocklists.*`) заглушки не создаются.
-
----
-
-### 9.1. Граница проверок, identity и контракт `session.access`
-
-**Два независимых уровня проверки.** HTTP-путь обслуживается uhttpd-mod-ubus: до вызова объекта он запрашивает у rpcd `session.access` для пары (object, function) и при `access:false`, ошибке или таймауте отвечает `-32002 Access denied`. Эта проверка действует **только** на HTTP-пути: локальный `ubus call` не проходит ни через uhttpd, ни через ACL rpcd, а `ubusd_acl_check` для uid 0 возвращает «allow». Поэтому демон обязан проверять право повторно и самостоятельно — для каждого защищённого метода, независимо от того, что уже проверил uhttpd. Проверка uhttpd не заменяет проверку демона и наоборот.
-
-**Identity — только сессия.** Единственный идентификатор вызывающего — SID в `ubus_rpc_session`, проверяемый через `session.access`. **SID обязателен и для локального CLI**: вызов без SID не получает автоматических root-полномочий. UID/GID процесса и `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` характеризуют учётную запись клиента `ubusd` (для uhttpd и для локального CLI это `root`), а `SO_PEERCRED` соединения демона указывает на `ubusd`; ни одно из этих значений не является личностью пользователя приложения и не заменяет SID. Поля `user`, `username`, `actor`, `uid` и `req.acl.*` также не подменяют личность. Они допустимы только для аудита и диагностики. UID/GID root не даёт полномочий, а локальное происхождение вызова не является доказательством прав. Root CLI bypass не вводится; возможность такого режима остаётся отдельным вопросом Q-7 для будущего явного решения владельца, текущий строгий режим сохраняется.
-
-**Контракт `session.access`.** Запрос: `{ubus_rpc_session, scope: "ubus", object, function}`; `scope` передаётся явно, хотя rpcd подставляет `ubus` по умолчанию. Ответ: `{access: bool}`. Нет SID — статус 2; неизвестный или истёкший SID — статус 4; отсутствие поля `access` — не разрешение. Любой исход, кроме `access:true`, — отказ `VM_ERR_FORBIDDEN`; проверка выполняется с дедлайном 2 с, без автоматических повторов, до любых побочных эффектов и без кэширования результата (отзыв прав должен действовать немедленно).
-
-**Таймауты.** 2 с — вызов `session.access` из демона, на весь процесс проверки; более длинный родительский контекст этот предел не увеличивает (исправлено в №69, коммит `e033311`). Проверка uhttpd использует `script_timeout × 500` мс (30 000 мс при штатном `script_timeout=60`) и при истечении считает доступ запрещённым; это отдельный уровень, и дедлайн 2 с на него не распространяется. Повторов и кэширования результата нет. `session.access` продлевает жизнь логин-сессии (`rpc_session_get` → `rpc_touch_session`), но не сессии по умолчанию (`timeout 0`).
-
-**Нумерованный чек-лист W-11** из 12 проверок находится в `analysis/60-w11-acl-preparation-report.md` §9 и выведен из настоящего раздела и матрицы §6; ссылки на «§9 спецификации» означают именно №60 §9. Итог выполнения — `analysis/69-w11-device-validation-report.md` §17.4: **12 PASS, 0 FAIL, 0 BLOCKED**. Терминология: пользовательской системы ролей в приложении нет; технические группы полномочий rpcd `read`/`control`/`admin` существуют.
+**Rules:**
+1. The only identity source is a valid SID in `ubus_rpc_session`; a SID is mandatory for HTTP calls and the local CLI — without a SID there are no root powers.
+2. Any field such as `user`, `username`, `actor`, `uid` in the request body is **ignored** for authorisation; UID/GID and peer credentials likewise grant no authority. These fields may be used only as an audit hint and are always replaced by the actual subject.
+3. Audit records the `actor` from the verified session, not from the request; the actor is determined through `session.get`, with a safe fallback `sid:<8>` when that is impossible.
+4. A missing SID, session or permission → `VM_ERR_FORBIDDEN` without disclosing details.
+5. There is no role model in v1 (spec §14): access only to admin/root subjects confirmed by rpcd; the root UID alone grants no rights; separation is by ACL groups.
+6. **W-11 passed** (12/12, №69 §17.4): the identity mechanism is confirmed on the AX3000T, and the functional API implementation is no longer blocked by this window. If a later transport or authorisation change requires a different trust model, a silent switch to a weaker scheme is forbidden — a separate owner decision is required.
+7. Transport and application errors are separated: a missing ubus object → `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is an application error of an **existing** method that does not support the requested capability in v1; it does not replace system errors for a missing object or method. No stubs are created for objects not registered in v1 (`vpnmanager.ipv6.*`, `vpnmanager.dns.*`, `vpnmanager.blocklists.*`).
 
 ---
 
-## 10. Ограничения U9, влияющие на контракт
+### 9.1. Check boundary, identity and the `session.access` contract
 
-1. **Ручной override и обновление подписки.** Успешное обновление сохраняет override, если выбранный сервер найден в новом наборе по точному совпадению нормализованной конфигурации подключения (№13 §3). Если сервер исчез — `mode` становится `auto`, публикуется `override.reset`. При сохранении `srv_id` перепривязывается к новой записи; публикуется `override.preserved`.
-2. **Автообновление.** Первый плановый запуск — по выбранному интервалу; немедленный первый запрос не утверждён. Ручное обновление доступно всегда.
-3. **Логи.** Ручной очистки, удаления и изменения порога нет: порог фиксирован — 1 MB на каждый из трёх файлов (O-2), `get_rotation` только читает, `set_rotation` отсутствует. Ротация запускается штатным `logrotate`, а не вызовом API.
-4. **Нет собственного здоровья серверов.** API не отдаёт `health`, счётчики отказов, приоритеты, `last_working_server`.
-5. **Нет общего журнала событий.** `diagnostics` не имеет `tail`; аудит настроек — отдельная сущность.
+**Two independent check levels.** The HTTP path is served by uhttpd-mod-ubus: before calling the object it asks rpcd for `session.access` for the (object, function) pair and, on `access:false`, error or timeout, answers `-32002 Access denied`. That check applies **only** to the HTTP path: a local `ubus call` passes through neither uhttpd nor the rpcd ACL, and `ubusd_acl_check` returns "allow" for uid 0. The daemon must therefore re-check the right itself — for every protected method, regardless of what uhttpd already checked. The uhttpd check does not replace the daemon check, nor the reverse.
+
+**Identity is the session only.** The only caller identifier is the SID in `ubus_rpc_session`, verified through `session.access`. **A SID is mandatory for the local CLI as well**: a call without a SID gets no automatic root powers. The process UID/GID and `UBUS_ATTR_USER`/`UBUS_ATTR_GROUP` characterise the `ubusd` client account (for uhttpd and the local CLI that is `root`), and the daemon connection's `SO_PEERCRED` points at `ubusd`; none of these values is the application user identity and none replaces the SID. The `user`, `username`, `actor`, `uid` and `req.acl.*` fields likewise do not substitute for identity. They are acceptable only for audit and diagnostics. The root UID/GID grants no powers, and the local origin of a call is not proof of rights. No root CLI bypass is introduced; the possibility of such a mode remains separate question Q-7 for a future explicit owner decision, and the current strict mode is preserved.
+
+**`session.access` contract.** Request: `{ubus_rpc_session, scope: "ubus", object, function}`; `scope` is passed explicitly even though rpcd defaults to `ubus`. Response: `{access: bool}`. No SID — status 2; unknown or expired SID — status 4; a missing `access` field is not permission. Any outcome other than `access:true` is a `VM_ERR_FORBIDDEN` refusal; the check runs with a 2 s deadline, without automatic retries, before any side effects and without caching the result (revoking rights must take effect immediately).
+
+**Timeouts.** 2 s — the `session.access` call from the daemon, for the whole check; a longer parent context does not raise that limit (corrected in №69, commit `e033311`). The uhttpd check uses `script_timeout × 500` ms (30 000 ms at the standard `script_timeout=60`) and treats expiry as access denied; that is a separate level and the 2 s deadline does not apply to it. There are no retries and no result caching. `session.access` extends the login session lifetime (`rpc_session_get` → `rpc_touch_session`), but not that of sessions with the default `timeout 0`.
+
+**The numbered W-11 checklist** of 12 checks is in `analysis/60-w11-acl-preparation-report.md` §9 and is derived from this section and the §6 matrix; references to "spec §9" mean №60 §9 specifically. The execution result is in `analysis/69-w11-device-validation-report.md` §17.4: **12 PASS, 0 FAIL, 0 BLOCKED**. Terminology: the application has no user role system; the technical rpcd permission groups `read`/`control`/`admin` exist.
+
+---
+
+## 10. U9 constraints affecting the contract
+
+1. **Manual override and subscription update.** A successful update preserves the override if the selected server is found in the new set by exact match of the normalised connection configuration (№13 §3). If the server is gone, `mode` becomes `auto` and `override.reset` is published. When preserved, `srv_id` is rebound to the new record and `override.preserved` is published.
+2. **Auto-update.** The first scheduled run follows the selected interval; an immediate first request is not approved. Manual update is always available.
+3. **Logs.** There is no manual clearing, deletion or threshold change: the threshold is fixed — 1 MB for each of the three files (O-2), `get_rotation` only reads, `set_rotation` is absent. Rotation is started by standard `logrotate`, not by an API call.
+4. **No own server health.** The API does not expose `health`, failure counters, priorities or `last_working_server`.
+5. **No general event journal.** `diagnostics` has no `tail`; the settings audit is a separate entity.

@@ -1,119 +1,119 @@
-# Документ №20. Схемы состояний: VPN-сервис, подписка, устройства, обслуживание (U9)
+# Document 20. State Schemes: VPN Service, Subscription, Devices, Maintenance (U9)
 
-Дата: 26.11.2026 (редакция U9).
-Основание: ТЗ v1.0 §7 (состояния VPN), §13 (надёжность, Maintenance Mode); решения владельца U9 (26.11.2026); D-14 и шесть признаков (№10 §5.2) сохраняются.
-Статус: **[У]** сводная модель. Предыдущая редакция U8 (failover-состояния сервера, `last_working_server`, DNS-состояния, Blocklists) заменена: этих сущностей в U9 нет.
+Date: 26.11.2026 (U9 revision).
+Basis: specification v1.0 §7 (VPN states), §13 (reliability, Maintenance Mode); owner decisions U9 (26.11.2026); D-14 and the six signs (No. 10 §5.2) are preserved.
+Status: **[У]** consolidated model. The previous U8 revision (server failover states, `last_working_server`, DNS states, Blocklists) has been replaced: these entities do not exist in U9.
 
-**Что удалено из модели:** `server_health` и его переходы (1/2/3 отказа), `SWITCHING`, `PROXY_FALLBACK_DIRECT` с per-device настройкой, «три успешные проверки × 5 минут», `last_working_server`, DNS-состояния и DNS-fallback, состояния Blocklists, состояние «здоровье сервера» как хранимая сущность. Источник доступности серверов — штатный Xray Observatory; приложение его не дублирует.
+**What was removed from the model:** `server_health` and its transitions (1/2/3 failures), `SWITCHING`, `PROXY_FALLBACK_DIRECT` with per-device setting, “three successful checks × 5 minutes”, `last_working_server`, DNS states and DNS fallback, Blocklists states, “server health” as a stored entity. The source of server availability is the standard Xray Observatory; the application does not duplicate it.
 
 ---
 
-## 1. Три независимые оси (не смешивать)
+## 1. Three independent axes (do not mix)
 
-| Ось | Что описывает | Где хранится | Кто меняет |
+| Axis | What it describes | Where stored | Who changes it |
 |---|---|---|---|
-| **Намерение** (`intent`) | хочет пользователь VPN или нет | Flash (`settings.json`) | только пользователь через API |
-| **Конфигурация** (`config_state`) | сохранено / применено / ожидает / невалидно | Flash | Transaction Manager |
-| **Фактическое состояние** (`runtime_state`) | что реально происходит сейчас | вычисляется, `/tmp` — только подсказка | Core по признакам |
+| **Intent** (`intent`) | whether the user wants VPN or not | Flash (`settings.json`) | only the user through the API |
+| **Configuration** (`config_state`) | saved / applied / pending / invalid | Flash | Transaction Manager |
+| **Actual state** (`runtime_state`) | what is really happening now | computed, `/tmp` is only a hint | Core from signs |
 
-**Инвариант:** `runtime_state` никогда не выводится из записанного флага. `state.json` со `config_state=Applied` не делает систему `ACTIVE` (D-14, ТЗ §7).
+**Invariant:** `runtime_state` is never derived from a written flag. `state.json` with `config_state=Applied` does not make the system `ACTIVE` (D-14, specification §7).
 
-Отдельно от трёх осей существуют:
+Separate from the three axes there are:
 
-- **режим выбора сервера** — `auto` (выбранная стратегия) или `manual` (закреплён один сервер);
-- **состояние операции подписки** — `idle` / `updating` / `ok` / `error` (с сохранением предыдущего набора);
-- **настройка автообновления** — выключено (по умолчанию) либо 6 / 12 / 24 часа.
+- **server selection mode** — `auto` (selected strategy) or `manual` (one server pinned);
+- **subscription operation state** — `idle` / `updating` / `ok` / `error` (with preservation of the previous set);
+- **auto-update setting** — disabled (by default) or 6 / 12 / 24 hours.
 
-Эти сущности не являются состояниями VPN-сервиса и не меняют `runtime_state` сами по себе.
-
----
-
-## 2. Фактические состояния VPN-сервиса
-
-| Состояние | Значение | Условие (по приоритету, первое совпадение) |
-|---|---|---|
-| `APPLYING` / `ROLLING_BACK` | идёт транзакция | активная фаза apply/rollback |
-| `MAINTENANCE` | явный режим обслуживания | `maintenance=on` (не отменяет политику) |
-| `DISABLED_BY_USER` | штатное выключение | `intent=disabled` **и** процесса нет **и** правил нет |
-| `STOPPING` | выключение в процессе | `intent=disabled`, но процесс/правила ещё есть (до таймаута) |
-| `WAN_DOWN` | нет внешнего канала | нет default route / L3 / link |
-| `EMERGENCY_DIRECT` | аварийное снятие перехвата | явный latch аварийного режима при инфраструктурном отказе (не отказ серверов); включается отдельным аварийным действием и **не** является автоматическим следствием отказа запуска Xray или неудачного отката на last-good (§8.2, REQ-169) |
-| `FALLBACK_DIRECT` | все подходящие серверы недоступны, `direct_on_failure=true` | Observatory не даёт ни одного доступного outbound; VPN-предназначенный клиентский трафик идёт DIRECT. **Модельное состояние:** напрямую не наблюдается; ожидаемое состояние вычисляется по данным Observatory (§3.1) |
-| `FALLBACK_BLOCK` | все подходящие серверы недоступны, `direct_on_failure=false` | то же, но `fallbackTag` — `blackhole`; выхода в DIRECT нет. **Модельное состояние:** напрямую не наблюдается; ожидаемое состояние вычисляется по данным Observatory (§3.1) |
-| `STARTING` | запуск | процесса нет при `intent=enabled` (в пределах таймаута) |
-| `DEGRADED` | частичный отказ | подпричина ниже |
-| `ACTIVE` | всё подтверждено | шесть признаков свежие и положительные |
-| `UNKNOWN` | недостаточно признаков | признаки устарели/недоступны |
-
-Подпричины `DEGRADED`: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. Подпричины «сервер недоступен» больше нет: доступность outbound — предмет Observatory, а не собственной машины состояний.
-
-**Инварианты:**
-
-1. `ACTIVE` невозможен без свежего traffic proof (S6) и подтверждённой политики (S4).
-2. `DISABLED_BY_USER` не является ошибкой, не запускает recovery и не создаёт `DEGRADED`.
-3. Любое состояние, при котором трафик идёт напрямую при `intent=enabled`, обязано иметь предупреждение и событие.
-4. Шесть признаков (S1–S6) и их TTL — №10 §5.2; здесь они не переопределяются.
-5. Приложение **не хранит** состояние доступности сервера. `healthy`/`suspect`/`degraded`/`unavailable`, счётчики отказов и «последний рабочий сервер» отсутствуют как сущности.
+These entities are not VPN service states and do not change `runtime_state` by themselves.
 
 ---
 
-## 3. `FALLBACK_DIRECT` и `FALLBACK_BLOCK`
+## 2. Actual VPN service states
 
-| Аспект | `FALLBACK_DIRECT` | `FALLBACK_BLOCK` |
+| State | Meaning | Condition (by priority, first match) |
 |---|---|---|
-| Условие | `direct_on_failure=true` и ни одного доступного сервера | `direct_on_failure=false` и ни одного доступного сервера |
-| Что происходит | трафик, предназначенный VPN, идёт DIRECT (`fallbackTag` = DIRECT) | трафик не выходит DIRECT (`fallbackTag` = blackhole), безопасный отказ |
-| Что не меняется | Always DIRECT остаётся DIRECT; UDP по умолчанию DIRECT остаётся DIRECT; системный трафик роутера не затрагивается; `intent`, конфигурация, профили, стратегия не меняются | то же |
-| Предупреждение | постоянное, видно на всех вкладках, не скрывается | постоянное; формулировка «VPN недоступен, трафик заблокирован» |
-| Выход | Xray Observatory снова даёт доступные outbound → трафик возвращается в балансировщик | то же |
-| Кто определяет | Xray (`fallbackTag`, результаты Observatory) | Xray |
-| Как приложение узнаёт | вычисляется по данным локального gRPC `ObservatoryService.GetOutboundStatus` (OQ-14, вариант B, закрыт 27.11.2026) и публикуется как производное с пометкой `source=derived`; факт применения `fallbackTag` не наблюдается (§3.1) | то же: вычисляется и публикуется как производное, а не как наблюдение (§3.1) |
+| `APPLYING` / `ROLLING_BACK` | a transaction is running | active apply/rollback phase |
+| `MAINTENANCE` | explicit maintenance mode | `maintenance=on` (does not cancel policy) |
+| `DISABLED_BY_USER` | normal shutdown | `intent=disabled` **and** no process **and** no rules |
+| `STOPPING` | shutdown in progress | `intent=disabled`, but process/rules still exist (until timeout) |
+| `WAN_DOWN` | no external channel | no default route / L3 / link |
+| `EMERGENCY_DIRECT` | emergency removal of interception | explicit latch of emergency mode on infrastructure failure (not server failure); enabled only by a separate emergency action and **not** an automatic consequence of Xray start failure or failed rollback to last-good (§8.2, REQ-169) |
+| `FALLBACK_DIRECT` | all suitable servers unavailable, `direct_on_failure=true` | Observatory provides no available outbound; VPN-intended client traffic goes DIRECT. **Model state:** not observed directly; the expected state is computed from Observatory data (§3.1) |
+| `FALLBACK_BLOCK` | all suitable servers unavailable, `direct_on_failure=false` | same, but `fallbackTag` is `blackhole`; no exit to DIRECT. **Model state:** not observed directly; the expected state is computed from Observatory data (§3.1) |
+| `STARTING` | startup | no process with `intent=enabled` (within the timeout) |
+| `DEGRADED` | partial failure | sub-reason below |
+| `ACTIVE` | everything confirmed | six signs fresh and positive |
+| `UNKNOWN` | insufficient signs | signs stale/unavailable |
 
-**Чего в модели нет:**
+`DEGRADED` sub-reasons: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. There is no “server unavailable” sub-reason anymore: outbound availability is the subject of Observatory, not of a custom state machine.
 
-1. Собственного счётчика отказов и порогов «2 отказа → DEGRADED, 3 → переключение».
-2. Собственной последовательной процедуры failover и приоритетного списка серверов.
-3. Понятия `last_working_server` и правила выбора сервера при выходе из fallback: выбор выполняет Xray по выбранной стратегии.
-4. Порога «три последовательные успешные проверки с интервалом 5 минут + проверки VPN/DNS/маршрутизации»: возврат определяет Observatory, следующая пауза — `probeInterval`.
-5. Per-device настройки `proxy_fallback`: `direct_on_failure` — глобальная настройка подписки/конфигурации.
+**Invariants:**
 
-**Что утверждено и сохраняется:** при `direct_on_failure=true` трафик, предназначенный VPN, при полной недоступности серверов может идти DIRECT, и это сопровождается постоянным предупреждением и событием; при `false` выход в DIRECT недопустим и используется штатный `blackhole`. Молчаливого перехода PROXY→DIRECT без предупреждения быть не может.
+1. `ACTIVE` is impossible without fresh traffic proof (S6) and confirmed policy (S4).
+2. `DISABLED_BY_USER` is not an error, does not start recovery and does not create `DEGRADED`.
+3. Any state in which traffic goes directly with `intent=enabled` must have a warning and an event.
+4. The six signs (S1–S6) and their TTLs are No. 10 §5.2; they are not redefined here.
+5. The application **does not store** server availability state. `healthy`/`suspect`/`degraded`/`unavailable`, failure counters and “last working server” do not exist as entities.
 
-Границы этой гарантии (что именно блокируется и что нет) заданы в №18 §7.3.1; наблюдаемость состояния приложением — OQ-14 (§3.1).
+---
 
-### 3.1 Наблюдаемость `FALLBACK_*` (OQ-14, вариант B — закрыт 27.11.2026)
+## 3. `FALLBACK_DIRECT` and `FALLBACK_BLOCK`
 
-`FALLBACK_DIRECT`/`FALLBACK_BLOCK` — фактическое поведение Xray, а не измеряемое приложением состояние. В U9 нет штатного канала, через который демон узнаёт «все серверы недоступны»: собственная проба удалена вместе с failover, а `fallbackTag` — внутренняя логика Xray.
+| Aspect | `FALLBACK_DIRECT` | `FALLBACK_BLOCK` |
+|---|---|---|
+| Condition | `direct_on_failure=true` and no available server | `direct_on_failure=false` and no available server |
+| What happens | traffic intended for VPN goes DIRECT (`fallbackTag` = DIRECT) | traffic does not exit DIRECT (`fallbackTag` = blackhole), safe failure |
+| What does not change | Always DIRECT remains DIRECT; UDP by default DIRECT remains DIRECT; router system traffic is not affected; `intent`, configuration, profiles, strategy do not change | same |
+| Warning | permanent, visible on all tabs, not hidden | permanent; wording “VPN unavailable, traffic blocked” |
+| Exit | Xray Observatory again provides available outbound → traffic returns to the balancer | same |
+| Who determines it | Xray (`fallbackTag`, Observatory results) | Xray |
+| How the application learns | computed from local gRPC `ObservatoryService.GetOutboundStatus` data (OQ-14, variant B, closed 27.11.2026) and published as a derived value with `source=derived`; the fact of applying `fallbackTag` is not observed (§3.1) | same: computed and published as derived, not as an observation (§3.1) |
 
-**Пять уровней, которые нельзя смешивать:**
+**What is not in the model:**
 
-| Уровень | Что это | Кто определяет | Доступно приложению |
+1. A custom failure counter and thresholds “2 failures → DEGRADED, 3 → switching”.
+2. A custom sequential failover procedure and server priority list.
+3. The concept of `last_working_server` and the rule for selecting a server on exit from fallback: selection is performed by Xray according to the selected strategy.
+4. A threshold “three consecutive successful checks with a 5-minute interval + VPN/DNS/routing checks”: return is determined by Observatory, the next pause is `probeInterval`.
+5. Per-device `proxy_fallback` settings: `direct_on_failure` is a global subscription/configuration setting.
+
+**What is approved and preserved:** with `direct_on_failure=true`, traffic intended for VPN may go DIRECT when all servers are unavailable, and this is accompanied by a permanent warning and an event; with `false` exit to DIRECT is not allowed and the standard `blackhole` is used. A silent PROXY→DIRECT transition without a warning is impossible.
+
+The boundaries of this guarantee (what is blocked and what is not) are defined in No. 18 §7.3.1; observability of state by the application is OQ-14 (§3.1).
+
+### 3.1 Observability of `FALLBACK_*` (OQ-14, variant B — closed 27.11.2026)
+
+`FALLBACK_DIRECT`/`FALLBACK_BLOCK` is actual Xray behavior, not a state measurable by the application. In U9 there is no standard channel through which the daemon learns “all servers are unavailable”: the custom probe was removed together with failover, and `fallbackTag` is internal Xray logic.
+
+**Five levels that must not be mixed:**
+
+| Level | What it is | Who determines it | Available to the application |
 |---|---|---|---|
-| 1. Модельное состояние | правило «нет живых outbound среди серверов подписки → трафик идёт в `fallbackTag`» | архитектура U9 и конфигурация Xray | да, как описание (№18 §7.3) |
-| 2. Фактическое состояние Xray | какой outbound реально выбран для конкретного потока | Xray в момент соединения | **нет**: API не сообщает выбранный outbound |
-| 3. Наблюдаемое состояние | `alive`, `delay`, `last_try_time`, `last_seen_time` по каждому outbound | gRPC `ObservatoryService.GetOutboundStatus` | **да** (OQ-14, вариант B) |
-| 4. Вычисленное состояние | «среди outbound подписки нет живых» → ожидается срабатывание `fallbackTag` | демон по данным уровня 3 | да, только с пометкой «производное» |
-| 5. Опубликованное состояние | поля `status` (`servers`, `fallback`, `observability`), баннеры Dashboard | демон приложения | да, с разделением «наблюдение / производное» |
+| 1. Model state | the rule “no live outbound among subscription servers → traffic goes to `fallbackTag`” | U9 architecture and Xray configuration | yes, as a description (No. 18 §7.3) |
+| 2. Actual Xray state | which outbound is actually selected for a particular flow | Xray at connection time | **no**: the API does not report the selected outbound |
+| 3. Observed state | `alive`, `delay`, `last_try_time`, `last_seen_time` per outbound | gRPC `ObservatoryService.GetOutboundStatus` | **yes** (OQ-14, variant B) |
+| 4. Computed state | “no live outbound in the subscription set” → `fallbackTag` is expected to trigger | daemon from level-3 data | yes, only with the mark “derived” |
+| 5. Published state | `status` fields (`servers`, `fallback`, `observability`), Dashboard banners | application daemon | yes, with separation “observation / derived” |
 
-Отсюда: `FALLBACK_*` в таблицах и диаграммах — это уровень 1, а публикуемое состояние — уровень 4. Приложение вычисляет ожидаемое состояние по уровню 3, но факт уровня 2 не наблюдает. Поэтому публикуются наблюдение (`alive`, `delay`, свежесть) и отдельно производное `fallback` с явной пометкой; формулировка «Xray применил `fallbackTag`» запрещена.
+Hence: `FALLBACK_*` in tables and diagrams is level 1, while the published state is level 4. The application computes the expected state from level 3, but does not observe the fact of level 2. Therefore observation (`alive`, `delay`, freshness) and separately the derived `fallback` with an explicit mark are published; the wording “Xray applied `fallbackTag`” is forbidden.
 
-**Решение OQ-14 (27.11.2026, вариант B).** Источник — gRPC `ObservatoryService.GetOutboundStatus`; listener только на `127.0.0.1`; в `api.services` входит только `ObservatoryService`; `metrics`, `/debug/vars` и отдельный HTTP-listener не используются; доступ из LAN/WAN запрещён. Технические детали и поля ответа — №21 §4.3, REQ-168.
+**OQ-14 decision (27.11.2026, variant B).** Source — gRPC `ObservatoryService.GetOutboundStatus`; listener only on `127.0.0.1`; only this service is included in `api.services`; `metrics`, `/debug/vars` and a separate HTTP listener are not used; access from LAN/WAN is forbidden. Technical details and response fields are No. 21 §4.3, REQ-168.
 
-| Вариант | Что даёт | Ограничение |
+| Variant | What it gives | Limitation |
 |---|---|---|
-| gRPC `ObservatoryService.GetOutboundStatus` | статус каждого outbound: `alive`, `delay`, `last_error_reason` | требует включить Xray API с `api.listen` на loopback; отдельный inbound не нужен (уточнено в U9-H2) |
-| `metrics`-слушатель, `/debug/vars` | тот же статус в секции `observatory` | требует локального HTTP-слушателя |
-| Собственная проба демона | не требует интерфейса Xray | противоречит U9: возврат собственного health-механизма и лишний трафик |
+| gRPC `ObservatoryService.GetOutboundStatus` | status of each outbound: `alive`, `delay`, `last_error_reason` | requires enabling the Xray API with `api.listen` on loopback; no separate inbound is needed (clarified in U9-H2) |
+| `metrics` listener, `/debug/vars` | the same status in the `observatory` section | requires a local HTTP listener |
+| Own daemon probe | does not require an Xray interface | contradicts U9: return of an own health mechanism and extra traffic |
 
-**Выбран вариант B.** Ни один из вариантов не сообщает, какой outbound выбран прямо сейчас: доступность — наблюдение, факт fallback — вычисление. Варианты `metrics`/`/debug/vars` и собственная проба отклонены: первый создаёт неаутентифицированный HTTP-интерфейс, второй возвращает собственный health-механизм.
+**Variant B is chosen.** None of the variants reports which outbound is selected right now: availability is an observation, fallback is a computation. Variants `metrics`/`/debug/vars` and an own probe are rejected: the first creates an unauthenticated HTTP interface, the second returns an own health mechanism.
 
-**Правила публикации после OQ-14:**
+**Publication rules after OQ-14:**
 
-1. `servers` — наблюдение: `alive`, `delay`, `last_try_time`/`last_seen_time` и признак свежести. Поле `fallback` — производное: `{active: bool, mode: direct|block, source: "derived", basis: "no_alive_outbound"}`. Оно не выдаётся за прямое наблюдение фактического выбора Xray.
-2. Dashboard разделяет три независимые вещи: статус процесса Xray (S2), результаты Observatory (S3 — только при доступном API) и состояние сервиса по признакам (S1–S6). Ошибка чтения API — `observability=error`, а не отказ Xray и не отказ VPN.
-3. Пустой список статусов — валидный ответ API, а не ошибка: он означает «результатов ещё нет» либо «селектор ни с чем не совпал». Публикуется «Неизвестно»/`observability=no_data`, а не `unavailable`.
-4. При отсутствии свежих данных `alive` не переписывается в `healthy` или `unavailable`; показывается время последней проверки.
-5. Список серверов показывает то, что сообщает API (REQ-124), и не приписывает приложению знание выбранного сервера или факта fallback.
+1. `servers` is observation: `alive`, `delay`, `last_try_time`/`last_seen_time` and a freshness indicator. The `fallback` field is derived: `{active: bool, mode: direct|block, source: "derived", basis: "no_alive_outbound"}`. It is not presented as a direct observation of Xray's actual selection.
+2. The Dashboard separates three independent things: Xray process status (S2), Observatory results (S3 — only when the API is available) and service state by signs (S1–S6). An API read error is `observability=error`, not Xray failure and not VPN failure.
+3. An empty status list is a valid API response, not an error: it means “no results yet” or “the selector matched nothing”. “Unknown”/`observability=no_data` is published, not `unavailable`.
+4. When there are no fresh data, `alive` is not rewritten as `healthy` or `unavailable`; the time of the last check is shown.
+5. The server list shows what the API reports (REQ-124) and does not attribute to the application knowledge of the selected server or the fact of fallback.
 
 ```mermaid
 stateDiagram-v2
@@ -121,17 +121,17 @@ stateDiagram-v2
     DISABLED_BY_USER --> STARTING: enable
     STARTING --> ACTIVE: S2..S6 ok
     STARTING --> DEGRADED: timeout
-    STARTING --> UNKNOWN: признаки недоступны
-    %% пунктир — модельный переход; вход/выход вычисляется по данным Observatory (OQ-14 B), а не наблюдается напрямую
-    ACTIVE -.-> FALLBACK_DIRECT: нет доступных outbound, direct_on_failure=true
-    ACTIVE -.-> FALLBACK_BLOCK: нет доступных outbound, direct_on_failure=false
-    FALLBACK_DIRECT -.-> ACTIVE: Observatory снова даёт доступные outbound
-    FALLBACK_BLOCK -.-> ACTIVE: Observatory снова даёт доступные outbound
-    ACTIVE --> APPLYING: new config / смена стратегии / ручной override
+    STARTING --> UNKNOWN: signs unavailable
+    %% dotted — model transition; entry/exit computed from Observatory data (OQ-14 B), not observed directly
+    ACTIVE -.-> FALLBACK_DIRECT: no available outbound, direct_on_failure=true
+    ACTIVE -.-> FALLBACK_BLOCK: no available outbound, direct_on_failure=false
+    FALLBACK_DIRECT -.-> ACTIVE: Observatory again provides available outbound
+    FALLBACK_BLOCK -.-> ACTIVE: Observatory again provides available outbound
+    ACTIVE --> APPLYING: new config / strategy change / manual override
     APPLYING --> ACTIVE: trial ok
     APPLYING --> ROLLING_BACK: trial fail
     ROLLING_BACK --> ACTIVE: last-good
-    ROLLING_BACK --> DEGRADED: last-good failed (ENGINE_DOWN, политика сохранена)
+    ROLLING_BACK --> DEGRADED: last-good failed (ENGINE_DOWN, policy preserved)
     ACTIVE --> WAN_DOWN: WAN lost
     WAN_DOWN --> ACTIVE: WAN up
     ACTIVE --> MAINTENANCE: user enters
@@ -141,255 +141,314 @@ stateDiagram-v2
     STOPPING --> DISABLED_BY_USER: process+policy gone
     STOPPING --> DEGRADED: timeout (RESIDUAL)
     DEGRADED --> DISABLED_BY_USER: disable
+    %% D-16: unexpected child xray exit while vpnmand stays alive
+    ACTIVE --> DEGRADED: unexpected xray exit (ENGINE_DOWN; vpnmand stays alive; no auto restart; fail-closed; explicit admin action only)
+    %% D-16: explicit administrative recovery only (no timer, watcher or automatic retry)
+    %% General STARTING transitions above (STARTING --> ACTIVE / STARTING --> DEGRADED) apply after admin start too.
+    DEGRADED --> STARTING: explicit admin Xray start (D-16)
 ```
 
-**Замечание о `WAN_DOWN`.** При пропаже WAN серверы не считаются виновными: состояние `WAN_DOWN` имеет приоритет над `FALLBACK_*`, а доступность outbound не пересчитывается приложением.
+**Note on `WAN_DOWN`.** On WAN loss servers are not treated as guilty: state `WAN_DOWN` has priority over `FALLBACK_*`, and outbound availability is not recomputed by the application.
 
 ---
 
-## 4. Ручной выбор сервера и стратегия
+## 4. Manual server selection and strategy
 
-| Аспект | Правило |
+| Aspect | Rule |
 |---|---|
-| Режим `auto` | действует выбранная стратегия (`random`, `roundRobin`, `leastPing`, `leastLoad`); по умолчанию `random` |
-| Ручной override | один сервер закреплён; балансировщик ограничен им; другие серверы приложение не перебирает |
-| Недоступность закреплённого сервера | срабатывает `fallbackTag` (`DIRECT` или `blackhole` по `direct_on_failure`); перебора остальных серверов нет |
-| Возврат в `auto` | восстанавливается выбранная стратегия; это изменение конфигурации, проходит через `APPLYING` |
-| Успешное обновление подписки | override сохраняется, если выбранный сервер найден в новом наборе (точное совпадение нормализованной конфигурации); иначе сбрасывается в `auto` |
-| Отображение | в UI видно, активен автоматический выбор или закреплён конкретный сервер |
-| Хранение | режим и идентификатор закреплённого сервера — часть настроек, не часть `runtime_state` |
+| Mode `auto` | the selected strategy applies (`random`, `roundRobin`, `leastPing`, `leastLoad`); default `random` |
+| Manual override | one server is pinned; the balancer is restricted to it; the application does not try other servers |
+| Unavailability of the pinned server | `fallbackTag` triggers (`DIRECT` or `blackhole` by `direct_on_failure`); no trying of other servers |
+| Return to `auto` | the selected strategy is restored; this is a configuration change and goes through `APPLYING` |
+| Successful subscription update | override is preserved if the selected server is found in the new set (exact match of normalized configuration); otherwise it is reset to `auto` |
+| Display | the UI shows whether automatic selection is active or a specific server is pinned |
+| Storage | mode and the pinned server's identifier are part of settings, not part of `runtime_state` |
 
-Ручной override — это **не** приоритетный список и **не** отдельная стратегия. Упорядоченный список приоритетов серверов в U9 отсутствует.
+Manual override is **not** a priority list and **not** a separate strategy. An ordered server priority list is absent in U9.
 
-**Выбор сервера при холодном старте.** До завершения первого цикла Observatory `random`/`roundRobin` считают непроверенные outbound доступными; `leastPing`/`leastLoad` без пригодных результатов не работают как `random`. Это ограничение отображается как `DEGRADED/COLD_START` только в диагностике и не является ошибкой сервиса.
+**Server selection on cold start.** Until the first Observatory cycle completes, `random`/`roundRobin` consider unchecked outbound available; `leastPing`/`leastLoad` without suitable results do not work like `random`. This limitation is shown as `DEGRADED/COLD_START` only in diagnostics and is not a service error.
 
 ---
 
-## 5. Операция подписки и автообновление
+## 5. Subscription operation and auto-update
 
-| Состояние операции | Значение |
+| Operation state | Meaning |
 |---|---|
-| `idle` | операция не выполняется |
-| `updating` | идёт получение и проверка ответа |
-| `ok` | непустой ответ применён атомарно; предыдущий набор заменён |
-| `error` | сеть/HTTP/разбор/пустой результат; **предыдущий набор сохранён целиком** |
+| `idle` | operation not running |
+| `updating` | receiving and validating the response |
+| `ok` | non-empty response applied atomically; the previous set is replaced |
+| `error` | network/HTTP/parse/empty result; **the previous set is preserved entirely** |
 
-Правила:
+Rules:
 
-1. Успешный непустой ответ атомарно заменяет набор серверов; внутренние ID создаются заново.
-2. Ошибка и пустой результат (0 серверов) не меняют сохранённый набор.
-3. После ошибки собственного цикла повторов нет: следующая попытка — плановый запуск или действие пользователя.
-4. Успешное обновление сохраняет ручной override, если выбранный сервер найден в новом наборе по точному совпадению нормализованной конфигурации подключения (№13 §3.1); если сервер исчез — `mode` становится `auto`, публикуется `override.reset`.
-5. Автообновление выключено по умолчанию; при включении доступны интервалы 6 / 12 / 24 часа, значение по умолчанию — 24 часа; первый **плановый** запуск выполняется по выбранному интервалу, немедленный первый запрос не утверждён; далее — по штатному расписанию OpenWrt (`crond`). Ручная загрузка доступна всегда.
-6. Расписание не показывается в UI. Сложное сопоставление серверов между версиями подписки, `identity_fields`, `credential_fingerprint` и восстановление по истории не используются.
+1. A successful non-empty response atomically replaces the server set; internal IDs are recreated.
+2. An error and an empty result (0 servers) do not change the saved set.
+3. After an error there is no own retry loop: the next attempt is a scheduled run or a user action.
+4. A successful update preserves a manual override if the selected server is found in the new set by exact match of the normalized connection configuration (No. 13 §3.1); if the server disappeared — `mode` becomes `auto` and `override.reset` is published.
+5. Auto-update is disabled by default; when enabled intervals 6 / 12 / 24 hours are available, the default value is 24 hours; the first **scheduled** run is performed after the selected interval, an immediate first request is not approved; then it runs on OpenWrt's standard schedule (`crond`). Manual download is always available.
+6. The schedule is not shown in the UI. Complex matching of servers between subscription versions, `identity_fields`, `credential_fingerprint` and history-based recovery are not used.
 
 ```mermaid
 stateDiagram-v2
     [*] --> idle
     idle --> updating: manual / scheduled
-    updating --> ok: непустой валидный ответ
-    updating --> error: сеть / HTTP / разбор / 0 серверов
+    updating --> ok: non-empty valid response
+    updating --> error: network / HTTP / parse / 0 servers
     ok --> idle
-    error --> idle: предыдущий набор сохранён
+    error --> idle: previous set preserved
 ```
 
 ---
 
-## 6. Устройства и временный overlay
+## 6. Devices and temporary overlay
 
-| Поле | Значение | Переход |
+| Field | Value | Transition |
 |---|---|---|
-| `mode` | `follow` \| `always_direct` | меняет только пользователь |
-| `temp_direct` | overlay до `expires` | включается пользователем; снимается таймером, вручную или при смене `mode` |
-| `expires = null` | бессрочный overlay | снимается только вручную или при смене `mode`; не превращается в третий режим |
+| `mode` | `follow` \| `always_direct` | changed only by the user |
+| `temp_direct` | overlay until `expires` | enabled by the user; removed by timer, manually or on `mode` change |
+| `expires = null` | unlimited overlay | removed only manually or on `mode` change; does not become a third mode |
 
-Правила:
+Rules:
 
-1. `mode` не меняется при истечении `temp_direct`.
-2. Overlay не влияет на стратегию, `direct_on_failure` и состояние сервиса.
-3. Группы не являются routing-сущностями и на маршрутизацию не влияют.
-4. DNS-атрибуции устройства нет: все устройства используют штатный DNS роутера.
+1. `mode` does not change when `temp_direct` expires.
+2. The overlay does not affect strategy, `direct_on_failure` or service state.
+3. Groups are not routing entities and do not affect routing.
+4. There is no device DNS attribution: all devices use the router's standard DNS.
 
 ---
 
-## 7. Журналы и диагностика
+## 7. Logs and diagnostics
 
-Состояний журналов нет. Действуют настройки и результаты:
+There are no log states. Settings and results apply:
 
-| Сущность | Значение |
+| Entity | Value |
 |---|---|
-| `logLevel` | `debug`, `info`, `warning`, `error`, `none` — штатные значения Xray; при первоначальной настройке используется штатное значение Xray по умолчанию |
-| Отображение | только `access.log` и `error.log`; 20 / 50 / 100 последних строк |
-| Ротация | штатный `logrotate`, отдельная конфигурация для журнала демона и двух Xray-файлов, суточный запуск |
-| Директивы | `daily` + `minsize <порог>M`; `size` не используется, чтобы не переопределять суточный интервал |
-| Порог | фиксированные 1 MB для каждого из трёх файлов — `vpnmanager.log`, `xray/access.log`, `xray/error.log` (O-2, 29.11.2026); пользователь порог не меняет |
-| Чтение параметров | `get_rotation` — только чтение; `set_rotation` в API и LuCI отсутствует |
-| Строгость порога | порог — условие запуска ротации, а не строгий максимум: при `daily` + `minsize` файл может вырасти больше 1 MB до очередной суточной проверки; пиковый расход RAM не измерен (W-15) |
-| Архив | ровно одна сжатая копия на файл; при следующей ротации заменяется |
-| Режим | `copytruncate`; Xray не перезапускается |
-| Ручная очистка | отсутствует; отдельной кнопки удаления логов нет |
-| Ошибка ротации | фиксируется в диагностике; не превращается в критическую ошибку Xray; исходный лог не повреждается, Xray не останавливается |
+| `logLevel` | `debug`, `info`, `warning`, `error`, `none` — standard Xray values; on initial setup the standard Xray default value is used |
+| Display | only `access.log` and `error.log`; 20 / 50 / 100 last lines |
+| Rotation | standard `logrotate`, separate configuration for the daemon journal and two Xray files, daily run |
+| Directives | `daily` + `minsize <threshold>M`; `size` is not used so as not to override the daily interval |
+| Threshold | fixed 1 MB for each of the three files — `vpnmanager.log`, `xray/access.log`, `xray/error.log` (O-2, 29.11.2026); the user does not change the threshold |
+| Reading parameters | `get_rotation` — read-only; `set_rotation` is absent from the API and LuCI |
+| Threshold strictness | the threshold is a rotation trigger condition, not a strict maximum: with `daily` + `minsize` a file may grow beyond 1 MB until the next daily check; peak RAM consumption is not measured (W-15) |
+| Archive | exactly one compressed copy per file; replaced on the next rotation |
+| Mode | `copytruncate`; Xray is not restarted |
+| Manual cleanup | absent; no separate log-deletion button |
+| Rotation error | recorded in diagnostics; not turned into a critical Xray error; the original log is not damaged, Xray is not stopped |
 
-Диагностика может показать время последнего запуска ротации и результат, но это не состояние сервиса. Системные логи OpenWrt (`logread`), лента событий приложения и прочие логи в UI v1 не выводятся.
+Diagnostics may show the time of the last rotation run and its result, but that is not a service state. OpenWrt system logs (`logread`), the application event feed and other logs are not shown in the v1 UI.
 
-### 7.1 Приватность логов и диагностического экспорта
+### 7.1 Privacy of logs and diagnostic export
 
-| Артефакт | Что содержит | Правило |
+| Artifact | What it contains | Rule |
 |---|---|---|
-| `access.log` | адреса и домены назначения, время, объём; при sniffing — извлечённые имена | просмотр последних строк в UI; в экспорт по умолчанию **не включается** |
-| `error.log` | ошибки Xray, адреса серверов, причины отказа | просмотр в UI; в экспорт включаются последние N строк |
-| Диагностический экспорт | снимок статуса и признаков, версия Xray и прошивки, конфигурация без секретов, результат ротации, последние строки `error.log` | только по явному действию пользователя, с предпросмотром и подтверждением |
-| Backup | конфигурация, включая секреты | отдельный артефакт с предупреждением; к диагностике не относится |
+| `access.log` | destination addresses and domains, time, volume; with sniffing — extracted names | viewing the last lines in the UI; **not included by default** in export |
+| `error.log` | Xray errors, server addresses, failure reasons | viewing in the UI; the last N lines are included in export |
+| Diagnostic export | snapshot of status and signs, Xray and firmware version, configuration without secrets, rotation result, last lines of `error.log` | only on explicit user action, with preview and confirmation |
+| Backup | configuration, including secrets | a separate artifact with a warning; not part of diagnostics |
 
-**Правила:**
+**Rules:**
 
-1. Автоматической отправки нет: ни расписания, ни сетевого получателя, ни «отправить разработчику».
-2. **Приложение не находится в цепочке записи** `access.log`/`error.log`: их пишет процесс Xray. Поэтому «маскирование до записи» относится только к артефактам, которые создаёт сам демон — аудит настроек, снимок статуса, текст ошибок приложения, поля экспорта. Сырые Xray-логи считаются чувствительными независимо от содержимого и приложением не переписываются.
-3. Маскирование при **отображении** и при **экспорте** — разные операции: показ ограничен объёмом последних строк, экспорт — составом (REQ-171).
-4. Маскирование IP-адресов **не удаляет доменные имена**. Если в экспорт попадают имена (из `access.log` или из текста ошибки), они удаляются или обобщаются отдельной операцией; нельзя считать «IP замаскирован» достаточной защитой.
-5. Пользователь видит состав экспорта до подтверждения и может отказаться.
-6. Экспорт не содержит `access.log` целиком и не превращается в скрытый журнал посещений. Полная анонимизация не обещается.
+1. No automatic sending: no schedule, no network recipient, no “send to developer”.
+2. **The application is not in the write chain** of `access.log`/`error.log`: they are written by the Xray process. Therefore “masking before writing” applies only to artifacts created by the daemon itself — settings audit, status snapshot, application error text, export fields. Raw Xray logs are sensitive regardless of content and are not rewritten by the application.
+3. Masking on **display** and on **export** are different operations: display is limited to the last lines, export is limited by composition (REQ-171).
+4. Masking IP addresses **does not remove domain names**. If names enter the export (from `access.log` or from error text), they are removed or generalized by a separate operation; “IP is masked” cannot be considered sufficient protection.
+5. The user sees the export composition before confirmation and may refuse.
+6. Export does not contain the whole `access.log` and does not become a hidden browsing log. Full anonymization is not promised.
 
-### 7.2 Состояния наблюдаемости и диагностики (OQ-14)
+### 7.2 Observability and diagnostics states (OQ-14)
 
-Диагностика различает следующие состояния; они не взаимозаменяемы:
+Diagnostics distinguishes the following states; they are not interchangeable:
 
-| Состояние | Условие | Что показывается |
+| State | Condition | What is shown |
 |---|---|---|
-| `strategy_selected` | стратегия сохранена и применена в конфигурации | выбранная стратегия и режим `auto`/`manual` |
-| `results_received` | API вернул непустой список, и в нём есть хотя бы одна свежая запись (это же условие даёт `observability.state=ok`, §7.2 п.3); свежесть остальных записей не предполагается | `alive`, `delay`, время проверки; устаревшие строки помечены отдельно |
-| `no_data` | API вернул пустой список | «Результатов ещё нет» (не «недоступен») |
-| `no_candidate` | среди **свежих** записей нет ни одного `alive` outbound подписки; устаревшие и отсутствующие записи в вердикт не входят (§7.2 п.5) | «Нет живых серверов» (наблюдение); не доказывает недоступность всех серверов, если часть данных устарела или отсутствует |
-| `fallback_expected` | `no_candidate` → ожидается срабатывание `fallbackTag` | «VPN-трафик, вероятно, идёт DIRECT/заблокирован» с пометкой «производное» |
-| `stale` | в списке нет ни одной свежей записи: для каждой `now − last_try_time > TTL` (формула §7.2 с учётом режима и `N`) | «Данные устарели» + время |
-| `api_error` | ошибка вызова gRPC при работающем Xray: `Unimplemented` (сервис не зарегистрирован), `DeadlineExceeded`/таймаут запроса | «Нет связи с интерфейсом наблюдаемости»; процесс Xray показывается отдельно |
+| `strategy_selected` | strategy is saved and applied in the configuration | selected strategy and mode `auto`/`manual` |
+| `results_received` | the API returned a non-empty list and it contains at least one fresh record (the same condition gives `observability.state=ok`, §7.2 item 3); freshness of the other records is not assumed | `alive`, `delay`, check time; stale rows are marked separately |
+| `no_data` | the API returned an empty list | “No results yet” (not “unavailable”) |
+| `no_candidate` | among **fresh** records there is no `alive` outbound of the subscription; stale and missing records do not enter the verdict (§7.2 item 5) | “No live servers” (observation); does not prove unavailability of all servers if part of the data is stale or missing |
+| `fallback_expected` | `no_candidate` → `fallbackTag` is expected to trigger | “VPN traffic is probably going DIRECT/blocked” with the mark “derived” |
+| `stale` | the list contains no fresh record: for every record `now − last_try_time > TTL` (formula §7.2 accounting for mode and `N`) | “Data is stale” + time |
+| `api_error` | gRPC call error with Xray running: `Unimplemented` (service not registered), `DeadlineExceeded`/request timeout | “No connection to the observability interface”; the Xray process is shown separately |
 
-Состояние `fallback_expected` не означает, что Xray действительно применил `fallbackTag`: выбранный outbound API не сообщает. Собственная проба и собственный failover для этих состояний не создаются.
+State `fallback_expected` does not mean that Xray actually applied `fallbackTag`: the selected outbound is not reported by the API. No own probe or own failover is created for these states.
 
-**Три разных отказа (U9-H2, отчёт №39).** Их нельзя смешивать:
+**Three different failures (U9-H2, report No. 39).** They must not be mixed:
 
-1. **Ошибка создания listener при старте Xray.** `net.ResolveTCPAddr` или `internet.ListenSystem` возвращают ошибку, `commander.Start` возвращает её, а `core.Instance.Start` прерывает запуск на первой ошибке feature. Xray **не запускается**; приложение получает ошибку запуска движка, состояние — `DEGRADED/ENGINE_DOWN`, откат на last-good по инвариантам §8.1. Это не `api_error` при работающем Xray.
-2. **Listener работает, но `ObservatoryService` не зарегистрирован** (например, опечатка в `api.services`). Xray работает, вызов `GetOutboundStatus` возвращает `Unimplemented`; публикуется `observability=error` с `error_code=unimplemented`. Отказ процесса Xray не объявляется.
-3. **Ошибка вызова RPC при работающем Xray** (таймаут, `DeadlineExceeded`). Публикуется `observability=error`; состояние процесса берётся из S2, а не из текста ошибки. `connection refused` сам по себе не классифицируется: сначала проверяется, запущен ли процесс; если нет — это `ENGINE_DOWN`.
+1. **Listener creation error on Xray startup.** `net.ResolveTCPAddr` or `internet.ListenSystem` returns an error, `commander.Start` returns it and `Instance.Start` aborts startup on the first feature error. Xray **does not start**; the application receives an engine-start failure, state is `DEGRADED/ENGINE_DOWN`, rollback to last-good follows the invariants of §8.1. This is not `api_error` with Xray running.
+2. **Listener works, but `ObservatoryService` is not registered** (for example a typo in `api.services`). Xray runs, `GetOutboundStatus` returns `Unimplemented`; `observability=error` is published with `error_code=unimplemented`. Xray process failure is not declared.
+3. **RPC call error with Xray running** (timeout, `DeadlineExceeded`). `observability=error` is published; process state is taken from S2, not from the error text. `connection refused` by itself is not classified: first it is checked whether the process is running; if not, it is `ENGINE_DOWN`.
 
-**Свежесть данных (U9-H2).** Свежесть считается по `last_try_time` (время последней попытки), а не по `last_seen_time` (время последнего успеха). Запись свежая, если `now − last_try_time ≤ TTL`, где `TTL = T_cycle + grace`. Оценка интервала между двумя обновлениями одной и той же записи: при `enableConcurrency: true` — `T_cycle ≤ probeInterval + 2 × max_probe_time`; при `false` — `T_cycle ≤ N × (probeInterval + max_probe_time)`, где `N` — число outbound, фактически попавших в выборку `HandlerSelector.Select` после префиксного сопоставления `subjectSelector` (а не число литеральных элементов массива), `max_probe_time` — расчётная верхняя граница времени одной пробы (не поле конфигурации): в v26.9.9 `http.Client.Timeout` — константа 5 с, она ограничивает весь запрос вместе с TLS-handshake, поэтому `TLSHandshakeTimeout` не прибавляется (№18 §7.2.1). `grace` — утверждённое проектное значение **2 с**: до 1 с покрывает усечение секундного `last_try_time`, остаток — начальный запас на накладные расходы выполнения и планировщика. Это проектное значение, а не измеренная характеристика целевой сборки (§8.2, сценарий 135). Запись с `last_try_time = 0` относится к `no_data`, а не к `stale`. Числа из формулы не подставляются как утверждённые: `probeInterval` берётся из конфигурации, `N` — из состава selector.
+**Data freshness (U9-H2).** Freshness is computed from `last_try_time` (time of the last attempt), not `last_seen_time` (time of the last success). A record is fresh if `now − last_try_time ≤ TTL`, where `TTL = T_cycle + grace`. Estimate of the interval between two updates of the same record: with `enableConcurrency: true` — `T_cycle ≤ probeInterval + 2 × max_probe_time`; with `false` — `T_cycle ≤ N × (probeInterval + max_probe_time)`, where `N` is the number of outbound actually included in the `HandlerSelector.Select` sample after prefix matching of `subjectSelector` (not the number of literal array elements), `max_probe_time` is the calculated upper bound of one probe's time (not a configuration field): in v26.11.9 `http.Client.Timeout` is a 5 s constant covering the whole request together with TLS handshake, so `TLSHandshakeTimeout` is not added (No. 18 §7.2.1). `grace` is the approved design value **2 s**: up to 1 s covers truncation of the second-level `last_try_time`, the remainder is the initial margin for execution and scheduler overhead. This is a design value, not a measured characteristic of the target build (§8.2, scenario 135). A record with `last_try_time = 0` is treated as `no_data`, not `stale`. The numbers from the formula are not substituted as approved: `probeInterval` is taken from configuration, `N` from the selector composition.
 
-**Почему множитель 2 (U9-H3).** В конкурентном режиме все пробы цикла запускаются одновременно, Observer ждёт завершения последней, затем выполняет `Sleep(probeInterval)`. Один и тот же outbound в цикле k может завершиться первым, а в цикле k+1 — последним, поэтому расстояние между двумя его обновлениями не превосходит `probeInterval + 2 × max_probe_time`. Прежняя оценка `probeInterval + max_probe_time` была нижней границей, а не верхней, и не могла служить основанием TTL. В последовательном режиме пауза выполняется после каждой пробы, включая последнюю, поэтому цикл равен сумме длительностей и `N` пауз. Обе оценки — верхние границы для настроенных параметров, а не измеренные значения.
+**Why the factor 2 (U9-H3).** In concurrent mode all probes of the cycle are started simultaneously, the Observer waits for the last to finish, then performs `Sleep(probeInterval)`. The same outbound in cycle k may finish first and in cycle k+1 last, so the distance between its two updates does not exceed `probeInterval + 2 × max_probe_time`. The previous estimate `probeInterval + max_probe_time` was a lower bound, not an upper bound, and could not serve as a TTL basis. In sequential mode the pause is performed after each probe, including the last, so the cycle equals the sum of durations and `N` pauses. Both estimates are upper bounds for the configured parameters, not measured values.
 
-**`max_probe_time` (уточнено пост-ревью U9-H3).** Это **расчётное обозначение** верхней границы времени одной пробы, а не настройка конфигурации Xray. В проверенной версии v26.9.9 (`app/observatory/observer.go`) клиент пробы создаётся с `http.Client.Timeout` = 5 с и `TLSHandshakeTimeout` = 5 с; полей конфигурации для управления этими значениями нет. `Client.Timeout` охватывает весь запрос, включая TLS-handshake, поэтому два значения по 5 с не складываются; редиректы не выполняются (`ErrUseLastResponse`). Граница 5 с — свойство исходника проверенной версии, а не гарантия целевой сборки: фактическое время одной пробы на ней подтверждается отдельно `[Т]`. Численное значение в документации не назначается.
+**`max_probe_time` (clarified after U9-H3 review).** This is a **calculated designation** of the upper bound of one probe's time, not an Xray configuration setting. In the checked version v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` (`app/observatory/observer.go`) the probe client is created with `http.Client.Timeout` = 5 s and `TLSHandshakeTimeout` = 5 s; there are no configuration fields to control these values. `Client.Timeout` covers the whole request, including TLS handshake, so the two 5 s values are not added; redirects are not performed (`ErrUseLastResponse`). The 5 s bound is a property of the checked source version, not a guarantee of the target build: the actual time of one probe on it is confirmed separately [Т]. No numeric value is assigned in the documentation.
 
-**Строгость оценок и `grace` (уточнено пост-ревью U9-H3).** Формулы `T_cycle` — расчётные верхние оценки при принятых timeout-предпосылках, а не строгие гарантии реального времени. Исходники не задают конечной верхней границы накладных расходов планировщика: задержки запуска goroutine, `Select` и смежных операций добавляют время к оценке. Кроме того, `last_try_time` хранится как Unix timestamp в секундах, поэтому усечение способно занизить вычисленный возраст записи примерно до одной секунды. Отсюда требования к `grace`: он должен покрывать (1) погрешность секундного timestamp — не менее одной секунды, (2) накладные расходы целевой сборки, (3) иной подтверждённый запас, необходимый для безопасного определения свежести. Утверждённое значение — **2 с** (`grace = 2s`): из них до 1 с покрывает timestamp-погрешность, остаток — запас на накладные расходы. Формулы с этим значением остаются расчётными верхними оценками, а не строгими гарантиями реального времени; измерениями целевой сборки значение не подтверждено. Если измеренные на AX3000T накладные расходы сверх timestamp-погрешности превысят оставшийся запас, значение не меняется агентом: владельцу готовится отдельное предложение с результатами измерения (REQ-168, сценарий 135).
+**Strictness of estimates and `grace` (clarified after U9-H3 review).** The `T_cycle` formulas are calculated upper estimates under the accepted timeout assumptions, not strict real-time guarantees. The sources do not set a finite upper bound on scheduler overhead: goroutine startup delay, `Select` and related operations add time to the estimate. In addition, `last_try_time` is stored as a Unix timestamp in seconds, so truncation can understate the computed age of a record by roughly one second. Hence the requirements for `grace`: it must cover (1) the second-level timestamp error — at least one second, (2) target-build overhead, (3) any other confirmed margin needed for safe freshness determination. The approved value is **2 s** (`grace = 2s`): of these up to 1 s covers the timestamp error, the remainder is margin for overhead. The formulas with this value remain calculated upper estimates, not strict real-time guarantees; the value is not confirmed by target-build measurements. If the overhead measured on AX3000T beyond the timestamp error exceeds the remaining margin, the value is not changed by the agent: a separate proposal with measurement results is prepared for the owner (REQ-168, scenario 135).
 
-**Эффективный `probeInterval` (уточнено пост-ревью U9-H3).** В v26.9.9 при нулевом `ProbeInterval` Observer использует `sleepTime = 10s` (`app/observatory/observer.go`, `background()`); при заданном значении берётся оно. Поэтому расчёт TTL обязан использовать эффективный интервал из конфигурации, а не предполагать, что значение по умолчанию равно 300 с. U9 задаёт `probeInterval: "300s"` явно (REQ-131): отсутствие явного значения считается несоответствием конфигурации, а не поводом принять 10 с за расчётный интервал.
+**Effective `probeInterval` (clarified after U9-H3 review).** In v26.11.9, on zero `ProbeInterval` the Observer uses `sleepTime = 10s` (`app/observatory/observer.go`, `background()`); on a given value it uses that value. Therefore TTL calculation must use the effective interval from configuration and must not assume the default equals 300 s. U9 sets `probeInterval: "300s"` explicitly (REQ-131): absence of an explicit value is a configuration non-conformance, not a reason to accept 10 s as the calculated interval.
 
-**Смешанная свежесть (U9-H3).** Свежесть оценивается **по каждой записи отдельно**, по её собственному `last_try_time`; агрегированного «свежего списка» не существует. Правила:
+**Mixed freshness (U9-H3).** Freshness is assessed **per record**, by its own `last_try_time`; there is no aggregated “fresh list”. Rules:
 
-1. Запись отсутствует или `last_try_time = 0` → `no_data` для этого outbound, а не `stale`. Значение `0` в нормальной работе v26.9.9 не возникает (поле пишется при каждой пробе) и трактуется как защитная проверка некорректного/неинициализированного состояния.
-2. `now − last_try_time ≤ TTL` → запись свежая (`fresh: true`); иначе — устаревшая (`fresh: false`), независимо от `alive`.
-3. `observability.state = ok` — в списке есть хотя бы одна свежая запись; `stale` — список непустой, но свежих записей нет; `no_data` — список пуст; `error` — вызов API не удался.
-4. Список не объявляется свежим целиком из-за одной свежей записи и не объявляется устаревшим целиком, если часть записей свежая: устаревшие строки помечаются по отдельности, сводка показывает, что часть данных устарела.
-5. Доступность (`no_candidate`, `fallback_expected`) вычисляется **только по свежим записям**. Устаревшая запись не считается ни `alive`, ни мёртвой — она исключается из вердикта. Если свежих записей нет, вердикт доступности не публикуется.
-6. `delay = 99999999` — сентинел «задержка не измерена», а не измерение: в UI не показывается как задержка и не участвует в сравнении.
-7. Новых внешних статусов не вводится: смешанное состояние выражается существующими полями (`state` и `fresh` в каждой записи). Отдельный агрегат «частично устарело» менял бы утверждённую семантику интерфейса и без решения владельца не вводится.
+1. A record is absent or `last_try_time = 0` → `no_data` for that outbound, not `stale`. Value `0` does not normally arise in v26.11.9 (the field is written on every probe) and is treated as a protective check of an incorrect/uninitialized state.
+2. `now − last_try_time ≤ TTL` → the record is fresh (`fresh: true`); otherwise it is stale (`fresh: false`), regardless of `alive`.
+3. `observability.state = ok` — the list contains at least one fresh record; `stale` — the list is non-empty but has no fresh records; `no_data` — the list is empty; `error` — the API call failed.
+4. The list is not declared fresh as a whole because of one fresh record and is not declared stale as a whole if part of the records is fresh: stale rows are marked individually, the summary shows that part of the data is stale.
+5. Availability (`no_candidate`, `fallback_expected`) is computed **only from fresh records**. A stale record is counted neither as `alive` nor as dead — it is excluded from the verdict. If there are no fresh records, the availability verdict is not published.
+6. `delay = 99999999` is a sentinel “delay not measured”, not a measurement: it is not shown in the UI as a delay and does not participate in comparison.
+7. No new external statuses are introduced: a mixed state is expressed through existing fields (`state` and `fresh` in each record). A separate aggregate “partially stale” would change the approved interface semantics and is not introduced without an owner decision.
 
 ---
 
-## 8. Загрузка, восстановление и деградация при старте
+## 8. Startup, recovery and degradation on start
 
-1. **Старт системы.** `intent` читается из `settings.json`. При `disabled` сервис не запускается: `DISABLED_BY_USER`. При `enabled` — `STARTING`.
-2. **Проверка конфигурации.** Невалидная конфигурация не применяется: сервис остаётся `DISABLED_BY_USER` (если VPN не был включён) либо `DEGRADED/CONFIG_STALE` с указанием причины.
-3. **Старт Xray.** `xray run -test`, затем запуск единственным launcher внутри Xray Manager (Xray — дочерний процесс `vpnmand`, а не отдельная procd-служба; №52 §8.3). Неудача запуска → `DEGRADED/ENGINE_DOWN`; политика не удаляется; попытка отката на last-good описана в §8.2 и не объявляется успешной только по факту восстановления файла.
-4. **Первые результаты Observatory.** До первого цикла сервис остаётся `ACTIVE` с диагностической пометкой `COLD_START`; собственной блокировки трафика до проверки нет. Через API это видно как пустой список (`observability=no_data`), что не равно ошибке API. Для `leastPing`/`leastLoad` пригодных результатов в этом окне нет, поэтому применяется `fallbackTag`: при `direct_on_failure=true` VPN-предназначенный трафик до первого цикла идёт DIRECT. Это известное следствие конфигурации, а не подтверждённая защищённая работа VPN (№18 §7.2, сценарий 116).
-5. **Восстановление после сбоя демона.** procd перезапускает демон; правила и конфигурация сохраняются; состояние пересчитывается по признакам.
-6. **После перезагрузки** VPN не включается сам, если пользователь его выключил; `temp_direct` с истёкшим `expires` не восстанавливается.
-7. **Все серверы недоступны** → `FALLBACK_DIRECT` или `FALLBACK_BLOCK` по `direct_on_failure` (§3). Это модельный переход: приложение не пересчитывает доступность самостоятельно — ожидаемое состояние вычисляется по свежим данным Observatory (OQ-14 B), а факт применения `fallbackTag` не наблюдается (§3.1).
+1. **System start.** `intent` is read from `settings.json`. With `disabled` the service is not started: `DISABLED_BY_USER`. With `enabled` — `STARTING`.
+2. **Configuration check.** Invalid configuration is not applied: the service remains `DISABLED_BY_USER` (if VPN was not enabled) or `DEGRADED/CONFIG_STALE` with the reason given.
+3. **Xray start.** `xray run -test`, then launch through the single launcher inside Xray Manager (Xray is a child process of `vpnmand`, not a separate procd service; No. 52 §8.3). Start failure → `DEGRADED/ENGINE_DOWN`; policy is not removed; the attempt to roll back to last-good is described in §8.2 and is not declared successful merely because the file was restored.
+4. **First Observatory results.** Until the first cycle the service remains `ACTIVE` with the diagnostic mark `COLD_START`; there is no own traffic blocking before the check. Through the API this is visible as an empty list (`observability=no_data`), which is not an API error. For `leastPing`/`leastLoad` there are no suitable results in this window, so `fallbackTag` applies: with `direct_on_failure=true` VPN-intended traffic goes DIRECT until the first cycle. This is a known consequence of the configuration, not confirmed protected VPN operation (No. 18 §7.2, scenario 116).
+5. **Recovery after daemon failure.** procd restarts the daemon; rules and configuration are preserved; state is recomputed from signs.
+6. **After reboot** VPN is not enabled by itself if the user disabled it; `temp_direct` with expired `expires` is not restored.
+7. **All servers unavailable** → `FALLBACK_DIRECT` or `FALLBACK_BLOCK` by `direct_on_failure` (§3). This is a model transition: the application does not recompute availability by itself — the expected state is computed from fresh Observatory data (OQ-14 B), and the fact of applying `fallbackTag` is not observed (§3.1).
 
-### 8.1 Инварианты рестарта и восстановления
+### 8.1 Invariants of restart and recovery
 
-1. **Один экземпляр (U9-H3).** Одновременно работает только один управляемый экземпляр Xray; старый процесс останавливается до запуска нового; параллельный запуск двух экземпляров недопустим. procd управляет **одним** instance `vpnmand`; Xray — дочерний процесс `vpnmand`, запускаемый единственным launcher, и не дублирует правила (решение владельца Q-2, 29.11.2026; №52 §8.3). **Основание:** listener Xray ставит `SO_REUSEPORT` (подтверждено v26.9.9: `transport/internet/system_listener.go` вызывает `setReusePort`, `transport/internet/sockopt_linux.go` устанавливает `SO_REUSEPORT`), поэтому занятость порта не является надёжной защитой от второго экземпляра: при том же эффективном UID второй процесс может успешно занять тот же `127.0.0.1:<порт>`, и ядро распределит входящие gRPC-соединения между процессами. Проверка «порт свободен» сама по себе не доказывает отсутствие гонки, а наличие второго listener с `SO_REUSEPORT` не является безопасным способом совместного использования порта. **Контракт блокировки утверждён владельцем 27.11.2026 (решение №4):** единственный launcher открывает `/var/run/vpn-manager/xray.lock` и берёт `flock(LOCK_EX | LOCK_NB)`; запуск разрешён только после успешного захвата; при конфликте второй экземпляр не стартует, работающий не завершается; дескриптор с блокировкой не помечается `FD_CLOEXEC` и переживает `execve`, поэтому блокировка удерживается всё время жизни Xray; ядро освобождает её после закрытия последнего дескриптора. PID-файл — только диагностика: он не является блокировкой и не доказывает жизнь процесса. procd управляет одним instance, но сам факт одного instance singleton не гарантирует. Сохранение FD через exec, удержание блокировки Go-процессом, права `/var/run/vpn-manager` и отсутствие обходных путей запуска проверяются технически [`[Т]`], сценарии 137, 142–146, 150–152.
-2. **Идемпотентность правил.** Правила принадлежат одной таблице и цепочкам проекта; повторное применение заменяет их, а не добавляет вторые. Проверка — счётчики правил до и после [Т].
-3. **Рестарт Xray не снимает политику.** При мёртвом listener пакеты отбрасываются (fail-closed), а не уходят DIRECT [Т], сценарий 107.
-4. **Last-good.** Последняя применённая конфигурация хранится на Flash; демон читает её при старте, а не собирает заново из частичных данных. Файл last-good — это сохранённая конфигурация, а не подтверждение работающего движка (§8.2).
-5. **`intent` — единственный источник решения** «включено/выключено». Рестарт не меняет `intent` и не включает VPN, выключенный пользователем.
-6. **Прерванная операция** помечается `interrupted`; побочных применений и «догадок» о завершении нет.
-7. **`EMERGENCY_DIRECT` — только явный latch** при инфраструктурном отказе, включаемый отдельным аварийным действием. Падение Xray, отказ запуска и неудачный откат на last-good сами по себе DIRECT не дают: состояние остаётся `DEGRADED/ENGINE_DOWN`, политика перехвата сохраняется (§8.2, REQ-169).
-8. Сохранность трафика в окне рестарта **не гарантируется** и не заявляется без сценария 107.
+1. **Single instance (U9-H3).** Only one managed Xray instance runs at a time; the old process is stopped before a new one starts; parallel launch of two instances is not allowed. procd manages **one** `vpnmand` instance; Xray is a child process of `vpnmand`, launched by the single launcher, and does not duplicate rules (owner decision Q-2, 29.11.2026; No. 52 §8.3). **Basis:** the Xray listener sets `SO_REUSEPORT` (confirmed in v26.11.9: `transport/internet/system_listener.go` calls `setReusePort`, `transport/internet/sockopt_linux.go` sets `SO_REUSEPORT`), so port occupancy is not a reliable protection against a second instance: with the same effective UID a second process may successfully occupy the same `127.0.0.1:<port>`, and the kernel distributes incoming gRPC connections between processes. Checking “the port is free” by itself does not prove absence of a race, and the presence of a second listener with `SO_REUSEPORT` is not a safe way to share a port. **The lock contract was approved by the owner on 27.11.2026 (decision No. 4):** the single launcher opens `/var/run/vpn-manager/xray.lock` and takes `flock(LOCK_EX | LOCK_NB)`; launch is allowed only after successful acquisition; on conflict the second instance does not start and the running one is not terminated; the descriptor with the lock is not marked `FD_CLOEXEC` and survives `execve`, so the lock is held for the whole Xray lifetime; the kernel releases it after the last descriptor is closed. The PID file is diagnostics only: it is not a lock and does not prove the process is alive. procd manages one instance, but the fact of a single instance is not guaranteed by singleton alone. Preservation of the FD through exec, holding the lock by the Go process, permissions of `/var/run/vpn-manager` and absence of bypass launch paths are checked technically [`[Т]`], scenarios 137, 142–146, 150–152.
+2. **Idempotence of rules.** Rules belong to one table and the project's chains; reapplying replaces them rather than adding duplicates. Verification — rule counters before and after [Т].
+3. **Xray restart does not remove policy.** With a dead listener packets are dropped (fail-closed), not sent DIRECT [Т], scenario 107.
+4. **Last-good.** The last applied configuration is stored on Flash; the daemon reads it on startup instead of rebuilding from partial data. The last-good file is a saved configuration, not proof of a working engine (§8.2).
+5. **`intent` is the single source of the decision** “enabled/disabled”. A restart does not change `intent` and does not enable a VPN disabled by the user.
+6. **An interrupted operation** is marked `interrupted`; there are no side effects or “guesses” about completion.
+7. **`EMERGENCY_DIRECT` is only an explicit latch** on infrastructure failure, enabled by a separate emergency action. Xray crash, start failure and failed rollback to last-good by themselves do not give DIRECT: the state remains `DEGRADED/ENGINE_DOWN`, interception policy is preserved (§8.2, REQ-169).
+8. Traffic preservation in the restart window **is not guaranteed** and is not claimed without scenario 107.
 
-### 8.2 Отказ запуска Xray и неудачный откат на last-good (U9-H3)
+### 8.2 Xray start failure and failed rollback to last-good (U9-H3)
 
-Разделяются восемь сущностей, которые нельзя смешивать:
+Eight entities that must not be mixed:
 
-| № | Что | Чем подтверждается |
+| No. | What | Confirmed by |
 |---|---|---|
-| 1 | Last-good-конфигурация на Flash | файл last-good, `config_state` |
-| 2 | Попытка запуска новой конфигурации | транзакция apply, `xray run -test`, запуск через launcher (§8.1 п.1) |
-| 3 | Ошибка запуска процесса Xray | отсутствие процесса, код завершения и лог Xray, наблюдение procd |
-| 4 | Попытка восстановления last-good | повторное применение файла last-good и повторный запуск |
-| 5 | Повторный отказ при той же внешней причине | тот же занятый `api.listen` → та же ошибка |
-| 6 | Состояние `ENGINE_DOWN` | S2: процесса нет при `intent=enabled` |
-| 7 | Поведение procd | respawn по настройкам init-скрипта; число и интервал попыток не назначаются произвольно |
-| 8 | Сохранение сетевой политики | правила, `ip rule`, route остаются; незапланированного DIRECT нет |
+| 1 | Last-good configuration on Flash | last-good file, `config_state` |
+| 2 | Attempt to start a new configuration | apply transaction, `xray run -test`, launch through the launcher (§8.1 item 1) |
+| 3 | Xray process start error | absence of process, exit code and Xray log, detection by Xray Manager/launcher (see §52 §7–§8); procd does not directly observe child Xray |
+| 4 | Attempt to restore last-good | reapplication of the last-good file and repeated launch |
+| 5 | Repeated failure for the same external reason | the same occupied `api.listen` → the same error |
+| 6 | State `ENGINE_DOWN` | S2: no process with `intent=enabled` |
+| 7 | procd behavior | respawn according to init-script settings; the number and interval of attempts are not assigned arbitrarily |
+| 8 | Preservation of network policy | rules, `ip rule`, route remain; no unplanned DIRECT |
 
-**Инварианты:**
+**Invariants:**
 
-1. Последняя действующая защитная политика не удаляется из-за того, что Xray не запустился.
-2. VPN-предназначенный трафик не переключается в DIRECT молча: при `direct_on_failure=false` сохраняется отказ (мёртвый listener либо `blackhole`), при `true` переход в DIRECT возможен только как следствие конфигурации `fallbackTag`, а не как действие демона при откате.
-3. Last-good не обязан восстановиться: если он использует тот же занятый `api.listen`, повторная попытка даёт ту же ошибку. Успехом отката считается только подтверждённый запуск, а не запись файла.
-4. Запись last-good на диске не является подтверждением работающего движка: `config_state=Applied` не делает сервис `ACTIVE`.
-5. Отсутствие процесса Xray обнаруживается способом, подтверждённым архитектурой (S2: procd/ubus и проверка процесса), а не текстом ошибки API.
-6. Пока процесса нет, отказ не публикуется как `api_error`: `observability` не является ошибкой вызова API при отсутствующем движке.
-7. Повторные попытки ограничены утверждённой конфигурацией `respawn 3600 5 5`: `threshold = 3600` с, `timeout = 5` с, `retry = 5`. При серии быстрых отказов (меньше 3600 с работы) допускается до пяти повторных запусков с задержкой 5 с; шестой быстрый отказ прекращает автоматический respawn (событие `instance.fail`), сервис остаётся остановленным, состояние — `DEGRADED/ENGINE_DOWN`, политика сохранена, DIRECT не включается, причина и факт исчерпания лимита видимы, дальнейшее восстановление — только явным действием. Непрерывная работа не менее 3600 с сбрасывает счётчик. `retry = 0` (неограниченные повторы) не используется. Это ограниченный цикл, а не бесконечная серия apply/rollback. Доставка приложению причины исходного отказа и факта `instance.fail` штатными средствами target-сборки — техническая проверка `[Т]`; автоматическое получение исходной ошибки `commander.Start` не утверждается.
+1. The last effective protective policy is not removed because Xray did not start.
+2. VPN-intended traffic is not switched to DIRECT silently: with `direct_on_failure=false` the failure is preserved (dead listener or `blackhole`), with `true` transition to DIRECT is possible only as a consequence of the `fallbackTag` configuration, not as an action of the daemon during rollback.
+3. Last-good is not obliged to be restored: if it uses the same occupied `api.listen`, a repeated attempt gives the same error. Rollback success is counted only as a confirmed launch, not as writing the file.
+4. The last-good file on disk is not proof of a working engine: `config_state=Applied` does not make the service `ACTIVE`.
+5. Absence of the child Xray process is determined through Xray Manager/launcher and the child-process observation provided by the contract, not through procd (which manages only `vpnmand`) and not by API error text. The procd state of `vpnmand` and the state of child Xray are different entities (Q-2, D-16).
+6. While the process is absent, the failure is not published as `api_error`: `observability` is not an API call error when the engine is absent.
+7. Repeated attempts are limited by the approved `respawn 3600 5 5` configuration, which applies **only to `vpnmand` itself** under procd: `threshold = 3600` s, `timeout = 5` s, `retry = 5`. It is not a mechanism for restarting child Xray on initial start failure (§8.2) and is not applied to unexpected termination of an already running Xray (D-16, §8.3). On a series of fast failures (less than 3600 s of operation) up to five repeated launches with a 5 s delay are allowed; the sixth fast failure stops automatic respawn (event `instance.fail`), the service remains stopped, state is `DEGRADED/ENGINE_DOWN`, policy is preserved, DIRECT is not enabled, the reason and the fact of exhausting the limit are visible, further recovery is only by explicit action. Continuous operation of at least 3600 s resets the counter. `retry = 0` (unlimited retries) is not used. This is a limited cycle, not an infinite series of apply/rollback. Delivery of the failure reason to the application by standard means of the target build is a technical check [Т]; automatic receipt of the original `commander.Start` error is not asserted.
 
-**Ограничения `api.listen` (U9-H3).** Допустим только явный IPv4 loopback listener `127.0.0.1:<port>`: это внутренний gRPC-канал для локального доступа к Xray API, а не API приложения. Генератор обязан отклонять пустое значение, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, LAN/WAN-адрес, unix socket (`/path`, `@name`), некорректный порт и список сервисов, отличный от ровно одного `ObservatoryService` (№21 §4.2 п.1, п.9; REQ-168). Дополнительные inbound, HTTP API, dokodemo-door и отдельная маршрутизация для `api` не создаются.
+**`api.listen` limitations (U9-H3).** Only an explicit IPv4 loopback listener `127.0.0.1:<port>` is allowed: this is an internal gRPC channel for local access to the Xray API, not an application API. The generator must reject an empty value, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, LAN/WAN address, unix socket (`/path`, `@name`), invalid port and a service list different from exactly one `ObservatoryService` (No. 21 §4.2 item 1, item 9; REQ-168). No additional inbound, HTTP API, dokodemo-door or separate routing for `api` is created.
 
-**Дедлайн gRPC (решение владельца №1, 27.11.2026).** Каждый вызов `GetOutboundStatus` выполняется с дедлайном **2 с** на весь RPC, с автоматическими повторами одного вызова не повторяется. Истечение дедлайна даёт `deadline_exceeded`, не означает остановку процесса Xray и не смешивается с `engine_down`: состояние процесса определяется отдельно от успешности gRPC API (№12 §4.1, REQ-168, сценарии 141–142).
+**gRPC deadline (owner decision No. 1, 27.11.2026).** Each `GetOutboundStatus` call is executed with a deadline of **2 s** for the whole RPC, with no automatic retries of one call. Expiry of the deadline gives `deadline_exceeded`, does not mean stopping the Xray process and is not mixed with `engine_down`: process state is determined separately from successful gRPC API (No. 12 §4.1, REQ-168, scenarios 141–142).
 
-**Как приложение узнаёт причину.** Возврат ошибки `commander.Start` внутри процесса Xray и завершение внешнего процесса — разные события. Xray — дочерний процесс `vpnmand` (Q-2), поэтому демон получает код завершения и может читать `stdout`/`stderr` дочернего процесса; исходная ошибка `commander.Start` при этом остаётся внутри процесса Xray и напрямую через код возврата не передаётся. Точный механизм передачи причины (разбор лога, код возврата, отдельный канал) не определён и остаётся техническим параметром `[Т]`; утверждать, что ошибка `Start` доставляется приложению, нельзя.
+**How the application learns the reason.** Return of the `commander.Start` error inside the Xray process and termination of the external process are different events. Xray is a child process of `vpnmand` (Q-2), so the daemon receives the exit code and can read the child process's `stdout`/`stderr`; the original `commander.Start` error remains inside the Xray process and is not passed directly through the exit code. The exact mechanism of passing the reason (log parsing, exit code, separate channel) is not defined and remains a technical parameter [Т]; it cannot be asserted that the `Start` error is delivered to the application.
+
+### 8.3 Unexpected termination of the child Xray process while `vpnmand` is running (D-16)
+
+**Scenario (D-16, 2026-12-02):** an already running Xray terminated unexpectedly, `vpnmand` remains running.
+
+**States before the event:** `ACTIVE` (vpnmand + xray), policy applied, `intent=enabled`.
+
+**Event:** the child `xray` process terminated without a corresponding normal operation (not by a Stop/Disable command).
+
+**Transition (D-16):**
+
+```
+ACTIVE (vpnmand + xray) → unexpected xray exit → ACTIVE(vpnmand) + DEGRADED/ENGINE_DOWN
+```
+
+**Properties of the transition (D-16):**
+
+1. `vpnmand` remains running (same PID).
+2. procd instance `vpnmanager` does not terminate because of Xray crash.
+3. Xray Manager records the fact of unexpected termination and passes it to Core.
+4. Core moves the system to `DEGRADED/ENGINE_DOWN`.
+5. API/ubus remains available for diagnostics.
+6. The reason and exit code are available within the contractually provided scope.
+7. A new Xray is not started automatically (no retry, timer, watcher, recovery-triggered Start).
+8. The protective routing policy is preserved (fail-closed).
+9. VPN-intended traffic is not automatically switched to DIRECT.
+10. `intent` does not change to `disabled`.
+11. A new Xray is started only after an explicit administrative action.
+12. A second Xray is not created (singleton/lock).
+
+**What does NOT happen (D-16):**
+
+- `vpnmand` does not terminate.
+- procd does not restart `vpnmand` as a way to recover Xray.
+- No automatic retry/restart is performed.
+- `PROXY_FALLBACK_DIRECT` is not activated automatically.
+- `intent=enabled` is not reset.
+
+**Difference from other scenarios:**
+
+- Differs from initial Xray start failure (§8.2): there Xray was not started, here it was running and terminated.
+- Differs from normal stop: there termination is caused by an explicit command.
+- Differs from `vpnmand` crash (scenario No. 20 in No. 71): there the managing daemon terminates and procd performs respawn.
+- Differs from orphaned Xray (Q-8): there the parent died and Xray remained; here the parent is alive and Xray died.
+
+**Technical implementation questions (remain OPEN):**
+
+- By what mechanism ProcessManager detects child-process termination.
+- How the Wait/termination handler passes the event to Core.
+- How Core publishes `DEGRADED/ENGINE_DOWN`.
+- How the API reports the reason and exit code.
+- How a race between normal Stop and unexpected Exit is excluded.
+- How absence of automatic repeated Start is ensured.
+- How safe explicit administrative Start is performed.
 
 ---
 
-## 9. Адаптивное обновление UI (после измерений)
+## 9. Adaptive UI refresh (after measurements)
 
-Интервалы обновления статуса остаются **[Т]**: 2–5 с при открытом окне операции, 5 с на главной, 5–10 с на списках, 30–60 с в фоне. Значения подтверждаются измерением (W-13), а не назначаются окончательно.
+Status-refresh intervals remain **[Т]**: 2–5 s with an open operation window, 5 s on the main page, 5–10 s on lists, 30–60 s in the background. Values are confirmed by measurement (W-13), not assigned finally.
 
 ---
 
-## 10. Сводная таблица переходов (проверочная)
+## 10. Consolidated transition table (verification)
 
-| Из | Событие | В | Условие/примечание |
+| From | Event | To | Condition/note |
 |---|---|---|---|
-| `DISABLED_BY_USER` | включение пользователем | `STARTING` | `intent=enabled` |
-| `STARTING` | признаки в норме | `ACTIVE` | S2–S6 |
-| `STARTING` | таймаут | `DEGRADED` | `ENGINE_DOWN` / `POLICY_NOT_APPLIED` |
-| `ACTIVE` | нет доступных outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | вычисляется по данным Observatory (OQ-14 B); факт выбора Xray не наблюдается |
-| `ACTIVE` | нет доступных outbound, `direct_on_failure=false` | `FALLBACK_BLOCK` | то же |
-| `FALLBACK_DIRECT` | доступные outbound появились | `ACTIVE` | следующая пауза `probeInterval`; вычисляется, не наблюдается напрямую |
-| `FALLBACK_BLOCK` | доступные outbound появились | `ACTIVE` | то же |
-| `ACTIVE` | смена стратегии / ручной override / новая конфигурация | `APPLYING` | транзакция |
+| `DISABLED_BY_USER` | enable by user | `STARTING` | `intent=enabled` |
+| `STARTING` | signs normal | `ACTIVE` | S2–S6 |
+| `STARTING` | timeout | `DEGRADED` | `ENGINE_DOWN` / `POLICY_NOT_APPLIED` |
+| `ACTIVE` | no available outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | computed from Observatory data (OQ-14 B); Xray's actual selection is not observed |
+| `ACTIVE` | no available outbound, `direct_on_failure=false` | `FALLBACK_BLOCK` | same |
+| `FALLBACK_DIRECT` | available outbound appeared | `ACTIVE` | next `probeInterval` pause; computed, not observed directly |
+| `FALLBACK_BLOCK` | available outbound appeared | `ACTIVE` | same |
+| `ACTIVE` | strategy change / manual override / new configuration | `APPLYING` | transaction |
 | `APPLYING` | trial ok | `ACTIVE` | — |
 | `APPLYING` | trial fail | `ROLLING_BACK` | — |
-| `ROLLING_BACK` | last-good применён | `ACTIVE` | — |
-| `ROLLING_BACK` | last-good не применён | `DEGRADED` | `ENGINE_DOWN`; политика перехвата сохранена; причина неудачного отката зафиксирована; DIRECT автоматически не включается, last-good не объявляется восстановленным (§8.2, REQ-169) |
-| `ACTIVE` | WAN потерян | `WAN_DOWN` | серверы не виноваты |
-| `WAN_DOWN` | WAN восстановлен | `ACTIVE` | повторная проверка признаков |
-| `ACTIVE` | обслуживание | `MAINTENANCE` | политика не отменяется |
-| `MAINTENANCE` | выход, проверки ok | `ACTIVE` | — |
-| `MAINTENANCE` | выход, проверки fail | `DEGRADED` | — |
-| `ACTIVE` | выключение пользователем | `STOPPING` | `intent=disabled` |
-| `STOPPING` | процесс и правила сняты | `DISABLED_BY_USER` | — |
-| `STOPPING` | таймаут | `DEGRADED` | `RESIDUAL` |
-| любой | недостаточно признаков | `UNKNOWN` | не приравнивается к отказу |
+| `ROLLING_BACK` | last-good applied | `ACTIVE` | — |
+| `ROLLING_BACK` | last-good not applied | `DEGRADED` | `ENGINE_DOWN`; interception policy preserved; reason of failed rollback recorded; DIRECT not automatically enabled, last-good not declared restored (§8.2, REQ-169) |
+| `ACTIVE` | WAN lost | `WAN_DOWN` | servers are not guilty |
+| `WAN_DOWN` | WAN restored | `ACTIVE` | recheck signs |
+| `ACTIVE` | maintenance | `MAINTENANCE` | policy not cancelled |
+| `MAINTENANCE` | exit, checks ok | `ACTIVE` | — |
+| `MAINTENANCE` | exit, checks fail | `DEGRADED` | — |
+| `ACTIVE` | disable by user | `STOPPING` | `intent=disabled` |
+| `STOPPING` | process and rules removed | `DISABLED_BY_USER` | — |
+| `STOPPING` | timeout | `DEGRADED` | `RESIDUAL` |
+| any | insufficient signs | `UNKNOWN` | not equated to failure |
 
 ---
 
-## 11. Что не определено
+## 11. What is not defined
 
-1. Точная задержка обнаружения отказа сервера: зависит от положения отказа относительно цикла Observatory, времени HTTP-пробы (таймаут 5 с) и паузы 300 с; мгновенный failover не обещается.
-2. Поведение уже открытых соединений при переходе в `fallbackTag` и после восстановления серверов — техническая проверка [Т].
-3. Поведение `leastPing`/`leastLoad` до первых пригодных результатов наблюдения — [Т]. Для `leastLoad` подпись уточнена (OQ-15, вариант A): при стандартном Observatory выбор опирается на доступные данные задержки (№21 §4.4).
-4. Точная периодичность циклов — [Т]: 300 с описаны как пауза после набора проверок; верхняя оценка интервала обновления одной записи — `probeInterval + 2 × max_probe_time` (concurrent) и `N × (probeInterval + max_probe_time)` (sequential), §7.2.
-5. Параметры UI-обновления — измеряются.
-6. Наблюдаемость `FALLBACK_*` и доступности серверов — OQ-14, вариант B: источник gRPC `ObservatoryService` на loopback; факт выбора outbound и срабатывания `fallbackTag` API не сообщает (§3.1).
-7. Полнота перехвата и маршрут собственных подключений роутера — [Т], №23 §4.2.
+1. Exact delay of detecting server failure: depends on the position of the failure relative to the Observatory cycle, HTTP probe time (5 s timeout) and the 300 s pause; instant failover is not promised.
+2. Behavior of already open connections on transition to `fallbackTag` and after server recovery — technical check [Т].
+3. Behavior of `leastPing`/`leastLoad` before the first suitable observation results — [Т]. For `leastLoad` the label is clarified (OQ-15, variant A): with standard Observatory selection relies on available delay data (No. 21 §4.4).
+4. Exact cycle periodicity — [Т]: 300 s is described as a pause after a set of probes; the upper estimate of the interval of one record's update is `probeInterval + 2 × max_probe_time` (concurrent) and `N × (probeInterval + max_probe_time)` (sequential), §7.2.
+5. UI update parameters are measured.
+6. Observability of `FALLBACK_*` and server availability — OQ-14, variant B: source gRPC `ObservatoryService` on loopback; the API does not report the selected outbound or triggering of `fallbackTag` (§3.1).
+7. Completeness of interception and the route of the router's own connections — [Т], No. 23 §4.2.
 
-**Открытых архитектурных вопросов нет:** OQ-14 и OQ-15 закрыты 27.11.2026 (варианты B и A, №21 §4.3–§4.4). Остаются технические проверки [Т] (gRPC на целевой сборке, loopback-доступ, поля ответа) и прежние ограничения; спорные пункты U8 закрыты удалением функции либо переведены в технические проверки.
+**There are no open architectural questions:** OQ-14 and OQ-15 are closed on 27.11.2026 (variants B and A, No. 21 §4.3–§4.4). Technical checks [Т] remain (gRPC on the target build, loopback access, response fields) and previous limitations; disputed U8 points are closed by removal of functions or moved to technical checks.

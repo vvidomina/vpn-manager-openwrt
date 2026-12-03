@@ -2,6 +2,15 @@
 
 Status: audit complete (2026-12-01). The owner's decisions O-1, O-2, O-4, O-5 and O-6 were applied on 2026-12-02; O-3 is deferred. Implementation record and final measurements: §13.
 Date: 2026-12-01 (audit), 2026-12-02 (decisions applied).
+
+> **Current-state note (Task 77, 2026-12-02).** This report owns the `vpnmand`
+> build contract. Sections 1–12 describe the audit-time state and are historical
+> evidence; §13 is the accepted contract in force. `go 1.27.4` is the minimum
+> required toolchain, not a prohibition on newer toolchains. The host contract
+> (`CGO_ENABLED=0`, `-ldflags "-s -w"`, no `-trimpath`/`-buildvcs=false`) and
+> the cross contract (`CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0`,
+> `-trimpath -buildvcs=false`, `-ldflags "-s -w"`) are separate and must not be
+> conflated. Xray build configuration is out of scope and unchanged.
 Base: `main` @ `3576bfa42fe3c252293f0a94d21ac874ef0fea17` (`merge: integrate task 75 Storage and procd R3`).
 Branch: `task-76-build-flags-audit`.
 
@@ -15,7 +24,7 @@ Xray build configuration is **out of scope**. No Xray command, flag, version, so
 2. At audit time only the `cross` target carried flags. The `build` (host) target and the `all` aggregate carried none, so the host binary inherited the build environment — including `CGO_ENABLED`, which on a normal Linux host defaults to `1`. This was measured: `make build` on Linux produced a **dynamically linked** binary (`CGO_ENABLED=1`, `libc.so.6`), while the same source cross-built for arm64 is statically linked. Since O-1/O-2 the host target pins `CGO_ENABLED=0` and both targets apply `-s -w` (§13.1).
 3. `GOARM64=v8.0` is functionally **redundant**: Go documents `v8.0` as the default for `GOARCH=arm64`, and the audited build with `GOARM64` unset produced a **byte-identical** arm64 binary with the same build ID. It is harmless and self-documenting, and should be kept.
 4. `-trimpath` and `-buildvcs=false` are both **effective** and are the two settings that currently make the cross-build reproducible: two independent arm64 builds (Windows host toolchain and WSL Linux host toolchain, same Go 1.27.4) produced the same Go build ID, and no host filesystem path remains in the binary.
-5. The `CGO_ENABLED` discrepancy is resolved: `CGO_ENABLED=0` is the binding contract for `vpnmand` (`Makefile` `cross`, `AGENTS.md` §5.1, `analysis/52` §11.2). The `CGO_ENABLED=1` sentence in `analysis/52` §11.3 described the generic OpenWrt feed Go build mechanism and the abandoned cgo/`libubus` transport (variant A, superseded in task 66); it was **stale for `vpnmand`** and has been corrected. It remains true for the feed mechanism itself: an OpenWrt package that does not override the variable builds with `CGO_ENABLED=1`, so a future package recipe must set it to `0` explicitly.
+5. The `CGO_ENABLED` discrepancy is resolved: `CGO_ENABLED=0` is the binding contract for `vpnmand` (`Makefile` `cross`, `AGENTS.md` §5, `analysis/52` §11.2). The `CGO_ENABLED=1` sentence in `analysis/52` §11.3 described the generic OpenWrt feed Go build mechanism and the abandoned cgo/`libubus` transport (variant A, superseded in task 66); it was **stale for `vpnmand`** and has been corrected. It remains true for the feed mechanism itself: an OpenWrt package that does not override the variable builds with `CGO_ENABLED=1`, so a future package recipe must set it to `0` explicitly.
 6. `analysis/52` §11.3 also claimed version injection through `-X main.Version=...`. `main.Version` is a `const`, and the linker **silently ignores** `-X` for a constant: `go build -ldflags "-X main.Version=9.9.9"` succeeded, and the binary still printed `vpnmand 0.2.0-r3`. That statement was corrected to describe the actual state.
 7. At audit time there was no stripping, no custom build ID, no linker flags, no version injection, no `-tags` and no `-gcflags` for `vpnmand`; each changes binary size, debuggability or release metadata, so none was added without a decision. The owner has since accepted O-1 (`CGO_ENABLED=0` on the host target), O-2 (`-ldflags "-s -w"` on every `vpnmand` build) and O-4 (keep the default Go build ID), and O-5/O-6 were applied to `fmt-check` and `go.mod`; O-3 remains deferred. See §13.
 8. The default aggregate target `make all` runs `fmt-check` with `gofmt -l .`. On a Windows worktree with `core.autocrlf=true` it fails for every CRLF file (19 files, all in `internal/ubus`), even though the committed blobs are LF and the same check passes on Linux. This is a host-tooling defect of the check, not a formatting defect of the sources.
@@ -35,7 +44,7 @@ Recommended `vpnmand` build contract (details in §7): keep the `cross` recipe a
 | Build shell scripts | **no** | — | `stage1/collect.sh` is a read-only device survey over SSH, not a build script |
 | `go generate` / tool directives | **no** | — | No `//go:generate` in the tree |
 | `files/init.d/vpnmanager` | yes | n/a | Runtime/procd script; installs nothing, builds nothing |
-| Documentation with build descriptions | yes | n/a | `AGENTS.md` §5.1; `analysis/52-runtime-integration-plan.md` §11.1–§11.4; older reports 48–50, 61, 67–69, 75 |
+| Documentation with build descriptions | yes | n/a | `AGENTS.md` §5; `analysis/52-runtime-integration-plan.md` §11.1–§11.4; older reports 48–50, 61, 67–69, 75 |
 
 `make` is not installed in the Git Bash environment on the Windows working machine, so `Makefile` targets were executed in WSL2 Ubuntu 24.04, where `make` and `gcc` are present (`make` 4.x, `/usr/bin/gcc`). The Windows toolchain (`go1.27.4 windows/amd64`) was used for the direct `go build` comparisons.
 
@@ -69,7 +78,7 @@ The recipes in force after the owner's decisions (O-1, O-2, O-5) are listed in �
 
 | Setting | Where set | Build path | Effective? | Classification |
 |---|---|---|---|---|
-| `CGO_ENABLED=0` | `Makefile` `cross`; `AGENTS.md` §5.1; `analysis/52` §11.2 | cross only | yes — `go version -m` reports `CGO_ENABLED=0`, result is statically linked | **Required** for target builds (project contract, no `import "C"` anywhere) |
+| `CGO_ENABLED=0` | `Makefile` `cross`; `AGENTS.md` §5; `analysis/52` §11.2 | cross only | yes — `go version -m` reports `CGO_ENABLED=0`, result is statically linked | **Required** for target builds (project contract, no `import "C"` anywhere) |
 | `CGO_ENABLED` (host) | `Makefile` `build` (`CGO_ENABLED=0`, added under O-1) | `build`, `all` | yes — build info reports `CGO_ENABLED=0`; the Linux host binary is `statically linked` and `ldd` reports `not a dynamic executable` | **Required** by owner decision O-1 (§13.1); before O-1 it was inherited from the environment |
 | `GOOS=linux` | `Makefile` `cross` | cross | yes | **Required** |
 | `GOARCH=arm64` | `Makefile` `cross` | cross | yes | **Required** (Go name for OpenWrt `aarch64_cortex-a53`) |
@@ -123,14 +132,15 @@ The future OpenWrt package build is a **third** path: it is driven by the SDK's 
 
 ## 5. The `CGO_ENABLED` discrepancy and its resolution
 
-Statements found before this audit:
+Statements found before this audit. Quotations of the then-current Russian
+documents are given as translated excerpts, not as verbatim quotations:
 
 | Location | Statement | Status |
 |---|---|---|
 | `Makefile` `cross` | `CGO_ENABLED=0` | Implementation — authoritative |
-| `AGENTS.md` §5.1 | "`CGO_ENABLED=0` — действующий контракт сборки, подтверждённый `Makefile`" | Agrees with implementation |
-| `analysis/52` §11.2 | "Действующий контракт сборки — `CGO_ENABLED=0` … cgo, `CC`/`CXX` и `CGO_*` не требуются" | Agrees |
-| `analysis/52` §11.3 item 3 | "Флаги: `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (как в feed), `CGO_ENABLED=1`" | **Stale** — corrected |
+| `AGENTS.md` §5 | Translated excerpt: "`CGO_ENABLED=0` is the active build contract, confirmed by the `Makefile`" | Agrees with implementation |
+| `analysis/52` §11.2 | Translated excerpt: "The active build contract is `CGO_ENABLED=0` … cgo, `CC`/`CXX` and `CGO_*` are not required" | Agrees |
+| `analysis/52` §11.3 item 3 | Translated excerpt: "Flags: `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (as in the feed), `CGO_ENABLED=1`" | **Stale** — corrected |
 | `analysis/52` appendix A / §11.6 table | feed `golang-package.mk`: `CGO_ENABLED=1`, `-linkmode external` | True statement about the **feed mechanism**, not about `vpnmand` |
 
 Resolution:
@@ -147,7 +157,7 @@ Resolution:
 
 | Document | Claim | Agrees with implementation? |
 |---|---|---|
-| `AGENTS.md` §5.1 | `CGO_ENABLED=0` contract; no cgo/`libubus`; no package Makefile yet | yes (not edited — reserved for the next task) |
+| `AGENTS.md` §5 | `CGO_ENABLED=0` contract; no cgo/`libubus`; no package Makefile yet | yes (not edited — reserved for the next task) |
 | `analysis/52` §11.1–§11.2 | target `aarch64_cortex-a53`, SDK, `CGO_ENABLED=0`, reproduciblity outside SDK limited by Go version | yes |
 | `analysis/52` §11.3 items 3–4 | `CGO_ENABLED=1`, `-X main.Version` injection | **no** — corrected |
 | `analysis/52` §11.3.1 (Xray) | `CGO_ENABLED=0 … -ldflags "-s -w"` for Xray | out of scope; **not edited** |
@@ -155,7 +165,7 @@ Resolution:
 | `analysis/00-README.md` line 12 | `CGO_ENABLED=0` static builds; `-race` unavailable without cgo/gcc | yes |
 | Reports 48/49/50/61/67/68/69/75 | cross commands with `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 … -trimpath -buildvcs=false` | yes — match the current recipe |
 | `analysis/02` line 385 | suggests `-ldflags="-s -w"` for the daemon due to flash constraints | an unadopted suggestion, not a statement of fact; see §8 |
-| `analysis/44` §232, §274 | "`gofmt -l` пуст" | true on Linux/LF checkout; on a Windows/CRLF worktree the old `gofmt -l` check reported 19 phantom files (§8.1) — fixed under O-5 (§13.2) |
+| `analysis/44` §232, §274 | Translated excerpt: "`gofmt -l` is empty" | true on Linux/LF checkout; on a Windows/CRLF worktree the old `gofmt -l` check reported 19 phantom files (§8.1) — fixed under O-5 (§13.2) |
 | `analysis/52` §2.1 | `go 1.22` in the module table | corrected to `go 1.27.4` (O-6) |
 
 ---
@@ -193,7 +203,7 @@ Dispositions (2026-12-02): **O-1 accepted and implemented**; **O-2 accepted and 
 
 ### 7.3 Findings reported but not changed (out of audit scope)
 
-* `analysis/52` §11.3 item 2 still lists `DEPENDS:=+libubus +libubox +libblobmsg-json`, which contradicts §11.2 ("ABI `libubus`/`libubox` не используется"). This is a package-dependency statement, not a build flag; it needs an owner/architecture decision and was left untouched.
+* `analysis/52` §11.3 item 2 still lists `DEPENDS:=+libubus +libubox +libblobmsg-json`, which contradicts §11.2 (translated excerpt: "the `libubus`/`libubox` ABI is not used"). This is a package-dependency statement, not a build flag; it needs an owner/architecture decision and was left untouched.
 * The stale `schema.json`/data-file gap and other R3 items are unrelated to this audit.
 
 ---

@@ -1,8 +1,15 @@
 # №73. Сравнение вариантов сборки Xray для OpenWrt
 
+> **Document status (Task 77, 2026-12-02).** Historical technical study executed
+> on 2026-12-01. It records build measurements made before decision D-15 and is
+> **not** the current build authority: D-15 fixed the full unmodified upstream
+> Xray build, and the Minimal variant was rejected. Its Russian body is retained
+> unchanged until the historical translation pass (Task 78); this notice is the
+> authoritative current-status statement for the document.
+
 Дата: 01.12.2026.
 
-**Статус.** Техническое исследование завершено; вариант выбран владельцем. Решением D-15 (01.12.2026, №14 §12) принята только полная штатная upstream-сборка Xray; Minimal был экспериментом и **отвергнут**. Сравнение воспроизводимо в описанной среде. D-04, функциональный scope v1, UI, API, модели, валидаторы, lifecycle №72, APK packaging и основной код проекта не изменялись. Выбор зафиксирован документально: интеграция Xray в продукт, сборка Release APK и lifecycle не начинались. Тестовые APK не устанавливались на роутер, `sysupgrade`, `apk add/del` и сетевые изменения на AX3000T не выполнялись.
+**Исторический статус.** Техническое исследование завершено; вариант выбран владельцем. Решением D-15 (01.12.2026, №14 §12) принята только полная штатная upstream-сборка Xray; Minimal был экспериментом и **отвергнут**. Сравнение воспроизводимо в описанной среде. D-04, функциональный scope v1, UI, API, модели, валидаторы, lifecycle №72, APK packaging и основной код проекта не изменялись. Выбор зафиксирован документально: интеграция Xray в продукт, сборка Release APK и lifecycle не начинались. Тестовые APK не устанавливались на роутер, `sysupgrade`, `apk add/del` и сетевые изменения на AX3000T не выполнялись.
 
 ## 1. Цель и определения
 

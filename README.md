@@ -1,0 +1,74 @@
+# VPN Manager for OpenWrt
+
+VPN Manager is a VPN client manager for OpenWrt with a mobile-VPN-like user
+experience: add a subscription, start the VPN with one action, and let the
+product handle routing, the Xray engine and diagnostics without exposing
+OpenWrt internals.
+
+## Approved architecture
+
+The approved design is a single OpenWrt package built around a Go daemon
+(`vpnmand`), the full upstream Xray binary built by the project, a procd service
+and a LuCI interface. Traffic policy, storage, logging and lifecycle rules are
+defined by the project's normative documentation. Server selection uses the
+standard Xray balancer and observatory. DNS is the standard OpenWrt DNS
+configuration within the approved architecture; the project does not introduce
+its own DNS subsystem.
+
+## Planned product package
+
+The planned product package will contain, in one `vpnmanager` APK:
+
+- `vpnmand`, the Go daemon;
+- the project-built upstream Xray binary;
+- the procd init script;
+- the LuCI interface and the rpcd ACL;
+- the default configuration and log-rotation files.
+
+The package is planned to conflict with the external `xray-core` package and to
+retain its persistent data across `sysupgrade`. This describes the target
+delivery, not a built artifact.
+
+## Implementation status
+
+### Implemented and verified within its stated scope
+
+- The Go skeleton: project structure, configuration, lifecycle, logging and
+  unit tests.
+- The pure-Go ubus transport and the mandatory rpcd `session.access`
+  authorization with SID-only identity.
+- W-11 identity and ACL validation on a Xiaomi AX3000T.
+- The R3 persistent storage layer and the procd init script, on host and Linux
+  WSL2.
+- The `vpnmand` host and cross build contract.
+
+### Planned, not implemented or not verified
+
+- Xray integration: launcher, Xray Manager, generated configuration and
+  validation.
+- gRPC observability of the Xray observatory.
+- Network policy: nftables/fw4 rules, `ip rule`/`ip route`, fwmark, UDP
+  allowlist.
+- Release lifecycle scripts and the install manifest.
+- OpenWrt SDK/APK packaging, the `xray-core` package conflict and `sysupgrade`
+  retention.
+- procd lifecycle verification, Test Build, procd Integration Test, trial
+  operation and Release Candidate.
+
+No APK has been built, Xray is not integrated, and the product is not yet ready
+to install on a router as a finished package. See the internal overview for the
+exact status and open blockers.
+
+## Documentation
+
+Start with [`analysis/00-README.md`](analysis/00-README.md) — the authoritative
+internal project overview, status and document ownership map.
+
+- [`AGENTS.md`](AGENTS.md) — mandatory operating rules for contributors and agents.
+- [`analysis/14-stage2-decisions.md`](analysis/14-stage2-decisions.md) — decision register.
+- [`analysis/17-requirements-matrix.md`](analysis/17-requirements-matrix.md) — requirements.
+- [`analysis/10-stage2-architecture.md`](analysis/10-stage2-architecture.md) — architecture.
+- [`analysis/52-runtime-integration-plan.md`](analysis/52-runtime-integration-plan.md) — runtime integration and paths.
+
+Repository-authored documentation is written in English. Reports describe the
+state at the time of execution; they are not a statement of current status.
