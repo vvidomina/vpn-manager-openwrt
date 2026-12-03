@@ -47,11 +47,21 @@ CFG="$WORK_DIR/configs/server/observatory.json"
 	exit 1
 }
 
+# Local probe target: the observatory probe URL points here, so no external
+# network is touched.
+PROBE_PORT=$(python3 -c 'import json,sys;d=json.load(open(sys.argv[1]));print(d["observatory"]["probeUrl"].rsplit(":",1)[1].split("/")[0])' "$CFG")
+mkdir -p "$TEST_DIR/serve"
+: >"$TEST_DIR/serve/health"
+( cd "$TEST_DIR/serve" && python3 -m http.server "$PROBE_PORT" --bind 127.0.0.1 >"$LOG_DIR/observatory-probe.log" 2>&1 ) &
+PROBE_PID=$!
+
 "$XRAY" run -c "$CFG" >"$LOG_DIR/observatory-xray.log" 2>&1 &
 XRAY_PID=$!
 cleanup() {
 	kill "$XRAY_PID" 2>/dev/null || true
 	wait "$XRAY_PID" 2>/dev/null || true
+	kill "$PROBE_PID" 2>/dev/null || true
+	wait "$PROBE_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
