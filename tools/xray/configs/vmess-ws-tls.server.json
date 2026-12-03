@@ -21,5 +21,15 @@
       }
     }
   ],
-  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct",
+      "settings": {
+        "finalRules": [
+          { "action": "allow", "network": "tcp,udp", "ip": ["127.0.0.0/8"] }
+        ]
+      }
+    }
+  ]
 }
