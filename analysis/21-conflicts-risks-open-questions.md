@@ -126,12 +126,12 @@ These relate to the chosen variant B and are mandatory for implementation:
 
 **Approved by the owner.** The source of outbound state is local gRPC `ObservatoryService.GetOutboundStatus`. Listener — only IPv4 loopback `127.0.0.1`; only service `ObservatoryService` is enabled in Xray; `metrics`, `/debug/vars` and a separate HTTP listener are not used; access from LAN/WAN is forbidden; no new external HTTP API of the application is created; other Xray API services only by separate owner decision.
 
-**Confirmed against source tag v26.9.9:**
+**Confirmed against source `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`:**
 
 1. The service is declared in `app/observatory/command/command.proto`: `service ObservatoryService { rpc GetOutboundStatus(GetOutboundStatusRequest) returns (GetOutboundStatusResponse) }`; the request is empty, the response is `GetOutboundStatusResponse { ObservationResult status = 1 }`.
-2. Implementation — `app/observatory/command/command.go`: `GetOutboundStatus` calls `s.observatory.GetObservation(ctx)` and returns the result without additional filtering and without balancer information.
+2. Implementation — `app/observatory/command/command.go`: `GetOutboundStatus` calls `s.observatory.GetObservation(ctx)`, returns the result without additional filtering and without balancer information, and returns an error if `GetObservation` fails. The standard Observer itself returns a nil error (see below), so an empty list is still a successful RPC.
 3. Configuration — `infra/conf/api.go`: `APIConfig` contains `tag`, `listen`, `services`; service names are compared case-insensitively. **An unknown service name is silently ignored** (`switch` has no `default` branch), so a typo is not a configuration error.
-4. Listener — `app/commander/commander.go`: with non-empty `listen`, `net.ResolveTCPAddr("tcp", listen)` and `internet.ListenSystem` are executed; the gRPC server is raised directly.
+4. Listener — `app/commander/commander.go`: with non-empty `listen`, a value starting with `/` or `@` is treated as a unix socket; otherwise `net.ResolveTCPAddr("tcp", listen)` is used. In both cases `internet.ListenSystem` is executed and the gRPC server is raised directly. The project configuration allows only an IPv4 loopback TCP literal.
 5. Consequence: in the minimal configuration **no** dokodemo-door inbound, routing rule on `api` and outbound `api` are needed. One `api` block with `listen` is enough.
 
 Minimal configuration:
@@ -188,13 +188,13 @@ When fresh data are absent, an indeterminate state (“Unknown”/`observability
 
 **Approved by the owner:** `leastLoad` remains in v1; `burstObservatory` is not added; the active mechanism is ordinary `observatory`; the UI does not promise load or stability measurement; limitations are shown in the UI and diagnostics. Label — “`leastLoad` — selection by Xray's available estimate” with the explanation that with standard Observatory selection is based on available delay data.
 
-**Confirmed against source v26.9.9** (`app/router/strategy_leastload.go`, `infra/conf/router_strategy.go`):
+**Confirmed against source `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`** (`app/router/strategy_leastload.go`, `infra/conf/router_strategy.go`):
 
-1. `HealthPing` is taken from `OutboundStatus`; with ordinary `observatory` the field is not filled, so `RTTDeviation` = `delay` and `RTTAverage` = `delay`.
-2. Sorting is by `RTTDeviationCost` (with ordinary Observatory — by delay), then by average delay, number of failures/attempts and tag.
-3. `expected` defaults to `0` → treated as `1`; empty `baselines` → `nodes[:1]` is selected, i.e. one node; `maxRTT=0` and `tolerance=0` disable the corresponding filters.
+1. `HealthPing` is taken from `OutboundStatus`; with ordinary `observatory` the field is not filled, so `RTTDeviation` = `delay`, `RTTAverage` = `delay`, and `CountAll`/`CountFail` start at `1`/`1`.
+2. With default cost settings sorting is by `RTTDeviationCost` (with ordinary Observatory — by delay), then by average delay, number of failures, number of attempts and tag. Configured `costs` can change the first key; the default configuration does not add stability data.
+3. `expected` defaults to `0` → treated as `1`; empty `baselines` → `nodes[:1]` is selected, i.e. one node; `maxRTT=0` disables the RTT filter. `tolerance` applies only when `HealthPing` is present with `all > 0`; with ordinary `observatory` that filter is inactive, so `tolerance` must not be described as a working failure-rate filter.
 4. With no suitable nodes an empty tag is returned → `fallbackTag`.
-5. Consequence: with standard U9 parameters selection is effectively by minimum delay. Full equivalence to `leastPing` cannot be claimed: filters, traversal order and tie-breaking differ.
+5. Consequence: with standard U9 parameters and default costs selection is effectively by minimum delay. Full equivalence to `leastPing` cannot be claimed: filters, traversal order and tie-breaking differ. The standard Observatory does not provide `HealthPing` or any `burstObservatory` data.
 
 **Diagnostics distinguish:** strategy selected; Observatory results received; results not yet present; candidate not found; `fallbackTag` applied (computed); data stale; gRPC read error. The states are not interchangeable: “no data” ≠ “no available servers” ≠ “API unavailable”.
 

@@ -689,7 +689,7 @@ Properties verified against source (do not confuse with on-device verification):
 
 | Property | Source | Status |
 |---|---|---|
-| `ObservatoryService.GetOutboundStatus(GetOutboundStatusRequest) → GetOutboundStatusResponse{status: ObservationResult}` | `app/observatory/command/command.proto` (tag `v26.9.30`) | confirmed against source |
+| `ObservatoryService.GetOutboundStatus(GetOutboundStatusRequest) → GetOutboundStatusResponse{status: ObservationResult}` | `app/observatory/command/command.proto` (`v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`) | confirmed against source |
 | `ObservationResult.status[]` — `repeated OutboundStatus` | `app/observatory/config.proto` | confirmed |
 | Fields of `OutboundStatus`: `alive`, `delay` (ms), `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | same | confirmed |
 | `api.services` accepts a service name; unknown name is silently ignored | `infra/conf/api.go` (U9-H3 reconciliation) | confirmed against source |
@@ -728,10 +728,13 @@ There are no own health probes, custom failover or own health listener.
 
 | Version | `ObservatoryService` | `GetOutboundStatus` | Response fields | Compatibility with U9 | `xray run -test` | Go client |
 |---|---|---|---|---|---|---|
-| `v26.9.9` (U9-H/U9-H3 reconciliation, project documentation) | yes | yes | `alive`, `delay`, `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | yes (fields `observatory`, `fallbackTag`, strategies) | yes (syntax confirmed by documentation) | generated from `command.proto` |
-| `v26.9.30` (current tag, `command.proto` checked) | yes | yes | same | yes | yes | same |
+| `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` (approved D-15; **current target**) | yes | yes | `alive`, `delay`, `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | yes (fields `observatory`, `fallbackTag`, strategies) | `[Т]` on the built binary | generated from `command.proto` |
+| `v26.9.9` (historical U9-H/U9-H3 reconciliation; **not a target**) | yes | yes | same | historical only; not current | not checked | generated from `command.proto` |
+| `v26.9.30` (historical tag; `command.proto` checked at that time; **not a target**) | yes | yes | same | historical only; not current | not checked | same |
 | `26.10.21-r1` (stood on the device before No. 55, **removed**) | not checked | not checked | not checked | **not to be treated as an approved U9 version** | not checked | — |
 | Own build from `XTLS/Xray-core` by pinned tag (version — before build) | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` | `[Т]` |
+
+Only `v26.11.9` at commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` is the approved Xray version for the current architecture. The `v26.9.9` and `v26.9.30` rows are retained solely as history: they neither define the current target nor establish compatibility for it.
 
 **Approved (Q-2/Q-5, 29.11.2026):** Xray is built by the project from official upstream `XTLS/Xray-core` (§11.3.1); the `xray-core` package from the feed is not used as the binary source. The version is pinned by upstream tag, commit SHA and checksum of sources; stubs generated from its `.proto` are stored in Git. Presence of `ObservatoryService` and syntax of `xray run -test -c <path>` are verified on the **built binary** — presence of the service in sources does not prove its presence in the artifact `[Т]`. Ready-made binaries are not downloaded manually.
 

@@ -81,20 +81,52 @@ Proposed additional windows (require approval): **W-11** (identity/ACL), **W-13*
 ### W-03. Observatory, strategies, and fallback (T-02) — U9 edition
 
 **Goal:** confirm that standard Xray provides a consistent availability model without a custom health manager, and record fail-closed boundaries.
-**Target version:** `XTLS/Xray-core` `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, standard `main/distro/all` build.
-**Method:**
-1. Read-only inventory of the Xray version and the standard upstream build; confirm `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag` and outbound `blackhole`.
-2. On an isolated build, use several servers with `enableConcurrency: true` and `probeInterval: "300s"`.
-3. Confirm that all outbound matched by `subjectSelector` are probed in parallel; record the actual number of simultaneous probes. This is not a three-probe limit and there is no `maxParallel=3`.
-4. Confirm that in concurrent mode Xray waits for the whole set of probes to finish and then holds `probeInterval`; the interval is not a 300-second interval between probes of each individual outbound. Check the sequential mode separately and do not mix its behavior with concurrent mode.
-5. Observe the first and subsequent cycles, including a large subscription and a large selected outbound set (scenario 105).
-6. Measure cycle duration and record CPU and RAM on the target Xiaomi AX3000T; the effect of parallel probes is the subject of this test, not an assumption that the load is safe.
-7. Check probe errors and recovery of the observed result, including one server failing immediately after a successful check.
-8. Check `random`, `roundRobin`, `leastPing`, `leastLoad` and their actual differences; check fallback where the Xray configuration provides it.
-9. Check empty and non-matching `subjectSelector`, start without `observatory` with `fallbackTag` set, and all servers unavailable with `direct_on_failure=true` and `false`.
-10. Check server recovery, the fate of open connections, and the local gRPC `ObservatoryService.GetOutboundStatus` listener.
-11. Record the router state under a large subscription; do not claim CPU, RAM, cycle-time or stability results unless they were actually measured.
-**Status:** not executed; the target-build measurements are still open.
+**Target version:** `XTLS/Xray-core` `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, standard `main/distro/all` build, without local patches or feature trimming.
+**Basis:** D-15 (standard upstream, no local patches) and U9 (standard Xray Observatory without a custom health manager, `enableConcurrency: true`, `probeInterval: "300s"`).
+
+**Method / Procedure:**
+1. **Conditions.** Use an isolated standard build and the target Xiaomi AX3000T under the approved test window and separate permission. Use several servers and a large subscription, one generated configuration for all runs, `enableConcurrency: true`, `probeInterval: "300s"`, and the agreed `probeUrl`; record the exact binary, commit, configuration, router firmware and measurement method. Do not change the router beyond the approved window.
+2. **Inventory and static pre-check.** Read-only confirm the Xray version, standard upstream build, `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag`, outbound `blackhole`, and the actual observatory configuration fields. Run the static checks below before starting the router test.
+3. **Selection and concurrency.** Confirm that only outbound matched by `subjectSelector` are observed; record the actual selected set and the number of simultaneous probes. With `enableConcurrency: true`, confirm that probes of the selected outbound are started concurrently and that there is no three-probe limit and no `maxParallel=3`.
+4. **Cycle boundary and sequence.** Observe first and subsequent cycles. Confirm that a new cycle does not start until the whole current probe set has finished and the configured `probeInterval` pause has elapsed after that completion. Separately observe sequential mode so its per-outbound pause is not mixed with concurrent mode. Record the actual number of probes and the cycle duration, including the large-subscription case (scenario 105).
+5. **Errors and unavailability.** Make one server fail immediately after a successful check, make a selected server unreachable, and make all servers unavailable. Confirm that failures are reflected in Observatory results, that recovery is visible after the next successful cycle, and that no observation is fabricated for an outbound that was not probed.
+6. **Strategies and fallback.** Check `random`, `roundRobin`, `leastPing`, `leastLoad`, their actual differences, and fallback where the configuration provides it. Confirm that selection uses only data the standard Observatory provides; `HealthPing` is absent with ordinary `observatory` and must not be treated as a ping or stability monitor. Check empty and non-matching `subjectSelector`, start without `observatory` when `fallbackTag` is set, and all servers unavailable with `direct_on_failure=true` and `false`.
+7. **API and recovery.** Check the local gRPC `ObservatoryService.GetOutboundStatus` listener, response fields, empty result versus API error, and recovery after a failed probe set. Record the fate of open connections; migration is not promised.
+8. **Resources.** Measure and record CPU and RAM on the target router before, during and after load, together with cycle duration and the number of concurrent probes. No numeric CPU/RAM or performance threshold is approved; the acceptable threshold remains an **open question to the owner**. Until it is decided, only measured values and observed behaviour are recorded.
+
+**Criteria / PASS–FAIL:**
+
+| # | Criterion | PASS | FAIL |
+|---|---|---|---|
+| 1 | Observation scope | Only outbound matched by `subjectSelector` are probed; the observed set equals the selected set | Any unselected outbound is probed, or a selected outbound is silently absent |
+| 2 | Empty `subjectSelector` | Static validation rejects it; if Xray is started anyway, no observation cycle runs and no statuses appear | A cycle runs, statuses appear, or the defect is noticed only from logs |
+| 3 | Concurrent probes | With `enableConcurrency: true`, probes of the selected outbound overlap in time; the actual number is recorded | Probes are serial, or a fixed three-probe limit is assumed |
+| 4 | Cycle boundary | The next cycle starts only after the current full probe set finishes and the configured pause elapses | A new cycle overlaps the current set, or the pause is applied per outbound in concurrent mode |
+| 5 | Unavailable outbound | An unreachable outbound is reflected as not alive with its last error, delay sentinel and updated `last_try_time`; recovery appears after a successful probe | A failed outbound remains “alive”, disappears without explanation, or failure is reported as success |
+| 6 | Strategy data | Selection is consistent with the data standard Observatory provides; `HealthPing` is absent with ordinary `observatory`; no `burstObservatory` data is assumed | The test or UI relies on `HealthPing`, stability, packet loss or another field the standard Observatory does not provide |
+| 7 | Honest availability | Absence of `HealthPing` is not presented as full ping monitoring; “no data”, “no live candidates” and “API error” remain distinct | The UI or report claims ping monitoring, stability measurement or load balancing that was not observed |
+| 8 | Resource measurement | CPU, RAM, cycle duration and concurrency are measured and recorded on the target AX3000T | Values are claimed without measurement, or an unapproved numeric threshold is presented as a criterion |
+| 9 | Fallback boundary | With no live candidate the configured `fallbackTag` applies; with `direct_on_failure=false` the result is `blackhole`, not an unplanned DIRECT | DIRECT appears without an explicit decision, or fallback is reported as a confirmed observation |
+
+**Static check:**
+
+1. `subjectSelector` is non-empty, matches the intended server outbound, and its prefix semantics are accounted for; an empty or non-matching selector is a configuration defect.
+2. Balancer `selector` contains exactly the intended subscription servers, without DIRECT, `blackhole`, technical outbound or prefix collisions.
+3. `fallbackTag` is present, points to an existing outbound, and is `blackhole` when `direct_on_failure=false`.
+4. The `observatory` block contains only actual fields: `subjectSelector`, `probeUrl`/`probeURL`, `probeInterval`, `enableConcurrency`. Reject non-existent JSON parameters such as `timeout`, `attempts` and `maxParallel`; do not add `burstObservatory` or a custom health manager.
+5. `api.listen` is an IPv4 loopback literal, `api.services` contains exactly `ObservatoryService`, and no other API service is enabled.
+6. The generated configuration passes `xray run -test -c <path>` on the built binary; a successful static check does not replace the target-router test.
+
+**Limitations:**
+- W-03 checks the standard Xray Observatory and its strategies, not a monitoring system of VPN Manager; no own probes, health manager or `burstObservatory` are added.
+- The standard Observatory does not implement a counter of consecutive failed probes; failure history and “N failures in a row” are not available from `GetOutboundStatus`.
+- The 5-second HTTP client timeout is an internal source constant of the checked version, not a configurable JSON parameter; the actual duration on the target build is measured, not assumed.
+- Static analysis and `xray run -test` do not replace tests on the target router and do not prove runtime behaviour.
+- Results apply to the tested AX3000T and firmware; they do not confirm universal performance on other OpenWrt models.
+- No CPU/RAM or performance threshold is approved; a threshold requiring a separate owner decision is an open question, not a PASS/FAIL value invented by this plan.
+- The previous `30/8/3` model and `2/3` thresholds are historical and do not apply to the current implementation; they are not test parameters.
+
+**Status:** not executed; no CPU, RAM, cycle-time or stability results were measured, and the target-build checks remain open.
 ### W-04. Trial window, Xray start, rollback budget (T-06)
 
 | Field | Value |
@@ -360,8 +392,8 @@ Prohibited: treating a test as passed without recorded output; hiding partial su
 | Router traffic exclusion | **not checked** | read-only audit with separate permission |
 | Open-connection behavior at `fallbackTag` | **not checked** | W-03 scenario; connection migration not promised |
 | Server UDP support | **not checked** | W-06 / scenario 106 |
-| gRPC `ObservatoryService` | **not checked** | Xray version, loopback listener, service set, response fields | W-03 / scenarios 119–124 |
-| `leastLoad` semantics and label | **not checked on device** | selection by available delay, absence of `burstObservatory`, honest UI text | W-03 / scenarios 126–130 |
+| gRPC `ObservatoryService` | **not checked** | Xray version, loopback listener, service set and response fields; W-03 / scenarios 119–124 |
+| `leastLoad` semantics and label | **not checked on device** | selection by available delay, absence of `burstObservatory` and honest UI text; W-03 / scenarios 126–130 |
 | W-01 (IPv6) | **forbidden in v1** | not performed |
 | Build, functional tests, tests on AX3000T | **not performed** | after documentation approval and separate permission |
 
