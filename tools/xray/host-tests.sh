@@ -96,7 +96,9 @@ for scenario in $SCENARIOS; do
 		continue
 	fi
 
-	"$XRAY" run -c "$client_cfg" >"$LOG_DIR/$scenario-client.log" 2>&1 &
+	# The TLS test certificate is self-signed: trust exactly that CA for this
+	# process only, so certificate verification stays enabled (allowInsecure:false).
+	SSL_CERT_FILE="$WORK_DIR/secrets/tls-cert.pem" "$XRAY" run -c "$client_cfg" >"$LOG_DIR/$scenario-client.log" 2>&1 &
 	CLIENT_PID=$!
 	if ! wait_port "$socks_port"; then
 		say "FAIL  $scenario: client SOCKS port did not open"
