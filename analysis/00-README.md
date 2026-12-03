@@ -246,6 +246,11 @@ documents passed independent review. **Batch 2B was explicitly accepted by the
 owner on 2026-12-02 at `40c87bc068b25a9d08a3059142e01ff80e71cf3f`.** Their
 identifiers, structure, tables, values, status markers and traceability were
 preserved in translation. Acceptance of Batch 2B is not completion of Task 77.
-Task 77 is still incomplete and awaits the current corrective pass, documentation
-rules and the final audit. Task 78 remains blocked until Task 77 is completed and
+
+**Current Task 77 status.** All corrective documentation passes are complete, and
+the documentation-governance rules are recorded in `AGENTS.md`. The final audit
+has been performed and raised only two remaining findings, both about the currency
+of status statements in this file and in document 77 (§5 and §7). Task 77 awaits
+the correction of those two findings and final owner acceptance; it is not
+complete and not accepted. Task 78 remains blocked until Task 77 is completed and
 accepted. Documentation migration does not authorize implementation.
