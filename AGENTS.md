@@ -3,6 +3,29 @@
 Operating rules only. This file does not replace the normative specifications; it
 says where they live and how to work.
 
+## Project Skill
+
+Skills are part of the workflow; they do not replace these rules.
+
+- For every task, determine which available Skills apply to the work and use the
+  ones that do.
+- The project skill `openwrt-development-workflow` is mandatory for development
+  and maintenance tasks whenever it is available in the agent's environment. It
+  defines the Windows → Git → WSL2 workflow, the SDK build and verification
+  steps, and the Git and router limits; read it before the actions it governs and
+  follow it.
+- Actual location in this workspace, verified by filesystem inspection:
+  `.freebuff/skills/openwrt-development-workflow/SKILL.md`. Locate a skill by
+  inspecting the workspace; never assume its path. `.freebuff/` is git-ignored
+  and untracked, so the skill is not repository content: do not commit it, do not
+  create a second copy and do not relocate it without an owner decision.
+- A Skill does not replace this file or the normative documents and does not
+  override the owner's direct instructions, approved decisions or these
+  restrictions. Where they differ, the owner's decision and this file win.
+- If a Skill required for the task is unavailable, tell the owner before doing
+  the work that needs it; do not silently substitute a workflow of your own.
+- Do not declare unrelated Skills mandatory for a task.
+
 ## 1. Product purpose and core principles
 
 VPN Manager is a simple, mobile-VPN-like manager for OpenWrt. The user adds a
@@ -28,10 +51,14 @@ permitted boundary.
 All repository-authored content is English: Markdown documents, reports and audit
 records; source-code and documentation comments; Makefile, script and
 configuration comments; commit messages, branch and pull request names; task
-reports and other persisted project artifacts.
+reports and other persisted project artifacts. Do not write repository content in
+Russian.
 
-Agent replies to the owner are Russian. Product localization follows the
-product's explicit model; documentation work must not change runtime UI strings.
+Owner task statements, agent instructions and acceptance criteria are Russian;
+agent replies and task reports to the owner in chat are Russian. A report saved
+in the repository is repository content and follows the English rule above.
+Product localization follows the product's explicit model; documentation work
+must not change runtime UI strings.
 
 ## 3. Source of truth and conflict resolution
 
@@ -72,9 +99,8 @@ Rules:
 | Build, packaging, release | `analysis/52-runtime-integration-plan.md`, `analysis/76-project-build-flags-audit.md` |
 | Historical evidence | Reports `analysis/73-*.md`, `analysis/75-*.md`, `analysis/76-*.md` |
 
-The local Freebuff Project Skill (`.freebuff/skills/`) is optional. It supports
-the Windows → Git → WSL2 workflow but must never be a prerequisite elsewhere; if
-unavailable, say so and follow this file.
+The project skill and its required use are defined in the Project Skill section
+above; it is mandatory where it applies and is not optional for those tasks.
 
 ## 5. Non-negotiable restrictions
 
@@ -134,11 +160,11 @@ Each restriction is defined normatively in the named document; do not restate it
 
 ## 7. Task execution, verification and reporting
 
-Before editing: read this file, the relevant normative documents and the optional
-skill; inspect the repository root, branch, HEAD, `git status` and untracked
-files; separate normative sources from historical reports; trace the affected
-requirements, models, states, API, ACL, UI and scenarios; define the minimum
-change set and its dependencies.
+Before editing: read this file, the applicable Project Skills and the relevant
+normative documents; inspect the repository root, branch, HEAD, `git status` and
+untracked files; separate normative sources from historical reports; trace the
+affected requirements, models, states, API, ACL, UI and scenarios; define the
+minimum change set and its dependencies.
 
 During work, do not reformat or overwrite unrelated files; preserve encoding and
 line endings unless the task requires a change; verify the base commit and context
@@ -159,6 +185,48 @@ Status vocabulary — never merge these levels: `architecturally approved` →
 `documented` → `implemented` → `build passed` → `verified in test environment` →
 `verified on target router`. No document, static analysis, clean whitespace
 check or upstream documentation raises a status.
+
+## Documentation governance
+
+Documentation is part of the task, not a follow-up.
+
+- **Scope of a change.** Any change to requirements, architecture, API, models,
+  states, behaviour, security, UI, tests or build requires an assessment of the
+  affected documentation. Do not finish a task with implemented changes while the
+  corresponding normative documents remain outdated. Update documentation and
+  implementation in the same task and branch unless the owner explicitly
+  separated them. If no documentation change is required, say so in the report
+  and why.
+- **Where a decision and a requirement live.** In this order: record the owner
+  decision in `analysis/14-stage2-decisions.md` with its status and what it
+  supersedes; reflect its content in the profile normative document; update the
+  requirement and its traceability in `analysis/17-requirements-matrix.md`;
+  update the architecture, API, ACL, UI, state and runtime contracts in their own
+  documents; update verifiable conditions and scenarios in
+  `analysis/23-test-plan.md`. Use these existing documents and registers; do not
+  create parallel registers, summaries or new sources of truth. This file keeps
+  only general operating rules and references, never technical specifications.
+- **Consistency.** Before finishing, find every dependent document and
+  cross-reference and search for outdated wording, examples, tables, JSON,
+  schemas, API/ACL entries and test scenarios, including retired names and
+  residual dependencies. Update the whole affected chain rather than one obvious
+  file, and check that owner decisions, requirements, architecture, implementation
+  and tests do not contradict each other. Keep the rules of §3: never delete
+  history, requirements, scenarios or identifiers; mark replaced provisions
+  `superseded` and state what replaced them.
+- **Status and evidence.** Keep the status levels of §7 separate; no single
+  document, static analysis, clean whitespace check or agent report raises a
+  status. A technical claim that depends on a third-party version must cite the
+  exact version and commit of the primary source, and must distinguish support in
+  the documentation, presence in the source and actual behaviour on the target
+  device. Reports and experiment results are evidence; they do not become
+  normative requirements or owner decisions by themselves.
+- **Check before completion.** Verify the currency of the changed documents,
+  consistency of links and of REQ and scenario identifiers, absence of outdated
+  active wording, agreement with approved decisions, correct statuses and primary
+  source references, and run `git diff --check`. The report lists the changed
+  documents, the checks run, unverified statements and any remaining
+  contradictions.
 
 ## 8. Git workflow
 
