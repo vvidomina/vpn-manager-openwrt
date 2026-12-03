@@ -6,12 +6,12 @@ Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
 Scope: documentation only. No source, build, runtime, Xray or router change.
 
-Status currency: §1–§26 record the audit and each corrective pass at the moment it
-was performed. Statements there that a batch or a pass was still pending are
-historical. Batch 1 and Batch 2B acceptances are recorded in §19 and §27; the
-Batch 2A acceptance checkpoint is given in the Status line above and in
-`analysis/00-README.md` §6. The current status of Task 77 is recorded in §27, §28
-and `analysis/00-README.md` §6.
+Status currency: §1–§28 record the audit, the corrective passes and the
+intermediate statuses of Task 77. Statements there that a batch or a pass was
+still pending, incomplete or awaiting acceptance describe the state at that stage
+and are historical; §27 and §28 are part of that history and are not sources of
+the current status. The only current source of the Task 77 status is
+`analysis/00-README.md` §6. Historical records are kept unchanged.
 
 ## 1. Method
 
@@ -154,10 +154,10 @@ semantics. It is performed document by document so each result can be reviewed.
 
 > **Historical snapshot.** The table below records translation status at the time
 > this Phase 5 part of the audit was written. It is superseded by the later batches
-> and their owner acceptances (§10–§24, §19, §27) and by the status recorded in
-> §27, §28 and `analysis/00-README.md` §6. Rows marked "Pending" describe the
-> audit-time state; documents 17, 18, 20, 21, 23, 52 and 71 were translated and
-> accepted afterwards. The table is retained unchanged as audit history.
+> (§10–§24), by their owner acceptances and by the current status in
+> `analysis/00-README.md` §6. Rows marked "Pending" describe the audit-time state;
+> documents 17, 18, 20, 21, 23, 52 and 71 were translated and accepted afterwards.
+> The table is retained unchanged as audit history.
 
 | Document | Source Cyrillic lines | Status | Notes |
 |---|---:|---|---|
@@ -201,10 +201,10 @@ a documentation-only increment).
 
 > **Historical snapshot.** This list records what remained open when it was drawn
 > up and is retained unchanged as audit history. Item 1 was completed by Batch 2A
-> and Batch 2B (§20–§24) and accepted in §19 and §27; items 2–5 describe the state
-> at the time of writing. Where a later section re-records an item, that section
-> and the current status in §27, §28 and `analysis/00-README.md` §6 take
-> precedence.
+> and Batch 2B (§20–§24) and accepted; items 2–5 describe the state at the time of
+> writing. Where a later section re-records an item, that section takes precedence
+> for the record, and the current status is given only in
+> `analysis/00-README.md` §6.
 
 1. Translate the remaining normative documents (17, 18, 20, 21, 23, 52, 71);
    document 22 and the Batch 1 set (10, 11, 12, 13, 14, 16) are done. Then re-run
@@ -1255,7 +1255,9 @@ Reviewed checkpoint: `0fd0d48cbe5c5ebce73a491fc0b4d6dda7f07eb0`.
 
 > **Superseded by §27:** Batch 2B was explicitly accepted by the owner on
 > 2026-12-02 at `40c87bc068b25a9d08a3059142e01ff80e71cf3f`. The statement above
-> records the review-time status and is not the current status.
+> records the review-time status and is not the current status; §27 is the
+> historical acceptance record, and the current Task 77 status is given only in
+> `analysis/00-README.md` §6.
 
 ## 27. Owner acceptance of Batch 2B
 

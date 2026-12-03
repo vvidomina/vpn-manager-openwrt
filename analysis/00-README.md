@@ -248,9 +248,10 @@ identifiers, structure, tables, values, status markers and traceability were
 preserved in translation. Acceptance of Batch 2B is not completion of Task 77.
 
 **Current Task 77 status.** All corrective documentation passes are complete, and
-the documentation-governance rules are recorded in `AGENTS.md`. The final audit
-has been performed and raised only two remaining findings, both about the currency
-of status statements in this file and in document 77 (§5 and §7). Task 77 awaits
-the correction of those two findings and final owner acceptance; it is not
-complete and not accepted. Task 78 remains blocked until Task 77 is completed and
-accepted. Documentation migration does not authorize implementation.
+the documentation-governance rules are recorded in `AGENTS.md`. The two remaining
+findings of the final audit were corrected in commit
+`3cf6631525bbd8bc55da8d114514839ca1aa6e6c`, and the independent audit performed
+after that correction passed. Task 77 now awaits only final owner acceptance; it is
+not complete and not accepted until the owner explicitly decides so. Task 78
+remains blocked until Task 77 is accepted. Documentation migration does not
+authorize implementation.
