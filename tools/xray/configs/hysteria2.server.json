@@ -6,11 +6,12 @@
       "port": {{PORT}},
       "protocol": "hysteria",
       "settings": {
+        "version": 2,
         "users": [
           {
             "email": "task78@localhost",
             "level": 0,
-            "account": { "auth": "{{HY_AUTH}}" }
+            "auth": "{{HY_AUTH}}"
           }
         ]
       },

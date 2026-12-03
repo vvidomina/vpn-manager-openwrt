@@ -57,8 +57,15 @@ echo "archive sha256: $ACTUAL_SHA256"
 echo "== 3. extract =="
 rm -rf "$SOURCE_DIR/Xray-core"
 tar -xzf "$ARCHIVE" -C "$SOURCE_DIR"
-mv "$SOURCE_DIR/Xray-core-$TAG" "$SOURCE_DIR/Xray-core"
-echo "source tree: $SOURCE_DIR/Xray-core"
+# The archive's top-level directory name drops the leading "v" of the tag, so
+# locate it instead of assuming the exact spelling.
+EXTRACTED=$(find "$SOURCE_DIR" -mindepth 1 -maxdepth 1 -type d -name 'Xray-core*' | head -1)
+[ -n "$EXTRACTED" ] || {
+	echo "FAIL: archive did not produce an Xray-core directory" >&2
+	exit 1
+}
+[ "$EXTRACTED" = "$SOURCE_DIR/Xray-core" ] || mv "$EXTRACTED" "$SOURCE_DIR/Xray-core"
+echo "source tree: $SOURCE_DIR/Xray-core (from $(basename "$EXTRACTED"))"
 
 echo "== 4. tree sanity =="
 [ -f "$SOURCE_DIR/Xray-core/go.mod" ] || {

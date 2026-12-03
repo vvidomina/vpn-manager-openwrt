@@ -125,7 +125,8 @@ def main():
             if not src.exists():
                 continue
             text = src.read_text(encoding="utf-8")
-            values = dict(common, PORT=str(port), SOCKS_PORT=str(port))
+            # The client must dial the scenario's server port, not its own SOCKS port.
+            values = dict(common, PORT=str(server_port), SOCKS_PORT=str(port))
             for token, value in values.items():
                 text = text.replace("{{%s}}" % token, value)
             if "{{" in text:

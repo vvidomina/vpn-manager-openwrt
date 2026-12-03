@@ -13,11 +13,8 @@
       "protocol": "hysteria",
       "settings": {
         "version": 2,
-        "server": {
-          "address": "127.0.0.1",
-          "port": {{PORT}},
-          "user": { "account": { "auth": "{{HY_AUTH}}" } }
-        }
+        "address": "127.0.0.1",
+        "port": {{PORT}}
       },
       "streamSettings": {
         "network": "hysteria",
