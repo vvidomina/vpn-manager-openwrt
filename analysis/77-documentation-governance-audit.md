@@ -1,6 +1,6 @@
 # Task 77 — Documentation Governance Audit
 
-Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B corrective pass 1 passed independent review; explicit owner acceptance pending. Task 77 is not yet complete.**
+Status: **Batch 1 owner-accepted on 2026-12-02 at `c3fff0d3d009b3699347b6d9cf0225a20c6f8b42`; Batch 2A owner-accepted on 2026-12-02 at `ca29b21a6abe412a1bb7f52245b307371b825267`; Batch 2B owner-accepted on 2026-12-02 at `40c87bc068b25a9d08a3059142e01ff80e71cf3f`. Task 77 is not yet complete.**
 Date: 2026-12-02.
 Base: `main` @ `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613`.
 Branch: `task-77-documentation-governance`.
@@ -1231,3 +1231,57 @@ Reviewed checkpoint: `0fd0d48cbe5c5ebce73a491fc0b4d6dda7f07eb0`.
 - Batch 2B remains pending explicit owner acceptance. Task 77 remains incomplete
   and Task 78 remains blocked.
 - No implementation, test execution, packaging or router validation occurred.
+
+> **Superseded by §27:** Batch 2B was explicitly accepted by the owner on
+> 2026-12-02 at `40c87bc068b25a9d08a3059142e01ff80e71cf3f`. The statement above
+> records the review-time status and is not the current status.
+
+## 27. Owner acceptance of Batch 2B
+
+Date: 2026-12-02.
+Accepted checkpoint: `40c87bc068b25a9d08a3059142e01ff80e71cf3f`.
+Branch: `task-77-documentation-governance`.
+
+The owner explicitly accepted Task 77 Batch 2B on 2026-12-02 at the checkpoint
+above. This record supersedes earlier statements that Batch 2B was awaiting owner
+acceptance. Batch 2B is accepted; it is not described as pending owner
+acceptance.
+
+Acceptance of Batch 2B is not acceptance or completion of Task 77. Task 77
+remains incomplete until the current corrective pass is accepted, documentation
+rules are agreed, and the final audit is completed. Task 78 remains blocked until
+Task 77 is completed and accepted.
+
+Batch 2B acceptance does not authorize implementation.
+
+## 28. Post-acceptance documentation corrective pass
+
+Date: 2026-12-02.
+Branch: `task-77-documentation-governance`.
+Starting checkpoint: `40c87bc068b25a9d08a3059142e01ff80e71cf3f`.
+Scope: documents 14, 17, 18, 20, 23, 07, 00, 77 and 12.
+
+This pass corrects the findings of the special documentation audit without
+changing an accepted decision or starting Task 78:
+
+- D-02 is retained as history and explicitly marked superseded for v1 by U9;
+  its 30/8/3 values and 2/3 thresholds are no longer described as Xray parameters
+  or as the current project contract.
+- The U9 Observatory description now uses the selected `v26.11.9` source, commit
+  `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`: all outbound matched by
+  `SubjectSelector` are probed in parallel, the interval is a pause after the
+  complete set, and the 5 s HTTP client timeout is an implementation constant,
+  not a JSON configuration field.
+- W-03 now verifies the standard Observatory, all selected outbound, cycle time,
+  errors, strategies and CPU/RAM on the target router; no measurement is claimed.
+- Document 07 restores S2-18 (withdrawn) and S2-19 (proposed), removes D-16 from
+  the 22.11.2026 block, and corrects the date/format defects.
+- Document 23 restores historical scenario row 59 from Git and keeps it in the
+  historical §6 context.
+- Document 12 keeps `TRAFFIC_UNVERIFIED` and records why `server_unreachable` is
+  historical only.
+- Batch 2B is recorded as owner-accepted at
+  `40c87bc068b25a9d08a3059142e01ff80e71cf3f`. Task 77 remains incomplete and
+  Task 78 remains blocked.
+
+No implementation, build, package, router or network action was performed.

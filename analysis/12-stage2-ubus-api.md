@@ -289,6 +289,10 @@ Event type: `vpnmanager.event`. This is the **type name** of a ubus event, not a
 {"seq": 1042, "ts": 1795344000123, "type": "state", "data": {"from": "ACTIVE", "to": "DEGRADED", "reason": "TRAFFIC_UNVERIFIED"}}
 ```
 
+This example reflects the current U9 model. `TRAFFIC_UNVERIFIED` is the correct
+reason under U9 semantics; `server_unreachable` belongs to the historical example
+of the pre-U9 model and must not be restored as a current event reason.
+
 | Type | When | Data |
 |---|---|---|
 | `state` | state/substate change | from, to, reason, signals_hash |

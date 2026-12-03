@@ -81,7 +81,20 @@ Proposed additional windows (require approval): **W-11** (identity/ACL), **W-13*
 ### W-03. Observatory, strategies, and fallback (T-02) — U9 edition
 
 **Goal:** confirm that standard Xray provides a consistent availability model without a custom health manager, and record fail-closed boundaries.
-**Method:** read-only inventory of the Xray version; check support for `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag`, outbound `blackhole`; on an isolated build — configuration with several servers, `probeInterval: "300s"`; observation of the first and subsequent cycles; separate checks of `random`, `roundRobin`, `leastPing`, `leastLoad` and their actual differences; empty and mismatched `subjectSelector`; start without `observatory` with `fallbackTag` set; one server failing immediately after a successful check; all servers unavailable with `direct_on_failure=true` and `false`; server recovery and fate of open connections; cycle duration measurement on a large subscription (scenario 105); check of local gRPC `ObservatoryService.GetOutboundStatus`: listener
+**Target version:** `XTLS/Xray-core` `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, standard `main/distro/all` build.
+**Method:**
+1. Read-only inventory of the Xray version and the standard upstream build; confirm `observatory`, `probeUrl`/`probeURL`, `enableConcurrency`, four strategies, `fallbackTag` and outbound `blackhole`.
+2. On an isolated build, use several servers with `enableConcurrency: true` and `probeInterval: "300s"`.
+3. Confirm that all outbound matched by `subjectSelector` are probed in parallel; record the actual number of simultaneous probes. This is not a three-probe limit and there is no `maxParallel=3`.
+4. Confirm that in concurrent mode Xray waits for the whole set of probes to finish and then holds `probeInterval`; the interval is not a 300-second interval between probes of each individual outbound. Check the sequential mode separately and do not mix its behavior with concurrent mode.
+5. Observe the first and subsequent cycles, including a large subscription and a large selected outbound set (scenario 105).
+6. Measure cycle duration and record CPU and RAM on the target Xiaomi AX3000T; the effect of parallel probes is the subject of this test, not an assumption that the load is safe.
+7. Check probe errors and recovery of the observed result, including one server failing immediately after a successful check.
+8. Check `random`, `roundRobin`, `leastPing`, `leastLoad` and their actual differences; check fallback where the Xray configuration provides it.
+9. Check empty and non-matching `subjectSelector`, start without `observatory` with `fallbackTag` set, and all servers unavailable with `direct_on_failure=true` and `false`.
+10. Check server recovery, the fate of open connections, and the local gRPC `ObservatoryService.GetOutboundStatus` listener.
+11. Record the router state under a large subscription; do not claim CPU, RAM, cycle-time or stability results unless they were actually measured.
+**Status:** not executed; the target-build measurements are still open.
 ### W-04. Trial window, Xray start, rollback budget (T-06)
 
 | Field | Value |
@@ -310,7 +323,7 @@ There is no approved behaviour; TCP rules are not transferred to UDP. In U9 the 
 | 56 | Always DIRECT + system protected domain (S1) | S1/D0 rule applies; Always DIRECT does not change it; user BLOCK on such a domain rejected by validation |
 | 57 | Always DIRECT + Quick Block (UDP and TCP) | UDP → DIRECT (P1 above P2); TCP → normal routing; DNS unaffected |
 | 58 | Primary server recovery | No automatic return: after primary recovery the device continues on the current server; event recorded (R-02) |
-| 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the hig
+| 59 | Return from fallback: last working server available | `last_working_server` is used, not primary or the highest-priority server; condition — three consecutive successful checks with 5-minute interval + VPN/DNS/routing checks |
 | 60 | Return from fallback: last working server excluded | Next eligible server selected by the ordinary sequential procedure; excluded server not used |
 | 61 | Excluded server recovered | `server_health` = `healthy`, `excluded` preserved; no automatic connection; status and event updated in the list (R-04) |
 | 62 | Return from fallback: no suitable server | Device remains in `PROXY_FALLBACK_DIRECT`; no transition to non-working PROXY; no auto-return to primary; checks continue, event with reason recorded (R-02, No. 20 §2.2 item 7) |

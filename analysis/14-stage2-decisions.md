@@ -14,7 +14,7 @@ No coding was performed and the router was not modified.
 | № | Decision | Status |
 |---|---|---|
 | D-01 | IPv4-only for external routing; the IPv6 subsystem is not modified | [У] for the IPv4-only part; **the IPv6 part (detection + guard) is replaced by decision №11 of the v1.0 specification** |
-| D-02 | Monitoring 30 s / 8 s / ≤3; **2 consecutive failures → server `DEGRADED` (no failover), 3 → unavailability and switchover** (refined 2026-11-24, C3-15 variant B) | [У] (intervals [Т]); **partially superseded by U9**: own failover, the 2/3 thresholds and server health are replaced by Xray Observatory and strategies (№18 §7); the 30/8/3 observation intervals remain Xray's |
+| D-02 | Monitoring 30 s / 8 s / ≤3; **2 consecutive failures → server `DEGRADED` (no failover), 3 → unavailability and switchover** (refined 2026-11-24, C3-15 variant B) | [У] as historical D-02 (intervals [Т]); **superseded for v1 by U9**: this own monitoring model, its 30 s / 8 s / ≤3 attempts parameters and the 2/3 thresholds are historical values only — they are not Xray parameters and not a current project contract. Current U9 uses standard Xray Observatory and strategies (№18 §7) |
 | D-03 | Manual selection immediately; auto-return 3 × 5 min; failure does not break the current one | [У]; **reworded by U9**: manual selection is an override of one server (№18 §7.4); there is no auto-return timer |
 | D-04 | VLESS+REALITY, VMess, Trojan work in v1 | [У] (unchanged, confirmed by D-15) |
 | D-05 | ubus/rpcd + ACL, no network port | [У] |
@@ -94,7 +94,7 @@ No coding was performed and the router was not modified.
 |---|---|---|---|
 | **W-01** client IPv6 egress | ~~P-01/S2-16~~ — **forbidden in v1** (spec §5; OQ-01 closed) | there is no test in v1 and none is planned | on return of the IPv6 guard — from scratch, v2 only |
 | **W-02** offload A/B | D-12, per-device | yes: design without globally disabling offload | targeted exclusion of traffic from the flowtable; chain priority changes |
-| **W-03** 3 parallel probes | D-02 (load) | yes: 30/8/3 as approved values; the 2/3 failure thresholds — **superseded by U9** (Xray Observatory, №18 §7) | reduced parallelism/timeout, different cadence; edit S2-13 |
+| **W-03** standard Xray Observatory load and behavior | U9 (Observatory and strategies); D-02 historical only | yes: the approved U9 configuration `enableConcurrency: true` and `probeInterval: 300s`; no old 30/8/3 values are current | record actual parallel-probe load, cycle time, CPU and RAM on AX3000T; if resources are insufficient, a separate owner decision is required; W-03 verifies the selected upstream implementation and its resource cost, not the old project timers |
 | **W-04** trial and Xray startup time | D-06, P-04, rollback budget | yes: a conservative window as a configuration parameter | change of trial duration, phase timeouts, waiting UX |
 | **W-05** manual switchover | D-03, S2-11 | yes: "without a disconnect" as the goal | if a disconnect is unavoidable — an explicit warning and a short window; edit the Switch contract |
 | **W-06** protocols | D-04 | no: the functionality is approved | on a problem — limit the protocol in v1 with an explicit status (requires agreement) |
@@ -130,7 +130,7 @@ No coding was performed and the router was not modified.
 | Restricted without heuristics (D-07) | Profile, Subscription | an explicit flag or the user's choice | T-07 |
 | Devices and Always DIRECT (spec §7/§8) | Device, Policy | Always DIRECT bypasses the profile's DIRECT/PROXY rules; **the user BLOCK part is superseded by U9** — there is no user BLOCK level | tests №11–13, №51 |
 | DNS: single owner, observable upstream (spec §9) | DNS | **superseded by U9**: DNS is the standard router DNS, the application does not manage it (№18 §6) | — |
-| Failover 30/8/3; 2 failures → `DEGRADED`, 3 → switchover; manual selection (D-02/D-03) | Failover | **superseded by U9**: availability and switching are provided by Xray Observatory, balancer strategies and the single-server override (№18 §7) | T-02, T-03, scenarios 42–44 |
+| Failover 30/8/3 (historical D-02 model); 2 failures → `DEGRADED`, 3 → switchover; manual selection (D-02/D-03) | Historical failover | **superseded by U9**: availability and switching are provided by Xray Observatory, balancer strategies and the single-server override (№18 §7) | T-02, T-03, scenarios 42–44 |
 | Diagnostics read-only (spec §19) | Diagnostics | does not change state | T-09 |
 | LuCI without duplicated settings (test №27) | UI | one source of truth | №27 |
 
@@ -288,7 +288,7 @@ Assignment №57. The decisions below **replace** the corresponding proposals an
 3. ~~**Log limits**~~ — **closed 2026-11-29** (§11, O-2): 1 MB for each of the three files.
 4. **W-11** — **PASSED** (12/12, №69 §17.4); the blocking condition is removed. The strict mode is in effect: `session.access` is mandatory, a SID is mandatory for the CLI as well, and there are no root powers without a SID; L-2 (a full login with the ACL file) remains a separate check.
 5. **Test Build tooling** (`test-install.sh`, `test-remove.sh`, a common install manifest) — the requirements are fixed, implementation is a separate assignment.
-6. **Xray version** — the tag `v26.11.9` is approved; the full commit SHA and the source SHA256 were not recorded and no build was performed. This remains a precondition for the build, but not an open architectural question.
+6. **Xray version** — the tag `v26.11.9` and commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` are approved and recorded; the source archive SHA-256 is recorded in report №73. The Release APK build and router verification were not performed. This remains a precondition for the build, but not an open architectural question.
 7. **Unverified O-1…O-5 requirements** — package conflict, defaults/migrations, `sysupgrade` preservation, RAM use during rotation: checks on the SDK and the router were not performed.
 
 ---
