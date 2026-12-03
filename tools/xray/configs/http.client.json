@@ -1,0 +1,25 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{SOCKS_PORT}},
+      "protocol": "http",
+      "settings": { "allowTransparent": false }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "http",
+      "settings": {
+        "servers": [
+          {
+            "address": "127.0.0.1",
+            "port": {{PORT}},
+            "users": [{ "user": "{{SOCKS_USER}}", "pass": "{{PASSWORD}}" }]
+          }
+        ]
+      }
+    }
+  ]
+}

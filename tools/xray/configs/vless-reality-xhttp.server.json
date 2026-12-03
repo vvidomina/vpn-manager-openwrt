@@ -1,0 +1,28 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "vless",
+      "settings": {
+        "clients": [{ "id": "{{UUID}}" }],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "xhttp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "dest": "127.0.0.1:{{MASQ_PORT}}",
+          "xver": 0,
+          "serverNames": ["{{SERVER_NAME}}"],
+          "privateKey": "{{REALITY_PRIVATE}}",
+          "shortIds": ["{{SHORT_ID}}"]
+        },
+        "xhttpSettings": { "path": "{{XHTTP_PATH}}" }
+      }
+    }
+  ],
+  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+}

@@ -1,0 +1,25 @@
+{
+  "log": { "loglevel": "warning" },
+  "api": {
+    "tag": "api",
+    "services": ["ObservatoryService"]
+  },
+  "observatory": {
+    "subjectSelector": ["probe-target"],
+    "probeUrl": "http://127.0.0.1:{{MASQ_PORT}}/health",
+    "probeInterval": "60s",
+    "enableConcurrency": true
+  },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{API_PORT}},
+      "protocol": "dokodemo-door",
+      "settings": { "address": "127.0.0.1" },
+      "tag": "api"
+    }
+  ],
+  "outbounds": [
+    { "protocol": "freedom", "tag": "probe-target" }
+  ]
+}

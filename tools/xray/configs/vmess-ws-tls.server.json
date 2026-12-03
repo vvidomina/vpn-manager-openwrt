@@ -1,0 +1,25 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "vmess",
+      "settings": {
+        "clients": [{ "id": "{{UUID}}" }]
+      },
+      "streamSettings": {
+        "network": "ws",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "{{SERVER_NAME}}",
+          "certificates": [
+            { "certificateFile": "{{TLS_CERT}}", "keyFile": "{{TLS_KEY}}" }
+          ]
+        },
+        "wsSettings": { "path": "{{WS_PATH}}" }
+      }
+    }
+  ],
+  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+}

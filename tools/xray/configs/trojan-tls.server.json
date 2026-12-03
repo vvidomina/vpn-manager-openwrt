@@ -1,0 +1,24 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "trojan",
+      "settings": {
+        "clients": [{ "password": "{{PASSWORD}}" }]
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "{{SERVER_NAME}}",
+          "certificates": [
+            { "certificateFile": "{{TLS_CERT}}", "keyFile": "{{TLS_KEY}}" }
+          ]
+        }
+      }
+    }
+  ],
+  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+}

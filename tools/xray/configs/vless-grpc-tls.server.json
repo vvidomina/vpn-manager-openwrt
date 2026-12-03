@@ -1,0 +1,26 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "vless",
+      "settings": {
+        "clients": [{ "id": "{{UUID}}" }],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "grpc",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "{{SERVER_NAME}}",
+          "certificates": [
+            { "certificateFile": "{{TLS_CERT}}", "keyFile": "{{TLS_KEY}}" }
+          ]
+        },
+        "grpcSettings": { "serviceName": "{{GRPC_SERVICE}}" }
+      }
+    }
+  ],
+  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+}

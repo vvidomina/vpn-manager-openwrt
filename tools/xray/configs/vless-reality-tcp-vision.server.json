@@ -1,0 +1,27 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "vless",
+      "settings": {
+        "clients": [{ "id": "{{UUID}}", "flow": "xtls-rprx-vision" }],
+        "decryption": "none"
+      },
+      "streamSettings": {
+        "network": "tcp",
+        "security": "reality",
+        "realitySettings": {
+          "show": false,
+          "dest": "127.0.0.1:{{MASQ_PORT}}",
+          "xver": 0,
+          "serverNames": ["{{SERVER_NAME}}"],
+          "privateKey": "{{REALITY_PRIVATE}}",
+          "shortIds": ["{{SHORT_ID}}"]
+        }
+      }
+    }
+  ],
+  "outbounds": [{ "protocol": "freedom", "tag": "direct" }]
+}
