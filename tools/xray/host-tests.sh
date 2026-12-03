@@ -28,6 +28,22 @@ OUT="$LOG_DIR/host-tests.txt"
 : >"$OUT"
 say() { printf '%s\n' "$*" | tee -a "$OUT"; }
 
+wait_port() {
+	port=$1
+	limit=60
+	i=0
+	while [ $i -lt $limit ]; do
+		if nc -z 127.0.0.1 "$port" 2>/dev/null; then return 0; fi
+		i=$((i + 1))
+		sleep 0.2
+	done
+	return 1
+}
+
+port_busy() {
+	ss -ltn "sport = :$1" | grep -q LISTEN
+}
+
 PAYLOAD="$TEST_DIR/serve/payload.bin"
 if [ ! -f "$PAYLOAD" ]; then
 	dd if=/dev/urandom of="$PAYLOAD" bs=1M count="$PAYLOAD_MB" status=none
@@ -35,6 +51,11 @@ fi
 : >"$TEST_DIR/serve/health"
 PAYLOAD_SHA=$(sha256sum "$PAYLOAD" | awk '{print $1}')
 say "payload: $PAYLOAD ($(stat -c '%s' "$PAYLOAD") bytes) sha256=$PAYLOAD_SHA"
+
+if port_busy "$MASQ_PORT" || port_busy "$MASQ_TLS_PORT"; then
+	say "FAIL: test ports $MASQ_PORT/$MASQ_TLS_PORT are already in use; stop the previous run first"
+	exit 1
+fi
 
 ( cd "$TEST_DIR/serve" && python3 -m http.server "$MASQ_PORT" --bind 127.0.0.1 >"$LOG_DIR/http-server.log" 2>&1 ) &
 HTTP_PID=$!
@@ -59,22 +80,6 @@ cleanup() {
 	wait "$MASQ_TLS_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
-
-wait_port() {
-	port=$1
-	limit=60
-	i=0
-	while [ $i -lt $limit ]; do
-		if nc -z 127.0.0.1 "$port" 2>/dev/null; then return 0; fi
-		i=$((i + 1))
-		sleep 0.2
-	done
-	return 1
-}
-
-port_busy() {
-	ss -ltn "sport = :$1" | grep -q LISTEN
-}
 
 fail=0
 for scenario in $SCENARIOS; do
@@ -131,7 +136,7 @@ for scenario in $SCENARIOS; do
 	run=1
 	while [ $run -le "$REPEATS" ]; do
 		dl="$TEST_DIR/dl-$scenario-$run.bin"
-		metrics=$(curl -sS -o "$dl" -x "socks5h://127.0.0.1:$socks_port" \
+		metrics=$(curl -sS --max-time 20 --connect-timeout 5 -o "$dl" -x "socks5h://127.0.0.1:$socks_port" \
 			-w '%{http_code} %{size_download} %{time_total} %{speed_download}' \
 			"http://127.0.0.1:$MASQ_PORT/payload.bin" 2>>"$OUT" || echo "curl-failed")
 		got_sha=$(sha256sum "$dl" 2>/dev/null | awk '{print $1}')
