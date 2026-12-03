@@ -6,7 +6,7 @@
 
 ## 1. Product outcome
 
-Deliver a LuCI-based VPN Manager that lets a user import one VLESS subscription, select a server strategy/profile, enable VPN for client devices, and understand the actual service and routing state without managing Xray or OpenWrt internals.
+Deliver a LuCI-based VPN Manager that lets a user import a subscription containing supported VLESS, VMess, and Trojan links, select a server strategy/profile, enable VPN for client devices, and understand the actual service and routing state without managing Xray or OpenWrt internals.
 
 Xray is the VPN engine. VPN Manager owns subscription parsing, server/profile data, Xray configuration generation, process lifecycle, device policy, network policy, transactions, persistence, diagnostics, and the LuCI experience.
 
@@ -30,7 +30,7 @@ The current `main` already contains a useful foundation:
 The following are **not implemented** in current `main` and must not be treated as working features:
 
 - Xray binary integration, Xray configuration generation, process launcher/supervision, singleton lock, and Observatory gRPC client.
-- Subscription download/import and VLESS parsing; server registry.
+- Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
@@ -95,10 +95,10 @@ Work:
 **Purpose:** Produce and verify the actual engine before building manager features on top of it.
 
 Work:
-- Build the approved upstream Xray `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, using the standard upstream `main/distro/all` registry. The rejected Minimal experiment and local feature trimming must not be revived.
+- Build the approved upstream Xray `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, using the standard upstream `main/distro/all` registry. The reduced Minimal build was rejected: its measured savings (about 1.99% of the binary and 1.63% of the compressed APK) did not justify dropping VMess/Trojan support or maintaining a local feature-trimmed build.
 - Pin and verify the source revision and source archive checksum; record provenance limitations honestly.
 - Build the target ARM64 binary with the approved Go/toolchain settings and OpenWrt SDK context.
-- Verify ELF architecture, static/dynamic linkage, version/build metadata, required VLESS/REALITY/XHTTP/TPROXY/Observatory capabilities, and binary size.
+- Verify ELF architecture, static/dynamic linkage, version/build metadata, required VLESS, VMess, Trojan, REALITY, supported transports, TPROXY, and Observatory capabilities, and binary size.
 - Run host-side functional checks and validate representative configurations with the real Xray binary using `xray run -test -c`.
 - Verify that the exact target build exposes the required `ObservatoryService` and its expected response fields. Do not infer this from upstream documentation alone.
 - Measure binary size and resource use where practical; do not claim throughput or router performance from a build-only test.
@@ -128,7 +128,7 @@ Work:
 **Purpose:** Turn user input into real, validated server records.
 
 Work:
-- Implement the approved v1 subscription scope: one active subscription and supported `vless://` entries. Do not add VMess/Trojan or other formats without a new owner decision.
+- Implement the approved v1 subscription scope: one active subscription with `vless://`, `vmess://`, and `trojan://` entries. Parse and validate each supported format and its supported transport/security parameters against the approved Xray configuration model. Do not silently accept unsupported URI schemes or parameter combinations.
 - Support URL and local-file input as defined by the API contract.
 - Parse, validate, normalize, and report accepted/rejected entries with actionable reasons.
 - Generate stable server IDs using the approved canonical identity rules; preserve manual override semantics where required.
@@ -253,7 +253,7 @@ Unless the owner makes a new decision, do not implement or plan as v1 work:
 - A custom server health/failover/failback manager, custom probe scheduler, server priority list, or automatic retry loop outside Xray's approved native behavior.
 - A custom event bus, event journal, resource dashboard, traffic analytics, Telegram/push notifications, or custom log rotation.
 - HTTP/REST listeners, WAN exposure, extra daemons, shell-command bridges, or UCI ownership of network/firewall configuration.
-- Automatic MAC merging, unsupported subscription protocols, or unapproved routing modes.
+- Automatic MAC merging, subscription formats beyond VLESS/VMess/Trojan, or unapproved routing modes.
 
 ## 6. Cross-cutting acceptance requirements
 
