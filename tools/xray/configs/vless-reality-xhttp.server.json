@@ -14,7 +14,7 @@
         "security": "reality",
         "realitySettings": {
           "show": false,
-          "dest": "127.0.0.1:{{MASQ_PORT}}",
+          "dest": "127.0.0.1:{{MASQ_TLS_PORT}}",
           "xver": 0,
           "serverNames": ["{{SERVER_NAME}}"],
           "privateKey": "{{REALITY_PRIVATE}}",

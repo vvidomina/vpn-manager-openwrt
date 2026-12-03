@@ -25,7 +25,10 @@
         "security": "tls",
         "tlsSettings": {
           "serverName": "{{SERVER_NAME}}",
-          "allowInsecure": false
+          "allowInsecure": false,
+          "certificates": [
+            { "usage": "verify", "certificateFile": "{{TLS_CERT}}" }
+          ]
         },
         "xhttpSettings": { "path": "{{XHTTP_PATH}}" }
       }

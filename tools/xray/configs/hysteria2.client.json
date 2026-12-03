@@ -22,7 +22,10 @@
         "tlsSettings": {
           "serverName": "{{SERVER_NAME}}",
           "alpn": ["h3"],
-          "allowInsecure": false
+          "allowInsecure": false,
+          "certificates": [
+            { "usage": "verify", "certificateFile": "{{TLS_CERT}}" }
+          ]
         },
         "hysteriaSettings": {
           "version": 2,

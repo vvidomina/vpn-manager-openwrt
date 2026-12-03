@@ -17,6 +17,7 @@ CONFIG_DIR="$WORK_DIR/configs"
 LOG_DIR="$WORK_DIR/logs"
 TEST_DIR="$WORK_DIR/tests"
 MASQ_PORT=${MASQ_PORT:-19090}
+MASQ_TLS_PORT=${MASQ_TLS_PORT:-19091}
 REPEATS=${REPEATS:-3}
 PAYLOAD_MB=${PAYLOAD_MB:-4}
 
@@ -38,6 +39,13 @@ say "payload: $PAYLOAD ($(stat -c '%s' "$PAYLOAD") bytes) sha256=$PAYLOAD_SHA"
 ( cd "$TEST_DIR/serve" && python3 -m http.server "$MASQ_PORT" --bind 127.0.0.1 >"$LOG_DIR/http-server.log" 2>&1 ) &
 HTTP_PID=$!
 
+# REALITY expects a TLS-capable destination; this local server is that
+# destination and never leaves 127.0.0.1.
+python3 "$SCRIPT_DIR/testdata/tls-masquerade.py" "$MASQ_TLS_PORT" \
+	"$WORK_DIR/secrets/tls-cert.pem" "$WORK_DIR/secrets/tls-key.pem" \
+	>"$LOG_DIR/tls-masquerade.log" 2>&1 &
+MASQ_TLS_PID=$!
+
 SERVER_PID=""
 CLIENT_PID=""
 cleanup() {
@@ -47,6 +55,8 @@ cleanup() {
 	wait "${SERVER_PID:-}" 2>/dev/null || true
 	kill "$HTTP_PID" 2>/dev/null || true
 	wait "$HTTP_PID" 2>/dev/null || true
+	kill "$MASQ_TLS_PID" 2>/dev/null || true
+	wait "$MASQ_TLS_PID" 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
 
@@ -96,9 +106,9 @@ for scenario in $SCENARIOS; do
 		continue
 	fi
 
-	# The TLS test certificate is self-signed: trust exactly that CA for this
-	# process only, so certificate verification stays enabled (allowInsecure:false).
-	SSL_CERT_FILE="$WORK_DIR/secrets/tls-cert.pem" "$XRAY" run -c "$client_cfg" >"$LOG_DIR/$scenario-client.log" 2>&1 &
+	# Certificate validation stays enabled: the client config pins the generated
+	# test CA through tlsSettings.certificates (usage: verify).
+	"$XRAY" run -c "$client_cfg" >"$LOG_DIR/$scenario-client.log" 2>&1 &
 	CLIENT_PID=$!
 	if ! wait_port "$socks_port"; then
 		say "FAIL  $scenario: client SOCKS port did not open"

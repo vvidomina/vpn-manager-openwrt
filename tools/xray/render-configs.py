@@ -36,6 +36,7 @@ SCENARIOS = {
     "tproxy": (18454, None),
 }
 MASQ_PORT = 19090
+MASQ_TLS_PORT = 19091
 API_PORT = 18085
 
 
@@ -100,6 +101,7 @@ def main():
         "SOCKS_USER": "task78",
         "HY_AUTH": str(uuid.uuid4()),
         "MASQ_PORT": str(MASQ_PORT),
+        "MASQ_TLS_PORT": str(MASQ_TLS_PORT),
         "SERVER_NAME": SERVER_NAME,
         "TLS_CERT": str(cert),
         "TLS_KEY": str(key),
