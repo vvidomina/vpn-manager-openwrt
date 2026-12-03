@@ -1,0 +1,76 @@
+{
+  "task": "78",
+  "generated": "2026-12-03",
+  "source": {
+    "repository": "https://github.com/XTLS/Xray-core",
+    "tag": "v26.11.9",
+    "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+    "commit_date": "2026-11-09T05:27:09Z",
+    "tag_ref_verified_via": "git ls-remote refs/tags/v26.11.9",
+    "commit_signature": "GitHub API reports verified=true, reason=valid; no local GPG verification (public key not available)",
+    "archive_url": "https://github.com/XTLS/Xray-core/archive/refs/tags/v26.11.9.tar.gz",
+    "archive_size_bytes": 1318102,
+    "archive_sha256": "d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d",
+    "archive_sha256_matches_analysis_73": true,
+    "archive_sha256_origin": "locally computed; not an upstream-published checksum",
+    "registry": "main/distro/all",
+    "local_patches": "none"
+  },
+  "toolchain": {
+    "go": "go1.27.4 linux/amd64",
+    "gotoolchain": "local (no toolchain download)",
+    "cgo_enabled": "0"
+  },
+  "build_flags": {
+    "common": ["-trimpath", "-buildvcs=false", "-ldflags=-s -w"],
+    "not_used": ["-gcflags", "-buildid=", "-X", "build tags", "reduced registry"]
+  },
+  "openwrt_sdk": {
+    "file": "openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+    "size_bytes": 252756332,
+    "sha256": "1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e",
+    "role": "recorded for the target environment; CGO_ENABLED=0 means the SDK GCC is not used by this build"
+  },
+  "targets": [
+    {
+      "id": "openwrt-arm64",
+      "goos": "linux",
+      "goarch": "arm64",
+      "goarm64": "v8.0",
+      "file": "xray",
+      "size_bytes": 30015648,
+      "sha256": "1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca",
+      "elf": "ELF 64-bit LSB executable, ARM aarch64",
+      "linkage": "statically linked",
+      "stripped": true,
+      "reproduced_byte_identical": true,
+      "reported_version": "Xray 26.11.9 (go1.27.4 linux/amd64) — version string printed by the amd64 binary of the same commit"
+    },
+    {
+      "id": "wsl2-amd64",
+      "goos": "linux",
+      "goarch": "amd64",
+      "file": "xray",
+      "size_bytes": 32260256,
+      "sha256": "a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771",
+      "elf": "ELF 64-bit LSB executable, x86-64",
+      "linkage": "statically linked",
+      "stripped": true,
+      "reproduced_byte_identical": true,
+      "reported_version": "Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)"
+    }
+  ],
+  "status": {
+    "build_verified": true,
+    "host_verified": true,
+    "router_verified": false,
+    "router_verified_note": "BLOCKED: WSL2 uses NAT networking; the router cannot reach the loopback-bound test server without unsafe Windows changes, which were not authorized"
+  },
+  "not_in_scope": [
+    "vpnmanager APK packaging",
+    "Xray Manager implementation",
+    "subscription import and config compiler",
+    "network policy, nftables, fwmark, routing, DNS",
+    "Hysteria2/Shadowsocks/WireGuard support in VPN Manager v1"
+  ]
+}

@@ -5,10 +5,10 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-02 (Task 77, documentation governance) |
+| Date of this revision | 2026-12-03 (Task 78, Xray build integration) |
 | Permanent branch | `main` |
-| Baseline `main` | `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613` (Task 76 integration) |
-| Working branch | `task-77-documentation-governance` |
+| Baseline `main` | `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (Task 77 integration) |
+| Working branch | `task-78-xray-build-integration` |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
@@ -37,14 +37,21 @@ the moment any individual report was written.
   UCI; H-08/H-09 PASS on host and Linux WSL2 (Report 75).
 - **Build contract.** Host and cross `vpnmand` build contract, including the
   toolchain requirement and the `fmt-check` behaviour (Report 76 §13).
+- **Xray build integration (Task 78).** Full upstream `v26.11.9`
+  (`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`) built reproducibly for
+  `linux/arm64` and `linux/amd64` from one tree with the approved flag set;
+  pinned archive and SDK checksums, static checks, a 22-configuration matrix and
+  real loopback client ↔ server transfers on AMD64. `Build-verified` and
+  `Host-verified` only — see Report 78.
 
 ### Not implemented or not verified
 
 - **E-05 — procd lifecycle.** BLOCKED: no procd/OpenWrt in the available
   environment. `term_timeout 20` is configured but not proven under procd.
-- **Xray runtime.** Launcher, Xray Manager, generated configuration, gRPC
-  `ObservatoryService`, ARM64 runtime, end-to-end connection: not implemented
-  or not run.
+- **Xray runtime.** Launcher, Xray Manager and generated configuration are not
+  implemented. `ObservatoryService` answered on the AMD64 test build only; ARM64
+  runtime, execution on the router and end-to-end operation over a real network
+  are not verified (Report 78, stage 2 BLOCKED).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
 - **Release lifecycle.** `tools/test-install.sh`, `tools/test-remove.sh` and the
@@ -69,9 +76,10 @@ procd, Xray, gRPC or routing.
 
 ## 2. Next planned work
 
-1. Complete Task 77 (documentation governance) and obtain owner review.
-2. Task 78 — migrate remaining historical documents to English.
-3. R4 — Xray launcher and Xray Manager, single-instance locking, generated
+1. Decide the Task 78 stage 2 network path (mirrored WSL networking or a
+   TCP-only portproxy with explicit rules) and, if approved, run the ARM64
+   client tests on the AX3000T.
+2. R4 — Xray launcher and Xray Manager, single-instance locking, generated
    configuration and validation.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
@@ -104,6 +112,7 @@ than restating its values.
 | Runtime integration, paths, procd, packaging | `52-runtime-integration-plan.md` | API/ACL application: §5–§6; runtime paths and storage: §9 |
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
+| Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2 BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -247,11 +256,17 @@ owner on 2026-12-02 at `40c87bc068b25a9d08a3059142e01ff80e71cf3f`.** Their
 identifiers, structure, tables, values, status markers and traceability were
 preserved in translation. Acceptance of Batch 2B is not completion of Task 77.
 
-**Current Task 77 status.** All corrective documentation passes are complete, and
-the documentation-governance rules are recorded in `AGENTS.md`. The two remaining
-findings of the final audit were corrected in commit
+**Current Task 77 status.** Task 77 is **accepted and integrated**. All corrective
+documentation passes are complete, the documentation-governance rules are recorded
+in `AGENTS.md`, the two remaining findings of the final audit were corrected in
 `3cf6631525bbd8bc55da8d114514839ca1aa6e6c`, and the independent audit performed
-after that correction passed. Task 77 now awaits only final owner acceptance; it is
-not complete and not accepted until the owner explicitly decides so. Task 78
-remains blocked until Task 77 is accepted. Documentation migration does not
-authorize implementation.
+after that correction passed. The owner accepted the task and it was merged into
+`main` at `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1`; the working branch was then
+deleted. Documentation migration does not authorize implementation.
+
+**Current Task 78 status.** Task 78 (Xray build integration) is in progress on
+`task-78-xray-build-integration`. Stage 1 is complete: the pinned upstream Xray
+`v26.11.9` (`676eaf6`) is `Build-verified` for `linux/arm64` and `linux/amd64` and
+`Host-verified` on AMD64 (configuration matrix and real loopback transfers).
+Stage 2 on the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2
+network path; no router action was taken. Report: `78-xray-build-integration.md`.

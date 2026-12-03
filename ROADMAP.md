@@ -1,6 +1,6 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap based on the repository state at `main` commit `30bf1334e3fe8099709c8abd9caa8e6fcaf9b613` (2026-12-03).  
+**Status:** Proposed execution roadmap based on the repository state at `main` commit `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (2026-12-03).  
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.  
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -39,7 +39,7 @@ The following are **not implemented** in current `main` and must not be treated 
 - Functional LuCI screens beyond the initial Overview.
 - Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
 
-The repository currently has `main` at the baseline commit above. Task76 has been integrated. Task77 (`task-77-documentation-governance`) is still a separate branch at the time this roadmap was written; this roadmap does not assume its contents are present in `main`. Task72 is a parked prototype and is not an implementation base.
+The repository currently has `main` at the baseline commit above. Task76 and Task77 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is in progress on `task-78-xray-build-integration`: stage 1 is `Build-verified` and `Host-verified`, stage 2 on the router is BLOCKED on an owner decision about the Windows/WSL2 network path (`analysis/78-xray-build-integration.md`). Task72 is a parked prototype and is not an implementation base.
 
 ## 3. Execution rules and completion evidence
 
@@ -106,6 +106,8 @@ Work:
 **Not in this phase:** APK packaging, install/remove scripts, network policy, or a full LuCI configuration interface.
 
 **Exit gate:** Reproducible target binary; verified source identity; required features and config validation work; no unsupported claims about target runtime.
+
+**Status (2026-12-03, Task 78):** `Build-verified` — both architectures built reproducibly from the pinned tree, provenance and static checks recorded. `Host-verified` on AMD64 — 22/22 configurations accepted by the real binary, real loopback transfers for VLESS+REALITY (XHTTP and TCP+Vision), VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC, and a real `ObservatoryService.GetOutboundStatus` response. **Not** `Router-verified`: stage 2 is BLOCKED on the WSL2 network path decision; the ARM64 binary has never been executed. The exit gate is therefore not yet met.
 
 ### Phase 2 — Xray runtime and process ownership
 
