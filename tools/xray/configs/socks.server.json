@@ -1,0 +1,26 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "socks",
+      "settings": {
+        "auth": "password",
+        "accounts": [{ "user": "{{SOCKS_USER}}", "pass": "{{PASSWORD}}" }],
+        "udp": false
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct",
+      "settings": {
+        "finalRules": [
+          { "action": "allow", "network": "tcp,udp", "ip": ["127.0.0.0/8"] }
+        ]
+      }
+    }
+  ]
+}

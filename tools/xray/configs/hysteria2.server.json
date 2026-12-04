@@ -1,0 +1,46 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{PORT}},
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "users": [
+          {
+            "email": "task78@localhost",
+            "level": 0,
+            "auth": "{{HY_AUTH}}"
+          }
+        ]
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "{{SERVER_NAME}}",
+          "alpn": ["h3"],
+          "certificates": [
+            { "certificateFile": "{{TLS_CERT}}", "keyFile": "{{TLS_KEY}}" }
+          ]
+        },
+        "hysteriaSettings": {
+          "version": 2,
+          "auth": "{{HY_AUTH}}"
+        }
+      }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "freedom",
+      "tag": "direct",
+      "settings": {
+        "finalRules": [
+          { "action": "allow", "network": "tcp,udp", "ip": ["127.0.0.0/8"] }
+        ]
+      }
+    }
+  ]
+}

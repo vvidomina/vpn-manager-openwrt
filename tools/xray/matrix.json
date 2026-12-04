@@ -1,0 +1,118 @@
+{
+  "task": "78",
+  "role": "single source of truth for the mandatory configuration matrix, the host-to-host matrix and the loopback ports used by both",
+  "note": "verify-configs.sh and host-tests.sh fail when any entry declared here has no rendered config; render-configs.py fails when a declared template is missing. Scenarios with host_test=false are configuration checks only and are never reported as working connections. 'roles' lists which templates must exist for the scenario; 'server_port' is also the documented peer endpoint for client-only scenarios.",
+  "masq_port": 19090,
+  "masq_tls_port": 19091,
+  "api_port": 18085,
+  "config_scenarios": [
+    {
+      "id": "vless-reality-xhttp",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18443,
+      "client_socks_port": 10801,
+      "host_test": true
+    },
+    {
+      "id": "vless-reality-tcp-vision",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18444,
+      "client_socks_port": 10802,
+      "host_test": true
+    },
+    {
+      "id": "vless-tls-xhttp",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18445,
+      "client_socks_port": 10803,
+      "host_test": true
+    },
+    {
+      "id": "vless-grpc-tls",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18446,
+      "client_socks_port": 10804,
+      "host_test": true
+    },
+    {
+      "id": "vmess-ws-tls",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18447,
+      "client_socks_port": 10805,
+      "host_test": true
+    },
+    {
+      "id": "trojan-tls",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18448,
+      "client_socks_port": 10806,
+      "host_test": true
+    },
+    {
+      "id": "hysteria2",
+      "roles": ["server", "client"],
+      "transport": "udp",
+      "server_port": 18449,
+      "client_socks_port": 10807,
+      "host_test": true
+    },
+    {
+      "id": "shadowsocks",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18450,
+      "client_socks_port": 10808,
+      "host_test": false,
+      "note": "configuration compatibility only; not VPN Manager v1 support"
+    },
+    {
+      "id": "socks",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18451,
+      "client_socks_port": 10809,
+      "host_test": false,
+      "note": "configuration compatibility only; not VPN Manager v1 support"
+    },
+    {
+      "id": "http",
+      "roles": ["server", "client"],
+      "transport": "tcp",
+      "server_port": 18452,
+      "client_socks_port": 10810,
+      "host_test": false,
+      "note": "configuration compatibility only; not VPN Manager v1 support"
+    },
+    {
+      "id": "wireguard",
+      "roles": ["client"],
+      "transport": "tcp",
+      "server_port": 18453,
+      "client_socks_port": 10811,
+      "host_test": false,
+      "note": "client-side config check only: upstream has no WireGuard server inbound. server_port is the peer endpoint written into the client config, not a listener of this project"
+    },
+    {
+      "id": "tproxy",
+      "roles": ["server"],
+      "transport": "tcp",
+      "server_port": 18454,
+      "host_test": false,
+      "note": "dokodemo-door + sockopt.tproxy syntax and module presence only; no interception, no nftables, no routing change"
+    }
+  ],
+  "standalone_configs": [
+    {
+      "id": "observatory",
+      "file": "observatory.json",
+      "role": "server",
+      "note": "api.listen + ObservatoryService, exercised by observatory-check.sh"
+    }
+  ]
+}

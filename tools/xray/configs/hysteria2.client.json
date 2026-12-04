@@ -1,0 +1,37 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{SOCKS_PORT}},
+      "protocol": "socks",
+      "settings": { "auth": "noauth", "udp": false }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "hysteria",
+      "settings": {
+        "version": 2,
+        "address": "127.0.0.1",
+        "port": {{PORT}}
+      },
+      "streamSettings": {
+        "network": "hysteria",
+        "security": "tls",
+        "tlsSettings": {
+          "serverName": "{{SERVER_NAME}}",
+          "alpn": ["h3"],
+          "allowInsecure": false,
+          "certificates": [
+            { "usage": "verify", "certificateFile": "{{TLS_CERT}}" }
+          ]
+        },
+        "hysteriaSettings": {
+          "version": 2,
+          "auth": "{{HY_AUTH}}"
+        }
+      }
+    }
+  ]
+}

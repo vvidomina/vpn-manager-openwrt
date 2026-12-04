@@ -1,0 +1,36 @@
+{
+  "task": "78",
+  "repository": "https://github.com/XTLS/Xray-core",
+  "tag": "v26.11.9",
+  "commit": "676eaf66f8f05d4d558ee7a74b4736623d3feeb9",
+  "archive_url": "https://github.com/XTLS/Xray-core/archive/refs/tags/v26.11.9.tar.gz",
+  "archive_sha256": "d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d",
+  "archive_size_bytes": 1318102,
+  "archive_sha256_origin": "locally computed; not an upstream-published checksum",
+  "registry": "main/distro/all",
+  "build_package": "./main",
+  "go_version": "1.27.4",
+  "build_flags": "-trimpath -buildvcs=false",
+  "ldflags": "-s -w",
+  "cgo_enabled": "0",
+  "targets": [
+    {
+      "id": "openwrt-arm64",
+      "goos": "linux",
+      "goarch": "arm64",
+      "goarm64": "v8.0",
+      "purpose": "Xiaomi AX3000T / OpenWrt 25.12.6 (aarch64_cortex-a53, musl)"
+    },
+    {
+      "id": "wsl2-amd64",
+      "goos": "linux",
+      "goarch": "amd64",
+      "purpose": "WSL2 Ubuntu 24.04 host test server and client (not shipped)"
+    }
+  ],
+  "sdk": {
+    "file": "openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64.tar.zst",
+    "sha256": "1c04ac47bdfc361d6aab299eb520d570e368013dedcb8d29cf39dc7168ae642e",
+    "role": "recorded for the OpenWrt environment only; CGO_ENABLED=0 means the SDK GCC is not used by this build"
+  }
+}

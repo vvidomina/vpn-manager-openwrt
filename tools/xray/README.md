@@ -1,0 +1,152 @@
+# Xray build and verification tooling (Task 78)
+
+Reproducible build of the approved full upstream Xray for two architectures and
+the loopback-only verification performed in Task 78. This directory contains no
+binaries, no upstream sources, no generated keys and no logs.
+
+Pinned values live in `upstream.lock.json`: upstream tag `v26.11.9`, commit
+`676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, source-archive SHA-256, the standard
+`main/distro/all` registry, Go `1.27.4` and the flag set
+`CGO_ENABLED=0 -trimpath -buildvcs=false -ldflags "-s -w"`.
+
+The archive SHA-256 was computed locally when the source was pinned. It is not an
+upstream-published checksum, and `fetch-upstream.sh` refuses to build when the
+downloaded archive does not match it.
+
+## Work directory
+
+Every artifact goes into a temporary work directory outside the repository
+(default `~/work/task78-work`, override with `WORK_DIR`):
+
+```text
+task78-work/
+├── source/Xray-core/         extracted upstream tree
+├── build/openwrt-arm64/xray  target binary
+├── build/wsl2-amd64/xray     host test binary (never shipped)
+├── configs/{server,client}/  rendered test configs (generated secrets)
+├── secrets/                  locally generated TLS key/certificate
+├── tests/                    scratch payloads and the observatory client
+├── logs/                     command output and per-scenario logs
+└── manifests/                static-verification output
+```
+
+Nothing from this directory is committed.
+
+## Directory ownership
+
+The work directory may be shared with other work, so the scripts never delete a
+directory they cannot prove they own. A directory created by this task carries a
+marker file:
+
+* `source/Xray-core/.task78-source` — `task=78`, the pinned tag and commit;
+* `source-repro/`, `build-repro/`, `tests/observatory-client/` — `.task78-owner`
+  containing `task78-owner-v1`;
+* `configs/server/`, `configs/client/`, `secrets/` — `.task78-owner`; only
+  generated `*.json`, the marker and the TLS key pair are ever replaced.
+
+If such a path exists without its marker, the script stops with a message that
+says what to move aside. It does not delete, and it does not reuse foreign data.
+A previous extraction is replaced only when the marker matches the pinned
+tag/commit; extraction happens in a private `mktemp` directory first and is moved
+into place only after it succeeded.
+
+## Order of operations (WSL2 Ubuntu 24.04)
+
+```sh
+tools/xray/fetch-upstream.sh          # tag -> commit, archive SHA-256, extraction
+tools/xray/build.sh                   # both targets from the same tree
+tools/xray/verify-static.sh           # asserted ELF class/order/machine, linkage, strip, metadata
+tools/xray/render-configs.py --work-dir ~/work/task78-work \
+    --xray ~/work/task78-work/build/wsl2-amd64/xray --templates tools/xray/configs
+tools/xray/verify-configs.sh          # `xray run -test -c` for every config
+tools/xray/host-tests.sh              # real loopback client <-> server transfers
+tools/xray/observatory-check.sh       # real GetOutboundStatus gRPC call
+tools/xray/router-tier2/selftest.sh   # stage-2 helper safety, no router involved
+```
+
+`fetch-upstream.sh` and `build.sh` refuse to continue when the tag, the archive
+checksum or the Go toolchain differs from the pinned values.
+
+### Asserted static properties
+
+`verify-static.sh` is a check, not a report. It fails (exit 1) unless, for each
+target declared in `upstream.lock.json`: the file is `ELF64`, little-endian, and
+built for the expected machine (`AArch64`, `Advanced Micro Devices X86-64`); it has
+no `INTERP` program header and no `.symtab` section; `go version -m` reports the
+pinned toolchain and the `github.com/xtls/xray-core/main` package path; and `stat`
+plus `sha256sum` succeed with a 64-character digest. The failure reason is written
+to `logs/static-verification.txt`, and an unverifiable step never yields a PASS.
+
+### Build and check exit statuses
+
+`build.sh`, `repro-check.sh`, `verify-static.sh` and `observatory-check.sh` never
+run a build or a measurement through a pipeline whose exit status belongs to the
+pipe: POSIX `/bin/sh` reports the status of the last command only, so
+`go build ... | tee` would report `tee`'s success and hide a failed build. They
+write the output to the log file, read the status explicitly and fail on any
+non-zero exit. This is covered by regression tests recorded in
+`analysis/78-xray-build-integration.md` §10.
+
+## Mandatory matrix
+
+`matrix.json` is the single source of truth for what must exist and what must be
+run. It declares, per scenario, which config roles are required (`roles`), the
+server and SOCKS ports, the transport, and whether the scenario belongs to the
+mandatory host-to-host set (`host_test`). It also lists the standalone configs
+(`observatory.json`).
+
+Consequences enforced by the scripts:
+
+* `render-configs.py` fails when a declared template is missing, so a mandatory
+  config cannot silently drop out of the matrix;
+* `verify-configs.sh` requires every declared config to exist. A missing one is
+  reported as `SKIP` **and** fails the run (`exit 1`); it is never counted as a
+  pass. Rendered configs that the matrix does not declare are tested and counted
+  separately as `extra`;
+* `host-tests.sh` fails on a missing config of a mandatory host scenario instead
+  of skipping it, reports `PASS / FAIL / SKIP` counts, requires `SKIP = 0`, and
+  verifies both the process and the listener are gone after every scenario and at
+  the end of the run.
+
+## Test configurations
+
+`configs/` holds templates with `{{PLACEHOLDER}}` tokens only. `render-configs.py`
+fills them with freshly generated UUIDs, passwords, REALITY keys and paths, and
+writes plain configs into the work directory. Every template binds to
+`127.0.0.1`; no listener can reach the LAN.
+
+| Config | Purpose |
+|---|---|
+| `vless-reality-xhttp` | VLESS + REALITY + XHTTP, config test and real transfer |
+| `vless-reality-tcp-vision` | VLESS + REALITY + RAW/TCP + Vision, config test and real transfer |
+| `vless-tls-xhttp` | VLESS + TLS + XHTTP, self-signed certificate actually validated |
+| `vless-grpc-tls` | VLESS + gRPC + TLS |
+| `vmess-ws-tls` | VMess + WebSocket + TLS |
+| `trojan-tls` | Trojan + TLS |
+| `hysteria2` | Xray-native Hysteria v2 over UDP/QUIC (`protocol: hysteria`, `version: 2`, transport `hysteria`) |
+| `shadowsocks`, `socks`, `http`, `wireguard` | presence/config-compatibility checks only; not VPN Manager v1 support. WireGuard has a client config only, because upstream has no WireGuard server inbound |
+| `tproxy.server.json` | dokodemo-door + `sockopt.tproxy` syntax and module presence only; performs no network change |
+| `observatory.json` | `api` inbound + observatory app on 127.0.0.1 for the gRPC call |
+
+The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
+`hy2://` import is out of scope: VPN Manager v1 keeps VLESS, VMess and Trojan.
+
+## Stage-2 helpers
+
+`router-tier2/` contains the conditional helpers for a router test, which has
+never been run against a device. `prepare.sh` validates the plan, the AArch64 ELF
+header, loopback-only listeners and free space/RAM before creating anything, then
+creates the test directory with explicit, verified modes (directory and `xray`
+`0700`; `client.json`, `plan.txt` and the marker `0600`). `cleanup.sh` requires a
+verified process identity (executable path, command line and start time) and a
+valid ownership marker, and removes only the four exact file names that
+`prepare.sh` creates — a foreign file is never deleted because of its extension.
+Their guarantees and thresholds are documented in `router-tier2/README.md`, and
+`router-tier2/selftest.sh` demonstrates them on the build host without touching a
+router.
+
+## Scope
+
+These scripts verify the Xray engine only. They do not build the `vpnmanager`
+APK, do not touch `Makefile`/`go.mod`, do not install anything on the router and
+do not change firewall, routing, DNS or any other system setting.

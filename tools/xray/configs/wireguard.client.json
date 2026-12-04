@@ -1,0 +1,27 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "port": {{SOCKS_PORT}},
+      "protocol": "socks",
+      "settings": { "auth": "noauth", "udp": false }
+    }
+  ],
+  "outbounds": [
+    {
+      "protocol": "wireguard",
+      "settings": {
+        "secretKey": "{{WG_SECRET}}",
+        "address": ["10.78.0.2/32"],
+        "peers": [
+          {
+            "publicKey": "{{WG_PUBLIC}}",
+            "endpoint": "127.0.0.1:{{PORT}}"
+          }
+        ],
+        "mtu": 1420
+      }
+    }
+  ]
+}
