@@ -1219,6 +1219,9 @@ unchanged and is still covered by the helper self-test.
 
 ### 12.7 Stage 2B plan, revision 2 (not executed)
 
+**Superseded by 13.5.** Kept as the record of the previous revision; the plan
+that applies is 13.5.
+
 Supersedes 11.7. Differences: no firewall phase, an actual tool inventory, the WSL2
 address read at run time, absolute paths for the helpers, an explicit `plan.txt` step,
 and the measured reachability result.
@@ -1314,3 +1317,367 @@ configuration, DNS, firewall or routing; any TCP/UDP result that contradicts 12.
   owner's inbound allow is preserved by a Windows upgrade.
 * Happ's Kill Switch state; both probes ran with Happ connected (`xray.exe` pid 3272 on
   `127.0.0.1:10808/10809/11111`) and were not affected.
+## 13. Stage 2A final corrections — address preflight, client lifecycle, approval gate
+
+This section supersedes 12.7 (the Stage 2B plan) and the helper descriptions in
+12.4/12.5/12.6 where they describe behaviour that has now changed. It records work
+done after an independent audit of 12; the measurements of 12.1–12.3 are unchanged
+and were not repeated. Nothing on Windows, in WSL2, on the router or in Happ was
+changed, and Stage 2B was not started.
+
+| Level | Result | Evidence |
+|---|---|---|
+| `Host-verified` | YES | helpers, preflight and self-tests ran on the build host |
+| `Network-path-verified` | unchanged from 12.3 | router → WSL2 TCP and UDP probes, measured once; not repeated |
+| `Router-verified` | **NO** | no Xray process has run on the device |
+
+### 13.1. B1 — the WSL2 address is resolved on the host, never on the device
+
+12.7 Phase 0 ran `wsl.exe` in a block of OpenWrt commands. The device has no
+`wsl.exe` and no WSL interfaces, so that step could never have worked.
+
+The corrected sequence separates the environments:
+
+1. **On Windows/WSL2, before connecting to the device.** `preflight-wsl.sh` reads the
+   IPv4 address from the live interface and prints it:
+
+   ```sh
+   $ sh tools/xray/preflight-wsl.sh          # prints SERVER_ADDR=192.168.x.y
+   ```
+
+   It refuses a missing global address and refuses loopback, `0.0.0.0` and
+   link-local values. The address is never assumed: the value measured in 12.2
+   (`192.168.1.132`) is only what DHCP had assigned at that moment.
+2. **The address is passed to the device explicitly**, as a value in the plan and as
+   the `--bind`/`--server-addr` arguments of `render-configs.py` (13.5). No command
+   on the device derives it.
+3. **Before every scenario** the same script re-checks the captured value:
+
+   ```sh
+   $ sh tools/xray/preflight-wsl.sh --expect "$SERVER_ADDR"
+   ```
+
+   On a mismatch it exits non-zero and says so. A stale address is never reused: the
+   run stops, the address is read again, the configs are re-rendered and the preflight
+   is repeated.
+
+Commands are now grouped by environment in 13.5: `Run in WSL2`, `Run on the device`,
+`Run in Windows`.
+
+### 13.2. B2 — the client is started by absolute path and cleanup no longer trusts `argv[0]`
+
+The blocking finding: 12.7 started the client as `./xray run -c client.json`, while
+`cleanup.sh` required `cmdline[0]` to be exactly `<dir>/xray`. A client started that
+way would not be recognised, the directory would be removed and the process would
+keep running.
+
+Two changes, so that neither side depends on the other being right:
+
+**Identity is taken from the kernel.** `cleanup.sh` now decides by
+`/proc/<pid>/exe` — which the kernel resolves and a process cannot fake — plus the
+start-time guard against PID reuse, plus the token directory implicitly contained in
+that path. The command line is not consulted at all: `./xray`, `xray` and the
+absolute path are the same executable, and a relative launch must not be able to
+escape cleanup.
+
+**The run records its PID.** The client is started by absolute path, and its PID is
+written to `/tmp/task78dl-<token>.pid`, one PID per line:
+
+```sh
+# Run on the device
+CLIENT="/tmp/task78-$TOKEN/xray"
+"$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" \
+  >"/tmp/task78dl-$TOKEN.client.log" 2>&1 &
+echo $! >"/tmp/task78dl-$TOKEN.pid"
+```
+
+`prepare.sh` refuses to run while such a record exists, so a record is never
+silently overwritten.
+
+**After the start, before any data check**, the run verifies:
+
+```sh
+# Run on the device
+PID=$(cat "/tmp/task78dl-$TOKEN.pid")
+[ -d "/proc/$PID" ] || echo "FAIL: client exited immediately"
+[ "$(readlink "/proc/$PID/exe")" = "/tmp/task78-$TOKEN/xray" ] || echo "FAIL: unexpected exe"
+tr '\0' ' ' <"/proc/$PID/cmdline"            # must show the absolute binary and client.json
+netstat -lnt | grep ':1080[1-7]'                  # must be 127.0.0.1 only
+```
+
+A scenario whose identity, listener or liveness check fails is failed and the run
+stops there; the next scenario is not started.
+
+**Cleanup, in the same system:**
+
+| Situation | Behaviour |
+|---|---|
+| PID record present, PID running, identity matches | `SIGTERM` that PID, wait up to 10 s, re-verify, then `SIGKILL` if needed, wait up to 3 s |
+| PID record present, PID running, identity does not match | `ABORT`: nothing signalled, nothing removed (reused or foreign PID) |
+| PID record present, PID already exited | reported as stale, cleanup continues |
+| PID record is empty, corrupt, a symlink, not a regular file or foreign-owned | `ABORT`: the process cannot be identified, nothing removed |
+| PID record absent | scan of `/proc` by executable path only |
+| Several processes for one token | all are stopped before anything is removed |
+| Directory gone, record still present | `ABORT`: the recorded process cannot be identified any more |
+| Cleanup runs twice | the second run reports `nothing to clean` and exits 0 |
+| Any own process survives | `FAIL`, directory kept |
+| A listening socket of the stopped process survives | `FAIL`, directory kept |
+
+The directory is removed only after every own process is confirmed gone, and the PID
+record is removed together with it. A process that cannot be identified is never
+terminated automatically — the earlier behaviour of "assume it is ours" is gone.
+
+### 13.3. B3 — the approval field no longer looks filled in
+
+12.4 (b) generated `APPROVED-BY-OWNER: owner approval <date>, <message or commit>`,
+which passed the old non-empty check while containing no decision.
+
+* The template now ships `APPROVED-BY-OWNER: PENDING`.
+* `prepare.sh` reads the value and accepts only two forms:
+
+  ```text
+  APPROVED-BY-OWNER: commit <7-40 lowercase hex>
+  APPROVED-BY-OWNER: message "<owner text, at least 8 characters>"
+  ```
+
+* It refuses `PENDING`, `TBD`/`TODO`/`UNSET`/`N/A` prefixes, an empty value, any
+  value containing `<...>`, and prose that starts with a word other than `commit` or
+  `message`.
+* The check is a format gate on a record. It does not verify a signature, a commit's
+  content or the identity of the author, and it is never described as proof of
+  consent. Stage 2B still requires the owner's explicit permission for that run.
+
+### 13.4. Files transferred to the device
+
+Every file, its source, its destination, its mode, its integrity check and its
+removal. Nothing is assumed to exist on the device; `/tmp` is cleared by a reboot.
+
+| File | Source (build host) | Device path | Mode | Integrity check | Needed for | Removed |
+|---|---|---|---|---|---|---|
+| Xray binary (AArch64) | `~/work/task78-work/build/openwrt-arm64/xray` | `/tmp/xray.task78` | `0700` | `sha256sum` = `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`, size 30015648 | `prepare.sh`, every scenario | `rm -f` after `prepare.sh` copied it; the copy in the test directory goes with `cleanup.sh` |
+| Client config | `<work-dir>/configs/client/<scenario>.json` (rendered, `--inline-client-certs`) | `/tmp/client.json` | `0600` | `sha256sum` compared with the host value | `prepare.sh` | `rm -f` after `prepare.sh`; the copy in the test directory goes with `cleanup.sh` |
+| `prepare.sh` | `tools/xray/router-tier2/prepare.sh` | `/tmp/prepare.sh` | `0600` (run as `sh /tmp/prepare.sh`) | `sha256sum` compared with the host value | Phase 3 | `rm -f` after the preparation |
+| `cleanup.sh` | `tools/xray/router-tier2/cleanup.sh` | `/tmp/cleanup.sh` | `0600` | `sha256sum` compared with the host value | Phase 5, and any abort | `rm -f` at the end of Phase 5 |
+| `plan-template.txt` | `tools/xray/router-tier2/plan-template.txt` | `/tmp/plan-template.txt` | `0600` | `sha256sum` compared with the host value | generating `plan.txt` | `rm -f` after `plan.txt` is generated |
+| `plan.txt` | generated on the device from the template (13.6) | `/tmp/plan.txt` | `0600` | the four `prepare.sh` plan checks | `prepare.sh` | `rm -f` after `prepare.sh` copied it; the copy in the test directory goes with `cleanup.sh` |
+| PID record | written on the device when the client starts | `/tmp/task78dl-<token>.pid` | `0600` | — | cleanup identity | `cleanup.sh` |
+| Payload | generated in WSL2, `<work-dir>/tests/serve/payload.bin` | **not transferred**; served by WSL2 on `127.0.0.1:19090` and reached through the tunnel | — | downloaded file's `sha256sum` compared with the payload's | the data check | the download is written to `/tmp/task78dl-<token>.bin` and removed by `cleanup`/`rm -f` |
+
+Why the payload is not copied: the client fetches it through the SOCKS inbound, so
+the server side (WSL2) serves it on loopback; a copy on the device would measure
+nothing and would bypass the tunnel.
+
+### 13.5. Stage 2B run sequence (not executed)
+
+Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
+18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
+
+**Phase 0 — on the build host, before contacting the device**
+
+```sh
+# Run in WSL2
+WORK=/home/user/work/task78-stage2a
+REPO=/home/user/work/vpn-manager-openwrt
+SERVER_ADDR=$(sh "$REPO/tools/xray/preflight-wsl.sh" | sed -n 's/^SERVER_ADDR=//p')
+echo "server address: $SERVER_ADDR"
+python3 "$REPO/tools/xray/render-configs.py" --work-dir "$WORK" \
+  --xray /home/user/work/task78-work/build/wsl2-amd64/xray \
+  --templates "$REPO/tools/xray/configs" \
+  --bind "$SERVER_ADDR" --server-addr "$SERVER_ADDR" --inline-client-certs
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray WORK_DIR="$WORK" \
+  sh "$REPO/tools/xray/verify-configs.sh"            # 23/23 required
+sha256sum /home/user/work/task78-work/build/openwrt-arm64/xray          # must match the manifest
+sha256sum "$WORK/configs/client/<scenario>.json" "$REPO/tools/xray/router-tier2/prepare.sh" \
+  "$REPO/tools/xray/router-tier2/cleanup.sh" "$REPO/tools/xray/router-tier2/plan-template.txt"
+```
+
+**Phase 1 — read-only preflight on the device**
+
+```sh
+# Run on the device
+uname -m                                             # require aarch64
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE $DISTRIB_REVISION"   # require 25.12.6 r33311
+df -Pk /tmp | awk 'NR==2 {print $4}'                 # require >= 32768
+awk '/^MemAvailable:/ {print $2}' /proc/meminfo      # require >= 65536
+for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = xray ] && echo "xray running: $p"; done
+for t in curl sha256sum jsonfilter hexdump find ls netstat; do printf '%s: ' "$t"; command -v $t || echo MISSING; done
+netstat -lntu | grep -E ':(1844[0-9]|1080[1-7])\b' || echo "test ports free"
+ls -d /tmp/task78* /tmp/task78dl-* 2>/dev/null || echo "no leftovers"
+```
+
+Stop if: architecture or release differ; resources are below the thresholds; any
+`xray` process exists; a test port is in use; `curl`, `sha256sum`, `jsonfilter`,
+`hexdump`, `find` or `ss` is missing; a leftover test path exists.
+
+**Phase 2 — server side in WSL2**, per scenario:
+
+```sh
+# Run in WSL2
+sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still match
+nohup python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve" \
+  >"$WORK/logs/http.log" 2>&1 & echo "http $!" >>"$WORK/logs/pids"
+cd "$WORK" || exit 1
+nohup python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
+  "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem" \
+  >"$WORK/logs/masquerade.log" 2>&1 & echo "masq $!" >>"$WORK/logs/pids"
+nohup /home/user/work/task78-work/build/wsl2-amd64/xray run \
+  -c "$WORK/configs/server/<scenario>.json" >"$WORK/logs/server-<scenario>.log" 2>&1 &
+echo "server $!" >>"$WORK/logs/pids"
+ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
+```
+
+**Phase 3 — transfer and preparation on the device**
+
+```sh
+# Run in WSL2 (transfer)
+TOKEN=task78a
+scp -O /home/user/work/task78-work/build/openwrt-arm64/xray   "root@192.168.1.1:/tmp/xray.task78"
+scp -O "$WORK/configs/client/<scenario>.json"                  "root@192.168.1.1:/tmp/client.json"
+scp -O "$REPO/tools/xray/router-tier2/prepare.sh"              "root@192.168.1.1:/tmp/prepare.sh"
+scp -O "$REPO/tools/xray/router-tier2/cleanup.sh"              "root@192.168.1.1:/tmp/cleanup.sh"
+scp -O "$REPO/tools/xray/router-tier2/plan-template.txt"       "root@192.168.1.1:/tmp/plan-template.txt"
+```
+
+```sh
+# Run on the device (verify and set modes)
+sha256sum /tmp/xray.task78                 # 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
+sha256sum /tmp/client.json /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+chmod 700 /tmp/xray.task78
+chmod 600 /tmp/client.json /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+```
+
+Each `sha256sum` on the device must equal the host value from Phase 0; a mismatch
+stops the run before anything is prepared.
+
+**Phase 4 — plan, prepare, start, verify**
+
+```sh
+# Run on the device
+TOKEN=task78a
+sed -e "s/^TOKEN: .*/TOKEN: $TOKEN/" \
+    -e "s|^ROLLBACK: .*|ROLLBACK: sh /tmp/cleanup.sh $TOKEN|" \
+    -e 's|^APPROVED-BY-OWNER: .*|APPROVED-BY-OWNER: commit <owner decision commit>|' \
+    -e "s/^SERVER_ADDR: .*/SERVER_ADDR: <WSL2 address from Phase 0>/" \
+    -e "s|^SERVER_CONFIG: .*|SERVER_CONFIG: <rendered server config>|" \
+    -e "s/^TEST_PORT: .*/TEST_PORT: <server port>/" \
+    -e "s/^CLIENT_SOCKS_PORT: .*/CLIENT_SOCKS_PORT: <socks port>/" \
+    -e "s/^TRANSPORT: .*/TRANSPORT: <tcp or udp>/" \
+    -e "s/^BINARY_SHA256: .*/BINARY_SHA256: 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca/" \
+    -e "s/^PID_FILE: .*/PID_FILE: \/tmp\/task78dl-$TOKEN.pid/" \
+    -e "s/^MAX_RUNTIME_SECONDS: .*/MAX_RUNTIME_SECONDS: 180/" \
+    -e "s|^STOP_CONDITION: .*|STOP_CONDITION: any failed identity or checksum check|" \
+    -e "s|^CLEANUP: .*|CLEANUP: sh /tmp/cleanup.sh $TOKEN|" \
+    /tmp/plan-template.txt >/tmp/plan.txt
+grep -q '^APPROVED-BY-OWNER:[[:space:]]*commit [0-9a-f]\{7,40\}$' /tmp/plan.txt &&
+grep -q "^TOKEN:[[:space:]]*$TOKEN\$" /tmp/plan.txt &&
+grep -q '^BIND:[[:space:]]*127\.0\.0\.1$' /tmp/plan.txt &&
+grep -qi '^ROLLBACK:[[:space:]]*[^[:space:]]' /tmp/plan.txt && echo "plan checks: PASS"
+sh /tmp/prepare.sh --token "$TOKEN" --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
+rm -f /tmp/xray.task78 /tmp/client.json /tmp/plan.txt
+CLIENT="/tmp/task78-$TOKEN/xray"
+"$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" >"/tmp/task78dl-$TOKEN.client.log" 2>&1 &
+echo $! >"/tmp/task78dl-$TOKEN.pid"
+sleep 2
+PID=$(cat "/tmp/task78dl-$TOKEN.pid")
+[ -d "/proc/$PID" ] && [ "$(readlink "/proc/$PID/exe")" = "$CLIENT" ] || echo "FAIL: client identity"
+netstat -lnt | grep ':1080[1-7]'        # 127.0.0.1 only
+```
+
+**Phase 5 — data check and measurements**
+
+```sh
+# Run on the device
+curl --socks5-hostname 127.0.0.1:<socks> -o "/tmp/task78dl-$TOKEN.bin" \
+  -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
+  --max-time 30 http://127.0.0.1:19090/payload.bin
+sha256sum "/tmp/task78dl-$TOKEN.bin"     # must equal the payload SHA-256
+grep -E 'VmRSS|Threads' "/proc/$(cat "/tmp/task78dl-$TOKEN.pid")/status"
+cat /proc/loadavg; awk '/^MemAvailable:/ {print $2}' /proc/meminfo
+```
+
+**Phase 6 — cleanup, after every scenario and after any interruption**
+
+```sh
+# Run on the device
+sh /tmp/cleanup.sh "$TOKEN"      # stops the verified PID(s), removes the directory and the PID record
+ls -d "/tmp/task78-$TOKEN" "/tmp/task78dl-$TOKEN.pid" 2>/dev/null || echo "removed"
+rm -f "/tmp/task78dl-$TOKEN.bin" "/tmp/task78dl-$TOKEN.client.log" \
+      /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test listener"
+```
+
+```sh
+# Run in WSL2
+for pid in $(awk '{print $2}' "$WORK/logs/pids"); do kill "$pid"; done   # identity re-checked before each kill
+rm -f "$WORK/logs/pids"
+```
+
+**Stop conditions**: address re-check fails; SHA-256 or mode mismatch; any leftover
+test path; a client whose liveness, `exe` or listener check fails; a failed data
+check in a scenario; a cleanup that aborts; any step that would require changing
+router configuration, DNS, firewall or routing.
+
+### 13.6. Verification in this revision
+
+| Check | Result |
+|---|---|
+| `router-tier2/selftest.sh` | **85 PASS, 0 FAIL, 0 SKIP** (was 45), covering the plan and approval gate, the PID-record and lifecycle cases, the address preflight and every previous case |
+| `prepare.sh` leftover-record refusal | refused: `/tmp/task78dl-<token>.pid already exists …` |
+| Relative launch `./xray` | cleanup recognised and stopped it (the blocking case) |
+| Corrupt / empty PID record | refused, directory preserved |
+| Foreign or reused PID | refused, foreign process untouched, directory preserved |
+| Stale record (exited PID) | recognised as `already exited`, directory and record removed |
+| Two processes for one token | both stopped, directory removed |
+| Repeated cleanup | second run exits 0 with `nothing to clean` |
+| Listening socket | stand-in on `127.0.0.1:18455` stopped, port free afterwards |
+| Address preflight | current address accepted, stale address refused, no hard-coded address in the script |
+| Mode readback without `stat` | on the device `ls -ld` returns `-rwx------`, `-rw-------` and `drwx------`; `prepare.sh` compares exactly those forms |
+| Stage-1 render / `verify-configs.sh` | 23 configs, **23 PASS, 0 FAIL, 0 SKIP**, exit 0 |
+| Host-to-host `host-tests.sh` | **7/7 scenarios × 3 runs**, 4 MiB, `sha_match=yes`, HTTP 200, no listener left |
+| Artifact integrity | ARM64 `1d2987a9…54ca` (30015648 B), AMD64 `a16afe3a…0771` (32260256 B), `xray version` 26.11.9 |
+| Residue | no test listener, no `/tmp/task78-*`, no `/tmp/task78dl-*`, no stand-in process |
+
+### 13.7. What remains unverified
+
+* Execution of the ARM64 binary on the device — `Router-verified` stays **NO**.
+* Every Xray transport, the tunnel and the data check over the device: the plan is
+  written, not run.
+* The cleanup path against a real Xray process on the device: it is exercised with
+  stand-in processes on the build host (same executable path, same PID record), not
+  with Xray on the router.
+* Whether DHCP keeps the WSL2 address across a restart, and whether the owner's
+  inbound allow survives a Windows upgrade (12.3.3/12.8 remain open).
+### 13.8. Fourth defect found on the device: `stat` is missing
+
+While checking the commands of 13.5 against the real device, `stat` turned out to be
+absent from the OpenWrt 25.12.6 base image:
+
+```text
+stat: MISSING        (command -v stat)
+busybox stat         -> stat: applet not found
+```
+
+Both device-side helpers used it — `prepare.sh` read every mode back with
+`stat -c '%a'`, `cleanup.sh` checked the owner of the directory and of the PID
+record with `stat -c '%u'` — so on this device every preparation would have failed
+with "could not read the mode", and every cleanup with an unowned-directory abort.
+This is the same class as the `od` finding of 12.5: a coreutils tool that a desktop
+distribution always has and this image does not.
+
+Replacements, both verified on the device in this revision:
+
+* mode readback uses `ls -ld` and compares the symbolic form; the device returns
+  `-rwx------` for `0700`, `-rw-------` for `0600` and `drwx------` for a `0700`
+  directory, which is exactly what `prepare.sh` now expects;
+* ownership uses the shell's `test -O` (`[ -O path ]`), which the busybox `test`
+  supports on this image, instead of comparing a numeric uid.
+
+Related absences found in the same pass, already accounted for: `ss` is missing (the
+device has `netstat`, which the plan now uses), and `getconf` is missing (the
+existing `getconf CLK_TCK || 100` fallback applies; the device's `CLK_TCK` is 100).
+`od`, `python3`, `tftp` and `openssl` remain absent as recorded in 12.5.
+
+What this does **not** establish: `prepare.sh` and `cleanup.sh` have still never been
+executed on the device with the real binary. Their device-side tool requirements are
+now checked against the running image, and their logic is exercised on the build
+host, which is not the same as a run on the router.

@@ -1,8 +1,14 @@
 # Stage-2 router test plan (fill in, then pass to prepare.sh --plan).
 #
 # prepare.sh enforces the structure below on the device:
-#   * a filled-in APPROVED-BY-OWNER line — a record of the owner's decision, not
-#     proof of correctness;
+#   * an APPROVED-BY-OWNER line that references the owner's decision. Accepted
+#     forms (prepare.sh rejects everything else):
+#         APPROVED-BY-OWNER: commit <7-40 lowercase hex>
+#         APPROVED-BY-OWNER: message "<owner text, at least 8 characters>"
+#     PENDING, an empty value and this template's placeholders are refused. A
+#     passing check means "a decision reference is present in the expected form";
+#     it is not cryptographic proof of consent and does not replace the owner's
+#     explicit permission for Stage 2B;
 #   * TOKEN: <token> matching the --token argument and the /tmp/task78-<token> path;
 #   * BIND: 127.0.0.1 — the address of the router-side client inbound. The server
 #     runs in WSL2 and listens on the WSL2 LAN address; it is never copied to the
@@ -13,18 +19,19 @@
 
 TOKEN: <token>
 BIND: 127.0.0.1
-ROLLBACK: <the command that removes the test directory and any process started by this test>
-APPROVED-BY-OWNER: <date and the owner's message or commit reference>
+ROLLBACK: <the command that removes the test directory, the PID record and any process started by this test>
+APPROVED-BY-OWNER: PENDING
 
 # Reference values for the run (informational for prepare.sh, mandatory for the
 # operator). The server side lives in WSL2 and is not part of this file's checks.
 
-SERVER_ADDR: <WSL2 LAN IPv4 address>
+SERVER_ADDR: <WSL2 LAN IPv4, from preflight-wsl.sh, re-checked before each scenario>
 SERVER_CONFIG: <path to the rendered server config in WSL2>
 TEST_PORT: <server port from matrix.json>
 CLIENT_SOCKS_PORT: <client SOCKS port from matrix.json>
 TRANSPORT: <tcp | udp>
 BINARY_SHA256: <sha256 from tools/xray/manifest.json for openwrt-arm64>
+PID_FILE: /tmp/task78dl-<token>.pid
 MAX_RUNTIME_SECONDS: <bounded run time for the client process>
 STOP_CONDITION: <what aborts the run immediately>
 CLEANUP: <exact cleanup commands, including the cleanup.sh invocation>

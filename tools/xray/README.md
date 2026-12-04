@@ -160,18 +160,40 @@ The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
 ## Stage-2 helpers
 
 `router-tier2/` contains the conditional helpers for a router test, which has
-never been run against a device. `prepare.sh` validates the plan, the AArch64 ELF
-header, loopback-only listeners and free space/RAM before creating anything, then
-creates the test directory with explicit, verified modes (directory and `xray`
-`0700`; `client.json`, `plan.txt` and the marker `0600`). `cleanup.sh` requires a
-verified process identity (executable path, command line and start time) and a
-valid ownership marker, and removes only the four exact file names that
-`prepare.sh` creates — a foreign file is never deleted because of its extension.
-Their guarantees and thresholds are documented in `router-tier2/README.md`, and
+never been run against a device. `prepare.sh` validates the plan (including an
+approval line that references the owner's decision as `commit <sha>` or
+`message "<text>"`; `PENDING`, an empty value and placeholders are refused), the
+AArch64 ELF header (read with `hexdump`, `od` as the fallback), loopback-only
+listeners and free space/RAM before creating anything, then creates the test
+directory with explicit, verified modes (directory and `xray` `0700`;
+`client.json`, `plan.txt` and the marker `0600`). It refuses to run while a
+leftover PID record `/tmp/task78dl-<token>.pid` exists. `cleanup.sh` stops a
+process only when the kernel-resolved `/proc/<pid>/exe` is exactly `<dir>/xray`
+and its start time is not older than the recorded creation time — `argv[0]` is not
+trusted, so a client started as `./xray` cannot survive cleanup — then confirms
+that the process and its listening sockets are gone before removing the four
+names `prepare.sh` creates. A foreign file, an unreadable PID record or an
+unidentifiable process stops the run and changes nothing. Their guarantees and
+thresholds are documented in `router-tier2/README.md`, and
 `router-tier2/selftest.sh` demonstrates them on the build host without touching a
 router. `router-tier2/plan-template.txt` is the plan file `prepare.sh` requires;
 its `BIND: 127.0.0.1` line describes the router-side client inbound only — the
 Stage-2 server runs in WSL2 and is never copied to the device.
+
+### WSL2 address and the inbound firewall (Stage 2 only)
+
+The Stage-2 server listens on the WSL2 LAN address, which is assigned by DHCP on
+the Windows side and can change. `preflight-wsl.sh` reads it from the live
+interface (`SERVER_ADDR=<addr>`) and re-checks it before each scenario with
+`--expect ADDR`, so a stale value is never passed to the device. That helper runs
+in WSL2; the device has no `wsl.exe`.
+
+Reachability from the device needs the Hyper-V firewall of the WSL VM to accept
+inbound connections. Stage 2A relies on the owner's global
+`DefaultInboundAction=Allow` for the WSL Creator ID: no per-port Hyper-V rule is
+created, and Windows Firewall is not disabled. The measured state and the probes
+that confirmed the path are recorded in `analysis/78-xray-build-integration.md`
+§12.
 
 ## Scope
 

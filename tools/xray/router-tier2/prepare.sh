@@ -8,8 +8,12 @@
 # What this script verifies before it writes anything:
 #   1. the plan file declares owner approval, this exact token, a 127.0.0.1-only
 #      bind and a rollback step. An "APPROVED-BY-OWNER:" line is a record of the
-#      owner's decision, not proof of correctness: the structural checks below
-#      are what the script actually enforces;
+#      owner's decision, not proof of correctness: the checks below are what the
+#      script enforces. The value must reference that decision as
+#      `commit <7-40 lowercase hex>` or `message "<owner text>"`; an empty value,
+#      PENDING, a template placeholder or free prose that names no decision is
+#      refused. A passing check means "a decision reference is present in the
+#      expected form", never "the owner's consent is cryptographically proven";
 #   2. the binary is a 64-bit little-endian AArch64 ELF (read from the ELF header
 #      with hexdump or od, so no `file`/`readelf` is needed on the device);
 #   3. every inbound listener in the client config is 127.0.0.1 and a SOCKS
@@ -58,8 +62,53 @@ esac
 # --- plan ------------------------------------------------------------------
 [ -f "$PLAN" ] || fail "plan file $PLAN not found"
 [ -s "$PLAN" ] || fail "plan file $PLAN is empty"
-grep -q '^APPROVED-BY-OWNER:[[:space:]]*[^[:space:]]' "$PLAN" || fail \
-	"$PLAN has no filled-in 'APPROVED-BY-OWNER:' line; owner approval is required"
+
+# The approval line must reference the owner's decision. This is a format gate on
+# a record, not proof: nothing here can verify a signature, a commit's content or
+# who wrote the file. What it does refuse is every state that would otherwise look
+# filled in while carrying no decision - an empty value, PENDING, a template
+# placeholder, and prose that names nothing.
+check_approval() {
+	value=$1
+	[ -n "$value" ] || fail \
+		"$PLAN has an empty 'APPROVED-BY-OWNER:' value; a reference to the owner's decision is required"
+	lower=$(printf '%s' "$value" | tr 'A-Z' 'a-z')
+	case "$lower" in
+	pending* | tbd* | todo* | unset* | n/a* | *'<'*'>'*)
+		fail "$PLAN still contains a placeholder approval ('$value'); a reference to the owner's decision is required"
+		;;
+	esac
+	kind=${value%% *}
+	rest=${value#* }
+	[ "$kind" != "$value" ] || fail \
+		"$PLAN must reference the decision as 'commit <sha>' or 'message \"<owner text>\"'; got '$value'"
+	case "$kind" in
+	commit)
+		case "$rest" in
+		*[!0-9a-f]*) fail "approval commit '$rest' must be lowercase hexadecimal" ;;
+		esac
+		[ "${#rest}" -ge 7 ] && [ "${#rest}" -le 40 ] || fail \
+			"approval commit '$rest' must be 7 to 40 hexadecimal characters"
+		;;
+	message)
+		case "$rest" in
+		\"*\")
+			text=${rest#\"}
+			text=${text%\"}
+			[ "${#text}" -ge 8 ] || fail \
+				"approval message is too short to identify a decision"
+			;;
+		*) fail "approval message must be quoted: message \"<owner text>\"" ;;
+		esac
+		;;
+	*) fail "approval must be 'commit <sha>' or 'message \"<owner text>\"'; got '$kind'" ;;
+	esac
+}
+
+grep -q '^APPROVED-BY-OWNER:' "$PLAN" || fail \
+	"$PLAN has no 'APPROVED-BY-OWNER:' line; owner approval is required"
+approval=$(sed -n 's/^APPROVED-BY-OWNER:[[:space:]]*//p' "$PLAN" | head -1)
+check_approval "$approval"
 grep -q "^TOKEN:[[:space:]]*$TOKEN\$" "$PLAN" || fail \
 	"$PLAN does not describe this token ($TOKEN); refusing to prepare a different test"
 grep -q '^BIND:[[:space:]]*127\.0\.0\.1$' "$PLAN" || fail \
@@ -145,6 +194,14 @@ TEST_DIR="/tmp/task78-$TOKEN"
 [ ! -e "$TEST_DIR" ] || fail \
 	"$TEST_DIR already exists; do not reuse or delete it automatically, choose another token"
 
+# The run records the PID of the process it starts here; cleanup.sh reads the same
+# path. A leftover record means a previous run was not cleaned up, so the PID it
+# names may belong to a live process: refuse instead of overwriting it.
+PID_FILE="/tmp/task78dl-$TOKEN.pid"
+if [ -e "$PID_FILE" ] || [ -L "$PID_FILE" ]; then
+	fail "$PID_FILE already exists (an earlier run or an unfinished cleanup); run 'sh cleanup.sh $TOKEN' first"
+fi
+
 existing_xray_pids() {
 	for proc in /proc/[0-9]*; do
 		[ -r "$proc/comm" ] || continue
@@ -178,12 +235,19 @@ echo "resources: ${free_kb} kB free in /tmp, ${mem_kb} kB MemAvailable"
 rollback_dir() {
 	rm -rf -- "$TEST_DIR"
 }
+# `stat` is not part of the OpenWrt base image (the busybox there is built without
+# that applet; verified on the device), so a mode is read back with `ls`, which is
+# always present, and compared as the symbolic form.
+file_mode() {
+	ls -ld "$1" 2>/dev/null | awk '{print $1}'
+}
 set_mode() {
 	chmod "$2" "$1" || {
 		rollback_dir
 		fail "could not set mode $2 on $1"
 	}
-	actual=$(stat -c '%a' "$1" 2>/dev/null) || {
+	actual=$(file_mode "$1")
+	[ -n "$actual" ] || {
 		rollback_dir
 		fail "could not read the mode of $1"
 	}
@@ -194,22 +258,22 @@ set_mode() {
 }
 
 mkdir -p "$TEST_DIR" || fail "could not create $TEST_DIR"
-set_mode "$TEST_DIR" 0700 700
+set_mode "$TEST_DIR" 0700 drwx------
 cp "$BINARY" "$TEST_DIR/xray" || {
 	rollback_dir
 	fail "could not copy $BINARY to $TEST_DIR/xray"
 }
-set_mode "$TEST_DIR/xray" 0700 700
+set_mode "$TEST_DIR/xray" 0700 -rwx------
 cp "$CONFIG" "$TEST_DIR/client.json" || {
 	rollback_dir
 	fail "could not copy $CONFIG to $TEST_DIR/client.json"
 }
-set_mode "$TEST_DIR/client.json" 0600 600
+set_mode "$TEST_DIR/client.json" 0600 -rw-------
 cp "$PLAN" "$TEST_DIR/plan.txt" || {
 	rollback_dir
 	fail "could not copy $PLAN to $TEST_DIR/plan.txt"
 }
-set_mode "$TEST_DIR/plan.txt" 0600 600
+set_mode "$TEST_DIR/plan.txt" 0600 -rw-------
 
 bin_sha=$(sha256sum "$TEST_DIR/xray" | awk '{print $1}')
 [ -n "$bin_sha" ] || {
@@ -221,11 +285,12 @@ printf '%s\ntoken=%s\nbinary_sha256=%s\ncreated=%s\n' \
 	rollback_dir
 	fail "could not write the ownership marker"
 }
-set_mode "$TEST_DIR/.task78-owner" 0600 600
+set_mode "$TEST_DIR/.task78-owner" 0600 -rw-------
 
 echo "== prepared =="
 echo "dir: $TEST_DIR"
 echo "binary sha256: $bin_sha ($size bytes, AArch64)"
-echo "modes: dir $(stat -c '%a' "$TEST_DIR") xray $(stat -c '%a' "$TEST_DIR/xray")"
-echo "modes: client.json $(stat -c '%a' "$TEST_DIR/client.json") plan.txt $(stat -c '%a' "$TEST_DIR/plan.txt") marker $(stat -c '%a' "$TEST_DIR/.task78-owner")"
+echo "modes: dir $(file_mode "$TEST_DIR") xray $(file_mode "$TEST_DIR/xray")"
+echo "modes: client.json $(file_mode "$TEST_DIR/client.json") plan.txt $(file_mode "$TEST_DIR/plan.txt") marker $(file_mode "$TEST_DIR/.task78-owner")"
+echo "pid file to write when the client starts: $PID_FILE (one PID per line; removed by cleanup.sh)"
 echo "no process was started and no system setting was changed"
