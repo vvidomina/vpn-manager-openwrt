@@ -133,24 +133,46 @@ echo "== directory check =="
 # Only the exact names prepare.sh creates are removable. There is no wildcard:
 # a file is not accepted because of its extension, so a foreign file such as
 # `important.log` stops the cleanup instead of being deleted.
-for entry in "$TEST_DIR"/* "$TEST_DIR"/.[!.]*; do
-	if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
-		continue
-	fi
-	name=${entry##*/}
-	if [ -L "$entry" ]; then
-		abort "$TEST_DIR contains the symbolic link $name; leaving everything in place"
-	fi
-	if [ -d "$entry" ]; then
-		abort "$TEST_DIR contains the directory $name; leaving everything in place"
-	fi
-	case "$name" in
-	xray | client.json | plan.txt | .task78-owner) ;;
-	*) abort "$TEST_DIR contains $name, which this test did not create; leaving everything in place" ;;
-	esac
+#
+# Enumeration is done with find, not with shell globs: `"$TEST_DIR"/*` plus
+# `"$TEST_DIR"/.[!.]*` does not cover names that start with two dots (for
+# example `..important`), which would then be removed together with the
+# directory. -mindepth 1 -maxdepth 1 never lists the directory itself, never
+# descends into a sub-directory and never follows a symbolic link, so the check
+# cannot reach outside $TEST_DIR.
+command -v find >/dev/null 2>&1 || abort \
+	"find is not available, so the contents of $TEST_DIR cannot be inspected. Nothing was changed."
+
+foreign=$(find "$TEST_DIR" -mindepth 1 -maxdepth 1 \
+	! -name xray ! -name client.json ! -name plan.txt ! -name .task78-owner \
+	-print)
+if [ -n "$foreign" ]; then
+	echo "unexpected entries in $TEST_DIR:" >&2
+	printf '%s\n' "$foreign" | sed 's/^/  /' >&2
+	abort "$TEST_DIR contains entries this test did not create; leaving everything in place"
+fi
+
+# An allowed name is only removable when the object carrying it is a regular
+# file. Symbolic links are refused explicitly (-f follows them), and FIFOs,
+# sockets, devices and directories are refused because they are not -f.
+for name in xray client.json plan.txt .task78-owner; do
+	entry="$TEST_DIR/$name"
+	[ -e "$entry" ] || [ -L "$entry" ] || continue
+	[ ! -L "$entry" ] || abort \
+		"$TEST_DIR contains the symbolic link $name; leaving everything in place"
+	[ -f "$entry" ] || abort \
+		"$TEST_DIR contains $name, which is not a regular file; leaving everything in place"
 done
 
 echo "== remove $TEST_DIR =="
-rm -rf -- "$TEST_DIR"
+# Remove the exact names that were just verified, then the directory itself with
+# rmdir: if anything appeared in the meantime, rmdir refuses instead of deleting
+# it recursively.
+for name in xray client.json plan.txt .task78-owner; do
+	entry="$TEST_DIR/$name"
+	[ -e "$entry" ] || [ -L "$entry" ] || continue
+	rm -f -- "$entry" || fail "could not remove $TEST_DIR/$name"
+done
+rmdir -- "$TEST_DIR" 2>/dev/null || fail "could not remove $TEST_DIR (it is not empty)"
 [ ! -e "$TEST_DIR" ] || fail "$TEST_DIR still exists"
 echo "cleanup complete"

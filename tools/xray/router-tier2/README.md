@@ -73,14 +73,28 @@ The token alone is never treated as proof.
   no wildcard: a foreign file is not accepted because of its extension, so
   `important.log` (or any other unknown file), any sub-directory and any symbolic
   link stops the run and the data is preserved.
+* The contents are enumerated with
+  `find "$dir" -mindepth 1 -maxdepth 1 ! -name … -print`, not with shell globs,
+  so hidden names are covered even when they begin with two dots
+  (`..important`): `"$dir"/* "$dir"/.[!.]*` would miss such a name and `rm -rf`
+  would then delete it with the directory. `-mindepth 1 -maxdepth 1` never lists
+  the directory itself, never descends into a sub-directory and never follows a
+  symbolic link, so the check cannot leave `$dir`.
+* An allowed name is only removable when the object is a regular file. Symbolic
+  links are refused explicitly; FIFOs, sockets, devices and directories are
+  refused because they are not regular files, and the data is left in place.
+* Removal itself uses the four exact names plus `rmdir` (recursive `rm -rf` is
+  not used), so an entry that appears after the check makes `rmdir` fail instead
+  of being deleted.
 
 ## selftest.sh
 
 `router-tier2/selftest.sh` exercises the rules above on the build host: missing
 approval, missing `BIND`, missing rollback, wrong token, wrong architecture,
 non-loopback inbound, missing socks inbound, an existing directory, an unmarked
-directory, an unexpected `important.log`, an unexpected directory, an unexpected
-symbolic link, a decoy process that only mentions the path, a process whose start
+directory, an unexpected `important.log`, a hidden `..important`, a FIFO in place
+of `plan.txt` (allowed name, non-regular object), an unexpected directory, an
+unexpected symbolic link, a decoy process that only mentions the path, a process whose start
 time precedes the recorded creation time (the PID-reuse guard), the five file
 modes, and the positive termination case with a verified stand-in process. It uses
 only `/tmp/task78-selftest-*` and its own PIDs, opens no socket and contacts no

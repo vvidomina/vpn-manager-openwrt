@@ -41,6 +41,7 @@ trap cleanup_fixture EXIT INT TERM
 
 good=0
 bad=0
+skipped=0
 say() { printf '%s\n' "$*" | tee -a "$LOG"; }
 
 run_expect_refusal() {
@@ -115,6 +116,8 @@ TOKF="selftest${STAMP}f"
 TOKG="selftest${STAMP}g"
 TOKH="selftest${STAMP}h"
 TOKI="selftest${STAMP}i"
+TOKJ="selftest${STAMP}j"
+TOKK="selftest${STAMP}k"
 PLAN="$FIXTURE/plan.txt"
 CFG="$FIXTURE/client.json"
 check_config "$CFG"
@@ -299,6 +302,50 @@ fi
 rm -rf -- "$DIR_H"
 
 say ""
+say "== cleanup.sh hidden and special entries =="
+# A name beginning with two dots is not matched by `"$dir"/.[!.]*`; it must
+# still be seen and must stop the cleanup.
+write_plan "$PLAN" "$TOKJ" yes yes yes
+run_expect_success "prepare for the double-dot hidden-file test" \
+	sh "$PREPARE" --token "$TOKJ" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_J="/tmp/task78-$TOKJ"
+printf 'hidden operator data\n' >"$DIR_J/..important"
+run_expect_refusal "cleanup with a ..important file" sh "$CLEANUP" "$TOKJ"
+if [ -f "$DIR_J/..important" ] && [ -f "$DIR_J/xray" ] && [ -f "$DIR_J/client.json" ] &&
+	[ -f "$DIR_J/.task78-owner" ] && [ -d "$DIR_J" ]; then
+	say "PASS  ..important and the rest of the test directory preserved"
+	good=$((good + 1))
+else
+	say "FAIL  data was removed after the refusal"
+	bad=$((bad + 1))
+fi
+rm -rf -- "$DIR_J"
+
+# An allowed name is not enough: the object must be a regular file. A FIFO in
+# place of plan.txt must stop the cleanup and must not be removed.
+if ! command -v mkfifo >/dev/null 2>&1; then
+	say "SKIP  FIFO test: mkfifo is not available on this host"
+	skipped=$((skipped + 1))
+else
+	write_plan "$PLAN" "$TOKK" yes yes yes
+	run_expect_success "prepare for the FIFO test" \
+		sh "$PREPARE" --token "$TOKK" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+	DIR_K="/tmp/task78-$TOKK"
+	rm -f -- "$DIR_K/plan.txt"
+	mkfifo "$DIR_K/plan.txt"
+	run_expect_refusal "cleanup with a FIFO in place of plan.txt" sh "$CLEANUP" "$TOKK"
+	if [ -p "$DIR_K/plan.txt" ] && [ -f "$DIR_K/xray" ] && [ -f "$DIR_K/client.json" ] &&
+		[ -f "$DIR_K/.task78-owner" ] && [ -d "$DIR_K" ]; then
+		say "PASS  FIFO and the rest of the test directory preserved"
+		good=$((good + 1))
+	else
+		say "FAIL  data was removed after the refusal"
+		bad=$((bad + 1))
+	fi
+	rm -rf -- "$DIR_K"
+fi
+
+say ""
 say "== cleanup.sh start-time identity (PID-reuse proxy) =="
 write_plan "$PLAN" "$TOKI" yes yes yes
 run_expect_success "prepare for the start-time test" \
@@ -329,7 +376,7 @@ rm -rf -- "$DIR_A"
 
 say ""
 say "== summary =="
-say "PASS: $good  FAIL: $bad"
+say "PASS: $good  FAIL: $bad  SKIP: $skipped"
 [ "$bad" -eq 0 ] || { say "RESULT: FAILED"; exit 1; }
 say "RESULT: stage-2 helpers behave as documented (no router was contacted)"
 say "log: $LOG"

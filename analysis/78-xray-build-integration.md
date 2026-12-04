@@ -616,3 +616,49 @@ with matching checksums, byte-identical rebuild for both targets, both binaries
 passing the asserted static checks, real `GetOutboundStatus` response, and 39/39
 stage-2 self-test checks. `main` was not modified, no stage-2 action was taken and
 the router was not contacted.
+
+### 10.8. Additional cleanup hardening (revision 4)
+
+Two ways for `cleanup.sh` to delete data it had not verified remained:
+
+**1. Hidden names beginning with two dots were never inspected.** The content
+check enumerated `"$dir"/*` and `"$dir"/.[!.]*`; the second glob requires a dot
+followed by a non-dot, so a name such as `..important` matched neither and the
+following `rm -rf` removed it with the directory. Measured on the build host: with
+`..important` present the old glob pair produced no match at all, while
+`find "$dir" -mindepth 1 -maxdepth 1 -print` lists it. The check now uses
+`find "$TEST_DIR" -mindepth 1 -maxdepth 1 ! -name xray ! -name client.json
+! -name plan.txt ! -name .task78-owner -print`; a non-empty result aborts before
+anything is removed. `-mindepth 1 -maxdepth 1` never lists the directory itself,
+never descends into a sub-directory and never follows a symbolic link, so the
+enumeration cannot leave `$TEST_DIR`. If `find` is unavailable the script aborts
+instead of assuming the directory is clean.
+
+**2. An allowed name was accepted regardless of the object's type.** The name
+list is now a second gate: every existing entry among `xray`, `client.json`,
+`plan.txt` and `.task78-owner` must be a regular file. The explicit `-L` refusal
+of symbolic links is kept (because `test -f` follows symlinks), and FIFOs,
+sockets, devices and directories are refused by the `-f` test.
+
+Removal was narrowed as well: the four verified names are deleted individually
+and the directory is then removed with `rmdir`, so an entry that appears between
+the check and the deletion makes `rmdir` fail instead of being removed
+recursively.
+
+Tests. `router-tier2/selftest.sh` gained two cases, both starting from a directory
+created by the real `prepare.sh`:
+
+* `..important` added -> `ABORT: ... contains entries this test did not create;
+  leaving everything in place`; `..important`, `xray`, `client.json`, the marker
+  and the directory all still present.
+* `plan.txt` replaced by a FIFO -> `ABORT: ... contains plan.txt, which is not a
+  regular file; leaving everything in place`; the FIFO, `xray`, `client.json`, the
+  marker and the directory all still present.
+
+The positive path is unchanged and re-verified in the same run: the stand-in
+process with the exact identity is terminated, no other process is signalled and
+the correct directory is removed. Result of the full run: 45 PASS, 0 FAIL,
+0 SKIP (the `mkfifo` case reports SKIP if the utility were missing; it is present
+on the build host, so it ran). `sh -n` passes on both scripts, and no
+`/tmp/task78-*` directory or `xray` process remained afterwards. `main` was not
+modified, stage 2 was not executed and the router was not contacted.
