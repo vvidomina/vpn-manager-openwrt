@@ -265,8 +265,11 @@ after that correction passed. The owner accepted the task and it was merged into
 deleted. Documentation migration does not authorize implementation.
 
 **Current Task 78 status.** Task 78 (Xray build integration) is in progress on
-`task-78-xray-build-integration`. Stage 1 is complete: the pinned upstream Xray
-`v26.11.9` (`676eaf6`) is `Build-verified` for `linux/arm64` and `linux/amd64` and
-`Host-verified` on AMD64 (configuration matrix and real loopback transfers).
-Stage 2 on the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2
-network path; no router action was taken. Report: `78-xray-build-integration.md`.
+`task-78-xray-build-integration`. Stage 1 is complete and was re-run after the
+stage-1 audit corrections (report revision 2, 2026-12-04): the pinned upstream
+Xray `v26.11.9` (`676eaf6`) is `Build-verified` for `linux/arm64` and `linux/amd64`
+(reproducible rebuild) and `Host-verified` on AMD64 — 23/23 required
+configurations accepted, 7/7 mandatory loopback transfers with matching
+checksums, and a real `ObservatoryService.GetOutboundStatus` response. Stage 2 on
+the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2 network
+path; no router action was taken. Report: `78-xray-build-integration.md`.

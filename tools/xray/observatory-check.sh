@@ -17,9 +17,20 @@ LOG_DIR="$WORK_DIR/logs"
 BIN_DIR="$WORK_DIR/tests"
 
 mkdir -p "$LOG_DIR" "$BIN_DIR"
+OWNER_TAG="task78-owner-v1"
 CLIENT_DIR="$BIN_DIR/observatory-client"
-rm -rf "$CLIENT_DIR"
+# Only a directory that this task created is rebuilt; unknown data is preserved.
+if [ -e "$CLIENT_DIR" ]; then
+	if [ -L "$CLIENT_DIR" ] || [ ! -d "$CLIENT_DIR" ] \
+		|| [ ! -f "$CLIENT_DIR/.task78-owner" ] \
+		|| [ "$(cat "$CLIENT_DIR/.task78-owner")" != "$OWNER_TAG" ]; then
+		echo "ABORT: $CLIENT_DIR exists and is not marked as task 78 data; move it aside" >&2
+		exit 1
+	fi
+	rm -rf -- "$CLIENT_DIR"
+fi
 mkdir -p "$CLIENT_DIR"
+printf '%s\n' "$OWNER_TAG" >"$CLIENT_DIR/.task78-owner"
 cp "$SCRIPT_DIR/testdata/observatory-client/main.go" "$CLIENT_DIR/main.go"
 
 cat >"$CLIENT_DIR/go.mod" <<EOF
@@ -65,12 +76,29 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
+ready=0
 i=0
 while [ $i -lt 50 ]; do
-	if nc -z 127.0.0.1 "$API_PORT" 2>/dev/null; then break; fi
+	if nc -z 127.0.0.1 "$API_PORT" 2>/dev/null; then ready=1; break; fi
 	i=$((i + 1))
 	sleep 0.2
 done
+[ "$ready" -eq 1 ] || {
+	echo "FAIL: the api listener did not open on 127.0.0.1:$API_PORT" >&2
+	tail -20 "$LOG_DIR/observatory-xray.log" >&2 || true
+	exit 1
+}
 
 echo "== GetOutboundStatus on 127.0.0.1:$API_PORT =="
-"$BIN_DIR/observatory-client-bin" -addr "127.0.0.1:$API_PORT" | tee "$LOG_DIR/observatory-result.json"
+# The client's exit status is captured explicitly: piping into `tee` would report
+# tee's success and turn a failed gRPC call into an apparent PASS.
+client_rc=0
+"$BIN_DIR/observatory-client-bin" -addr "127.0.0.1:$API_PORT" \
+	>"$LOG_DIR/observatory-result.json" 2>"$LOG_DIR/observatory-result.err" || client_rc=$?
+cat "$LOG_DIR/observatory-result.json"
+if [ "$client_rc" -ne 0 ] || [ ! -s "$LOG_DIR/observatory-result.json" ]; then
+	echo "FAIL: GetOutboundStatus exited $client_rc or returned no data" >&2
+	cat "$LOG_DIR/observatory-result.err" >&2 || true
+	exit 1
+fi
+echo "RESULT: ObservatoryService answered"

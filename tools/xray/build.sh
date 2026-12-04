@@ -58,8 +58,13 @@ PY
 	log="$LOG_DIR/build-$target.log"
 	mkdir -p "$out_dir"
 	echo "== build $target ($GOOS/$GOARCH ${GOARM64:-}) =="
+	# The build status is carried out of the subshell in a variable, not through
+	# a pipe: in POSIX /bin/sh a pipeline reports the status of its last command,
+	# so `go build ... | tee` would report tee's success and hide a failed build.
+	# The full compiler output still goes to the log and to the console.
+	build_rc=0
 	(
-		cd "$SOURCE_DIR"
+		cd "$SOURCE_DIR" || exit 1
 		# GOTOOLCHAIN=local: never let Go download a different toolchain silently.
 		if [ -n "${GOARM64:-}" ]; then
 			CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" GOARM64="$GOARM64" GOTOOLCHAIN=local \
@@ -68,7 +73,21 @@ PY
 			CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" GOTOOLCHAIN=local \
 				go build $BUILD_FLAGS -ldflags "$LDFLAGS" -o "$out_dir/xray" "$BUILD_PKG"
 		fi
-	) 2>&1 | tee "$log"
-	sha256sum "$out_dir/xray" | tee -a "$log"
-	stat -c '%s bytes' "$out_dir/xray" | tee -a "$log"
+	) >"$log" 2>&1 || build_rc=$?
+	cat "$log"
+	[ "$build_rc" -eq 0 ] || {
+		echo "FAIL: go build for $target exited $build_rc; see $log" >&2
+		exit 1
+	}
+	[ -f "$out_dir/xray" ] || {
+		echo "FAIL: $out_dir/xray does not exist after a successful build" >&2
+		exit 1
+	}
+	sha=$(sha256sum "$out_dir/xray" | awk '{print $1}')
+	size=$(stat -c '%s' "$out_dir/xray")
+	[ -n "$sha" ] || {
+		echo "FAIL: could not compute sha256 of $out_dir/xray" >&2
+		exit 1
+	}
+	printf 'sha256: %s\nsize: %s bytes\n' "$sha" "$size" | tee -a "$log"
 done

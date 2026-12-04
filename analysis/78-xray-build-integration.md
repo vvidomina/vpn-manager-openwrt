@@ -1,8 +1,9 @@
 # Document 78. Xray build integration and two-stage verification
 
-Status: **Stage 1 complete — `Build-verified` and `Host-verified`. Stage 2
-`BLOCKED` pending an owner decision on the Windows/WSL2 network path.**
-Date: 2026-12-03.
+Status: **Stage 1 complete — `Build-verified` and `Host-verified`, re-run after the
+audit corrections of §10. Stage 2 `BLOCKED` pending an owner decision on the
+Windows/WSL2 network path.**
+Date: 2026-12-04 (revision 2; revision 1 was 2026-12-03).
 Branch: `task-78-xray-build-integration`, based on `main`
 `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1`.
 Scope: build the approved full upstream Xray for two architectures and verify the
@@ -13,8 +14,8 @@ Status vocabulary is kept separate, as required by `AGENTS.md` §7:
 
 | Level | Result | What it covers |
 |---|---|---|
-| `Build-verified` | **yes** | ARM64 and AMD64 built reproducibly from one pinned tree, provenance and static checks recorded |
-| `Host-verified` | **yes** | AMD64 client ↔ server transfers through the built binary, configuration matrix, `ObservatoryService` call |
+| `Build-verified` | **yes** | ARM64 and AMD64 built reproducibly from one pinned tree, provenance and static checks recorded, rebuild repeated after the audit corrections |
+| `Host-verified` | **yes** | AMD64 client ↔ server transfers through the built binary, complete configuration matrix, `ObservatoryService` call |
 | `Router-verified` | **no — BLOCKED** | No process was ever run on the AX3000T; the reason is technical, not a test failure |
 
 `Router-verified` is not implied by anything below.
@@ -28,7 +29,7 @@ Status vocabulary is kept separate, as required by `AGENTS.md` §7:
 | Repository | `https://github.com/XTLS/Xray-core` |
 | Tag | `v26.11.9` |
 | Commit | `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` |
-| Tag → commit | verified with `git ls-remote refs/tags/v26.11.9` |
+| Tag → commit | verified with `git ls-remote refs/tags/v26.11.9` on 2026-12-04 |
 | Commit signature | GitHub API reports `verified: true`, `reason: valid`; **no local GPG verification** (public key unavailable), so the provenance claim is limited to that API statement |
 | Source archive | `Xray-core-v26.11.9.tar.gz`, 1 318 102 bytes |
 | Archive SHA-256 | `d5a47bed1b85e1cdfe3cb2f88a02e2db7144f0f8bee541d20b84fafa8fdf6c8d` |
@@ -36,13 +37,13 @@ Status vocabulary is kept separate, as required by `AGENTS.md` §7:
 | Registry | standard full `main/distro/all`, unmodified |
 
 The archive SHA-256 was computed locally when the source was first pinned in
-`analysis/73` and was recomputed here. Upstream publishes no checksum for that
-source archive, so it is **not** an official upstream checksum; it is a local
-reproducibility control. A mismatch is a hard stop in
+`analysis/73` and was recomputed here after the re-download. Upstream publishes no
+checksum for that source archive, so it is **not** an official upstream checksum;
+it is a local reproducibility control. A mismatch is a hard stop in
 `tools/xray/fetch-upstream.sh`; the pinned value is never replaced automatically.
 
-No release binary, no `xray-core` feed package, no fork, no local patch, no
-custom registry and no feature-removal patch was used at any point.
+No release binary, no `xray-core` feed package, no fork, no local patch, no custom
+registry and no feature-removal patch was used at any point.
 
 ### 1.1. OpenWrt SDK
 
@@ -101,20 +102,25 @@ command includes the full registry.
 | SHA-256 | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` | `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` |
 | `xray version` | — (not executed on x86 host) | `Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)` |
 
+Both binaries were rebuilt from the freshly fetched tree during the re-run of
+§10 and produced the same sizes and checksums as in revision 1.
+
 The ARM64 binary is a static, stripped aarch64 ELF: it has no dynamic loader and
 no external runtime library dependency, so the musl version of the target
 firmware is not a runtime prerequisite for it. It was **not** executed: running it
 would require emulation, which this task does not include.
 
 Presence of the full registry is evidenced by the build (`main/distro/all`
-imported, no tags, no patch) and by the functional matrix in §5: VMess, Trojan,
+imported, no tags, no patch) and by the functional matrix in §4: VMess, Trojan,
 Shadowsocks, WireGuard, SOCKS, HTTP, Hysteria and the TPROXY inbound all load and
-five of them carry real traffic.
+six of them carry real traffic.
 
 ### 3.1. Reproducibility
 
 A second build was produced in a clean directory from a freshly extracted copy of
-the same archive (`tools/xray/repro-check.sh`):
+the same archive (`tools/xray/repro-check.sh`), twice: once in revision 1 and once
+during the re-run of §10, in a directory that was re-created only after its
+ownership marker was verified.
 
 | Target | First build | Clean rebuild | Result |
 |---|---|---|---|
@@ -128,6 +134,11 @@ Commands, toolchain, environment variables and both checksums are recorded in
 
 ## 4. Configuration matrix
 
+`tools/xray/matrix.json` declares the mandatory matrix: per scenario the required
+config roles, the server and SOCKS ports, the transport and whether the scenario
+is part of the host-to-host set. The renderer and both verifiers read it, so a
+declared config that is missing from disk is a failure rather than a quiet gap.
+
 Every scenario has its own minimal config; all listeners bind `127.0.0.1`. Each
 config was validated with the real built binary:
 
@@ -135,8 +146,8 @@ config was validated with the real built binary:
 xray run -test -c <path>
 ```
 
-22 configs, **22 PASS, 0 FAIL**. Validation is configuration acceptance only — it
-is not evidence of a working connection.
+**23 required configs: 23 PASS, 0 FAIL, 0 SKIP; 0 extra configs.** Validation is
+configuration acceptance only — it is not evidence of a working connection.
 
 | Scenario | Server + client config | `run -test` | Real transfer |
 |---|---|---|---|
@@ -151,17 +162,28 @@ is not evidence of a working connection.
 | WireGuard outbound | client only | PASS | config only |
 | SOCKS | yes | PASS | config only |
 | HTTP | yes | PASS | config only |
-| TPROXY components (`dokodemo-door` + `sockopt.tproxy`) | single config | PASS | not applicable |
+| TPROXY components (`dokodemo-door` + `sockopt.tproxy`) | server only | PASS | not applicable |
 | `ObservatoryService` + `api.listen` | single config | PASS | see §6 |
+
+The TPROXY entry is rendered from `configs/tproxy.server.json` and is part of the
+23. In revision 1 the renderer looked for `tproxy.server.json`/`tproxy.client.json`
+while the repository held a single `tproxy.json`, so the scenario was silently
+never rendered or tested. The template is now named for its role, is declared in
+`matrix.json`, and both verifiers require it. It remains a syntax/module check
+only: no nftables table, `ip rule`, `ip route`, `fwmark` or interface was created,
+no traffic was redirected and no system network setting was touched.
+
+Completeness was tested negatively as well: with `configs/server/tproxy.json`
+temporarily moved away, `verify-configs.sh` reported
+`SKIP server/tproxy.json (required config is missing: this is a failure)`,
+`required PASS: 22 FAIL: 0 SKIP: 1` and exited 1. Restoring the file returned
+23/23 and exit 0.
 
 Notes on the extra capabilities: Shadowsocks, WireGuard, SOCKS, HTTP and
 Hysteria2 exist in the full upstream build and their configurations load. That is
 **not** a statement that VPN Manager v1 supports them; v1 keeps the approved VLESS,
 VMess and Trojan scope (`analysis/22`). `hysteria2://` / `hy2://` import is
 explicitly not implemented or tested here.
-
-The TPROXY config is a syntax/module check only. No nftables table, `ip rule`,
-`ip route`, `fwmark` or interface was created, and no traffic was redirected.
 
 ---
 
@@ -173,30 +195,39 @@ Topology, entirely inside WSL2 and entirely on loopback:
 curl → socks5h://127.0.0.1:<socks> → Xray client → Xray server → 127.0.0.1:19090 (HTTP test server)
 ```
 
-A 4 MiB random payload was fetched three times per scenario and compared by
-SHA-256 with the served file. No LAN/WAN listener existed, no external address was
-used, no real subscription or credential was involved.
+The mandatory set is the seven scenarios with `host_test: true` in
+`matrix.json`. A 4 MiB random payload was fetched three times per scenario and
+compared by SHA-256 with the served file. No LAN/WAN listener existed, no external
+address was used, no real subscription or credential was involved.
 
 | Scenario | Runs | Bytes | SHA-256 match | Time (run 1 / 2 / 3) |
 |---|---|---|---|---|
-| VLESS + REALITY + XHTTP | 3/3 | 4 194 304 each | yes | 5.588 s / 0.029 s / 0.059 s |
-| VLESS + REALITY + RAW/TCP + Vision | 3/3 | 4 194 304 each | yes | 5.405 s / 0.011 s / 0.014 s |
-| VLESS + TLS + XHTTP | 3/3 | 4 194 304 each | yes | 0.041 s / 0.025 s / 0.036 s |
-| VLESS + gRPC + TLS | 3/3 | 4 194 304 each | yes | 0.040 s / 0.026 s / 0.020 s |
-| VMess + WebSocket + TLS | 3/3 | 4 194 304 each | yes | 0.027 s / 0.021 s / 0.027 s |
-| Trojan + TLS | 3/3 | 4 194 304 each | yes | 0.019 s / 0.014 s / 0.019 s |
-| Hysteria v2 over UDP/QUIC | 3/3 | 4 194 304 each | yes | 0.042 s / 0.028 s / 0.032 s |
+| VLESS + REALITY + XHTTP | 3/3 | 4 194 304 each | yes | 4.990 s / 0.046 s / 0.044 s |
+| VLESS + REALITY + RAW/TCP + Vision | 3/3 | 4 194 304 each | yes | 4.570 s / 0.037 s / 0.028 s |
+| VLESS + TLS + XHTTP | 3/3 | 4 194 304 each | yes | 0.052 s / 0.040 s / 0.037 s |
+| VLESS + gRPC + TLS | 3/3 | 4 194 304 each | yes | 0.077 s / 0.038 s / 0.036 s |
+| VMess + WebSocket + TLS | 3/3 | 4 194 304 each | yes | 0.047 s / 0.037 s / 0.037 s |
+| Trojan + TLS | 3/3 | 4 194 304 each | yes | 0.053 s / 0.030 s / 0.047 s |
+| Hysteria v2 over UDP/QUIC | 3/3 | 4 194 304 each | yes | 0.130 s / 0.077 s / 0.078 s |
 
-All transfers returned HTTP 200. After each scenario both test processes were
-signalled by PID and verified gone; no leftover process or listener remained.
+**7 mandatory scenarios: 7 PASS, 0 FAIL, 0 SKIP.** All transfers returned HTTP
+200. After every scenario both test processes were signalled by PID, verified gone
+*and* their listeners verified closed; at the end of the run the TCP ports 19090,
+19091, 18443–18449 and 10801–10807 and UDP port 18449 were all free.
+
+Completeness was tested negatively as well: with `configs/client/hysteria2.json`
+temporarily moved away, `host-tests.sh` reported
+`FAIL hysteria2 (mandatory config missing; this scenario is required)`,
+`mandatory scenarios: 7 PASS: 6 FAIL: 1 SKIP: 0` and exited 1. A missing mandatory
+config can no longer appear as a skip.
 
 Honest reading of the numbers:
 
-* Throughput of 70 000–360 000 KiB/s is loopback memory bandwidth, not a network
-  measurement. It says the tunnel works, not how fast the product will be.
-* The ~5.4–5.6 s first run of the two REALITY scenarios is first-tunnel setup
+* Throughput in the log (32 000–148 000 KiB/s) is loopback memory bandwidth, not a
+  network measurement. It says the tunnel works, not how fast the product will be.
+* The ~4.6–5.0 s first run of the two REALITY scenarios is first-tunnel setup
   inside this environment (REALITY plus uTLS plus first XHTTP session); the
-  following runs of the same scenario took 11–59 ms. This is a local observation,
+  following runs of the same scenario took 28–46 ms. This is a local observation,
   not a claim about router latency.
 * Hysteria v2 runs use the native Xray configuration (`protocol: hysteria`,
   `version: 2`, transport `hysteria`) and carry TCP payload inside the QUIC/UDP
@@ -243,7 +274,7 @@ external probe was performed.
 
 The client is a small program using the upstream generated stubs
 (`app/observatory/command`) from the verified source tree — no alternative API was
-introduced. Real call result:
+introduced. Real call result from the re-run:
 
 ```json
 {
@@ -251,10 +282,10 @@ introduced. Real call result:
     {
       "outbound_tag": "probe-target",
       "alive": true,
-      "delay_ms": 106,
+      "delay_ms": 108,
       "last_error_reason": "",
-      "last_seen_time": 1796328355,
-      "last_try_time": 1796328355,
+      "last_seen_time": 1796355587,
+      "last_try_time": 1796355587,
       "health_ping_all": 0
     }
   ]
@@ -263,6 +294,10 @@ introduced. Real call result:
 
 So the service is registered, the `ObservatoryService` gRPC method answers, and
 the response carries the expected fields and a real measurement.
+
+The client's exit status is now captured explicitly and the script fails when the
+call fails or returns no data; in revision 1 the client was piped into `tee`, so a
+failed gRPC call could have been reported as success.
 
 Limitations: the probe target is a local HTTP server, not a real VLESS server, and
 nothing was run on ARM64. **No ARM64 runtime claim is made** for
@@ -273,7 +308,7 @@ nothing was run on ARM64. **No ARM64 runtime claim is made** for
 ## 7. Stage 2 (AX3000T) — read-only preflight and BLOCKED status
 
 Status: **BLOCKED**. No connection was made to the router and no device action
-was performed.
+was performed in this task, before or after the audit corrections.
 
 Read-only environment inspection only:
 
@@ -322,18 +357,21 @@ between option A and option B.
    `/etc` or `/overlay`.
 2. Client SOCKS inbound stays on `127.0.0.1`; no TUN, TPROXY, nftables, `ip rule`,
    `ip route`, UCI, DNS or device-traffic redirection.
-3. Before copying: check free space in `/tmp`, available RAM, absence of a
-   same-name directory, and absence of any running `xray`; if an Xray process is
-   found, stop and report instead of touching it.
+3. Before copying: verify the AArch64 ELF header, that every inbound listens on
+   `127.0.0.1` and that a SOCKS inbound exists, that `/tmp` has at least 32 MiB
+   free and MemAvailable at least 64 MiB, that the target directory does not
+   exist, and that no process named `xray` is running; if one is found, stop and
+   report instead of touching it.
 4. Each process is identified by PID, executable path, command line, start time
-   and the test token before being signalled. `killall xray`, bulk `/tmp`
+   and the ownership marker before being signalled. `killall xray`, bulk `/tmp`
    deletion and touching unknown processes remain forbidden.
 5. After the run: targeted cleanup of the created processes and directory, then a
-   check that both are gone.
+   check that both are gone; on any ambiguity the data is preserved and the
+   script fails.
 
 `tools/xray/router-tier2/prepare.sh` and `cleanup.sh` implement these client-side
-rules and refuse to run without an owner-approved plan file. They were syntax
-checked only and have never been executed on a device.
+rules. They have **never been executed on a device**; they were exercised only by
+`router-tier2/selftest.sh` on the build host (§10.6).
 
 ---
 
@@ -342,19 +380,21 @@ checked only and have never been executed on a device.
 | Path | Purpose |
 |---|---|
 | `tools/xray/upstream.lock.json` | pinned tag, commit, archive checksum, SDK checksum, toolchain, flags |
-| `tools/xray/fetch-upstream.sh` | verify tag→commit and archive checksum, extract |
-| `tools/xray/build.sh` | build both targets from one tree, pinned flags |
+| `tools/xray/matrix.json` | mandatory config and host-test matrix; ports and required roles |
+| `tools/xray/fetch-upstream.sh` | verify tag→commit and archive checksum, ownership-safe extraction |
+| `tools/xray/build.sh` | build both targets from one tree, pinned flags, status-preserving logs |
 | `tools/xray/repro-check.sh` | rebuild in a clean directory and compare checksums |
 | `tools/xray/verify-static.sh` | ELF, linkage, metadata, size, SHA-256 |
-| `tools/xray/verify-configs.sh` | `xray run -test` over every rendered config |
-| `tools/xray/render-configs.py` | materialise configs with locally generated secrets |
+| `tools/xray/verify-configs.sh` | `xray run -test` over the mandatory matrix, PASS/FAIL/SKIP, hard completeness gate |
+| `tools/xray/render-configs.py` | materialise configs with locally generated secrets, ownership-checked output |
 | `tools/xray/configs/*.json` | loopback-only templates, no secrets |
-| `tools/xray/host-tests.sh` | real loopback client ↔ server transfers with checksums |
-| `tools/xray/observatory-check.sh` | real `GetOutboundStatus` call |
+| `tools/xray/host-tests.sh` | real loopback transfers, completeness and port-release checks |
+| `tools/xray/observatory-check.sh` | real `GetOutboundStatus` call with captured exit status |
 | `tools/xray/testdata/observatory-client/main.go` | gRPC client on the upstream stubs |
 | `tools/xray/testdata/tls-masquerade.py` | loopback TLS destination for REALITY |
-| `tools/xray/router-tier2/{prepare,cleanup}.sh` | guarded stage-2 helpers, never executed |
-| `tools/xray/manifest.json` | machine-readable record of §1–§3 |
+| `tools/xray/router-tier2/{prepare,cleanup}.sh` | guarded stage-2 helpers, never executed on a device |
+| `tools/xray/router-tier2/selftest.sh` | local demonstration of the stage-2 safety rules |
+| `tools/xray/manifest.json` | machine-readable record of §1–§6 and §10 |
 | `analysis/78-xray-build-integration.md` | this report |
 
 Not committed, by design: the Xray binaries, the source archive, generated
@@ -366,12 +406,14 @@ secrets, TLS keys/certificates, logs and the work directory.
 
 Verified (`Build-verified`): pinned provenance, archive checksum, both binaries
 built from one tree with the approved flags, static properties, byte-identical
-rebuild.
+rebuild, repeated after the corrections.
 
-Verified (`Host-verified`, AMD64 only): 22/22 configurations accepted; real
-transfers with checksum equality for VLESS+REALITY+XHTTP, VLESS+REALITY+TCP+Vision,
-VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over
-QUIC; real `ObservatoryService.GetOutboundStatus` response; clean process teardown.
+Verified (`Host-verified`, AMD64 only): 23/23 required configurations accepted by
+the real binary, including TPROXY; real transfers with checksum equality for
+VLESS+REALITY+XHTTP, VLESS+REALITY+TCP+Vision, VLESS+TLS+XHTTP, VLESS+gRPC+TLS,
+VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC; real
+`ObservatoryService.GetOutboundStatus` response; clean process and listener
+teardown.
 
 Not verified:
 
@@ -380,7 +422,7 @@ Not verified:
 * `ObservatoryService` on the target build;
 * real interoperability with a server outside this machine (all tests are in-process
   on loopback);
-* TPROXY behaviour — only module/syntax presence;
+* TPROXY behaviour — only module/syntax presence, never interception;
 * SOCKS5 UDP association;
 * Hysteria v2 against a third-party implementation;
 * performance, RSS and CPU on the AX3000T;
@@ -388,3 +430,110 @@ Not verified:
 
 No document, build or host test raises the Xray runtime status beyond
 `Build-verified`/`Host-verified`; the router level remains untouched.
+
+---
+
+## 10. Audit corrections (revision 2)
+
+Each item lists the defect, the change and the evidence that it is fixed.
+
+### 10.1. Build errors could be masked
+
+`build.sh` and `repro-check.sh` ran `go build ... | tee`. In POSIX `/bin/sh` a
+pipeline reports the status of its last command, so a failed build could exit 0.
+Both now run the build inside a subshell whose output goes to the log file, keep
+the exit status in a variable, print the log and abort with
+`FAIL: go build for <target> exited <n>`. `verify-static.sh` (evidence block) and
+`observatory-check.sh` (gRPC client) had the same pattern and were changed the
+same way; `verify-configs.sh` already used a status-checked command substitution.
+
+Evidence: a copy of `build.sh` with `BUILD_PKG=./main/nonexistent` exited 1 with
+`stat …/main/nonexistent: directory not found` and
+`FAIL: go build for openwrt-arm64 exited 1`; the same mutation in
+`repro-check.sh` exited 1 with `FAIL: rebuild of openwrt-arm64 failed (go build
+exit 1)`. The unmodified scripts then rebuilt both targets successfully with the
+same checksums as before.
+
+### 10.2. TPROXY was never rendered or tested
+
+The renderer expected `tproxy.server.json`/`tproxy.client.json` while the
+repository held `tproxy.json`, so the scenario was skipped silently. The template
+is renamed to `tproxy.server.json`, declared in `matrix.json` with role `server`,
+and both verifiers now require it. Result: the mandatory matrix grew from 22 to
+23 configs and TPROXY is `PASS` in `xray run -test`. No interception, firewall,
+nftables or routing change was made.
+
+### 10.3. Missing configs could be skipped
+
+`verify-configs.sh` and `host-tests.sh` iterated over whatever files existed and
+reported a missing one as `SKIP` while still exiting 0. `matrix.json` now declares
+the required roles, and both scripts fail on a missing required config, reporting
+`PASS / FAIL / SKIP` counts and requiring `SKIP = 0`. Configs rendered but not
+declared are tested and counted separately as `extra`. Evidence in §4 and §5.
+
+### 10.4. Destructive directory handling
+
+`fetch-upstream.sh`, `render-configs.py`, `repro-check.sh` and
+`observatory-check.sh` deleted existing directories unconditionally
+(`rm -rf`, `shutil.rmtree`). They now require an ownership marker
+(`.task78-source` for the extracted tree, `.task78-owner` for the rest) and stop
+with a message when the marker is missing. The renderer removes only the JSON
+files, the marker and (in `secrets/`) the TLS key pair it generated, one file at a
+time, and refuses to touch any other entry. `fetch-upstream.sh` extracts into a
+private `mktemp` directory and moves the finished tree into place.
+
+Evidence: pointed at the revision-1 work directory, all four tools exited 1 with
+their refusal messages and deleted nothing
+(`ABORT: … already exists and is not identifiable as this task's extraction`,
+`… exists without this task's ownership marker`, `… exists and has no task-78
+ownership marker`, `ABORT: … is not marked as task 78 data`). The operator then
+moved the six pre-existing directories to
+`~/work/task78-work/legacy-unowned-20261204` (moved, not deleted) and every tool
+completed normally on re-run.
+
+### 10.5. Stage-2 helpers trusted the token and the approval line
+
+`prepare.sh` treated an `APPROVED-BY-OWNER:` line as sufficient, did not check the
+binary architecture, did not check the listener addresses and did not check
+resources; its "no xray running" check matched any command line containing
+`xray`, including the helper's own path. `cleanup.sh` matched processes by path
+substring in `exe`+`cmdline` and then deleted the directory outright.
+
+Now:
+
+* `prepare.sh` validates the plan structure (`TOKEN`, `BIND: 127.0.0.1`,
+  `ROLLBACK`), states explicitly that the approval line is a record and not proof,
+  reads the ELF header itself (64-bit, little-endian, `e_machine == 0xb7`), checks
+  every inbound listener and the SOCKS inbound (python3 or `jsonfilter`, otherwise
+  it refuses), requires 32 MiB free in `/tmp` and 64 MiB `MemAvailable`, detects an
+  existing `xray` by `/proc/*/comm`, and writes an ownership marker with the token,
+  the binary checksum and the creation time. It starts no process.
+* `cleanup.sh` requires the marker with the same token and a valid creation time;
+  it considers a process to be this test's only when the PID resolves to exactly
+  `<dir>/xray`, the first `cmdline` argument is exactly that path, and the start
+  time from `/proc/<pid>/stat` plus `btime` is not earlier than the recorded
+  creation time; it re-verifies before `SIGKILL`; it refuses to remove the
+  directory when it contains anything beyond the files the test creates, when a
+  process still matches, or when the path is a symlink or not owned by the user.
+
+Evidence: `router-tier2/selftest.sh` on the build host, 22 checks, 22 PASS, 0
+FAIL — refusals for a missing approval line, a missing `BIND`, a missing rollback,
+a mismatched token, an x86-64 binary, a `0.0.0.0` inbound, a config without
+SOCKS, an existing test directory, an unmarked directory; and positive cases
+showing that `prepare.sh` starts nothing, that a decoy process which only mentions
+the path is not killed, and that a process with verified identity is terminated
+and its directory removed. No router was contacted and no socket was opened.
+
+### 10.6. Re-run
+
+After the corrections the whole stage-1 sequence was executed again from the
+pinned archive: `fetch-upstream.sh` → `build.sh` → `verify-static.sh` →
+`repro-check.sh` → `render-configs.py` → `verify-configs.sh` → `host-tests.sh` →
+`observatory-check.sh` → `router-tier2/selftest.sh`. All exited 0. Binary
+checksums, sizes, reproducibility results, matrix counts, timings and the
+observatory response in §3–§6 are from this run. Repository checks (`go vet ./...`,
+`go test ./...`, `make fmt-check`, `git diff --check`) are recorded in the task
+report to the owner.
+
+Stage 2 remains `BLOCKED` for the reason in §7; the audit corrections did not
+change and could not change that, because it depends on the host network mode.

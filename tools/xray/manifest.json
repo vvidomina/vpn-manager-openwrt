@@ -1,6 +1,7 @@
 {
   "task": "78",
-  "generated": "2026-12-03",
+  "revision": 2,
+  "generated": "2026-12-04",
   "source": {
     "repository": "https://github.com/XTLS/Xray-core",
     "tag": "v26.11.9",
@@ -44,6 +45,7 @@
       "linkage": "statically linked",
       "stripped": true,
       "reproduced_byte_identical": true,
+      "rebuilt_in_revision_2": true,
       "reported_version": "Xray 26.11.9 (go1.27.4 linux/amd64) — version string printed by the amd64 binary of the same commit"
     },
     {
@@ -57,9 +59,61 @@
       "linkage": "statically linked",
       "stripped": true,
       "reproduced_byte_identical": true,
+      "rebuilt_in_revision_2": true,
       "reported_version": "Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)"
     }
   ],
+  "verification": {
+    "config_matrix": {
+      "source": "tools/xray/matrix.json",
+      "required": 23,
+      "pass": 23,
+      "fail": 0,
+      "skip": 0,
+      "extra": 0,
+      "includes_tproxy": true,
+      "missing_required_config_detected": "yes — one required config removed: SKIP 1, exit 1, RESULT FAILED"
+    },
+    "host_tests": {
+      "scenarios_required": 7,
+      "pass": 7,
+      "fail": 0,
+      "skip": 0,
+      "repeats_per_scenario": 3,
+      "payload_bytes": 4194304,
+      "checksum_match": "all runs",
+      "missing_required_config_detected": "yes — one mandatory client config removed: FAIL 1, exit 1",
+      "processes_and_listeners_released": true
+    },
+    "observatory": {
+      "method": "ObservatoryService.GetOutboundStatus",
+      "outbound_tag": "probe-target",
+      "alive": true,
+      "delay_ms": 108,
+      "api_listen": "127.0.0.1:18085",
+      "probe_target": "local HTTP server on 127.0.0.1"
+    },
+    "directory_safety": {
+      "unowned_source_tree": "refused, exit 1, nothing deleted",
+      "unowned_repro_directories": "refused, exit 1, nothing deleted",
+      "unowned_config_and_secret_directories": "refused, exit 1, nothing deleted",
+      "unowned_observatory_client_directory": "refused, exit 1, nothing deleted",
+      "pre_existing_directories_moved_aside_by_operator": "~/work/task78-work/legacy-unowned-20261204",
+      "re_run_after_marker_reset": "all tools completed successfully"
+    },
+    "pipeline_error_handling": {
+      "build_sh_failing_go_build": "exit 1 with 'FAIL: go build ... exited 1'",
+      "repro_check_sh_failing_go_build": "exit 1 with 'FAIL: rebuild ... failed'",
+      "observatory_client_failure": "exit status captured; a failed gRPC call can no longer report success"
+    },
+    "router_tier2_selftest": {
+      "checks": 22,
+      "pass": 22,
+      "fail": 0,
+      "router_contacted": false,
+      "processes_started": "local stand-in only, terminated by verified PID"
+    }
+  },
   "status": {
     "build_verified": true,
     "host_verified": true,

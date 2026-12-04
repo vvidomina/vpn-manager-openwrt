@@ -5,7 +5,17 @@ Secrets (UUIDs, passwords, REALITY keys, TLS certificates, WireGuard keys) are
 generated locally at render time and never committed. Every listener is bound to
 127.0.0.1; no config can reach beyond the loopback interface.
 
-Usage: render-configs.py --work-dir DIR --xray BIN [--secrets-dir DIR]
+The scenario list and the ports come from matrix.json, which is also the source
+of truth for verify-configs.sh and host-tests.sh. A scenario declared there but
+missing its template is a hard failure, so a mandatory config cannot silently
+disappear from the matrix.
+
+Usage: render-configs.py --work-dir DIR --xray BIN --templates DIR [--matrix FILE]
+
+Directory safety: the output and secrets directories are reused only when they
+carry this task's ownership marker. Only files this tool generates (JSON
+configs, the marker, and the TLS key pair) are ever removed; anything else stops
+the run instead of being deleted.
 """
 
 import argparse
@@ -14,30 +24,17 @@ import json
 import os
 import pathlib
 import secrets
-import shutil
 import subprocess
 import uuid
 
 SERVER_NAME = "localhost"
+OWNER_MARKER = ".task78-owner"
+OWNER_TAG = "task78-owner-v1"
+TLS_FILES = ("tls-cert.pem", "tls-key.pem")
 
-# scenario -> (server port, client socks port); None means "no config for the role"
-SCENARIOS = {
-    "vless-reality-xhttp": (18443, 10801),
-    "vless-reality-tcp-vision": (18444, 10802),
-    "vless-tls-xhttp": (18445, 10803),
-    "vless-grpc-tls": (18446, 10804),
-    "vmess-ws-tls": (18447, 10805),
-    "trojan-tls": (18448, 10806),
-    "hysteria2": (18449, 10807),
-    "shadowsocks": (18450, 10808),
-    "socks": (18451, 10809),
-    "http": (18452, 10810),
-    "wireguard": (18453, 10811),
-    "tproxy": (18454, None),
-}
-MASQ_PORT = 19090
-MASQ_TLS_PORT = 19091
-API_PORT = 18085
+
+def fail(message):
+    raise SystemExit("FAIL: " + message)
 
 
 def run(cmd, **kw):
@@ -57,10 +54,46 @@ def reality_keys(xray):
     return private, public
 
 
+def require_owned_dir(path, keep=()):
+    """Make `path` usable without destroying anything this task did not create.
+
+    * absent      -> created and marked;
+    * ours        -> stale generated files removed one by one, never the directory;
+    * unknown     -> hard stop, nothing deleted.
+    """
+    if path.exists():
+        if path.is_symlink():
+            fail(f"{path} is a symbolic link; refusing to write through it")
+        if not path.is_dir():
+            fail(f"{path} exists and is not a directory")
+        marker = path / OWNER_MARKER
+        tag = marker.read_text(encoding="utf-8").strip() if marker.is_file() else ""
+        if tag != OWNER_TAG:
+            fail(
+                f"{path} exists and has no task-78 ownership marker; it was not "
+                "created by this tool. Move it aside and re-run; nothing was deleted."
+            )
+        for child in sorted(path.iterdir()):
+            if child.name == OWNER_MARKER:
+                continue
+            if child.is_file() and child.name in keep:
+                continue
+            if child.is_file() and child.suffix == ".json":
+                child.unlink()
+                continue
+            fail(
+                f"{path} contains {child.name!r}, which this task did not create; "
+                "refusing to delete it"
+            )
+    else:
+        path.mkdir(parents=True)
+    (path / OWNER_MARKER).write_text(OWNER_TAG + "\n", encoding="utf-8")
+
+
 def make_cert(secrets_dir):
     cert = secrets_dir / "tls-cert.pem"
     key = secrets_dir / "tls-key.pem"
-    if not cert.exists():
+    if not cert.exists() or not key.exists():
         run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
             "-keyout", str(key), "-out", str(cert), "-days", "2",
@@ -80,17 +113,20 @@ def main():
     ap.add_argument("--work-dir", required=True)
     ap.add_argument("--xray", required=True)
     ap.add_argument("--templates", required=True)
+    ap.add_argument("--matrix", default=str(pathlib.Path(__file__).with_name("matrix.json")))
     args = ap.parse_args()
 
     work = pathlib.Path(args.work_dir)
     templates = pathlib.Path(args.templates)
+    matrix = json.loads(pathlib.Path(args.matrix).read_text(encoding="utf-8"))
+    scenarios = matrix["config_scenarios"]
+
     secrets_dir = work / "secrets"
     out_server = work / "configs" / "server"
     out_client = work / "configs" / "client"
-    for d in (secrets_dir, out_server, out_client):
-        if d.exists():
-            shutil.rmtree(d)
-        d.mkdir(parents=True)
+    require_owned_dir(secrets_dir, keep=TLS_FILES)
+    require_owned_dir(out_server)
+    require_owned_dir(out_client)
 
     cert, key = make_cert(secrets_dir)
     reality_private, reality_public = reality_keys(args.xray)
@@ -100,8 +136,8 @@ def main():
         "PASSWORD": secrets.token_urlsafe(18),
         "SOCKS_USER": "task78",
         "HY_AUTH": str(uuid.uuid4()),
-        "MASQ_PORT": str(MASQ_PORT),
-        "MASQ_TLS_PORT": str(MASQ_TLS_PORT),
+        "MASQ_PORT": str(matrix["masq_port"]),
+        "MASQ_TLS_PORT": str(matrix["masq_tls_port"]),
         "SERVER_NAME": SERVER_NAME,
         "TLS_CERT": str(cert),
         "TLS_KEY": str(key),
@@ -116,19 +152,24 @@ def main():
     }
 
     rendered = []
-    for name, (server_port, socks_port) in SCENARIOS.items():
-        for role, port, out_dir in (
-            ("server", server_port, out_server),
-            ("client", socks_port, out_client),
-        ):
+    for scenario in scenarios:
+        name = scenario["id"]
+        server_port = scenario.get("server_port")
+        socks_port = scenario.get("client_socks_port")
+        for role in scenario["roles"]:
+            out_dir = out_server if role == "server" else out_client
+            port = server_port if role == "server" else socks_port
             if port is None:
-                continue
+                fail(f"matrix.json declares the {role} role for '{name}' without a port")
             src = templates / f"{name}.{role}.json"
-            if not src.exists():
-                continue
+            if not src.is_file():
+                fail(
+                    f"matrix.json declares {role} config for '{name}' but "
+                    f"{src.name} is missing; the mandatory matrix is incomplete"
+                )
             text = src.read_text(encoding="utf-8")
             # The client must dial the scenario's server port, not its own SOCKS port.
-            values = dict(common, PORT=str(server_port), SOCKS_PORT=str(port))
+            values = dict(common, PORT=str(server_port or port), SOCKS_PORT=str(socks_port or port))
             for token, value in values.items():
                 text = text.replace("{{%s}}" % token, value)
             if "{{" in text:
@@ -138,21 +179,32 @@ def main():
             dst.write_text(text, encoding="utf-8")
             rendered.append(str(dst))
 
-    # Standalone configs without a server/client pair (observatory API).
-    standalone = {"observatory.json": {"API_PORT": "18085"}}
-    for filename, extra in standalone.items():
-        src = templates / filename
-        if not src.exists():
-            continue
+    for standalone in matrix.get("standalone_configs", []):
+        src = templates / standalone["file"]
+        if not src.is_file():
+            fail(
+                f"matrix.json declares standalone config {standalone['file']} but "
+                "the template is missing; the mandatory matrix is incomplete"
+            )
+        extra = {"API_PORT": str(matrix["api_port"])}
         text = src.read_text(encoding="utf-8")
         for token, value in dict(common, **extra).items():
             text = text.replace("{{%s}}" % token, value)
         if "{{" in text:
             raise SystemExit(f"FAIL: unresolved placeholder in {src}")
         json.loads(text)
-        dst = out_server / filename
+        out_dir = out_server if standalone.get("role", "server") == "server" else out_client
+        dst = out_dir / standalone["file"]
         dst.write_text(text, encoding="utf-8")
         rendered.append(str(dst))
+
+    # A template that the matrix does not declare is dead weight: report it so
+    # the matrix and the directory cannot drift apart silently.
+    declared = {f"{s['id']}.{role}" for s in scenarios for role in s["roles"]}
+    declared |= {s["file"].removesuffix(".json") for s in matrix.get("standalone_configs", [])}
+    for src in sorted(templates.glob("*.json")):
+        if src.name.removesuffix(".json") not in declared:
+            print(f"WARNING: template {src.name} is not declared in matrix.json", flush=True)
 
     print(f"rendered {len(rendered)} configs")
     for path in rendered:

@@ -107,7 +107,7 @@ Work:
 
 **Exit gate:** Reproducible target binary; verified source identity; required features and config validation work; no unsupported claims about target runtime.
 
-**Status (2026-12-03, Task 78):** `Build-verified` — both architectures built reproducibly from the pinned tree, provenance and static checks recorded. `Host-verified` on AMD64 — 22/22 configurations accepted by the real binary, real loopback transfers for VLESS+REALITY (XHTTP and TCP+Vision), VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC, and a real `ObservatoryService.GetOutboundStatus` response. **Not** `Router-verified`: stage 2 is BLOCKED on the WSL2 network path decision; the ARM64 binary has never been executed. The exit gate is therefore not yet met.
+**Status (2026-12-04, Task 78, revision 2):** `Build-verified` — both architectures built reproducibly from the pinned tree, provenance and static checks recorded, build repeated after the audit corrections. `Host-verified` on AMD64 — 23/23 required configurations accepted by the real binary (including the TPROXY syntax check, which is now part of the mandatory matrix), 7/7 mandatory loopback transfers with matching checksums for VLESS+REALITY (XHTTP and TCP+Vision), VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC, and a real `ObservatoryService.GetOutboundStatus` response. **Not** `Router-verified`: stage 2 is BLOCKED on the WSL2 network path decision; the ARM64 binary has never been executed. The exit gate is therefore not yet met.
 
 ### Phase 2 — Xray runtime and process ownership
 

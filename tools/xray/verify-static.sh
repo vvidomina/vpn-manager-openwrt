@@ -24,6 +24,11 @@ for target in openwrt-arm64 wsl2-amd64; do
 		echo "FAIL: missing $bin" >&2
 		exit 1
 	}
+	# The evidence block is written through a file and its status checked
+	# explicitly: `{ ... } | tee` would report tee's status and could hide a
+	# failed step (for example a missing sha256sum) behind a successful run.
+	tmp="$LOG_DIR/static-$target.tmp"
+	rc=0
 	{
 		echo "########## $target ##########"
 		echo "--- file ---"
@@ -59,7 +64,14 @@ for target in openwrt-arm64 wsl2-amd64; do
 		echo "--- sha256 ---"
 		sha256sum "$bin"
 		echo
-	} | tee -a "$OUT"
+	} >"$tmp" 2>&1 || rc=$?
+	cat "$tmp"
+	cat "$tmp" >>"$OUT"
+	rm -f "$tmp"
+	[ "$rc" -eq 0 ] || {
+		echo "FAIL: static verification of $target stopped with exit $rc; the evidence in $OUT is incomplete" >&2
+		exit 1
+	}
 done
 
 echo "recorded $OUT"

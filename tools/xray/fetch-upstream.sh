@@ -55,17 +55,49 @@ echo "archive sha256: $ACTUAL_SHA256"
 }
 
 echo "== 3. extract =="
-rm -rf "$SOURCE_DIR/Xray-core"
-tar -xzf "$ARCHIVE" -C "$SOURCE_DIR"
+# Directory safety: the previous extraction is replaced only when it carries
+# this task's ownership marker and matches the pinned tag/commit. Anything else
+# under that name belongs to someone else and is never deleted.
+OWNER_TAG="task78-owner-v1"
+MARKER=".task78-source"
+MARKER_CONTENT="task=78
+tag=$TAG
+commit=$COMMIT
+owner=$OWNER_TAG"
+TARGET="$SOURCE_DIR/Xray-core"
+
+if [ -e "$TARGET" ]; then
+	if [ ! -d "$TARGET" ] || [ -L "$TARGET" ] \
+		|| [ ! -f "$TARGET/$MARKER" ] \
+		|| [ "$(cat "$TARGET/$MARKER")" != "$MARKER_CONTENT" ]; then
+		echo "ABORT: $TARGET already exists and is not identifiable as this task's extraction" >&2
+		echo "        (no matching $MARKER). Move it aside manually; this script never deletes unknown data." >&2
+		exit 1
+	fi
+	echo "previous extraction verified as this task's; replacing it"
+	rm -rf -- "$TARGET"
+fi
+
+# Extract into a unique private directory first, so a partial or foreign tree is
+# never observed at the final path.
+TMP=$(mktemp -d "$SOURCE_DIR/.task78-extract.XXXXXX") || {
+	echo "FAIL: could not create a temporary extraction directory" >&2
+	exit 1
+}
+trap 'rm -rf -- "$TMP"' EXIT INT TERM
+tar -xzf "$ARCHIVE" -C "$TMP"
 # The archive's top-level directory name drops the leading "v" of the tag, so
 # locate it instead of assuming the exact spelling.
-EXTRACTED=$(find "$SOURCE_DIR" -mindepth 1 -maxdepth 1 -type d -name 'Xray-core*' | head -1)
+EXTRACTED=$(find "$TMP" -mindepth 1 -maxdepth 1 -type d -name 'Xray-core*' | head -1)
 [ -n "$EXTRACTED" ] || {
 	echo "FAIL: archive did not produce an Xray-core directory" >&2
 	exit 1
 }
-[ "$EXTRACTED" = "$SOURCE_DIR/Xray-core" ] || mv "$EXTRACTED" "$SOURCE_DIR/Xray-core"
-echo "source tree: $SOURCE_DIR/Xray-core (from $(basename "$EXTRACTED"))"
+printf '%s\n' "$MARKER_CONTENT" >"$EXTRACTED/$MARKER"
+mv -- "$EXTRACTED" "$TARGET"
+rm -rf -- "$TMP"
+trap - EXIT INT TERM
+echo "source tree: $TARGET (from $(basename "$EXTRACTED"))"
 
 echo "== 4. tree sanity =="
 [ -f "$SOURCE_DIR/Xray-core/go.mod" ] || {

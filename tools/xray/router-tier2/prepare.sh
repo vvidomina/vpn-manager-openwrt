@@ -5,8 +5,32 @@
 #
 # Usage: prepare.sh --token TOKEN --plan PLAN_FILE --config CONFIG --binary XRAY
 #
+# What this script verifies before it writes anything:
+#   1. the plan file declares owner approval, this exact token, a 127.0.0.1-only
+#      bind and a rollback step. An "APPROVED-BY-OWNER:" line is a record of the
+#      owner's decision, not proof of correctness: the structural checks below
+#      are what the script actually enforces;
+#   2. the binary is a 64-bit little-endian AArch64 ELF (read from the ELF header,
+#      so no `file`/`readelf` is needed on the device);
+#   3. every inbound listener in the client config is 127.0.0.1 and a SOCKS
+#      inbound exists; a config that cannot be inspected is rejected;
+#   4. /tmp has at least MIN_FREE_KB free and MemAvailable is at least MIN_MEM_KB;
+#   5. no process named `xray` is running (the test never touches one);
+#   6. the target directory does not exist yet.
+#
 # It never installs anything system-wide: everything goes to /tmp/task78-<token>.
+# It starts no process and changes no system setting.
 set -eu
+
+OWNER_TAG="task78-owner-v1"
+MIN_FREE_KB=${MIN_FREE_KB:-32768}
+MIN_MEM_KB=${MIN_MEM_KB:-65536}
+MAX_BINARY_BYTES=${MAX_BINARY_BYTES:-67108864}
+
+fail() {
+	echo "FAIL: $*" >&2
+	exit 1
+}
 
 TOKEN=""
 PLAN=""
@@ -28,37 +52,130 @@ done
 	exit 1
 }
 case "$TOKEN" in
-*[!a-z0-9]*) echo "FAIL: token must be lowercase alphanumeric" >&2; exit 1 ;;
+*[!a-z0-9]*) fail "token must be lowercase alphanumeric" ;;
 esac
 
-[ -f "$PLAN" ] || { echo "FAIL: plan file $PLAN not found" >&2; exit 1; }
-grep -q "^APPROVED-BY-OWNER:" "$PLAN" || {
-	echo "FAIL: $PLAN has no 'APPROVED-BY-OWNER:' line; owner approval is required" >&2
-	exit 1
+# --- plan ------------------------------------------------------------------
+[ -f "$PLAN" ] || fail "plan file $PLAN not found"
+[ -s "$PLAN" ] || fail "plan file $PLAN is empty"
+grep -q '^APPROVED-BY-OWNER:[[:space:]]*[^[:space:]]' "$PLAN" || fail \
+	"$PLAN has no filled-in 'APPROVED-BY-OWNER:' line; owner approval is required"
+grep -q "^TOKEN:[[:space:]]*$TOKEN\$" "$PLAN" || fail \
+	"$PLAN does not describe this token ($TOKEN); refusing to prepare a different test"
+grep -q '^BIND:[[:space:]]*127\.0\.0\.1$' "$PLAN" || fail \
+	"$PLAN must declare 'BIND: 127.0.0.1'; non-loopback binds are not supported"
+grep -qi '^ROLLBACK:[[:space:]]*[^[:space:]]' "$PLAN" || fail \
+	"$PLAN has no 'ROLLBACK:' step"
+
+# --- binary ----------------------------------------------------------------
+[ -f "$BINARY" ] || fail "binary $BINARY not found"
+size=$(wc -c <"$BINARY" | tr -d ' ')
+[ "$size" -gt 0 ] || fail "binary $BINARY is empty"
+[ "$size" -le "$MAX_BINARY_BYTES" ] || fail \
+	"binary $BINARY is $size bytes, larger than the $MAX_BINARY_BYTES byte limit for a router test"
+
+read_byte() { od -An -tx1 -j"$2" -N"${3:-1}" "$1" | tr -d ' \n'; }
+[ "$(read_byte "$BINARY" 0 4)" = "7f454c46" ] || fail "$BINARY is not an ELF file"
+[ "$(read_byte "$BINARY" 4)" = "02" ] || fail "$BINARY is not a 64-bit ELF (EI_CLASS != 2)"
+[ "$(read_byte "$BINARY" 5)" = "01" ] || fail "$BINARY is not little-endian (EI_DATA != 1)"
+[ "$(read_byte "$BINARY" 18 2)" = "b700" ] || fail \
+	"$BINARY is not AArch64 (e_machine != 0xb7); the router test requires the openwrt-arm64 build"
+
+# --- config ----------------------------------------------------------------
+[ -f "$CONFIG" ] || fail "config $CONFIG not found"
+
+check_config_listeners() {
+	if command -v python3 >/dev/null 2>&1; then
+		python3 - "$1" <<'PY'
+import json, sys
+
+path = sys.argv[1]
+try:
+    doc = json.load(open(path))
+except Exception as exc:  # noqa: BLE001 - any parse failure must stop the run
+    print("FAIL: cannot parse %s: %s" % (path, exc))
+    sys.exit(1)
+
+inbounds = doc.get("inbounds") or []
+if not inbounds:
+    print("FAIL: %s has no inbounds" % path)
+    sys.exit(1)
+bad = [(i.get("protocol"), i.get("listen")) for i in inbounds if i.get("listen") != "127.0.0.1"]
+if bad:
+    print("FAIL: every inbound must listen on 127.0.0.1; found %r" % (bad,))
+    sys.exit(1)
+if "socks" not in [i.get("protocol") for i in inbounds]:
+    print("FAIL: %s has no socks inbound" % path)
+    sys.exit(1)
+print("config listeners: %d inbound(s), all 127.0.0.1, socks present" % len(inbounds))
+PY
+	elif command -v jsonfilter >/dev/null 2>&1; then
+		listens=$(jsonfilter -i "$1" -e '@.inbounds[*].listen' 2>/dev/null) || {
+			fail "jsonfilter could not read the inbounds of $1"
+		}
+		[ -n "$listens" ] || fail "$1 has no inbound listen address"
+		if printf '%s\n' "$listens" | grep -vqx '127\.0\.0\.1'; then
+			fail "every inbound in $1 must listen on 127.0.0.1; found: $(printf '%s' "$listens" | tr '\n' ' ')"
+		fi
+		protos=$(jsonfilter -i "$1" -e '@.inbounds[*].protocol' 2>/dev/null) || {
+			fail "jsonfilter could not read the inbound protocols of $1"
+		}
+		printf '%s\n' "$protos" | grep -qx 'socks' || fail "$1 has no socks inbound"
+		echo "config listeners: verified with jsonfilter, all 127.0.0.1, socks present"
+	else
+		fail "cannot verify listeners in $1: neither python3 nor jsonfilter is available"
+	fi
 }
 
+check_config_listeners "$CONFIG"
+
+# --- preconditions ---------------------------------------------------------
 TEST_DIR="/tmp/task78-$TOKEN"
-if [ -e "$TEST_DIR" ]; then
-	echo "ABORT: $TEST_DIR already exists; do not reuse or delete it automatically" >&2
+[ ! -e "$TEST_DIR" ] || fail \
+	"$TEST_DIR already exists; do not reuse or delete it automatically, choose another token"
+
+existing_xray_pids() {
+	for proc in /proc/[0-9]*; do
+		[ -r "$proc/comm" ] || continue
+		if [ "$(cat "$proc/comm" 2>/dev/null)" = "xray" ]; then
+			echo "${proc#/proc/}"
+		fi
+	done
+}
+running=$(existing_xray_pids)
+if [ -n "$running" ]; then
+	echo "ABORT: an Xray process is already running (pids: $(echo "$running" | tr '\n' ' ')); this test will not touch it" >&2
 	exit 1
 fi
+echo "existing xray processes: none"
 
-echo "== existing xray processes (must be none) =="
-if ps w | grep -v grep | grep -q '[x]ray'; then
-	echo "ABORT: an Xray process is already running; this test will not touch it" >&2
-	ps w | grep '[x]ray' >&2
-	exit 1
-fi
+free_kb=$(df -Pk /tmp | awk 'NR==2 {print $4}')
+[ -n "$free_kb" ] || fail "could not read free space for /tmp"
+[ "$free_kb" -ge "$MIN_FREE_KB" ] || fail \
+	"not enough free space in /tmp: ${free_kb} kB available, ${MIN_FREE_KB} kB required"
 
-echo "== resources =="
-df -k /tmp | tail -1
-awk '/MemAvailable/ {printf "MemAvailable: %d kB\n", $2}' /proc/meminfo
+mem_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
+[ -n "$mem_kb" ] || fail "could not read MemAvailable from /proc/meminfo"
+[ "$mem_kb" -ge "$MIN_MEM_KB" ] || fail \
+	"not enough available memory: ${mem_kb} kB, ${MIN_MEM_KB} kB required"
 
+echo "resources: ${free_kb} kB free in /tmp, ${mem_kb} kB MemAvailable"
+
+# --- writing ---------------------------------------------------------------
 mkdir -p "$TEST_DIR"
 cp "$BINARY" "$TEST_DIR/xray"
 chmod 0755 "$TEST_DIR/xray"
 cp "$CONFIG" "$TEST_DIR/client.json"
 cp "$PLAN" "$TEST_DIR/plan.txt"
-sha256sum "$TEST_DIR/xray"
+bin_sha=$(sha256sum "$TEST_DIR/xray" | awk '{print $1}')
+[ -n "$bin_sha" ] || {
+	rm -rf -- "$TEST_DIR"
+	fail "could not compute the sha256 of the copied binary"
+}
+printf '%s\ntoken=%s\nbinary_sha256=%s\ncreated=%s\n' \
+	"$OWNER_TAG" "$TOKEN" "$bin_sha" "$(date +%s)" >"$TEST_DIR/.task78-owner"
 
-echo "prepared $TEST_DIR (no process started)"
+echo "== prepared =="
+echo "dir: $TEST_DIR"
+echo "binary sha256: $bin_sha ($size bytes, AArch64)"
+echo "no process was started and no system setting was changed"

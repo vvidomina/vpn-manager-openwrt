@@ -1,23 +1,78 @@
-# Stage 2 (router) helpers — conditional, not executed by default
+# Stage 2 (router) helpers — conditional, not executed against the device
 
 These helpers exist so that a router test can be prepared and cleaned up
 reproducibly **only after** the owner has approved a concrete plan with exact IPs,
 ports, bind addresses, firewall rules and rollback. Nothing here has been run
-against the device by the Task 78 implementation.
+against the device by the Task 78 implementation; only the local self-test
+(`selftest.sh`) has been executed, on the build host.
 
-Rules enforced by the scripts:
+## prepare.sh — what it actually checks
 
-- one unique test directory under `/tmp`, named with a random token;
-- the Xray binary and configs are copied there only; nothing is installed into
-  `/usr/bin`, `/usr/sbin`, `/etc` or `/overlay`;
-- no APK is built, no package is installed, no system file is modified;
-- the client SOCKS inbound binds `127.0.0.1` only; no TUN, TPROXY, nftables,
-  `ip rule`, `ip route`, UCI, DNS or traffic redirection;
-- no existing Xray process is stopped or modified: if one is found, the test
-  aborts and reports to the owner;
-- processes are identified by PID **and** executable path **and** command line
-  **and** start time **and** the test token before anything is signalled;
-- cleanup removes only the files created by this test, and never a pre-existing
-  directory.
+It refuses to create anything unless all of the following hold:
 
-`prepare.sh` refuses to run without a plan file that the owner has approved.
+1. **Plan structure.** The plan file names this exact token (`TOKEN: <token>`),
+   declares `BIND: 127.0.0.1`, has a non-empty `ROLLBACK:` step and a filled-in
+   `APPROVED-BY-OWNER:` line. The approval line is only a record of the owner's
+   decision — the script cannot verify a signature or the plan's content, and it
+   does not treat the line as sufficient on its own; the structural checks and
+   the checks below are what it enforces.
+2. **Binary architecture.** The ELF header is read directly (`od`): magic,
+   `EI_CLASS == 2` (64-bit), `EI_DATA == 1` (little-endian) and
+   `e_machine == 0xb7` (AArch64). An x86-64 or 32-bit binary is rejected, so the
+   wrong build cannot be copied to the device.
+3. **Listener addresses.** Every inbound in the client config must have
+   `"listen": "127.0.0.1"` and a `socks` inbound must exist. Inspection uses
+   `python3` when present, otherwise OpenWrt's `jsonfilter`; if neither exists the
+   script stops instead of assuming a safe config (`0.0.0.0` is not accepted, and
+   an inbound without `listen` is rejected because it would default to all
+   interfaces).
+4. **Resources.** `/tmp` must have at least `MIN_FREE_KB` (default 32768 kB) free
+   and `MemAvailable` must be at least `MIN_MEM_KB` (default 65536 kB).
+5. **No running `xray`.** Processes are identified by the kernel `comm` value
+   (`/proc/*/comm == xray`), not by a substring of a command line, so the check
+   cannot be fooled by an unrelated path that happens to contain "xray".
+6. **Free target path.** `/tmp/task78-<token>` must not exist.
+
+On success it copies only the binary, the client config and the plan into
+`/tmp/task78-<token>`, writes an ownership marker
+(`task78-owner-v1`, token, binary SHA-256, creation time) and starts **no**
+process. It installs nothing into `/usr/bin`, `/usr/sbin`, `/etc` or `/overlay`.
+
+## cleanup.sh — what it actually checks
+
+The token alone is never treated as proof.
+
+* The directory must exist, not be a symlink, be owned by the current user, and
+  carry the ownership marker with the same token and a valid creation time.
+* A process is considered this test's only if **all** of these match: the PID
+  resolves to an executable whose path is exactly `<dir>/xray`, the first
+  `cmdline` argument is exactly `<dir>/xray`, and its start time derived from
+  `/proc/<pid>/stat` plus `/proc/stat` `btime` is not earlier than the recorded
+  creation time minus two seconds. A process that merely mentions the path, or a
+  `xray` binary elsewhere, is left alone.
+* Termination is by PID only (`kill`, then `SIGKILL` after a grace period with the
+  identity re-verified, because a PID may be reused). No `killall`, no pattern
+  matching.
+* If any process still matches afterwards, the script fails and removes nothing.
+* The directory is removed only when the marker is valid and it contains nothing
+  beyond `xray`, `client.json`, `plan.txt`, `.task78-owner` and `*.log`; any other
+  entry stops the run and the data is preserved.
+
+## selftest.sh
+
+`router-tier2/selftest.sh` exercises the rules above on the build host: missing
+approval, missing `BIND`, missing rollback, wrong token, wrong architecture,
+non-loopback inbound, missing socks inbound, an existing directory, an unmarked
+directory, a decoy process that only mentions the path, and the positive
+termination case with a verified stand-in process. It uses only
+`/tmp/task78-selftest-*` and its own PIDs, opens no socket and contacts no
+device. It requires the real AArch64 build and the AMD64 build:
+
+```sh
+ARM64=~/work/task78-work/build/openwrt-arm64/xray \
+AMD64=~/work/task78-work/build/wsl2-amd64/xray \
+  sh tools/xray/router-tier2/selftest.sh
+```
+
+The repository stores the helper scripts without the executable bit; invoke them
+through `sh` (as with the other Task 78 scripts).
