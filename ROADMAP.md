@@ -1,7 +1,7 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap based on the repository state at `main` commit `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (2026-12-03).  
-**Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.  
+**Status:** Proposed execution roadmap based on the repository state at `main` commit `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (2026-12-03).
+**Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
 ## 1. Product outcome
