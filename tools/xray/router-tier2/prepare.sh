@@ -10,8 +10,8 @@
 #      bind and a rollback step. An "APPROVED-BY-OWNER:" line is a record of the
 #      owner's decision, not proof of correctness: the structural checks below
 #      are what the script actually enforces;
-#   2. the binary is a 64-bit little-endian AArch64 ELF (read from the ELF header,
-#      so no `file`/`readelf` is needed on the device);
+#   2. the binary is a 64-bit little-endian AArch64 ELF (read from the ELF header
+#      with hexdump or od, so no `file`/`readelf` is needed on the device);
 #   3. every inbound listener in the client config is 127.0.0.1 and a SOCKS
 #      inbound exists; a config that cannot be inspected is rejected;
 #   4. /tmp has at least MIN_FREE_KB free and MemAvailable is at least MIN_MEM_KB;
@@ -74,7 +74,18 @@ size=$(wc -c <"$BINARY" | tr -d ' ')
 [ "$size" -le "$MAX_BINARY_BYTES" ] || fail \
 	"binary $BINARY is $size bytes, larger than the $MAX_BINARY_BYTES byte limit for a router test"
 
-read_byte() { od -An -tx1 -j"$2" -N"${3:-1}" "$1" | tr -d ' \n'; }
+# The bytes are read from the file itself, so neither `file` nor `readelf` is
+# needed on the device. `hexdump` is part of the OpenWrt base image while `od` is
+# not (verified on the AX3000T: `od` is missing and busybox `hexdump -s 0 -n 4
+# -e '1/1 "%02x"'` returns 7f454c46), so hexdump is used first and od is kept as
+# the fallback for hosts that only have coreutils.
+if command -v hexdump >/dev/null 2>&1; then
+	read_byte() { hexdump -s "$2" -n "${3:-1}" -e '1/1 "%02x"' "$1" | tr -d ' \n'; }
+elif command -v od >/dev/null 2>&1; then
+	read_byte() { od -An -tx1 -j"$2" -N"${3:-1}" "$1" | tr -d ' \n'; }
+else
+	fail "cannot inspect $BINARY: neither hexdump nor od is available"
+fi
 [ "$(read_byte "$BINARY" 0 4)" = "7f454c46" ] || fail "$BINARY is not an ELF file"
 [ "$(read_byte "$BINARY" 4)" = "02" ] || fail "$BINARY is not a 64-bit ELF (EI_CLASS != 2)"
 [ "$(read_byte "$BINARY" 5)" = "01" ] || fail "$BINARY is not little-endian (EI_DATA != 1)"
