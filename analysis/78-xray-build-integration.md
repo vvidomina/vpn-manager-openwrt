@@ -3,7 +3,8 @@
 Status: **Stage 1 complete — `Build-verified` and `Host-verified`, re-run after the
 audit corrections of §10. Stage 2 `BLOCKED` pending an owner decision on the
 Windows/WSL2 network path.**
-Date: 2026-12-04 (revision 2; revision 1 was 2026-12-03).
+Date: 2026-12-04 (revision 3; revision 1 was 2026-12-03, revision 2 the audit
+corrections of §10, revision 3 the final audit corrections of §10.7).
 Branch: `task-78-xray-build-integration`, based on `main`
 `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1`.
 Scope: build the approved full upstream Xray for two architectures and verify the
@@ -102,8 +103,16 @@ command includes the full registry.
 | SHA-256 | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` | `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` |
 | `xray version` | — (not executed on x86 host) | `Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)` |
 
-Both binaries were rebuilt from the freshly fetched tree during the re-run of
-§10 and produced the same sizes and checksums as in revision 1.
+Both binaries were rebuilt from the freshly fetched tree during the re-runs of
+§10 and §10.7 and produced the same sizes and checksums as in revision 1.
+
+Every property in the table above is **asserted**, not just printed: since
+revision 3 `verify-static.sh` exits non-zero when the class is not `ELF64`, the
+byte order is not little-endian, the machine does not match the target's
+`goarch`, a `PT_INTERP` segment exists, a `.symtab` section exists, the build
+metadata does not report the pinned toolchain and the `main` package path, or the
+size/SHA-256 cannot be computed. Each command the result depends on is
+status-checked and no result is derived through a pipeline (§10.7).
 
 The ARM64 binary is a static, stripped aarch64 ELF: it has no dynamic loader and
 no external runtime library dependency, so the musl version of the target
@@ -202,13 +211,16 @@ address was used, no real subscription or credential was involved.
 
 | Scenario | Runs | Bytes | SHA-256 match | Time (run 1 / 2 / 3) |
 |---|---|---|---|---|
-| VLESS + REALITY + XHTTP | 3/3 | 4 194 304 each | yes | 4.990 s / 0.046 s / 0.044 s |
-| VLESS + REALITY + RAW/TCP + Vision | 3/3 | 4 194 304 each | yes | 4.570 s / 0.037 s / 0.028 s |
-| VLESS + TLS + XHTTP | 3/3 | 4 194 304 each | yes | 0.052 s / 0.040 s / 0.037 s |
-| VLESS + gRPC + TLS | 3/3 | 4 194 304 each | yes | 0.077 s / 0.038 s / 0.036 s |
-| VMess + WebSocket + TLS | 3/3 | 4 194 304 each | yes | 0.047 s / 0.037 s / 0.037 s |
-| Trojan + TLS | 3/3 | 4 194 304 each | yes | 0.053 s / 0.030 s / 0.047 s |
-| Hysteria v2 over UDP/QUIC | 3/3 | 4 194 304 each | yes | 0.130 s / 0.077 s / 0.078 s |
+| VLESS + REALITY + XHTTP | 3/3 | 4 194 304 each | yes | 4.691 s / 0.155 s / 0.087 s |
+| VLESS + REALITY + RAW/TCP + Vision | 3/3 | 4 194 304 each | yes | 4.592 s / 0.032 s / 0.037 s |
+| VLESS + TLS + XHTTP | 3/3 | 4 194 304 each | yes | 0.050 s / 0.056 s / 0.047 s |
+| VLESS + gRPC + TLS | 3/3 | 4 194 304 each | yes | 0.069 s / 0.046 s / 0.045 s |
+| VMess + WebSocket + TLS | 3/3 | 4 194 304 each | yes | 0.042 s / 0.047 s / 0.044 s |
+| Trojan + TLS | 3/3 | 4 194 304 each | yes | 0.044 s / 0.042 s / 0.042 s |
+| Hysteria v2 over UDP/QUIC | 3/3 | 4 194 304 each | yes | 0.138 s / 0.115 s / 0.119 s |
+
+The timings are from the revision 3 re-run; revisions 1 and 2 produced the same
+counts and the same pass/fail results with slightly different numbers.
 
 **7 mandatory scenarios: 7 PASS, 0 FAIL, 0 SKIP.** All transfers returned HTTP
 200. After every scenario both test processes were signalled by PID, verified gone
@@ -274,7 +286,7 @@ external probe was performed.
 
 The client is a small program using the upstream generated stubs
 (`app/observatory/command`) from the verified source tree — no alternative API was
-introduced. Real call result from the re-run:
+introduced. Real call result from the revision 3 re-run:
 
 ```json
 {
@@ -282,15 +294,18 @@ introduced. Real call result from the re-run:
     {
       "outbound_tag": "probe-target",
       "alive": true,
-      "delay_ms": 108,
+      "delay_ms": 6,
       "last_error_reason": "",
-      "last_seen_time": 1796355587,
-      "last_try_time": 1796355587,
+      "last_seen_time": 1796407694,
+      "last_try_time": 1796407694,
       "health_ping_all": 0
     }
   ]
 }
 ```
+
+The delay is a local HTTP probe measurement and varies between runs (6–108 ms in
+the runs recorded here); it is not a network latency claim.
 
 So the service is registered, the `ObservatoryService` gRPC method answers, and
 the response carries the expected fields and a real measurement.
@@ -384,7 +399,7 @@ rules. They have **never been executed on a device**; they were exercised only b
 | `tools/xray/fetch-upstream.sh` | verify tag→commit and archive checksum, ownership-safe extraction |
 | `tools/xray/build.sh` | build both targets from one tree, pinned flags, status-preserving logs |
 | `tools/xray/repro-check.sh` | rebuild in a clean directory and compare checksums |
-| `tools/xray/verify-static.sh` | ELF, linkage, metadata, size, SHA-256 |
+| `tools/xray/verify-static.sh` | asserted ELF class/byte order/machine, no PT_INTERP, no .symtab, build metadata, size, SHA-256 |
 | `tools/xray/verify-configs.sh` | `xray run -test` over the mandatory matrix, PASS/FAIL/SKIP, hard completeness gate |
 | `tools/xray/render-configs.py` | materialise configs with locally generated secrets, ownership-checked output |
 | `tools/xray/configs/*.json` | loopback-only templates, no secrets |
@@ -530,10 +545,74 @@ After the corrections the whole stage-1 sequence was executed again from the
 pinned archive: `fetch-upstream.sh` → `build.sh` → `verify-static.sh` →
 `repro-check.sh` → `render-configs.py` → `verify-configs.sh` → `host-tests.sh` →
 `observatory-check.sh` → `router-tier2/selftest.sh`. All exited 0. Binary
-checksums, sizes, reproducibility results, matrix counts, timings and the
-observatory response in §3–§6 are from this run. Repository checks (`go vet ./...`,
+checksums, sizes, reproducibility results, matrix counts and the observatory
+response in §3–§6 are from this run. Repository checks (`go vet ./...`,
 `go test ./...`, `make fmt-check`, `git diff --check`) are recorded in the task
 report to the owner.
 
 Stage 2 remains `BLOCKED` for the reason in §7; the audit corrections did not
 change and could not change that, because it depends on the host network mode.
+
+### 10.7. Final audit corrections (revision 3)
+
+**1. `verify-static.sh` recorded evidence but asserted nothing.** The script ran
+`readelf -h | grep`, `readelf -l | grep` and similar pipelines whose exit status
+belonged to `grep`, and an aborted command was the only failure mode. It now
+derives every decision from a status-checked command and fails on the first
+violation, with the reason written to the log:
+
+* `ELF64` class; little-endian byte order; the machine expected for the target's
+  `goarch` from `upstream.lock.json` (`AArch64` for arm64,
+  `Advanced Micro Devices X86-64` for amd64 — the exact text binutils prints);
+* no `INTERP` program header (static linkage);
+* no `.symtab` section (stripped by `-s -w`);
+* `go version -m` succeeds and reports the pinned `go1.27.4` and the
+  `github.com/xtls/xray-core/main` package path;
+* `stat` and `sha256sum` succeed and the digest is 64 hexadecimal characters.
+
+Every command is captured into a variable with `|| fail`, and nothing is carried
+through a pipe to decide PASS; `ldd` and `file` remain informational only.
+
+Tests — positive: both real binaries pass all checks (`exit 0`). Negative, on
+temporary copies in an isolated `WORK_DIR`, with the ARM64 build left valid in its
+slot so that only the injected defect can fail:
+
+| Injected defect (in the `wsl2-amd64` slot) | Result |
+|---|---|
+| ARM64 binary (wrong architecture) | `exit 1`, `FAIL: wsl2-amd64: ELF machine is 'AArch64', expected 'Advanced Micro Devices X86-64'` |
+| `/bin/ls` (dynamically linked x86-64) | `exit 1`, `FAIL: wsl2-amd64: a dynamic interpreter (PT_INTERP) is present` |
+| Go binary built without `-s -w` (`.symtab` present) | `exit 1`, `FAIL: wsl2-amd64: .symtab is present; the binary was not stripped by -s -w` |
+
+No build parameter, version or registry was changed.
+
+**2. `cleanup.sh` accepted any `*.log`.** The wildcard is gone: only the exact
+names `xray`, `client.json`, `plan.txt` and `.task78-owner` are removable, and a
+symbolic link or a directory of any name stops the cleanup. The ownership
+marker, token, owner-uid and process-identity checks are unchanged, as is the
+re-verification of identity before `SIGKILL`.
+
+Self-test additions: an unexpected `important.log` → refusal, file and directory
+preserved; an unexpected `extra-dir/` → refusal, directory preserved; an
+unexpected symbolic link → refusal, link preserved. The start-time check is
+exercised separately: with the marker's `created` moved one hour into the future,
+a running process whose `exe` and `cmdline` match is not treated as this test's
+and is left running.
+
+**3. `prepare.sh` relied on the caller's umask.** It now sets and then verifies the
+modes explicitly: test directory `0700`, `xray` `0700`, `client.json`, `plan.txt`
+and the ownership marker `0600`. If a mode cannot be set or does not read back as
+expected, the run fails and removes only the directory it has just created.
+
+Tests — positive with `umask 000`: directory `700`, `xray` `700`, `client.json`
+`600`, `plan.txt` `600`, marker `600`; no Xray process started and no new
+listening socket. Negative with a `chmod` stub on `PATH` that always fails:
+`exit 1`, `FAIL: could not set mode 0700 on /tmp/task78-permfailcase`, and the
+partial directory removed. `router-tier2/selftest.sh` also verifies the five modes
+on its normal prepare path.
+
+**Re-run after these corrections.** The full stage-1 sequence was executed again
+and every step exited 0: 23/23 configs accepted, 7/7 mandatory host scenarios
+with matching checksums, byte-identical rebuild for both targets, both binaries
+passing the asserted static checks, real `GetOutboundStatus` response, and 39/39
+stage-2 self-test checks. `main` was not modified, no stage-2 action was taken and
+the router was not contacted.

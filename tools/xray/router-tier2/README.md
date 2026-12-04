@@ -38,6 +38,20 @@ On success it copies only the binary, the client config and the plan into
 (`task78-owner-v1`, token, binary SHA-256, creation time) and starts **no**
 process. It installs nothing into `/usr/bin`, `/usr/sbin`, `/etc` or `/overlay`.
 
+Modes are set explicitly and then read back, so the result does not depend on the
+caller's `umask`:
+
+| Path | Mode |
+|---|---|
+| `/tmp/task78-<token>/` | `0700` |
+| `xray` | `0700` |
+| `client.json` | `0600` |
+| `plan.txt` | `0600` |
+| `.task78-owner` | `0600` |
+
+If a mode cannot be set or does not read back as expected, the preparation fails
+and removes only the directory it has just created.
+
 ## cleanup.sh — what it actually checks
 
 The token alone is never treated as proof.
@@ -54,18 +68,22 @@ The token alone is never treated as proof.
   identity re-verified, because a PID may be reused). No `killall`, no pattern
   matching.
 * If any process still matches afterwards, the script fails and removes nothing.
-* The directory is removed only when the marker is valid and it contains nothing
-  beyond `xray`, `client.json`, `plan.txt`, `.task78-owner` and `*.log`; any other
-  entry stops the run and the data is preserved.
+* The directory is removed only when the marker is valid and every entry is one
+  of the exact names `xray`, `client.json`, `plan.txt` or `.task78-owner`. There is
+  no wildcard: a foreign file is not accepted because of its extension, so
+  `important.log` (or any other unknown file), any sub-directory and any symbolic
+  link stops the run and the data is preserved.
 
 ## selftest.sh
 
 `router-tier2/selftest.sh` exercises the rules above on the build host: missing
 approval, missing `BIND`, missing rollback, wrong token, wrong architecture,
 non-loopback inbound, missing socks inbound, an existing directory, an unmarked
-directory, a decoy process that only mentions the path, and the positive
-termination case with a verified stand-in process. It uses only
-`/tmp/task78-selftest-*` and its own PIDs, opens no socket and contacts no
+directory, an unexpected `important.log`, an unexpected directory, an unexpected
+symbolic link, a decoy process that only mentions the path, a process whose start
+time precedes the recorded creation time (the PID-reuse guard), the five file
+modes, and the positive termination case with a verified stand-in process. It uses
+only `/tmp/task78-selftest-*` and its own PIDs, opens no socket and contacts no
 device. It requires the real AArch64 build and the AMD64 build:
 
 ```sh

@@ -30,7 +30,9 @@ mkdir -p "$(dirname "$LOG")"
 FIXTURE=$(mktemp -d /tmp/task78-selftest.XXXXXX)
 DECOY_PID=""
 SLEEP_PID=""
+SLEEP2_PID=""
 cleanup_fixture() {
+	[ -n "$SLEEP2_PID" ] && kill "$SLEEP2_PID" 2>/dev/null || true
 	[ -n "$SLEEP_PID" ] && kill "$SLEEP_PID" 2>/dev/null || true
 	[ -n "$DECOY_PID" ] && kill "$DECOY_PID" 2>/dev/null || true
 	rm -rf -- "$FIXTURE"
@@ -69,6 +71,18 @@ run_expect_success() {
 	fi
 }
 
+check_mode() {
+	# path, expected mode in stat form
+	actual=$(stat -c '%a' "$1" 2>/dev/null) || actual="?"
+	if [ "$actual" = "$2" ]; then
+		say "PASS  mode $2 on ${1##*/}"
+		good=$((good + 1))
+	else
+		say "FAIL  mode on ${1##*/} is $actual, expected $2"
+		bad=$((bad + 1))
+	fi
+}
+
 write_plan() {
 	# path, token, approval(yes/no), bind(yes/no), rollback(yes/no)
 	{
@@ -97,6 +111,10 @@ TOKB="selftest${STAMP}b"
 TOKC="selftest${STAMP}c"
 TOKD="selftest${STAMP}d"
 TOKE="selftest${STAMP}e"
+TOKF="selftest${STAMP}f"
+TOKG="selftest${STAMP}g"
+TOKH="selftest${STAMP}h"
+TOKI="selftest${STAMP}i"
 PLAN="$FIXTURE/plan.txt"
 CFG="$FIXTURE/client.json"
 check_config "$CFG"
@@ -152,6 +170,11 @@ else
 	say "PASS  prepare.sh started no process"
 	good=$((good + 1))
 fi
+check_mode "$DIR_A" 700
+check_mode "$DIR_A/xray" 700
+check_mode "$DIR_A/client.json" 600
+check_mode "$DIR_A/plan.txt" 600
+check_mode "$DIR_A/.task78-owner" 600
 run_expect_refusal "re-using an existing test directory" \
 	sh "$PREPARE" --token "$TOKA" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
 
@@ -227,6 +250,79 @@ else
 	say "PASS  $DIR_C removed"
 	good=$((good + 1))
 fi
+
+say ""
+say "== cleanup.sh foreign entries =="
+write_plan "$PLAN" "$TOKF" yes yes yes
+run_expect_success "prepare for the foreign-file test" \
+	sh "$PREPARE" --token "$TOKF" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_F="/tmp/task78-$TOKF"
+printf 'operator data\n' >"$DIR_F/important.log"
+run_expect_refusal "cleanup with an unexpected important.log" sh "$CLEANUP" "$TOKF"
+if [ -f "$DIR_F/important.log" ] && [ -f "$DIR_F/xray" ]; then
+	say "PASS  important.log and the test directory preserved"
+	good=$((good + 1))
+else
+	say "FAIL  data was removed after the refusal"
+	bad=$((bad + 1))
+fi
+rm -rf -- "$DIR_F"
+
+write_plan "$PLAN" "$TOKG" yes yes yes
+run_expect_success "prepare for the foreign-directory test" \
+	sh "$PREPARE" --token "$TOKG" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_G="/tmp/task78-$TOKG"
+mkdir "$DIR_G/extra-dir"
+run_expect_refusal "cleanup with an unexpected directory" sh "$CLEANUP" "$TOKG"
+if [ -d "$DIR_G/extra-dir" ]; then
+	say "PASS  foreign directory preserved"
+	good=$((good + 1))
+else
+	say "FAIL  foreign directory was removed"
+	bad=$((bad + 1))
+fi
+rm -rf -- "$DIR_G"
+
+write_plan "$PLAN" "$TOKH" yes yes yes
+run_expect_success "prepare for the symlink test" \
+	sh "$PREPARE" --token "$TOKH" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_H="/tmp/task78-$TOKH"
+ln -s /etc/hostname "$DIR_H/link"
+run_expect_refusal "cleanup with an unexpected symbolic link" sh "$CLEANUP" "$TOKH"
+if [ -L "$DIR_H/link" ]; then
+	say "PASS  symbolic link preserved"
+	good=$((good + 1))
+else
+	say "FAIL  symbolic link was removed"
+	bad=$((bad + 1))
+fi
+rm -rf -- "$DIR_H"
+
+say ""
+say "== cleanup.sh start-time identity (PID-reuse proxy) =="
+write_plan "$PLAN" "$TOKI" yes yes yes
+run_expect_success "prepare for the start-time test" \
+	sh "$PREPARE" --token "$TOKI" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_I="/tmp/task78-$TOKI"
+cp /bin/sleep "$DIR_I/xray"
+# A process is ours only if it started no earlier than the recorded creation
+# time; this is the same comparison that protects against PID reuse.
+"$DIR_I/xray" 120 &
+SLEEP2_PID=$!
+sleep 0.3
+future=$(( $(date +%s) + 3600 ))
+sed -i "s/^created=.*/created=$future/" "$DIR_I/.task78-owner"
+run_expect_success "cleanup ignores a process that started before the recorded creation time" sh "$CLEANUP" "$TOKI"
+if kill -0 "$SLEEP2_PID" 2>/dev/null; then
+	say "PASS  process with a non-matching start time left untouched"
+	good=$((good + 1))
+else
+	say "FAIL  process with a non-matching start time was killed"
+	bad=$((bad + 1))
+fi
+kill "$SLEEP2_PID" 2>/dev/null || true
+wait "$SLEEP2_PID" 2>/dev/null || true
+SLEEP2_PID=""
 
 # Leave nothing behind from the successful prepare.
 rm -rf -- "$DIR_A"

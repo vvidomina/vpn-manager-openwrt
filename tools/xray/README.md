@@ -55,7 +55,7 @@ into place only after it succeeded.
 ```sh
 tools/xray/fetch-upstream.sh          # tag -> commit, archive SHA-256, extraction
 tools/xray/build.sh                   # both targets from the same tree
-tools/xray/verify-static.sh           # ELF, linkage, metadata, size, SHA-256
+tools/xray/verify-static.sh           # asserted ELF class/order/machine, linkage, strip, metadata
 tools/xray/render-configs.py --work-dir ~/work/task78-work \
     --xray ~/work/task78-work/build/wsl2-amd64/xray --templates tools/xray/configs
 tools/xray/verify-configs.sh          # `xray run -test -c` for every config
@@ -66,6 +66,16 @@ tools/xray/router-tier2/selftest.sh   # stage-2 helper safety, no router involve
 
 `fetch-upstream.sh` and `build.sh` refuse to continue when the tag, the archive
 checksum or the Go toolchain differs from the pinned values.
+
+### Asserted static properties
+
+`verify-static.sh` is a check, not a report. It fails (exit 1) unless, for each
+target declared in `upstream.lock.json`: the file is `ELF64`, little-endian, and
+built for the expected machine (`AArch64`, `Advanced Micro Devices X86-64`); it has
+no `INTERP` program header and no `.symtab` section; `go version -m` reports the
+pinned toolchain and the `github.com/xtls/xray-core/main` package path; and `stat`
+plus `sha256sum` succeed with a 64-character digest. The failure reason is written
+to `logs/static-verification.txt`, and an unverifiable step never yields a PASS.
 
 ### Build and check exit statuses
 
@@ -125,12 +135,15 @@ The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
 
 `router-tier2/` contains the conditional helpers for a router test, which has
 never been run against a device. `prepare.sh` validates the plan, the AArch64 ELF
-header, loopback-only listeners and free space/RAM before creating anything;
-`cleanup.sh` requires a verified process identity (executable path, command line
-and start time) and a valid ownership marker before terminating or deleting
-anything. Their guarantees and thresholds are documented in
-`router-tier2/README.md`, and `router-tier2/selftest.sh` demonstrates them on the
-build host without touching a router.
+header, loopback-only listeners and free space/RAM before creating anything, then
+creates the test directory with explicit, verified modes (directory and `xray`
+`0700`; `client.json`, `plan.txt` and the marker `0600`). `cleanup.sh` requires a
+verified process identity (executable path, command line and start time) and a
+valid ownership marker, and removes only the four exact file names that
+`prepare.sh` creates — a foreign file is never deleted because of its extension.
+Their guarantees and thresholds are documented in `router-tier2/README.md`, and
+`router-tier2/selftest.sh` demonstrates them on the build host without touching a
+router.
 
 ## Scope
 

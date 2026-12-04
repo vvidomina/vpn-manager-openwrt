@@ -130,11 +130,22 @@ remaining=$(scan)
 echo "no matching process remains"
 
 echo "== directory check =="
+# Only the exact names prepare.sh creates are removable. There is no wildcard:
+# a file is not accepted because of its extension, so a foreign file such as
+# `important.log` stops the cleanup instead of being deleted.
 for entry in "$TEST_DIR"/* "$TEST_DIR"/.[!.]*; do
-	[ -e "$entry" ] || continue
+	if [ ! -e "$entry" ] && [ ! -L "$entry" ]; then
+		continue
+	fi
 	name=${entry##*/}
+	if [ -L "$entry" ]; then
+		abort "$TEST_DIR contains the symbolic link $name; leaving everything in place"
+	fi
+	if [ -d "$entry" ]; then
+		abort "$TEST_DIR contains the directory $name; leaving everything in place"
+	fi
 	case "$name" in
-	xray | client.json | plan.txt | .task78-owner | *.log) ;;
+	xray | client.json | plan.txt | .task78-owner) ;;
 	*) abort "$TEST_DIR contains $name, which this test did not create; leaving everything in place" ;;
 	esac
 done

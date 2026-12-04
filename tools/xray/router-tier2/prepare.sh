@@ -162,20 +162,59 @@ mem_kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)
 echo "resources: ${free_kb} kB free in /tmp, ${mem_kb} kB MemAvailable"
 
 # --- writing ---------------------------------------------------------------
-mkdir -p "$TEST_DIR"
-cp "$BINARY" "$TEST_DIR/xray"
-chmod 0755 "$TEST_DIR/xray"
-cp "$CONFIG" "$TEST_DIR/client.json"
-cp "$PLAN" "$TEST_DIR/plan.txt"
+# Permissions are set explicitly and then verified: the result must not depend on
+# the caller's umask. A failure removes only the directory this run just created.
+rollback_dir() {
+	rm -rf -- "$TEST_DIR"
+}
+set_mode() {
+	chmod "$2" "$1" || {
+		rollback_dir
+		fail "could not set mode $2 on $1"
+	}
+	actual=$(stat -c '%a' "$1" 2>/dev/null) || {
+		rollback_dir
+		fail "could not read the mode of $1"
+	}
+	[ "$actual" = "$3" ] || {
+		rollback_dir
+		fail "$1 has mode $actual, expected $3"
+	}
+}
+
+mkdir -p "$TEST_DIR" || fail "could not create $TEST_DIR"
+set_mode "$TEST_DIR" 0700 700
+cp "$BINARY" "$TEST_DIR/xray" || {
+	rollback_dir
+	fail "could not copy $BINARY to $TEST_DIR/xray"
+}
+set_mode "$TEST_DIR/xray" 0700 700
+cp "$CONFIG" "$TEST_DIR/client.json" || {
+	rollback_dir
+	fail "could not copy $CONFIG to $TEST_DIR/client.json"
+}
+set_mode "$TEST_DIR/client.json" 0600 600
+cp "$PLAN" "$TEST_DIR/plan.txt" || {
+	rollback_dir
+	fail "could not copy $PLAN to $TEST_DIR/plan.txt"
+}
+set_mode "$TEST_DIR/plan.txt" 0600 600
+
 bin_sha=$(sha256sum "$TEST_DIR/xray" | awk '{print $1}')
 [ -n "$bin_sha" ] || {
-	rm -rf -- "$TEST_DIR"
+	rollback_dir
 	fail "could not compute the sha256 of the copied binary"
 }
 printf '%s\ntoken=%s\nbinary_sha256=%s\ncreated=%s\n' \
-	"$OWNER_TAG" "$TOKEN" "$bin_sha" "$(date +%s)" >"$TEST_DIR/.task78-owner"
+	"$OWNER_TAG" "$TOKEN" "$bin_sha" "$(date +%s)" >"$TEST_DIR/.task78-owner" || {
+	rollback_dir
+	fail "could not write the ownership marker"
+}
+set_mode "$TEST_DIR/.task78-owner" 0600 600
 
 echo "== prepared =="
 echo "dir: $TEST_DIR"
 echo "binary sha256: $bin_sha ($size bytes, AArch64)"
+echo "modes: dir $(stat -c '%a' "$TEST_DIR") xray $(stat -c '%a' "$TEST_DIR/xray")"
+echo "modes: client.json $(stat -c '%a' "$TEST_DIR/client.json") plan.txt $(stat -c '%a' "$TEST_DIR/plan.txt") marker $(stat -c '%a' "$TEST_DIR/.task78-owner")"
 echo "no process was started and no system setting was changed"
