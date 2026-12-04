@@ -14,7 +14,7 @@
       "settings": {
         "vnext": [
           {
-            "address": "127.0.0.1",
+            "address": "{{SERVER_ADDR}}",
             "port": {{PORT}},
             "users": [{ "id": "{{UUID}}", "security": "auto" }]
           }

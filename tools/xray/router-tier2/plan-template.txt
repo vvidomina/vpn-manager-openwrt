@@ -1,0 +1,30 @@
+# Stage-2 router test plan (fill in, then pass to prepare.sh --plan).
+#
+# prepare.sh enforces the structure below on the device:
+#   * a filled-in APPROVED-BY-OWNER line — a record of the owner's decision, not
+#     proof of correctness;
+#   * TOKEN: <token> matching the --token argument and the /tmp/task78-<token> path;
+#   * BIND: 127.0.0.1 — the address of the router-side client inbound. The server
+#     runs in WSL2 and listens on the WSL2 LAN address; it is never copied to the
+#     device and this line does not describe it;
+#   * a ROLLBACK line.
+#
+# Nothing in this file may authorise a change to the router's own configuration.
+
+TOKEN: <token>
+BIND: 127.0.0.1
+ROLLBACK: <the command that removes the test directory and any process started by this test>
+APPROVED-BY-OWNER: <date and the owner's message or commit reference>
+
+# Reference values for the run (informational for prepare.sh, mandatory for the
+# operator). The server side lives in WSL2 and is not part of this file's checks.
+
+SERVER_ADDR: <WSL2 LAN IPv4 address>
+SERVER_CONFIG: <path to the rendered server config in WSL2>
+TEST_PORT: <server port from matrix.json>
+CLIENT_SOCKS_PORT: <client SOCKS port from matrix.json>
+TRANSPORT: <tcp | udp>
+BINARY_SHA256: <sha256 from tools/xray/manifest.json for openwrt-arm64>
+MAX_RUNTIME_SECONDS: <bounded run time for the client process>
+STOP_CONDITION: <what aborts the run immediately>
+CLEANUP: <exact cleanup commands, including the cleanup.sh invocation>

@@ -6,6 +6,22 @@ ports, bind addresses, firewall rules and rollback. Nothing here has been run
 against the device by the Task 78 implementation; only the local self-test
 (`selftest.sh`) has been executed, on the build host.
 
+## Bind addresses and the client certificate
+
+These helpers only prepare the **router-side client**:
+
+* `BIND: 127.0.0.1` in the plan file describes that client's inbound, and it is the
+  only bind `prepare.sh` can check. The server side of a Stage-2 run executes in
+  WSL2 and listens on the WSL2 LAN address; it is never copied to the device and is
+  deliberately outside the scope of these helpers.
+* `plan-template.txt` is the plan file structure `prepare.sh` enforces, to be filled
+  in and kept with the test record.
+* A TLS client config has to be rendered with
+  `render-configs.py --inline-client-certs`, because the generated certificate file
+  exists only on the build host. Copying the certificate next to the config would
+  add a fifth name that `cleanup.sh` refuses (by design), and `prepare.sh` copies
+  exactly one config.
+
 ## prepare.sh — what it actually checks
 
 It refuses to create anything unless all of the following hold:

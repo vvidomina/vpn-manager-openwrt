@@ -662,3 +662,308 @@ the correct directory is removed. Result of the full run: 45 PASS, 0 FAIL,
 on the build host, so it ran). `sh -n` passes on both scripts, and no
 `/tmp/task78-*` directory or `xray` process remained afterwards. `main` was not
 modified, stage 2 was not executed and the router was not contacted.
+
+## 11. Stage 2A — preflight for the router test (mirrored networking)
+
+Stage 2A is a read-only preflight. It contacts no router session, starts no process
+on the device, copies nothing to the device and changes no setting on Windows, in
+WSL2 or on the router. The owner enabled Mirrored Networking in WSL2 before this
+stage; everything below was measured in that configuration, which was never
+changed during the preflight.
+
+Status of this stage:
+
+| Level | Result | Evidence |
+|---|---|---|
+| `Host-verified` | YES | all measurements and transfers below ran on the build host (Windows 11 + WSL2 Ubuntu 24.04) |
+| `Network-path-verified` | **PARTIAL** | WSL2 → router verified (ICMP, TCP 22/80/443). Router → WSL2 (TCP and UDP) **not** verified: it needs a connection *from* the device, which Stage 2A must not make |
+| `Router-verified` | **NO** | the ARM64 binary has still never been executed on the device |
+
+### 11.1. Windows and WSL2 network state
+
+Read-only observations. Nothing was reconfigured.
+
+| Item | Observed value |
+|---|---|
+| `%USERPROFILE%\.wslconfig` | `[wsl2]`, `swap=0`, `networkingMode=mirrored` |
+| WSL distribution | `Ubuntu-24.04`, version 2, kernel `6.18.58.1-microsoft-standard-WSL2`, `systemd=true` |
+| WSL interfaces | `lo 127.0.0.1/8`, `lo 10.255.255.254/32`, `eth0 172.19.0.1/30`, `eth2 192.168.1.132/24` |
+| Mirrored confirmation | `eth2` carries the **same** address as the Windows Wi-Fi adapter (`192.168.1.132/24`), and `eth0` mirrors the Happ tunnel adapter (`172.19.0.1/30`, `happ-xray`, `172.19.0.3/32`) |
+| WSL routing table | `default dev eth0 metric 1` (Happ tunnel), `default via 192.168.1.1 dev eth2 metric 50`, `192.168.1.0/24 dev eth2 metric 306` |
+| Windows adapters | Wi-Fi `192.168.1.132/24` (DHCP), `happ-xray 172.19.0.1/30`, `Ethernet` disconnected, two `169.254.x` host vNICs |
+| Windows default routes | `happ-xray` and Wi-Fi, both metric 0 |
+| Router reachability from WSL2 | `ping 192.168.1.1` 2/2 replies, 1.62–1.69 ms; `ip neigh` shows `192.168.1.1 dev eth2 lladdr a4:ba:70:48:d3:74 REACHABLE` |
+| Router TCP from WSL2 | `192.168.1.1` ports 22, 80, 443 open |
+| Windows Firewall | Domain/Private/Public all `Enabled=True`; inbound/outbound defaults `NotConfigured` (unchanged) |
+| Hyper-V firewall (WSL VM) | `Enabled=True`, `DefaultInboundAction=Block`, `DefaultOutboundAction=Allow`; the only allow rules that apply are the WSL core ICMPv4/ICMPv6/mDNS rules |
+| Happ state | `Happ.exe` (pid 11904), `happd` (pid 3880) and Happ's own `xray.exe` (pid 7048) listening on `127.0.0.1:10808`, `:10809`, `:11111`. Not touched; its version and Kill Switch state remain unestablished |
+| WSL resources | 4 vCPU, `MemAvailable 7473396 kB`, 949 GiB free on `/`; userspace tools: `python3`, `curl`, `nc`, `openssl`, `ss`, `sha256sum`, `od` present; `socat`, `tcpdump`, `iperf3`, `jq` absent |
+
+Two consequences matter for Stage 2:
+
+1. **Mirrored networking shares the port space with Windows.** Binding `127.0.0.1:10808`
+   in WSL2 fails with `EADDRINUSE` because Happ's `xray.exe` already holds that port
+   on Windows. The mandatory scenarios use client SOCKS ports `10801`–`10807`, which
+   are free, but the configuration-only scenarios `shadowsocks` (10808) and `socks`
+   (10809) cannot be started in WSL2 while Happ is running. This does not affect any
+   mandatory test and no port was changed.
+2. **WSL2's default route goes through the Happ tunnel** (`eth0`, metric 1). LAN
+   traffic is not affected because `192.168.1.0/24` is routed through `eth2`, but any
+   test step that needed the internet would leave through Happ's tunnel.
+
+### 11.2. Inbound reachability of a WSL2 listener
+
+Measured twice, with a temporary listener started by this task, identified by PID and
+stopped by PID afterwards; no port was left open and no service was installed.
+
+| Probe | Listener | From WSL2 itself | From Windows |
+|---|---|---|---|
+| `python3 -m http.server 18443 --bind 192.168.1.132` | `192.168.1.132:18443` | not probed | connection failed |
+| `python3 -m http.server 18444 --bind 127.0.0.1` | `127.0.0.1:18444` | `HTTP 200` | connection failed to `127.0.0.1:18444` **and** to `192.168.1.132:18444` |
+
+A loopback listener works inside WSL2 and is unreachable from Windows, and the
+mirrored loopback namespace is otherwise shared (see the `EADDRINUSE` observation
+in 11.1). The only mechanism that matches both observations is the Hyper-V firewall
+for the WSL VM with `DefaultInboundAction=Block` and no allow rule for these ports.
+
+Therefore the router → WSL2 direction is expected to be **blocked by default**, and
+the path is not marked verified. Verifying it requires a connection initiated from
+the device (Stage 2B plus an authorised firewall rule) — see 11.7.
+
+### 11.3. Artifacts and test infrastructure
+
+| Check | Result |
+|---|---|
+| ARM64 binary | `~/work/task78-work/build/openwrt-arm64/xray`, 30015648 B, SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` — matches `manifest.json` |
+| AMD64 binary | `~/work/task78-work/build/wsl2-amd64/xray`, 32260256 B, SHA-256 `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` — matches `manifest.json` |
+| AMD64 runnable in WSL2 | `xray version` → `Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)` |
+| Test ports | `18443`–`18454`, `10801`–`10807`, `18085`, `19090`, `19091` free in WSL2 and on Windows (the only Windows listeners in the range are Happ's `10808`/`10809`/`11111`, outside the mandatory set) |
+| Local API | `observatory.json` keeps `api.listen` on `127.0.0.1:18085` |
+| Wildcard listeners | none in any rendered config |
+| Process control | `prepare.sh`/`cleanup.sh` unchanged: PID identity by executable path, command line and start time; exact-name removal with `rmdir` |
+| Scenario coverage | `matrix.json` still declares the 7 mandatory scenarios (TCP: VLESS+REALITY+XHTTP, VLESS+REALITY+RAW/Vision, VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS; UDP: Hysteria 2) |
+
+### 11.4. Two blocking defects found in the Stage-2 test material
+
+**1. A rendered config could not use the WSL2 LAN address.** Every template hard-coded
+`"listen": "127.0.0.1"` and every client outbound dialled `127.0.0.1`, so the server
+could only be reached from the same host and a client copied to the router would dial
+itself. Stage 1 never needed otherwise; Stage 2B cannot start without it.
+
+Fix: the templates now carry `{{BIND}}` (server-role inbound) and `{{SERVER_ADDR}}`
+(client-role outbound destination), and `render-configs.py` gained three options:
+
+```text
+--bind ADDR           server-role inbound address (default 127.0.0.1)
+--server-addr ADDR    address client-role outbounds dial (default 127.0.0.1)
+--inline-client-certs embed the test certificate in client configs
+```
+
+With no option the output is byte-identical to Stage 1. `--bind` values pass
+`validate_address`, which refuses `0.0.0.0`, broadcast, multicast, reserved and
+non-IPv4 addresses, so a rendered config can never listen on every interface. The
+client SOCKS inbound stays `127.0.0.1` and the observatory API stays on loopback.
+
+**2. A client config could not be copied to the device.** The TLS client configs
+referenced the generated certificate by path (`certificateFile`), which exists only
+on the build host. Copying the certificate next to the config would also break
+`cleanup.sh`, whose four-name contract would refuse the extra file, and
+`prepare.sh` copies exactly one config.
+
+Fix: `--inline-client-certs` embeds the certificate (`certificate` instead of
+`certificateFile`), so a Stage-2 client config is self-contained and the prepared
+directory keeps its four known files. Certificate verification stays enabled — no
+config uses `allowInsecure`.
+
+Supporting files: `router-tier2/plan-template.txt` was added because `prepare.sh`
+requires a plan file with `APPROVED-BY-OWNER:`, `TOKEN:`, `BIND: 127.0.0.1` and
+`ROLLBACK:`, and the repository had no such template. `BIND` describes the
+*router-side client* inbound only; the server-side bind is the WSL2 LAN address and
+is deliberately outside `prepare.sh`'s scope, which the template and the
+`router-tier2` README now state.
+
+### 11.5. Verification performed in this stage
+
+All commands ran in WSL2 Ubuntu 24.04 against the files of this branch.
+
+| Check | Command | Result |
+|---|---|---|
+| Stage-2 render | `render-configs.py --bind 192.168.1.132 --server-addr 192.168.1.132 --inline-client-certs` | 23 configs; 11 server inbounds on `192.168.1.132`, the API on `127.0.0.1:18085`, no `0.0.0.0` anywhere, 10 client outbounds dial `192.168.1.132`, no `certificateFile` left in client configs |
+| Stage-2 config validity | `verify-configs.sh` on the LAN-bound set | 23 PASS, 0 FAIL, 0 SKIP, exit 0 |
+| Stage-1 regression | default render + `verify-configs.sh` + `host-tests.sh` | 23/23 configs accepted; 7/7 mandatory scenarios, 3 runs each, 4 MiB payload, checksum match, all listeners released, exit 0 |
+| LAN-bound real transfer | server bound to `192.168.1.132`, client dialling `192.168.1.132`, SOCKS on loopback | `trojan-tls`: listener `192.168.1.132:18448`, `HTTP 200`, 1048576 B, checksum match. `hysteria2`: `192.168.1.132:18449` UDP, `HTTP 200`, checksum match. No listener remained |
+| Stage-2 helper self-test | `router-tier2/selftest.sh` | 45 PASS, 0 FAIL, 0 SKIP |
+| Residue | process and directory check | no `xray`/`python3` process, no `/tmp/task78-*` directory |
+
+What the LAN-bound transfer does **not** prove: that another host can reach
+`192.168.1.132:18448`. It proves the configuration path (bind address, dial address,
+inline certificate, checksum) works end to end, which is the part the host can test.
+
+### 11.6. Decisions the owner must make before Stage 2B
+
+1. **Inbound firewall rule (blocking).** With `DefaultInboundAction=Block` for the
+   WSL VM, the router cannot reach the WSL2 server, so Stage 2B cannot start. Two
+   options:
+   * **A — scoped Hyper-V firewall rule (recommended).** A rule limited to the
+     router's address and the exact test ports, removed after the run. Exact
+     commands, requiring an elevated prompt, in 11.7 Phase 1. This is a Windows
+     change and was **not** made.
+   * **B — reverse the roles and change nothing on Windows.** The ARM64 binary runs
+     as the *server* on the router (`192.168.1.1:18443`), the AMD64 client runs in
+     WSL2 and dials it — the direction already proven open. Data integrity is
+     checked in WSL2. Limits: it exercises the server role, not the client role the
+     product will use; it needs `prepare.sh`/`cleanup.sh` extended with a role option
+     (small change, not written yet); and the router needs a local HTTP target
+     (`busybox httpd` is part of the base image, no package install).
+2. **Router-side fetcher.** The data path needs a SOCKS-capable client on the device.
+   `curl` is not part of the base OpenWrt image, and Stage 2A may not check. If the
+   read-only preflight of Stage 2B finds no `curl`, the payload check becomes SKIP and
+   needs either the owner's approval to install a package on the router or option B.
+3. **Happ.** Its Kill Switch state is still unknown and was not touched. The LAN path
+   does not depend on it, but if the preflight of Stage 2B shows the first data check
+   failing only while Happ is connected, the owner decides whether Happ is paused for
+   the run.
+
+### 11.7. Stage 2B plan (not executed, awaiting approval)
+
+The plan covers all 7 mandatory scenarios. Per scenario: server port, client SOCKS
+port, transport (`matrix.json`), server bound to `192.168.1.132`, client SOCKS bound
+to `127.0.0.1`, 4 MiB payload, SHA-256 comparison, 3 repetitions, bounded run time.
+
+| # | Scenario | Server port / transport | Client SOCKS |
+|---|---|---|---|
+| 1 | VLESS + REALITY + XHTTP | 18443 / TCP | 10801 |
+| 2 | VLESS + REALITY + RAW/TCP + Vision | 18444 / TCP | 10802 |
+| 3 | VLESS + TLS + XHTTP | 18445 / TCP | 10803 |
+| 4 | VLESS + gRPC + TLS | 18446 / TCP | 10804 |
+| 5 | VMess + WebSocket + TLS | 18447 / TCP | 10805 |
+| 6 | Trojan + TLS | 18448 / TCP | 10806 |
+| 7 | Hysteria 2 | 18449 / UDP | 10807 |
+
+**Phase 0 — read-only preflight on the device** (owner-approved session, `ssh
+root@192.168.1.1`, no change):
+
+```sh
+uname -m                                   # require aarch64
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE $DISTRIB_REVISION"   # require 25.12.6 r33311
+df -Pk /tmp | awk 'NR==2 {print $4}'       # require >= 32768
+awk '/^MemAvailable:/ {print $2}' /proc/meminfo                     # require >= 65536
+for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = xray ] && echo "xray running: $p"; done
+command -v curl; command -v wget; command -v uclient-fetch; command -v nc
+command -v sha256sum; command -v jsonfilter; command -v python3
+ss -lntu | grep -E ':(18443|18444|18445|18446|18447|18448|18449|10801|10802|10803|10804|10805|10806|10807)\b'
+```
+
+Stop immediately if: architecture is not `aarch64`; the release differs from
+`25.12.6 r33311`; `/tmp` free space is below 32768 kB; `MemAvailable` is below
+65536 kB; any process named `xray` runs (it is not touched and not stopped); any
+test port is in use; `sha256sum` is missing. Record which fetchers exist — this
+decides between the full and the reduced data check (11.6, item 2).
+
+**Phase 1 — owner-authorised firewall scope (only if option A is chosen).** Elevated
+PowerShell on Windows, exact addresses and ports, nothing broader:
+
+```powershell
+New-NetFirewallHyperVRule -Name 'task78-stage2-tcp' -DisplayName 'Task78 stage 2 inbound TCP (router only)' `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 18443-18449 -RemoteAddresses 192.168.1.1
+New-NetFirewallHyperVRule -Name 'task78-stage2-udp' -DisplayName 'Task78 stage 2 inbound UDP (router only)' `
+  -Direction Inbound -Action Allow -Protocol UDP -LocalPorts 18449 -RemoteAddresses 192.168.1.1
+Get-NetFirewallHyperVRule | Where-Object Name -like 'task78-*'     # verify scope before the run
+```
+
+Rollback, executed in Phase 6 even after a failed run:
+
+```powershell
+Remove-NetFirewallHyperVRule -Name 'task78-stage2-tcp','task78-stage2-udp'
+Get-NetFirewallHyperVRule | Where-Object Name -like 'task78-*'     # must be empty
+```
+
+**Phase 2 — server side in WSL2** (`~/work/task78-stage2a`, per scenario):
+
+```sh
+render-configs.py --work-dir ~/work/task78-stage2a --xray ~/work/task78-work/build/wsl2-amd64/xray \
+  --templates tools/xray/configs --bind 192.168.1.132 --server-addr 192.168.1.132 --inline-client-certs
+WORK_DIR=~/work/task78-stage2a sh tools/xray/verify-configs.sh          # 23/23 required
+cd ~/work/task78-stage2a/tests && python3 -m http.server 19090 --bind 127.0.0.1 &   # payload + /health
+python3 tools/xray/testdata/tls-masquerade.py 19091 secrets/tls-cert.pem secrets/tls-key.pem &
+~/work/task78-work/build/wsl2-amd64/xray run -c ~/work/task78-stage2a/configs/server/<scenario>.json &
+ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'      # only 192.168.1.132:<port> and 127.0.0.1 helpers
+```
+
+Every started process gets its PID written to a file; identity is re-checked before
+any signal (`/proc/<pid>/exe` = the built binary, command line = `run -c <path>`).
+Server lifetime per scenario: at most 180 s, then stopped by PID.
+
+**Phase 3 — client on the device** (option A only):
+
+```sh
+scp -O ~/work/task78-work/build/openwrt-arm64/xray root@192.168.1.1:/tmp/xray.task78
+sha256sum /tmp/xray.task78        # require 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
+scp -O ~/work/task78-stage2a/configs/client/<scenario>.json root@192.168.1.1:/tmp/client.json
+scp -O tools/xray/router-tier2/prepare.sh tools/xray/router-tier2/cleanup.sh \
+  tools/xray/router-tier2/plan-template.txt root@192.168.1.1:/tmp/
+# on the device: fill plan.txt from plan-template.txt (token, rollback, approval line)
+sh /tmp/prepare.sh --token <token> --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
+cd /tmp/task78-<token> && ./xray run -c client.json &   # record the PID
+ss -lnt | grep ':1080[1-7]'                             # require 127.0.0.1 only
+curl --socks5-hostname 127.0.0.1:<socks> -o /tmp/task78dl-<token>.bin \
+  -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
+  --max-time 30 http://127.0.0.1:19090/payload.bin
+sha256sum /tmp/task78dl-<token>.bin                     # must equal the payload SHA-256
+```
+
+Deliberate detail: the download goes to `/tmp/task78dl-<token>.bin`, **outside** the
+test directory, because `cleanup.sh` removes only the four names `prepare.sh`
+created; a fifth file inside it would (correctly) abort the cleanup. The same applies
+to the staged files `/tmp/xray.task78`, `/tmp/client.json`, `/tmp/plan.txt`,
+`/tmp/prepare.sh`, `/tmp/cleanup.sh`, which are removed with `rm -f` on those exact
+paths after `prepare.sh` has copied what it needs.
+
+If `curl` is absent, Phase 3 stops after the SOCKS listener check, the reduced check
+is recorded as SKIP with the client and server logs, and the owner decides (11.6).
+
+**Phase 4 — measurements** (per scenario, 3 repetitions):
+
+```sh
+cat /proc/loadavg; free -m; awk '/^MemAvailable:/ {print $2}' /proc/meminfo   # before
+awk '/^cpu / {print}' /proc/stat                                             # twice, during
+cat /proc/<pid>/status | grep -E 'VmRSS|Threads'                             # client on the router
+```
+
+Recorded: connection time (`time_connect`), total time, throughput, checksum match,
+client and server errors, and the same CPU/RAM readings after the stop. No
+performance conclusion is drawn before these numbers exist.
+
+**Phase 5 — cleanup after every scenario and after any interruption:**
+
+```sh
+sh /tmp/cleanup.sh <token>                 # identity-checked stop + exact-name removal
+ls -d /tmp/task78-<token>                  # must not exist
+rm -f /tmp/task78dl-<token>.bin /tmp/xray.task78 /tmp/client.json /tmp/plan.txt /tmp/prepare.sh /tmp/cleanup.sh
+ss -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b'   # must be empty
+```
+
+On the build host the same check for processes (`/proc/<pid>/exe`), listeners and
+`/tmp/task78-*` runs before the next scenario starts.
+
+**Phase 6 — teardown:** firewall rules removed and verified (11.7 Phase 1 rollback),
+no `xray` process on either side, no test listener, no `/tmp/task78-*`, no test file
+left under `/tmp`, and the router's configuration unchanged (`uci show` is not
+modified; no service restarted).
+
+**Immediate stop conditions:** SHA-256 or architecture mismatch; a listener on a
+wildcard or unexpected address; an existing `xray` process on the device; resources
+below the thresholds; the first failed data check in a scenario (the scenario stops,
+artifacts are kept for analysis); any error that would require changing router
+configuration, DNS, firewall or routing.
+
+### 11.8. What remains unverified
+
+* Router → WSL2 TCP and UDP reachability (needs the device and, most likely, the
+  rule in 11.6).
+* Real QUIC/Hysteria 2 exchange with the device as the client.
+* Execution of the ARM64 binary on the device — `Router-verified` stays **NO**.
+* Router CPU/RAM/throughput during a tunnel — no measurement exists yet.
+* Happ version, Kill Switch state and its effect on the LAN path.
+* Whether the mirrored stack keeps the LAN address stable across a WSL restart
+  (today `192.168.1.132/24`, taken from the Windows Wi-Fi adapter by DHCP).

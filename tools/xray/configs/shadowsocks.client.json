@@ -14,7 +14,7 @@
       "settings": {
         "servers": [
           {
-            "address": "127.0.0.1",
+            "address": "{{SERVER_ADDR}}",
             "port": {{PORT}},
             "method": "aes-256-gcm",
             "password": "{{PASSWORD}}"

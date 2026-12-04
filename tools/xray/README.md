@@ -112,8 +112,10 @@ Consequences enforced by the scripts:
 
 `configs/` holds templates with `{{PLACEHOLDER}}` tokens only. `render-configs.py`
 fills them with freshly generated UUIDs, passwords, REALITY keys and paths, and
-writes plain configs into the work directory. Every template binds to
-`127.0.0.1`; no listener can reach the LAN.
+writes plain configs into the work directory. By default every template binds to
+`127.0.0.1` and every client dials `127.0.0.1`; no listener can reach the LAN. The
+three options described under *Non-loopback rendering* are the only way to change
+that, and they exist for the Stage-2 router test.
 
 | Config | Purpose |
 |---|---|
@@ -127,6 +129,30 @@ writes plain configs into the work directory. Every template binds to
 | `shadowsocks`, `socks`, `http`, `wireguard` | presence/config-compatibility checks only; not VPN Manager v1 support. WireGuard has a client config only, because upstream has no WireGuard server inbound |
 | `tproxy.server.json` | dokodemo-door + `sockopt.tproxy` syntax and module presence only; performs no network change |
 | `observatory.json` | `api` inbound + observatory app on 127.0.0.1 for the gRPC call |
+
+### Non-loopback rendering (Stage 2 only)
+
+`render-configs.py` accepts three options that exist only for the router test, where
+the server runs in WSL2 and the client runs on the device:
+
+```text
+--bind ADDR           server-role inbound address (default 127.0.0.1)
+--server-addr ADDR    address client-role outbounds dial (default 127.0.0.1)
+--inline-client-certs embed the test certificate in client configs
+```
+
+With no option the output is identical to the loopback-only configurations
+above, so Stage 1 is unaffected. `--bind` and `--server-addr` pass
+`validate_address`, which refuses `0.0.0.0`, broadcast, multicast, reserved and
+non-IPv4 values: a rendered config can never listen on every interface. The SOCKS
+inbound of a client config stays `127.0.0.1`, and the observatory API stays on
+loopback.
+
+`--inline-client-certs` replaces `certificateFile` with the inline `certificate`, so
+a client config copied to the router carries its pinned test certificate, needs no
+second file and keeps the prepared test directory at the four names `cleanup.sh`
+recognises. Certificate verification stays enabled; no template uses
+`allowInsecure`.
 
 The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
 `hy2://` import is out of scope: VPN Manager v1 keeps VLESS, VMess and Trojan.
@@ -143,7 +169,9 @@ valid ownership marker, and removes only the four exact file names that
 `prepare.sh` creates — a foreign file is never deleted because of its extension.
 Their guarantees and thresholds are documented in `router-tier2/README.md`, and
 `router-tier2/selftest.sh` demonstrates them on the build host without touching a
-router.
+router. `router-tier2/plan-template.txt` is the plan file `prepare.sh` requires;
+its `BIND: 127.0.0.1` line describes the router-side client inbound only — the
+Stage-2 server runs in WSL2 and is never copied to the device.
 
 ## Scope
 

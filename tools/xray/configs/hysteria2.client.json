@@ -13,7 +13,7 @@
       "protocol": "hysteria",
       "settings": {
         "version": 2,
-        "address": "127.0.0.1",
+        "address": "{{SERVER_ADDR}}",
         "port": {{PORT}}
       },
       "streamSettings": {
