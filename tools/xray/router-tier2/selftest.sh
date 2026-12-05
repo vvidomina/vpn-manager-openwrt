@@ -85,13 +85,25 @@ check_mode() {
 }
 
 write_plan() {
-	# path, token, approval(yes/no), bind(yes/no), rollback(yes/no)
+	# path, token, approval(yes/no), bind(yes/no), rollback(yes/no), optional value
 	{
 		echo "TASK: 78 stage 2"
-		if [ "$3" = yes ]; then echo "APPROVED-BY-OWNER: owner, 2026-12-03"; fi
+		if [ "$3" = yes ]; then echo "APPROVED-BY-OWNER: ${6:-commit 00a015b}"; fi
 		echo "TOKEN: $2"
 		if [ "$4" = yes ]; then echo "BIND: 127.0.0.1"; fi
 		if [ "$5" = yes ]; then echo "ROLLBACK: stop the listed PIDs, then remove /tmp/task78-$2"; fi
+	} >"$1"
+}
+
+# A plan whose approval line carries an arbitrary value, for the B3 gate tests.
+write_plan_with_approval() {
+	# path, token, raw approval value
+	{
+		echo "TASK: 78 stage 2"
+		printf 'APPROVED-BY-OWNER: %s\n' "$3"
+		echo "TOKEN: $2"
+		echo "BIND: 127.0.0.1"
+		echo "ROLLBACK: stop the listed PIDs, then remove /tmp/task78-$2"
 	} >"$1"
 }
 
@@ -118,6 +130,20 @@ TOKH="selftest${STAMP}h"
 TOKI="selftest${STAMP}i"
 TOKJ="selftest${STAMP}j"
 TOKK="selftest${STAMP}k"
+TOKL="selftest${STAMP}l"
+TOKM="selftest${STAMP}m"
+TOKN="selftest${STAMP}n"
+TOKO="selftest${STAMP}o"
+TOKP="selftest${STAMP}p"
+TOKQ="selftest${STAMP}q"
+TOKR="selftest${STAMP}r"
+TOKS="selftest${STAMP}s"
+TOKT="selftest${STAMP}t"
+TOKU="selftest${STAMP}u"
+TOKV="selftest${STAMP}v"
+TOKW="selftest${STAMP}w"
+TOKX="selftest${STAMP}x"
+TOKY="selftest${STAMP}y"
 PLAN="$FIXTURE/plan.txt"
 CFG="$FIXTURE/client.json"
 check_config "$CFG"
@@ -373,6 +399,278 @@ SLEEP2_PID=""
 
 # Leave nothing behind from the successful prepare.
 rm -rf -- "$DIR_A"
+
+say ""
+say "== approval gate (B3) =="
+# A record of the decision is required; the states that only look filled in are
+# refused, and the two documented forms are accepted.
+write_plan_with_approval "$PLAN" "$TOKL" "PENDING"
+run_expect_refusal "approval PENDING is refused" \
+	sh "$PREPARE" --token "$TOKL" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+
+write_plan_with_approval "$PLAN" "$TOKM" ""
+run_expect_refusal "empty approval is refused" \
+	sh "$PREPARE" --token "$TOKM" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+
+write_plan_with_approval "$PLAN" "$TOKN" "owner approval <date>, <message or commit>"
+run_expect_refusal "template placeholder approval is refused" \
+	sh "$PREPARE" --token "$TOKN" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+
+write_plan_with_approval "$PLAN" "$TOKO" "the owner said it was fine"
+run_expect_refusal "prose approval naming no decision is refused" \
+	sh "$PREPARE" --token "$TOKO" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+
+write_plan_with_approval "$PLAN" "$TOKP" "commit 00a015b"
+run_expect_success "approval as a commit reference is accepted" \
+	sh "$PREPARE" --token "$TOKP" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+rm -rf -- "/tmp/task78-$TOKP"
+
+# The shipped template, filled by the documented command but left at PENDING,
+# must not pass: the generation step alone never approves anything.
+TOKZ="selftest${STAMP}z"
+sed -e "s/^TOKEN: .*/TOKEN: $TOKZ/" \
+	-e "s|^ROLLBACK: .*|ROLLBACK: sh /tmp/cleanup.sh $TOKZ|" \
+	"$SCRIPT_DIR/plan-template.txt" >"$PLAN"
+run_expect_refusal "a plan generated from the template with PENDING is refused" \
+	sh "$PREPARE" --token "$TOKZ" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+if grep -qi 'placeholder approval' "$FIXTURE/last.txt"; then
+	say "PASS  the template's PENDING value is what stopped the run"
+	good=$((good + 1))
+else
+	say "FAIL  the generated plan was stopped for another reason: $(head -1 "$FIXTURE/last.txt")"
+	bad=$((bad + 1))
+fi
+
+write_plan_with_approval "$PLAN" "$TOKQ" 'message "stage 2B approved, trojan scenario only"'
+run_expect_success "approval as a quoted owner message is accepted" \
+	sh "$PREPARE" --token "$TOKQ" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+rm -rf -- "/tmp/task78-$TOKQ"
+
+say ""
+say "== PID record and Xray lifecycle (B2) =="
+
+# prepare.sh must not overwrite a leftover PID record: the PID it names may be live.
+write_plan "$PLAN" "$TOKY" yes yes yes
+printf '1\n' >"/tmp/task78dl-$TOKY.pid"
+run_expect_refusal "prepare refuses a leftover PID record" \
+	sh "$PREPARE" --token "$TOKY" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+rm -f -- "/tmp/task78dl-$TOKY.pid"
+
+# The blocking defect: a client started as ./xray has argv[0] "./xray".
+# Identity must come from /proc/<pid>/exe, not from the command line.
+write_plan "$PLAN" "$TOKR" yes yes yes
+run_expect_success "prepare for the relative-launch test" \
+	sh "$PREPARE" --token "$TOKR" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_R="/tmp/task78-$TOKR"
+cp /bin/sleep "$DIR_R/xray"
+(cd "$DIR_R" && exec ./xray 120) &
+REL_PID=$!
+sleep 0.3
+printf '%s\n' "$REL_PID" >"/tmp/task78dl-$TOKR.pid"
+run_expect_success "cleanup stops a client started as ./xray" sh "$CLEANUP" "$TOKR"
+if kill -0 "$REL_PID" 2>/dev/null; then
+	say "FAIL  relatively launched client survived cleanup"
+	bad=$((bad + 1))
+else
+	say "PASS  relatively launched client was stopped"
+	good=$((good + 1))
+fi
+if [ -e "/tmp/task78dl-$TOKR.pid" ]; then
+	say "FAIL  PID record survived cleanup"
+	bad=$((bad + 1))
+else
+	say "PASS  PID record removed with the directory"
+	good=$((good + 1))
+fi
+
+# A corrupt record cannot identify anything, so nothing may be touched.
+write_plan "$PLAN" "$TOKS" yes yes yes
+run_expect_success "prepare for the corrupt-record test" \
+	sh "$PREPARE" --token "$TOKS" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+printf 'not-a-pid\n' >"/tmp/task78dl-$TOKS.pid"
+run_expect_refusal "cleanup refuses a corrupt PID record" sh "$CLEANUP" "$TOKS"
+[ -d "/tmp/task78-$TOKS" ] && outside_ok=yes || outside_ok=no
+if [ "$outside_ok" = yes ]; then
+	say "PASS  directory preserved after a corrupt PID record"
+	good=$((good + 1))
+else
+	say "FAIL  directory removed after a corrupt PID record"
+	bad=$((bad + 1))
+fi
+rm -rf -- "/tmp/task78-$TOKS" "/tmp/task78dl-$TOKS.pid"
+
+write_plan "$PLAN" "$TOKT" yes yes yes
+run_expect_success "prepare for the empty-record test" \
+	sh "$PREPARE" --token "$TOKT" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+: >"/tmp/task78dl-$TOKT.pid"
+run_expect_refusal "cleanup refuses an empty PID record" sh "$CLEANUP" "$TOKT"
+[ -d "/tmp/task78-$TOKT" ] && kept=yes || kept=no
+if [ "$kept" = yes ]; then
+	say "PASS  directory preserved after an empty PID record"
+	good=$((good + 1))
+else
+	say "FAIL  directory removed after an empty PID record"
+	bad=$((bad + 1))
+fi
+rm -rf -- "/tmp/task78-$TOKT" "/tmp/task78dl-$TOKT.pid"
+
+# A recorded PID that belongs to another program is a reused PID: refuse, and
+# leave that program alone.
+write_plan "$PLAN" "$TOKU" yes yes yes
+run_expect_success "prepare for the foreign-PID test" \
+	sh "$PREPARE" --token "$TOKU" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+sleep 120 &
+FOREIGN_PID=$!
+sleep 0.3
+printf '%s\n' "$FOREIGN_PID" >"/tmp/task78dl-$TOKU.pid"
+run_expect_refusal "cleanup refuses a PID that is not the test process" sh "$CLEANUP" "$TOKU"
+if kill -0 "$FOREIGN_PID" 2>/dev/null; then
+	say "PASS  foreign process left untouched"
+	good=$((good + 1))
+else
+	say "FAIL  foreign process was signalled"
+	bad=$((bad + 1))
+fi
+[ -d "/tmp/task78-$TOKU" ] && kept=yes || kept=no
+if [ "$kept" = yes ]; then
+	say "PASS  directory preserved after a foreign PID"
+	good=$((good + 1))
+else
+	say "FAIL  directory removed after a foreign PID"
+	bad=$((bad + 1))
+fi
+kill "$FOREIGN_PID" 2>/dev/null || true
+wait "$FOREIGN_PID" 2>/dev/null || true
+FOREIGN_PID=""
+rm -rf -- "/tmp/task78-$TOKU" "/tmp/task78dl-$TOKU.pid"
+
+# A record of a process that already exited is stale, not fatal.
+write_plan "$PLAN" "$TOKV" yes yes yes
+run_expect_success "prepare for the stale-record test" \
+	sh "$PREPARE" --token "$TOKV" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+# A PID that has certainly exited: take one from a finished process, so the
+# record is stale for real and the "already exited" branch is exercised.
+sh -c 'exit 0' &
+DEAD_PID=$!
+wait "$DEAD_PID" 2>/dev/null || true
+if [ -d "/proc/$DEAD_PID" ]; then
+	say "FAIL  pid $DEAD_PID is still present; the stale-record test is not meaningful"
+	bad=$((bad + 1))
+fi
+printf '%s\n' "$DEAD_PID" >"/tmp/task78dl-$TOKV.pid"
+run_expect_success "cleanup accepts a record of an exited process" sh "$CLEANUP" "$TOKV"
+if grep -q 'already exited' "$FIXTURE/last.txt"; then
+	say "PASS  the stale record was recognised as already exited"
+	good=$((good + 1))
+else
+	say "FAIL  cleanup did not read the stale record"
+	bad=$((bad + 1))
+fi
+[ -e "/tmp/task78-$TOKV" ] && stale_bad=yes || stale_bad=no
+if [ "$stale_bad" = no ]; then
+	say "PASS  directory removed with a stale PID record"
+	good=$((good + 1))
+else
+	say "FAIL  directory kept with a stale PID record"
+	bad=$((bad + 1))
+fi
+[ -e "/tmp/task78dl-$TOKV.pid" ] && stale_pid=yes || stale_pid=no
+if [ "$stale_pid" = no ]; then
+	say "PASS  stale PID record removed with the directory"
+	good=$((good + 1))
+else
+	say "FAIL  stale PID record left behind"
+	bad=$((bad + 1))
+fi
+rm -rf -- "/tmp/task78-$TOKV" "/tmp/task78dl-$TOKV.pid"
+
+# Two processes for one token: both must be stopped before the directory goes.
+write_plan "$PLAN" "$TOKW" yes yes yes
+run_expect_success "prepare for the two-process test" \
+	sh "$PREPARE" --token "$TOKW" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+DIR_W="/tmp/task78-$TOKW"
+cp /bin/sleep "$DIR_W/xray"
+"$DIR_W/xray" 120 &
+W1_PID=$!
+"$DIR_W/xray" 120 &
+W2_PID=$!
+sleep 0.3
+printf '%s\n%s\n' "$W1_PID" "$W2_PID" >"/tmp/task78dl-$TOKW.pid"
+run_expect_success "cleanup stops both processes of one token" sh "$CLEANUP" "$TOKW"
+if kill -0 "$W1_PID" 2>/dev/null || kill -0 "$W2_PID" 2>/dev/null; then
+	say "FAIL  a process of the token survived"
+	bad=$((bad + 1))
+else
+	say "PASS  both processes of the token are gone"
+	good=$((good + 1))
+fi
+
+# A cleanup that already ran reports that there is nothing to do.
+run_expect_success "repeated cleanup is a no-op" sh "$CLEANUP" "$TOKW"
+
+# A listening socket must be gone together with the process. `nc` is used as a
+# stand-in client because the real AArch64 binary cannot execute here.
+if ! command -v nc >/dev/null 2>&1 || ! command -v ss >/dev/null 2>&1; then
+	say "SKIP  listening-socket test: nc or ss is not available on this host"
+	skipped=$((skipped + 1))
+else
+	write_plan "$PLAN" "$TOKX" yes yes yes
+	run_expect_success "prepare for the listening-socket test" \
+		sh "$PREPARE" --token "$TOKX" --plan "$PLAN" --config "$CFG" --binary "$ARM64"
+	DIR_X="/tmp/task78-$TOKX"
+	cp "$(command -v nc)" "$DIR_X/xray"
+	"$DIR_X/xray" -l 127.0.0.1 18455 >/dev/null 2>&1 &
+	X_PID=$!
+	sleep 0.5
+	if ss -ltn 2>/dev/null | grep -q '127.0.0.1:18455'; then
+		say "PASS  stand-in client listens on 127.0.0.1:18455"
+		good=$((good + 1))
+	else
+		say "FAIL  stand-in client did not listen; the socket check cannot be trusted"
+		bad=$((bad + 1))
+	fi
+	printf '%s\n' "$X_PID" >"/tmp/task78dl-$TOKX.pid"
+	run_expect_success "cleanup stops the client and its listening socket" sh "$CLEANUP" "$TOKX"
+	if ss -ltn 2>/dev/null | grep -q '127.0.0.1:18455'; then
+		say "FAIL  127.0.0.1:18455 is still listening after cleanup"
+		bad=$((bad + 1))
+	else
+		say "PASS  no listening socket remains after cleanup"
+		good=$((good + 1))
+	fi
+	kill "$X_PID" 2>/dev/null || true
+	wait "$X_PID" 2>/dev/null || true
+	X_PID=""
+fi
+
+say ""
+say "== WSL2 address preflight (B1) =="
+PREFLIGHT="$SCRIPT_DIR/../preflight-wsl.sh"
+if [ ! -f "$PREFLIGHT" ]; then
+	say "FAIL  preflight-wsl.sh is missing"
+	bad=$((bad + 1))
+else
+	if grep -q '192\.168\.' "$PREFLIGHT"; then
+		say "FAIL  preflight-wsl.sh contains a hard-coded LAN address"
+		bad=$((bad + 1))
+	else
+		say "PASS  preflight-wsl.sh contains no hard-coded LAN address"
+		good=$((good + 1))
+	fi
+	if out=$(sh "$PREFLIGHT" 2>&1) && printf '%s' "$out" | grep -q '^SERVER_ADDR='; then
+		say "PASS  preflight reports the current address as SERVER_ADDR"
+		good=$((good + 1))
+		CURRENT=${out#SERVER_ADDR=}
+		run_expect_success "preflight accepts the address it just reported" \
+			sh "$PREFLIGHT" --expect "$CURRENT"
+		stale=192.0.2.99
+		run_expect_refusal "preflight refuses a stale address" \
+			sh "$PREFLIGHT" --expect "$stale"
+	else
+		say "FAIL  preflight could not report an address: $out"
+		bad=$((bad + 1))
+	fi
+fi
 
 say ""
 say "== summary =="

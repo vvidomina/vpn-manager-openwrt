@@ -42,6 +42,24 @@ DNS manager. Technical complexity must stay inside the product.
 - Implement no optional or "just in case" features; prefer simple, observable,
   maintainable solutions that fit a constrained router (limited flash, RAM, CPU).
 
+### Prefer platform-native mechanisms
+
+Before proposing or implementing a new daemon, manager, supervisor, timer, process
+lifecycle script, abstraction or dependency, identify whether the target platform or
+an existing project component already provides a suitable mechanism.
+
+- Check the official documentation and actual capabilities of the exact versions used
+  by the project.
+- Establish which requirements the existing mechanism covers and identify any concrete
+  gaps or limitations.
+- If it covers the requirements, use it instead of creating a parallel implementation.
+- Build a custom mechanism only when specific requirements cannot be met by the
+  existing mechanism, and document the reason before implementation.
+- Apply this rule across OpenWrt, Linux, WSL2, Xray, build and test infrastructure, and
+  development tools.
+- Do not assume that a component's availability means it is suitable; verify
+  integration, lifecycle, failure handling and recovery behaviour.
+
 **Quality criterion.** Prefer a standard mechanism where one exists, revive no
 excluded feature or state, add no unnecessary component, and stay inside the
 permitted boundary.
@@ -159,6 +177,11 @@ Each restriction is defined normatively in the named document; do not restate it
   and mark unverified steps as unverified.
 
 ## 7. Task execution, verification and reporting
+
+Before designing or implementing a new mechanism, complete the platform-native
+capability check from §1. Do not start implementation while this choice is unresolved.
+If the task requires a custom solution, state the specific gap in the existing platform
+mechanisms and why they cannot be used or extended.
 
 Before editing: read this file, the applicable Project Skills and the relevant
 normative documents; inspect the repository root, branch, HEAD, `git status` and

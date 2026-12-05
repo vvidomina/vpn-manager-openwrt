@@ -1,0 +1,43 @@
+# Stage-2 router test plan (fill in, then pass to prepare.sh --plan).
+#
+# prepare.sh enforces the structure below on the device:
+#   * an APPROVED-BY-OWNER line that references the owner's decision. Accepted
+#     forms (prepare.sh rejects everything else):
+#         APPROVED-BY-OWNER: commit <7-40 lowercase hex>
+#         APPROVED-BY-OWNER: message "<owner text, at least 8 characters>"
+#     PENDING, an empty value and this template's placeholders are refused. A
+#     passing check means "a decision reference is present in the expected form";
+#     it is not cryptographic proof of consent and does not replace the owner's
+#     explicit permission for Stage 2B;
+#   * TOKEN: <token> matching the --token argument and the /tmp/task78-<token> path;
+#   * BIND: 127.0.0.1 — the address of the router-side client inbound. The server
+#     runs in WSL2 and listens on the WSL2 LAN address; it is never copied to the
+#     device and this line does not describe it;
+#   * a ROLLBACK line.
+#
+# Nothing in this file may authorise a change to the router's own configuration.
+
+TOKEN: <token>
+BIND: 127.0.0.1
+ROLLBACK: <the command that removes the test directory, the PID record and any process started by this test>
+APPROVED-BY-OWNER: PENDING
+
+# Reference values for the run (informational for prepare.sh, mandatory for the
+# operator). The server side lives in WSL2 and is not part of this file's checks.
+
+SERVER_ADDR: <WSL2 LAN IPv4, from preflight-wsl.sh, re-checked before each scenario>
+SERVER_CONFIG: <path to the rendered server config in WSL2>
+TEST_PORT: <server port from matrix.json>
+CLIENT_SOCKS_PORT: <client SOCKS port from matrix.json>
+TRANSPORT: <tcp | udp>
+BINARY_SHA256: <sha256 from tools/xray/manifest.json for openwrt-arm64>
+PID_FILE: /tmp/task78dl-<token>.pid
+# The client is started as `setsid timeout -s TERM <N> xray run ...`, so this value
+# is a real bound and not a note: it has to cover the launch, the data transfer and
+# the result check of one scenario. 180 for Stage 2B. If the client outlives it
+# because it ignored SIGTERM, the PID record still identifies it and cleanup.sh
+# stops it; the operator's recovery step is written down in
+# analysis/78-xray-build-integration.md 14.3.
+MAX_RUNTIME_SECONDS: <whole seconds; 180 for Stage 2B>
+STOP_CONDITION: <what aborts the run immediately>
+CLEANUP: <exact cleanup commands, including the cleanup.sh invocation>

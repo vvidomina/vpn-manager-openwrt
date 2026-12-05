@@ -112,8 +112,10 @@ Consequences enforced by the scripts:
 
 `configs/` holds templates with `{{PLACEHOLDER}}` tokens only. `render-configs.py`
 fills them with freshly generated UUIDs, passwords, REALITY keys and paths, and
-writes plain configs into the work directory. Every template binds to
-`127.0.0.1`; no listener can reach the LAN.
+writes plain configs into the work directory. By default every template binds to
+`127.0.0.1` and every client dials `127.0.0.1`; no listener can reach the LAN. The
+three options described under *Non-loopback rendering* are the only way to change
+that, and they exist for the Stage-2 router test.
 
 | Config | Purpose |
 |---|---|
@@ -128,22 +130,91 @@ writes plain configs into the work directory. Every template binds to
 | `tproxy.server.json` | dokodemo-door + `sockopt.tproxy` syntax and module presence only; performs no network change |
 | `observatory.json` | `api` inbound + observatory app on 127.0.0.1 for the gRPC call |
 
+### Non-loopback rendering (Stage 2 only)
+
+`render-configs.py` accepts three options that exist only for the router test, where
+the server runs in WSL2 and the client runs on the device:
+
+```text
+--bind ADDR           server-role inbound address (default 127.0.0.1)
+--server-addr ADDR    address client-role outbounds dial (default 127.0.0.1)
+--inline-client-certs embed the test certificate in client configs
+```
+
+With no option the output is identical to the loopback-only configurations
+above, so Stage 1 is unaffected. `--bind` and `--server-addr` pass
+`validate_address`, which refuses `0.0.0.0`, broadcast, multicast, reserved and
+non-IPv4 values: a rendered config can never listen on every interface. The SOCKS
+inbound of a client config stays `127.0.0.1`, and the observatory API stays on
+loopback.
+
+`--inline-client-certs` replaces `certificateFile` with the inline `certificate`, so
+a client config copied to the router carries its pinned test certificate, needs no
+second file and keeps the prepared test directory at the four names `cleanup.sh`
+recognises. Certificate verification stays enabled; no template uses
+`allowInsecure`.
+
 The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
 `hy2://` import is out of scope: VPN Manager v1 keeps VLESS, VMess and Trojan.
 
 ## Stage-2 helpers
 
 `router-tier2/` contains the conditional helpers for a router test, which has
-never been run against a device. `prepare.sh` validates the plan, the AArch64 ELF
-header, loopback-only listeners and free space/RAM before creating anything, then
-creates the test directory with explicit, verified modes (directory and `xray`
-`0700`; `client.json`, `plan.txt` and the marker `0600`). `cleanup.sh` requires a
-verified process identity (executable path, command line and start time) and a
-valid ownership marker, and removes only the four exact file names that
-`prepare.sh` creates — a foreign file is never deleted because of its extension.
-Their guarantees and thresholds are documented in `router-tier2/README.md`, and
+never been run against a device. `prepare.sh` validates the plan (including an
+approval line that references the owner's decision as `commit <sha>` or
+`message "<text>"`; `PENDING`, an empty value and placeholders are refused), the
+AArch64 ELF header (read with `hexdump`, `od` as the fallback), loopback-only
+listeners and free space/RAM before creating anything, then creates the test
+directory with explicit, verified modes (directory and `xray` `0700`;
+`client.json`, `plan.txt` and the marker `0600`). It refuses to run while a
+leftover PID record `/tmp/task78dl-<token>.pid` exists. `cleanup.sh` stops a
+process only when the kernel-resolved `/proc/<pid>/exe` is exactly `<dir>/xray`
+and its start time is not older than the recorded creation time — `argv[0]` is not
+trusted, so a client started as `./xray` cannot survive cleanup — then confirms
+that the process and its listening sockets are gone before removing the four
+names `prepare.sh` creates. A foreign file, an unreadable PID record or an
+unidentifiable process stops the run and changes nothing. Their guarantees and
+thresholds are documented in `router-tier2/README.md`, and
 `router-tier2/selftest.sh` demonstrates them on the build host without touching a
-router.
+router. `router-tier2/plan-template.txt` is the plan file `prepare.sh` requires;
+its `BIND: 127.0.0.1` line describes the router-side client inbound only — the
+Stage-2 server runs in WSL2 and is never copied to the device.
+
+### WSL2 address and the inbound firewall (Stage 2 only)
+
+The Stage-2 server listens on the WSL2 LAN address, which is assigned by DHCP on
+the Windows side and can change. `preflight-wsl.sh` reads it from the live
+interface (`SERVER_ADDR=<addr>`) and re-checks it before each scenario with
+`--expect ADDR`, so a stale value is never passed to the device. That helper runs
+in WSL2; the device has no `wsl.exe`.
+
+Every WSL2-side process of a scenario runs as its own systemd transient unit,
+`task78-<token>-<role>`, started with
+`systemd-run --user --unit=… --property=KillMode=control-group --property=RuntimeMaxSec=…
+--property=TimeoutStopSec=10` and stopped with `systemctl --user stop <unit>`. The unit
+name is the identity: systemd puts every process of the unit into one cgroup, and
+`KillMode=control-group` (the default, set explicitly) makes a stop or an expiry take
+that whole cgroup — including a child the helper forked — so no PID, start time or
+command-line hash has to be tracked, and no process is ever selected by name pattern.
+A unit that has already gone makes `systemctl stop` exit 5; the documented cleanup
+tolerates that and then checks the state — active state, `ControlGroup` and the
+listening sockets — instead of trusting an exit code, and it lists any remaining
+`task78-*` unit so a mistyped token cannot look like a clean run. The units live in the
+user manager: a unit started in one `wsl.exe` session was still active with the same
+main PID, and still stoppable, in the next (`analysis/78-xray-build-integration.md`
+§15.3). `wsl-units-selftest.sh` runs the whole sequence on the build host with the real
+AMD64 binary, without a router. `wsl-cleanup-selftest.sh` runs the Phase 6 cleanup block itself, extracted
+from the report, against prepared units, failing `ss`/`systemctl` stand-ins and
+both this scenario's and another scenario's Xray process. On the device the equivalent bound is `setsid timeout
+-s TERM 180`, and the recorded PID is the client's own, because `cleanup.sh` confirms
+identity by the resolved executable path.
+
+Reachability from the device needs the Hyper-V firewall of the WSL VM to accept
+inbound connections. Stage 2A relies on the owner's global
+`DefaultInboundAction=Allow` for the WSL Creator ID: no per-port Hyper-V rule is
+created, and Windows Firewall is not disabled. The measured state and the probes
+that confirmed the path are recorded in `analysis/78-xray-build-integration.md`
+§12.
 
 ## Scope
 

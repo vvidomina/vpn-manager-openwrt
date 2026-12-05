@@ -2,8 +2,21 @@
 """Render the committed test-config templates into loopback-only configs.
 
 Secrets (UUIDs, passwords, REALITY keys, TLS certificates, WireGuard keys) are
-generated locally at render time and never committed. Every listener is bound to
-127.0.0.1; no config can reach beyond the loopback interface.
+ generated locally at render time and never committed. By default every listener
+ is bound to 127.0.0.1 and every client dials 127.0.0.1, so no config can reach
+ beyond the loopback interface.
+
+The two addresses can be changed explicitly, which is only needed for the Stage-2
+router test where the server runs in WSL2 and the client runs on the device:
+
+  --bind ADDR           address the server-role inbounds listen on (default
+                        127.0.0.1). A wildcard address is refused, so a config
+                        can never listen on 0.0.0.0.
+  --server-addr ADDR    address the client-role outbounds dial (default
+                        127.0.0.1).
+  --inline-client-certs embed the generated test certificate in the client
+                        configs instead of referencing its file, so a client
+                        config copied to another host needs no extra file.
 
 The scenario list and the ports come from matrix.json, which is also the source
 of truth for verify-configs.sh and host-tests.sh. A scenario declared there but
@@ -11,6 +24,7 @@ missing its template is a hard failure, so a mandatory config cannot silently
 disappear from the matrix.
 
 Usage: render-configs.py --work-dir DIR --xray BIN --templates DIR [--matrix FILE]
+                        [--bind ADDR] [--server-addr ADDR] [--inline-client-certs]
 
 Directory safety: the output and secrets directories are reused only when they
 carry this task's ownership marker. Only files this tool generates (JSON
@@ -20,6 +34,7 @@ the run instead of being deleted.
 
 import argparse
 import base64
+import ipaddress
 import json
 import os
 import pathlib
@@ -35,6 +50,42 @@ TLS_FILES = ("tls-cert.pem", "tls-key.pem")
 
 def fail(message):
     raise SystemExit("FAIL: " + message)
+
+
+def validate_address(value, flag):
+    """Return a concrete unicast IPv4 address or stop the run.
+
+    A wildcard (0.0.0.0), broadcast, multicast or non-IPv4 value is refused, so an
+    opt-in bind can never produce a config that listens on every interface.
+    """
+    try:
+        addr = ipaddress.ip_address(value)
+    except ValueError:
+        fail(f"{flag} {value!r} is not an IP address")
+    if addr.version != 4:
+        fail(f"{flag} {value} is not IPv4; these test configs are IPv4-only")
+    if addr.is_unspecified or addr.is_multicast or addr.is_reserved or str(addr) == "255.255.255.255":
+        fail(f"{flag} {value} is not a usable unicast address")
+    return str(addr)
+
+
+def inline_certificate(doc, cert):
+    """Replace certificateFile references with the inline PEM content.
+
+    A Stage-2 client config is copied to the router, where the generated
+    certificate file does not exist; embedding it keeps the config self-contained
+    and keeps the prepared test directory at its four known files.
+    """
+    pem = cert.read_text(encoding="utf-8").splitlines()
+    inlined = 0
+    for outbound in doc.get("outbounds") or []:
+        tls = ((outbound.get("streamSettings") or {}).get("tlsSettings")) or {}
+        for entry in tls.get("certificates") or []:
+            if "certificateFile" in entry:
+                del entry["certificateFile"]
+                entry["certificate"] = pem
+                inlined += 1
+    return inlined
 
 
 def run(cmd, **kw):
@@ -114,7 +165,15 @@ def main():
     ap.add_argument("--xray", required=True)
     ap.add_argument("--templates", required=True)
     ap.add_argument("--matrix", default=str(pathlib.Path(__file__).with_name("matrix.json")))
+    ap.add_argument("--bind", default="127.0.0.1",
+                    help="address the server-role inbounds listen on")
+    ap.add_argument("--server-addr", default="127.0.0.1",
+                    help="address the client-role outbounds dial")
+    ap.add_argument("--inline-client-certs", action="store_true",
+                    help="embed the test certificate in client configs")
     args = ap.parse_args()
+    bind = validate_address(args.bind, "--bind")
+    server_addr = validate_address(args.server_addr, "--server-addr")
 
     work = pathlib.Path(args.work_dir)
     templates = pathlib.Path(args.templates)
@@ -139,6 +198,8 @@ def main():
         "MASQ_PORT": str(matrix["masq_port"]),
         "MASQ_TLS_PORT": str(matrix["masq_tls_port"]),
         "SERVER_NAME": SERVER_NAME,
+        "BIND": bind,
+        "SERVER_ADDR": server_addr,
         "TLS_CERT": str(cert),
         "TLS_KEY": str(key),
         "REALITY_PRIVATE": reality_private,
@@ -174,7 +235,10 @@ def main():
                 text = text.replace("{{%s}}" % token, value)
             if "{{" in text:
                 raise SystemExit(f"FAIL: unresolved placeholder in {src}")
-            json.loads(text)  # syntax gate before Xray ever sees it
+            doc = json.loads(text)  # syntax gate before Xray ever sees it
+            if role == "client" and args.inline_client_certs:
+                if inline_certificate(doc, cert):
+                    text = json.dumps(doc, indent=2) + "\n"
             dst = out_dir / f"{name}.json"
             dst.write_text(text, encoding="utf-8")
             rendered.append(str(dst))
@@ -206,7 +270,7 @@ def main():
         if src.name.removesuffix(".json") not in declared:
             print(f"WARNING: template {src.name} is not declared in matrix.json", flush=True)
 
-    print(f"rendered {len(rendered)} configs")
+    print(f"rendered {len(rendered)} configs (server bind {bind}, client dial {server_addr})")
     for path in rendered:
         print("  " + path)
 

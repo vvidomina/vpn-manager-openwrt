@@ -662,3 +662,2014 @@ the correct directory is removed. Result of the full run: 45 PASS, 0 FAIL,
 on the build host, so it ran). `sh -n` passes on both scripts, and no
 `/tmp/task78-*` directory or `xray` process remained afterwards. `main` was not
 modified, stage 2 was not executed and the router was not contacted.
+
+## 11. Stage 2A — preflight for the router test (mirrored networking)
+
+Stage 2A is a read-only preflight. It contacts no router session, starts no process
+on the device, copies nothing to the device and changes no setting on Windows, in
+WSL2 or on the router. The owner enabled Mirrored Networking in WSL2 before this
+stage; everything below was measured in that configuration, which was never
+changed during the preflight.
+
+Status of this stage:
+
+| Level | Result | Evidence |
+|---|---|---|
+| `Host-verified` | YES | all measurements and transfers below ran on the build host (Windows 11 + WSL2 Ubuntu 24.04) |
+| `Network-path-verified` | **PARTIAL** | WSL2 → router verified (ICMP, TCP 22/80/443). Router → WSL2 (TCP and UDP) **not** verified: it needs a connection *from* the device, which Stage 2A must not make |
+| `Router-verified` | **NO** | the ARM64 binary has still never been executed on the device |
+
+### 11.1. Windows and WSL2 network state
+
+Read-only observations. Nothing was reconfigured.
+
+| Item | Observed value |
+|---|---|
+| `%USERPROFILE%\.wslconfig` | `[wsl2]`, `swap=0`, `networkingMode=mirrored` |
+| WSL distribution | `Ubuntu-24.04`, version 2, kernel `6.18.58.1-microsoft-standard-WSL2`, `systemd=true` |
+| WSL interfaces | `lo 127.0.0.1/8`, `lo 10.255.255.254/32`, `eth0 172.19.0.1/30`, `eth2 192.168.1.132/24` |
+| Mirrored confirmation | `eth2` carries the **same** address as the Windows Wi-Fi adapter (`192.168.1.132/24`), and `eth0` mirrors the Happ tunnel adapter (`172.19.0.1/30`, `happ-xray`, `172.19.0.3/32`) |
+| WSL routing table | `default dev eth0 metric 1` (Happ tunnel), `default via 192.168.1.1 dev eth2 metric 50`, `192.168.1.0/24 dev eth2 metric 306` |
+| Windows adapters | Wi-Fi `192.168.1.132/24` (DHCP), `happ-xray 172.19.0.1/30`, `Ethernet` disconnected, two `169.254.x` host vNICs |
+| Windows default routes | `happ-xray` and Wi-Fi, both metric 0 |
+| Router reachability from WSL2 | `ping 192.168.1.1` 2/2 replies, 1.62–1.69 ms; `ip neigh` shows `192.168.1.1 dev eth2 lladdr a4:ba:70:48:d3:74 REACHABLE` |
+| Router TCP from WSL2 | `192.168.1.1` ports 22, 80, 443 open |
+| Windows Firewall | Domain/Private/Public all `Enabled=True`; inbound/outbound defaults `NotConfigured` (unchanged) |
+| Hyper-V firewall (WSL VM) | `Enabled=True`, `DefaultInboundAction=Block`, `DefaultOutboundAction=Allow`; the only allow rules that apply are the WSL core ICMPv4/ICMPv6/mDNS rules |
+| Happ state | `Happ.exe` (pid 11904), `happd` (pid 3880) and Happ's own `xray.exe` (pid 7048) listening on `127.0.0.1:10808`, `:10809`, `:11111`. Not touched; its version and Kill Switch state remain unestablished |
+| WSL resources | 4 vCPU, `MemAvailable 7473396 kB`, 949 GiB free on `/`; userspace tools: `python3`, `curl`, `nc`, `openssl`, `ss`, `sha256sum`, `od` present; `socat`, `tcpdump`, `iperf3`, `jq` absent |
+
+Two consequences matter for Stage 2:
+
+1. **Mirrored networking shares the port space with Windows.** Binding `127.0.0.1:10808`
+   in WSL2 fails with `EADDRINUSE` because Happ's `xray.exe` already holds that port
+   on Windows. The mandatory scenarios use client SOCKS ports `10801`–`10807`, which
+   are free, but the configuration-only scenarios `shadowsocks` (10808) and `socks`
+   (10809) cannot be started in WSL2 while Happ is running. This does not affect any
+   mandatory test and no port was changed.
+2. **WSL2's default route goes through the Happ tunnel** (`eth0`, metric 1). LAN
+   traffic is not affected because `192.168.1.0/24` is routed through `eth2`, but any
+   test step that needed the internet would leave through Happ's tunnel.
+
+### 11.2. Inbound reachability of a WSL2 listener
+
+Measured twice, with a temporary listener started by this task, identified by PID and
+stopped by PID afterwards; no port was left open and no service was installed.
+
+| Probe | Listener | From WSL2 itself | From Windows |
+|---|---|---|---|
+| `python3 -m http.server 18443 --bind 192.168.1.132` | `192.168.1.132:18443` | not probed | connection failed |
+| `python3 -m http.server 18444 --bind 127.0.0.1` | `127.0.0.1:18444` | `HTTP 200` | connection failed to `127.0.0.1:18444` **and** to `192.168.1.132:18444` |
+
+A loopback listener works inside WSL2 and is unreachable from Windows, and the
+mirrored loopback namespace is otherwise shared (see the `EADDRINUSE` observation
+in 11.1). The only mechanism that matches both observations is the Hyper-V firewall
+for the WSL VM with `DefaultInboundAction=Block` and no allow rule for these ports.
+
+Therefore the router → WSL2 direction is expected to be **blocked by default**, and
+the path is not marked verified. Verifying it requires a connection initiated from
+the device (Stage 2B plus an authorised firewall rule) — see 11.7.
+
+### 11.3. Artifacts and test infrastructure
+
+| Check | Result |
+|---|---|
+| ARM64 binary | `~/work/task78-work/build/openwrt-arm64/xray`, 30015648 B, SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` — matches `manifest.json` |
+| AMD64 binary | `~/work/task78-work/build/wsl2-amd64/xray`, 32260256 B, SHA-256 `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` — matches `manifest.json` |
+| AMD64 runnable in WSL2 | `xray version` → `Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.4 linux/amd64)` |
+| Test ports | `18443`–`18454`, `10801`–`10807`, `18085`, `19090`, `19091` free in WSL2 and on Windows (the only Windows listeners in the range are Happ's `10808`/`10809`/`11111`, outside the mandatory set) |
+| Local API | `observatory.json` keeps `api.listen` on `127.0.0.1:18085` |
+| Wildcard listeners | none in any rendered config |
+| Process control | `prepare.sh`/`cleanup.sh` unchanged: PID identity by executable path, command line and start time; exact-name removal with `rmdir` |
+| Scenario coverage | `matrix.json` still declares the 7 mandatory scenarios (TCP: VLESS+REALITY+XHTTP, VLESS+REALITY+RAW/Vision, VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS; UDP: Hysteria 2) |
+
+### 11.4. Two blocking defects found in the Stage-2 test material
+
+**1. A rendered config could not use the WSL2 LAN address.** Every template hard-coded
+`"listen": "127.0.0.1"` and every client outbound dialled `127.0.0.1`, so the server
+could only be reached from the same host and a client copied to the router would dial
+itself. Stage 1 never needed otherwise; Stage 2B cannot start without it.
+
+Fix: the templates now carry `{{BIND}}` (server-role inbound) and `{{SERVER_ADDR}}`
+(client-role outbound destination), and `render-configs.py` gained three options:
+
+```text
+--bind ADDR           server-role inbound address (default 127.0.0.1)
+--server-addr ADDR    address client-role outbounds dial (default 127.0.0.1)
+--inline-client-certs embed the test certificate in client configs
+```
+
+With no option the output is byte-identical to Stage 1. `--bind` values pass
+`validate_address`, which refuses `0.0.0.0`, broadcast, multicast, reserved and
+non-IPv4 addresses, so a rendered config can never listen on every interface. The
+client SOCKS inbound stays `127.0.0.1` and the observatory API stays on loopback.
+
+**2. A client config could not be copied to the device.** The TLS client configs
+referenced the generated certificate by path (`certificateFile`), which exists only
+on the build host. Copying the certificate next to the config would also break
+`cleanup.sh`, whose four-name contract would refuse the extra file, and
+`prepare.sh` copies exactly one config.
+
+Fix: `--inline-client-certs` embeds the certificate (`certificate` instead of
+`certificateFile`), so a Stage-2 client config is self-contained and the prepared
+directory keeps its four known files. Certificate verification stays enabled — no
+config uses `allowInsecure`.
+
+Supporting files: `router-tier2/plan-template.txt` was added because `prepare.sh`
+requires a plan file with `APPROVED-BY-OWNER:`, `TOKEN:`, `BIND: 127.0.0.1` and
+`ROLLBACK:`, and the repository had no such template. `BIND` describes the
+*router-side client* inbound only; the server-side bind is the WSL2 LAN address and
+is deliberately outside `prepare.sh`'s scope, which the template and the
+`router-tier2` README now state.
+
+### 11.5. Verification performed in this stage
+
+All commands ran in WSL2 Ubuntu 24.04 against the files of this branch.
+
+| Check | Command | Result |
+|---|---|---|
+| Stage-2 render | `render-configs.py --bind 192.168.1.132 --server-addr 192.168.1.132 --inline-client-certs` | 23 configs; 11 server inbounds on `192.168.1.132`, the API on `127.0.0.1:18085`, no `0.0.0.0` anywhere, 10 client outbounds dial `192.168.1.132`, no `certificateFile` left in client configs |
+| Stage-2 config validity | `verify-configs.sh` on the LAN-bound set | 23 PASS, 0 FAIL, 0 SKIP, exit 0 |
+| Stage-1 regression | default render + `verify-configs.sh` + `host-tests.sh` | 23/23 configs accepted; 7/7 mandatory scenarios, 3 runs each, 4 MiB payload, checksum match, all listeners released, exit 0 |
+| LAN-bound real transfer | server bound to `192.168.1.132`, client dialling `192.168.1.132`, SOCKS on loopback | `trojan-tls`: listener `192.168.1.132:18448`, `HTTP 200`, 1048576 B, checksum match. `hysteria2`: `192.168.1.132:18449` UDP, `HTTP 200`, checksum match. No listener remained |
+| Stage-2 helper self-test | `router-tier2/selftest.sh` | 45 PASS, 0 FAIL, 0 SKIP |
+| Residue | process and directory check | no `xray`/`python3` process, no `/tmp/task78-*` directory |
+
+What the LAN-bound transfer does **not** prove: that another host can reach
+`192.168.1.132:18448`. It proves the configuration path (bind address, dial address,
+inline certificate, checksum) works end to end, which is the part the host can test.
+
+### 11.6. Decisions the owner must make before Stage 2B
+
+**Superseded by 12.4 and 12.7.** Kept as the record of the previous run.
+
+1. **Inbound firewall rule (blocking).** With `DefaultInboundAction=Block` for the
+   WSL VM, the router cannot reach the WSL2 server, so Stage 2B cannot start. Two
+   options:
+   * **A — scoped Hyper-V firewall rule (recommended).** A rule limited to the
+     router's address and the exact test ports, removed after the run. Exact
+     commands, requiring an elevated prompt, in 11.7 Phase 1. This is a Windows
+     change and was **not** made.
+   * **B — reverse the roles and change nothing on Windows.** The ARM64 binary runs
+     as the *server* on the router (`192.168.1.1:18443`), the AMD64 client runs in
+     WSL2 and dials it — the direction already proven open. Data integrity is
+     checked in WSL2. Limits: it exercises the server role, not the client role the
+     product will use; it needs `prepare.sh`/`cleanup.sh` extended with a role option
+     (small change, not written yet); and the router needs a local HTTP target
+     (`busybox httpd` is part of the base image, no package install).
+2. **Router-side fetcher.** The data path needs a SOCKS-capable client on the device.
+   `curl` is not part of the base OpenWrt image, and Stage 2A may not check. If the
+   read-only preflight of Stage 2B finds no `curl`, the payload check becomes SKIP and
+   needs either the owner's approval to install a package on the router or option B.
+3. **Happ.** Its Kill Switch state is still unknown and was not touched. The LAN path
+   does not depend on it, but if the preflight of Stage 2B shows the first data check
+   failing only while Happ is connected, the owner decides whether Happ is paused for
+   the run.
+
+### 11.7. Stage 2B plan (not executed, awaiting approval)
+
+> **Superseded** by 12.7, 13.5 and 14.1–14.3. Kept as history: its `ss` listener
+> checks, its `nohup` launches and its `$WORK/logs/pids` cleanup are not part of the
+> current plan.
+
+**Superseded by 12.7.** Kept as the record of the previous run.
+
+The plan covers all 7 mandatory scenarios. Per scenario: server port, client SOCKS
+port, transport (`matrix.json`), server bound to `192.168.1.132`, client SOCKS bound
+to `127.0.0.1`, 4 MiB payload, SHA-256 comparison, 3 repetitions, bounded run time.
+
+| # | Scenario | Server port / transport | Client SOCKS |
+|---|---|---|---|
+| 1 | VLESS + REALITY + XHTTP | 18443 / TCP | 10801 |
+| 2 | VLESS + REALITY + RAW/TCP + Vision | 18444 / TCP | 10802 |
+| 3 | VLESS + TLS + XHTTP | 18445 / TCP | 10803 |
+| 4 | VLESS + gRPC + TLS | 18446 / TCP | 10804 |
+| 5 | VMess + WebSocket + TLS | 18447 / TCP | 10805 |
+| 6 | Trojan + TLS | 18448 / TCP | 10806 |
+| 7 | Hysteria 2 | 18449 / UDP | 10807 |
+
+**Phase 0 — read-only preflight on the device** (owner-approved session, `ssh
+root@192.168.1.1`, no change):
+
+```sh
+uname -m                                   # require aarch64
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE $DISTRIB_REVISION"   # require 25.12.6 r33311
+df -Pk /tmp | awk 'NR==2 {print $4}'       # require >= 32768
+awk '/^MemAvailable:/ {print $2}' /proc/meminfo                     # require >= 65536
+for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = xray ] && echo "xray running: $p"; done
+command -v curl; command -v wget; command -v uclient-fetch; command -v nc
+command -v sha256sum; command -v jsonfilter; command -v python3
+ss -lntu | grep -E ':(18443|18444|18445|18446|18447|18448|18449|10801|10802|10803|10804|10805|10806|10807)\b'
+```
+
+Stop immediately if: architecture is not `aarch64`; the release differs from
+`25.12.6 r33311`; `/tmp` free space is below 32768 kB; `MemAvailable` is below
+65536 kB; any process named `xray` runs (it is not touched and not stopped); any
+test port is in use; `sha256sum` is missing. Record which fetchers exist — this
+decides between the full and the reduced data check (11.6, item 2).
+
+**Phase 1 — owner-authorised firewall scope (only if option A is chosen).** Elevated
+PowerShell on Windows, exact addresses and ports, nothing broader:
+
+```powershell
+New-NetFirewallHyperVRule -Name 'task78-stage2-tcp' -DisplayName 'Task78 stage 2 inbound TCP (router only)' `
+  -Direction Inbound -Action Allow -Protocol TCP -LocalPorts 18443-18449 -RemoteAddresses 192.168.1.1
+New-NetFirewallHyperVRule -Name 'task78-stage2-udp' -DisplayName 'Task78 stage 2 inbound UDP (router only)' `
+  -Direction Inbound -Action Allow -Protocol UDP -LocalPorts 18449 -RemoteAddresses 192.168.1.1
+Get-NetFirewallHyperVRule | Where-Object Name -like 'task78-*'     # verify scope before the run
+```
+
+Rollback, executed in Phase 6 even after a failed run:
+
+```powershell
+Remove-NetFirewallHyperVRule -Name 'task78-stage2-tcp','task78-stage2-udp'
+Get-NetFirewallHyperVRule | Where-Object Name -like 'task78-*'     # must be empty
+```
+
+**Phase 2 — server side in WSL2** (`~/work/task78-stage2a`, per scenario):
+
+```sh
+render-configs.py --work-dir ~/work/task78-stage2a --xray ~/work/task78-work/build/wsl2-amd64/xray \
+  --templates tools/xray/configs --bind 192.168.1.132 --server-addr 192.168.1.132 --inline-client-certs
+WORK_DIR=~/work/task78-stage2a sh tools/xray/verify-configs.sh          # 23/23 required
+cd ~/work/task78-stage2a/tests && python3 -m http.server 19090 --bind 127.0.0.1 &   # payload + /health
+python3 tools/xray/testdata/tls-masquerade.py 19091 secrets/tls-cert.pem secrets/tls-key.pem &
+~/work/task78-work/build/wsl2-amd64/xray run -c ~/work/task78-stage2a/configs/server/<scenario>.json &
+ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'      # only 192.168.1.132:<port> and 127.0.0.1 helpers
+```
+
+Every started process gets its PID written to a file; identity is re-checked before
+any signal (`/proc/<pid>/exe` = the built binary, command line = `run -c <path>`).
+Server lifetime per scenario: at most 180 s, then stopped by PID.
+
+**Phase 3 — client on the device** (option A only):
+
+```sh
+scp -O ~/work/task78-work/build/openwrt-arm64/xray root@192.168.1.1:/tmp/xray.task78
+sha256sum /tmp/xray.task78        # require 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
+scp -O ~/work/task78-stage2a/configs/client/<scenario>.json root@192.168.1.1:/tmp/client.json
+scp -O tools/xray/router-tier2/prepare.sh tools/xray/router-tier2/cleanup.sh \
+  tools/xray/router-tier2/plan-template.txt root@192.168.1.1:/tmp/
+# on the device: fill plan.txt from plan-template.txt (token, rollback, approval line)
+sh /tmp/prepare.sh --token <token> --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
+cd /tmp/task78-<token> && ./xray run -c client.json &   # record the PID
+ss -lnt | grep ':1080[1-7]'                             # require 127.0.0.1 only
+curl --socks5-hostname 127.0.0.1:<socks> -o /tmp/task78dl-<token>.bin \
+  -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
+  --max-time 30 http://127.0.0.1:19090/payload.bin
+sha256sum /tmp/task78dl-<token>.bin                     # must equal the payload SHA-256
+```
+
+Deliberate detail: the download goes to `/tmp/task78dl-<token>.bin`, **outside** the
+test directory, because `cleanup.sh` removes only the four names `prepare.sh`
+created; a fifth file inside it would (correctly) abort the cleanup. The same applies
+to the staged files `/tmp/xray.task78`, `/tmp/client.json`, `/tmp/plan.txt`,
+`/tmp/prepare.sh`, `/tmp/cleanup.sh`, which are removed with `rm -f` on those exact
+paths after `prepare.sh` has copied what it needs.
+
+If `curl` is absent, Phase 3 stops after the SOCKS listener check, the reduced check
+is recorded as SKIP with the client and server logs, and the owner decides (11.6).
+
+**Phase 4 — measurements** (per scenario, 3 repetitions):
+
+```sh
+cat /proc/loadavg; free -m; awk '/^MemAvailable:/ {print $2}' /proc/meminfo   # before
+awk '/^cpu / {print}' /proc/stat                                             # twice, during
+cat /proc/<pid>/status | grep -E 'VmRSS|Threads'                             # client on the router
+```
+
+Recorded: connection time (`time_connect`), total time, throughput, checksum match,
+client and server errors, and the same CPU/RAM readings after the stop. No
+performance conclusion is drawn before these numbers exist.
+
+**Phase 5 — cleanup after every scenario and after any interruption:**
+
+```sh
+sh /tmp/cleanup.sh <token>                 # identity-checked stop + exact-name removal
+ls -d /tmp/task78-<token>                  # must not exist
+rm -f /tmp/task78dl-<token>.bin /tmp/xray.task78 /tmp/client.json /tmp/plan.txt /tmp/prepare.sh /tmp/cleanup.sh
+ss -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b'   # must be empty
+```
+
+On the build host the same check for processes (`/proc/<pid>/exe`), listeners and
+`/tmp/task78-*` runs before the next scenario starts.
+
+**Phase 6 — teardown:** firewall rules removed and verified (11.7 Phase 1 rollback),
+no `xray` process on either side, no test listener, no `/tmp/task78-*`, no test file
+left under `/tmp`, and the router's configuration unchanged (`uci show` is not
+modified; no service restarted).
+
+**Immediate stop conditions:** SHA-256 or architecture mismatch; a listener on a
+wildcard or unexpected address; an existing `xray` process on the device; resources
+below the thresholds; the first failed data check in a scenario (the scenario stops,
+artifacts are kept for analysis); any error that would require changing router
+configuration, DNS, firewall or routing.
+
+### 11.8. What remains unverified
+
+* Router → WSL2 TCP and UDP reachability (needs the device and, most likely, the
+  rule in 11.6).
+* Real QUIC/Hysteria 2 exchange with the device as the client.
+* Execution of the ARM64 binary on the device — `Router-verified` stays **NO**.
+* Router CPU/RAM/throughput during a tunnel — no measurement exists yet.
+* Happ version, Kill Switch state and its effect on the LAN path.
+* Whether the mirrored stack keeps the LAN address stable across a WSL restart
+  (today `192.168.1.132/24`, taken from the Windows Wi-Fi adapter by DHCP).
+## 12. Stage 2A revision 2 — inbound allowed, router → WSL2 verified, audit corrections
+
+This section supersedes the firewall conclusion of 11.2, the decision list of 11.6 and
+the plan of 11.7. Sections 11.1–11.8 stay in place as the record of the previous run
+and are not rewritten; where they conflict with this section, this section applies.
+
+Between the two runs the owner changed exactly one thing: a global inbound allow for
+the WSL VM in the Hyper-V firewall. This revision changed nothing on Windows, in WSL2,
+on the router or in Happ; it verified the new state and repeated the measurements.
+
+| Level | Result | Evidence |
+|---|---|---|
+| `Host-verified` | YES | every command ran on the build host (Windows 11 24H2 26100.9711 + WSL2 Ubuntu 24.04) |
+| `Network-path-verified` | **YES (probe only)** | the router reached a WSL2 TCP listener (1 MiB, SHA-256 match) and completed a UDP request/response (3/3) |
+| `Router-verified` | **NO** | no Xray process has ever run on the device; a probe is not a tunnel |
+
+A successful probe proves reachability of one port in one direction. It does not prove
+Xray, a transport, a routing policy or a VPN tunnel on the device.
+
+### 12.1 Hyper-V firewall state as measured
+
+Read-only. `Get-NetFirewallHyperVProfile -Name '{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}'`:
+
+| Parameter | Domain | Private | Public |
+|---|---|---|---|
+| `Enabled` | `NotConfigured` | `NotConfigured` | `NotConfigured` |
+| `DefaultInboundAction` | **`Allow`** | **`Allow`** | **`Allow`** |
+| `DefaultOutboundAction` | `NotConfigured` | `NotConfigured` | `NotConfigured` |
+| `AllowLocalFirewallRules` | `NotConfigured` | `NotConfigured` | `NotConfigured` |
+
+* The Creator ID is the WSL one and the only VM creator on the machine:
+  `Get-NetFirewallHyperVVMCreator` returns a single row,
+  `{40E0AC32-46A5-438A-A0B2-2B479E8F2E90}` → `WSL`, so the value cannot belong to a
+  different virtual machine.
+* `LoopbackEnabled` and `AllowHostPolicyMerge` do not exist on this build: the
+  `MSFT_NetFirewallHyperVProfile` object exposes only `VMCreatorId`, `Profile`,
+  `Enabled`, `DefaultInboundAction`, `DefaultOutboundAction` and
+  `AllowLocalFirewallRules`, and `Set-NetFirewallHyperVProfile` has no matching
+  parameters. They are recorded as **not readable on this build**, not as "unset".
+* No `task78-*` Hyper-V rule exists. The scoped-rule proposal in 11.6/11.7 Phase 1 is
+  **void** and must not be created.
+* Windows Firewall is unchanged: Domain/Private/Public all `Enabled=True`, inbound and
+  outbound defaults `NotConfigured`.
+* The only WSL-specific inbound rules are the stock `WslCore` ICMPv4, ICMPv6 and mDNS
+  allow rules, plus the `HostFirewallLocal` policy the host already carried.
+
+### 12.2 WSL2 identity at the time of the tests
+
+| Item | Value |
+|---|---|
+| LAN address | `eth2 192.168.1.132/24` (same as the Windows Wi-Fi adapter, mirrored) |
+| Other addresses | `eth0 172.19.0.1/30` (Happ tunnel), `lo 10.255.255.254/32` |
+| Routes | `default dev eth0 metric 1`, `default via 192.168.1.1 dev eth2 metric 50`, `192.168.1.0/24 dev eth2 metric 306` |
+| `resolv.conf` | `nameserver 10.255.255.254` (WSL's own DNS proxy) |
+| Router reachable | `ping 192.168.1.1` 2/2, 2.07–2.70 ms |
+
+The address is taken from the Windows Wi-Fi adapter by DHCP, so it is **not** a
+constant. Every Stage-2B command must read it at run time
+(`ip -4 -o addr show eth2 | awk '{print $4}'`), and the plan must not hard-code it.
+
+### 12.3 Reachability probes
+
+Both probes were served by a temporary listener started by this task, bound to the
+single address `192.168.1.132` (never `0.0.0.0`), verified with `ss`, and stopped by
+PID afterwards.
+
+#### 12.3.1 TCP, port 18451
+
+Server: `python3` HTTP listener on `192.168.1.132:18451`, 1 MiB random payload,
+SHA-256 `68f84a47d0d911d97a6dc007c63927d0767395cee0a8c326dac03ff5b88f91d0`.
+
+| Direction | Result |
+|---|---|
+| WSL2 → its own LAN address | `HTTP 200`, 1048576 B, connect 0.16 ms, SHA-256 match |
+| **Router `192.168.1.1` → WSL2** | **`HTTP 200`, 1048576 B, connect 3.9 ms, total 0.82 s, ≈1.28 MB/s, SHA-256 match** |
+| Windows → WSL2 | `curl` timed out after 20 s (exit 28), `Test-NetConnection` `False` |
+
+Server-side log, which proves the peer and the request:
+
+```text
+LISTEN sockname=192.168.1.132:18451 payload=1048576 bytes sha256=68f84a47...f91d0
+REQ peer=192.168.1.132:46094 path=/payload.bin sent=1048576 bytes
+REQ peer=192.168.1.132:46100 path=/sha sent=64 bytes
+REQ peer=192.168.1.1:54990 path=/payload.bin sent=1048576 bytes
+```
+
+The third line is the device. The listener address as seen by `ss` was
+`192.168.1.132:18451` only; the wildcard check was empty.
+
+The Windows → WSL2 direction still fails while the router succeeds. That is an
+observation, not an explanation: the same WSL2 listener answers its own LAN address
+and the device, but not the Windows host. The most plausible cause is the mirrored
+host ↔ guest loopback path (`hostAddressLoopback`, off in this `.wslconfig`), which is
+a Windows/WSL setting this task may not change. It does not affect Stage 2B, where
+every connection starts on the device.
+
+#### 12.3.2 UDP, port 18453 — verified request/response
+
+The device has no UDP echo client, so the exchange was made with the device's own DNS
+client and a one-answer DNS responder: the query name is the unique payload and the
+returned TXT record is the expected answer. Both sides log the exchange.
+
+Responder bound to `192.168.1.132:18453`, rendering `TXT "task78-udp-ok-7f3ac1"`.
+
+| Query | Answer received on the device | Query time |
+|---|---|---|
+| `t78udp-a7f3c1.task78.test` | `"task78-udp-ok-7f3ac1"` | 60 ms (`real`) |
+| `t78udp-b918d2.task78.test` | `"task78-udp-ok-7f3ac1"`, `status: NOERROR`, `ANSWER SECTION` | **10 ms** |
+| `t78udp-cc33e7.task78.test` | `"task78-udp-ok-7f3ac1"` | — |
+
+Responder log:
+
+```text
+UDP LISTEN sockname=192.168.1.132:18453 txt=task78-udp-ok-7f3ac1
+RECV peer=192.168.1.1:55442 qname=t78udp-a7f3c1.task78.test qtype=16 bytes=66 answered=76 bytes
+RECV peer=192.168.1.1:42072 qname=t78udp-b918d2.task78.test qtype=16 bytes=66 answered=76 bytes
+RECV peer=192.168.1.1:56140 qname=t78udp-cc33e7.task78.test qtype=16 bytes=66 answered=76 bytes
+```
+
+3 of 3 queries arrived from `192.168.1.1` carrying the exact unique names, and each was
+answered; the device printed the expected TXT value. UDP inbound from the device is
+therefore verified for one port, and the lifetime of the answers to the listener's own
+log confirms the traffic was not merely sent.
+
+#### 12.3.3 The port-53 observation, stated as an open question
+
+The first attempt used port 53, because it needed no privileged binding on the device
+side: the responder ran on `192.168.1.132:53` and the device queried it with both
+`dig -p 53` and busybox `nslookup`. Both timed out and **no packet reached the
+responder**. Repeating the identical exchange on port 18453 succeeded immediately
+(12.3.2), and the device's ruleset gives no explanation: `nft list ruleset` (157 lines)
+contains no rule for destination port 53 and `uci show firewall` contains no DNS
+redirect.
+
+* Observation: UDP to `192.168.1.132:53` from the device does not arrive; UDP to
+  `192.168.1.132:18453` does.
+* Hypothesis (not confirmed, not acted on): WSL's DNS tunnelling intercepts port-53
+  traffic before it reaches a guest socket — `resolv.conf` points at the WSL DNS proxy
+  `10.255.255.254`, and `.wslconfig` does not disable tunnelling.
+* Consequence: none for Stage 2B. No scenario uses port 53; Hysteria 2 uses
+  `18449/UDP`.
+
+### 12.4 Audit corrections
+
+**(a) TLS masquerade paths.** The previous plan started the masquerade helper from the
+tools directory with relative `secrets/...` paths, which resolve against the caller's
+working directory, not the work directory where `render-configs.py` writes the
+certificate. `render-configs.py` puts the key pair in `<work-dir>/secrets/`. Every
+Stage-2B command now names an explicit working directory and absolute paths:
+
+```sh
+WORK=/home/user/work/task78-stage2a
+REPO=/home/user/work/vpn-manager-openwrt
+mkdir -p "$WORK/logs"
+cd "$WORK" || exit 1
+nohup python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
+  "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem" \
+  >"$WORK/logs/masquerade.log" 2>&1 &
+echo "masquerade $!" >>"$WORK/logs/pids"
+```
+
+The payload server is independent of the caller's directory as well, via
+`--directory`:
+
+```sh
+nohup python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve" \
+  >"$WORK/logs/http.log" 2>&1 &
+echo "http $!" >>"$WORK/logs/pids"
+```
+
+`tls-masquerade.py` binds `127.0.0.1` only; that is correct for the REALITY
+destination, which is dialled by the server process on the same host.
+
+**(b) `/tmp/plan.txt`.** `prepare.sh` takes the plan with `--plan`, but the previous
+plan never created that file. It is generated on the device from the committed
+template, which keeps a single source for its structure. Tested in WSL against
+`tools/xray/router-tier2/plan-template.txt`; all four checks `prepare.sh` performs pass:
+
+```sh
+TOKEN=task78a
+sed -e "s/^TOKEN: .*/TOKEN: $TOKEN/" \
+    -e "s|^ROLLBACK: .*|ROLLBACK: sh /tmp/cleanup.sh $TOKEN|" \
+    -e "s|^APPROVED-BY-OWNER: .*|APPROVED-BY-OWNER: owner approval <date>, <message or commit>|" \
+    -e "s/^SERVER_ADDR: .*/SERVER_ADDR: <WSL2 LAN IPv4>/" \
+    -e "s|^SERVER_CONFIG: .*|SERVER_CONFIG: <rendered server config path>|" \
+    -e "s/^TEST_PORT: .*/TEST_PORT: <server port>/" \
+    -e "s/^CLIENT_SOCKS_PORT: .*/CLIENT_SOCKS_PORT: <socks port>/" \
+    -e "s/^TRANSPORT: .*/TRANSPORT: <tcp or udp>/" \
+    -e "s/^BINARY_SHA256: .*/BINARY_SHA256: <sha256 from manifest.json>/" \
+    -e "s/^MAX_RUNTIME_SECONDS: .*/MAX_RUNTIME_SECONDS: 180/" \
+    -e "s|^STOP_CONDITION: .*|STOP_CONDITION: <abort condition>|" \
+    -e "s|^CLEANUP: .*|CLEANUP: sh /tmp/cleanup.sh $TOKEN; rm -f /tmp/task78dl-$TOKEN.bin|" \
+    /tmp/plan-template.txt >/tmp/plan.txt
+grep -q '^APPROVED-BY-OWNER:[[:space:]]*[^[:space:]]' /tmp/plan.txt &&
+grep -q "^TOKEN:[[:space:]]*$TOKEN\$" /tmp/plan.txt &&
+grep -q '^BIND:[[:space:]]*127\.0\.0\.1$' /tmp/plan.txt &&
+grep -qi '^ROLLBACK:[[:space:]]*[^[:space:]]' /tmp/plan.txt && echo "plan checks: PASS"
+```
+
+The `BIND: 127.0.0.1` line is already concrete in the template and must not be edited:
+it describes the router-side client inbound only.
+
+**(c) Diagnostic wording.** 11.2 concluded that the failed Windows → WSL2 connections
+were caused by the Hyper-V inbound default. That was a hypothesis presented as a cause.
+The corrected split is:
+
+| Kind | Content |
+|---|---|
+| Observation | WSL2 answered its own LAN address; Windows did not reach either a LAN-bound or a loopback-bound WSL2 listener |
+| Verified setting | at that time `DefaultInboundAction=Block` with no allow rule for those ports |
+| Verified test | after the owner's change, the device reached `192.168.1.132:18451` (TCP) and `192.168.1.132:18453` (UDP); Windows still cannot |
+| Hypothesis | the earlier Windows failures were the inbound default; the remaining Windows failure is the mirrored host ↔ guest loopback |
+
+Because Windows still fails, no single mechanism is claimed to explain both directions.
+
+### 12.5 Third defect found on the device: `od` is missing
+
+While checking which tools the device actually has, `od` turned out to be absent from
+the OpenWrt 25.12.6 base image: it is not in `/bin`, `/sbin`, `/usr/bin` or
+`/usr/sbin`, and `od: applet not found` / `ash: od: not found`. `prepare.sh` read the
+ELF header with `od`, so on this device it would have failed at the first check with
+"is not an ELF file" — every Stage-2B run would have stopped there.
+
+`hexdump` is present and produces the same bytes:
+
+```text
+hexdump -s 0  -n 4 -e '1/1 "%02x"' /bin/busybox  ->  7f454c46
+hexdump -s 4  -n 2 -e '1/1 "%02x"' /bin/busybox  ->  0201
+hexdump -s 18 -n 2 -e '1/1 "%02x"' /bin/busybox  ->  b700
+```
+
+`prepare.sh` now prefers `hexdump`, keeps `od` as the fallback, and fails with an
+explicit message when neither exists. The behaviour for a wrong-architecture binary is
+unchanged and is still covered by the helper self-test.
+
+### 12.6 Verification runs in this revision
+
+| Check | Command | Result |
+|---|---|---|
+| Stage-1 render | `render-configs.py --work-dir … --xray <amd64>` (no address options) | 23 configs, 11 server inbounds `127.0.0.1`, API `127.0.0.1:18085`, no `0.0.0.0` |
+| Stage-1 config tests | `verify-configs.sh` on that set | 23 PASS, 0 FAIL, 0 SKIP, exit 0 |
+| Host-to-host | `host-tests.sh`, 7 scenarios × 3 runs, 4 MiB (4194304 B) | 7/7 scenarios PASS, `sha_match=yes`, HTTP 200 in every run, no listener left |
+| Stage-2 helper self-test | `router-tier2/selftest.sh` | **45 PASS, 0 FAIL, 0 SKIP** (the AMD64 rejection case now goes through the `hexdump` reader) |
+| `plan.txt` generation | `sed` from the template + the four `prepare.sh` checks | generation and checks PASS |
+| Residue | `ss`, `ls -d /tmp/task78-*`, `pgrep -f 'xray run'` | no test listener, no test directory, no `xray` process |
+
+### 12.7 Stage 2B plan, revision 2 (not executed)
+
+> **Superseded** by 13.5 as amended in 14.1–14.3. Kept as history: this revision still
+> used `ss` on the device, `nohup` for the WSL2 helpers and a `pids` file whose PIDs
+> were killed after a re-check that was never implemented. The current plan uses
+> `netstat` on the device, `setsid` + `timeout -s TERM 180` for the client and
+> systemd transient units for the WSL2 side (15.4).
+
+**Superseded by 13.5.** Kept as the record of the previous revision; the plan
+that applies is 13.5.
+
+Supersedes 11.7. Differences: no firewall phase, an actual tool inventory, the WSL2
+address read at run time, absolute paths for the helpers, an explicit `plan.txt` step,
+and the measured reachability result.
+
+Device inventory measured read-only in this revision:
+
+| Tool | Present | Consequence |
+|---|---|---|
+| `curl` | `/usr/bin/curl` | the full data check is possible; 11.6 item 2 is resolved |
+| `dig` | `/usr/bin/dig` | the device does have a UDP client for a non-53 port |
+| `nc` | busybox, `nc [IPADDR PORT]` only | no `-u`, no `-l`: it cannot serve as a UDP client or a listener |
+| `jsonfilter` | `/usr/bin/jsonfilter` | `prepare.sh` can inspect the client config without `python3` |
+| `sha256sum` | `/usr/bin/sha256sum` | payload and binary checks are possible |
+| `hexdump` | `/usr/bin/hexdump` | ELF header check works (12.5) |
+| `od`, `python3`, `tftp`, `openssl` | absent | not used by any step |
+| `df`, `awk`, `wc`, `stat` | present | `prepare.sh` resource and mode checks work |
+
+Scenarios and ports are unchanged from 11.7: 18443/10801, 18444/10802, 18445/10803,
+18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
+
+**Phase 0 — read-only preflight on the device** (unchanged conditions): architecture
+`aarch64`, release `25.12.6 r33311`, `/tmp` free ≥ 32768 kB, `MemAvailable` ≥ 65536 kB,
+no process named `xray`, no test port in use, `curl`, `sha256sum`, `jsonfilter`,
+`hexdump` present. Read the WSL2 address in the same session:
+
+```sh
+wsl.exe -d Ubuntu-24.04 -- bash -lc 'ip -4 -o addr show eth2 | awk "{print \$4}"'
+```
+
+**Phase 1 — firewall.** None. The owner's global inbound allow stays exactly as
+measured in 12.1; no rule is created, and therefore none has to be removed.
+
+**Phase 2 — server side in WSL2**, per scenario, with absolute paths:
+
+```sh
+WORK=/home/user/work/task78-stage2a
+REPO=/home/user/work/vpn-manager-openwrt
+python3 "$REPO/tools/xray/render-configs.py" --work-dir "$WORK" \
+  --xray /home/user/work/task78-work/build/wsl2-amd64/xray \
+  --templates "$REPO/tools/xray/configs" \
+  --bind <WSL2 LAN IPv4> --server-addr <WSL2 LAN IPv4> --inline-client-certs
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray WORK_DIR="$WORK" \
+  sh "$REPO/tools/xray/verify-configs.sh"                    # 23/23 required
+# payload server and REALITY destination exactly as in 12.4 (a)
+nohup /home/user/work/task78-work/build/wsl2-amd64/xray run -c "$WORK/configs/server/<scenario>.json" \
+  >"$WORK/logs/server-<scenario>.log" 2>&1 &
+echo "server $!" >>"$WORK/logs/pids"
+ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only <LAN IPv4>:<port> and 127.0.0.1 helpers
+```
+
+**Phase 3 — client on the device.** Stage the binary, the client config and the two
+helpers, verify the binary SHA-256, generate `/tmp/plan.txt` as in 12.4 (b), prepare,
+start the client, and run the data check:
+
+```sh
+sha256sum /tmp/xray.task78        # 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
+sh /tmp/prepare.sh --token "$TOKEN" --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
+cd "/tmp/task78-$TOKEN" && ./xray run -c client.json >/tmp/task78dl-$TOKEN.client.log 2>&1 &
+ss -lnt | grep ':1080[1-7]'                              # require 127.0.0.1 only
+curl --socks5-hostname 127.0.0.1:<socks> -o /tmp/task78dl-$TOKEN.bin \
+  -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
+  --max-time 30 http://127.0.0.1:19090/payload.bin
+sha256sum /tmp/task78dl-$TOKEN.bin                       # must equal the payload SHA-256
+```
+
+**Phase 4 — measurements**: `time_connect`, `time_total`, throughput, checksum match,
+`/proc/<pid>/status` `VmRSS`/`Threads` on the device, `cat /proc/loadavg` and
+`MemAvailable` before and after. No performance statement without these numbers.
+
+**Phase 5 — cleanup after every scenario**: `sh /tmp/cleanup.sh "$TOKEN"`, confirm
+`/tmp/task78-$TOKEN` is gone, remove the staged files on their exact paths
+(`/tmp/task78dl-$TOKEN.bin`, `/tmp/xray.task78`, `/tmp/client.json`, `/tmp/plan.txt`,
+`/tmp/prepare.sh`, `/tmp/cleanup.sh`, `/tmp/plan-template.txt`), and confirm no test
+listener remains. On the host, stop the server and helpers by the PIDs recorded in
+`$WORK/logs/pids` after re-checking `/proc/<pid>/exe` and the command line.
+
+**Phase 6 — teardown**: no `xray` process on either side, no test listener, no
+`/tmp/task78-*`, no test file left under `/tmp`, the firewall untouched (12.1), and the
+router configuration unchanged.
+
+**Stop conditions**: architecture, release, SHA-256 or resource mismatch; a listener on
+a wildcard or unexpected address; an existing `xray` process on the device; the first
+failed data check in a scenario; any step that would need a change to router
+configuration, DNS, firewall or routing; any TCP/UDP result that contradicts 12.3.
+
+### 12.8 What remains unverified
+
+* Execution of the ARM64 binary on the device — `Router-verified` stays **NO**.
+* Every Xray transport over the device: the probes used plain HTTP and DNS, not Xray.
+* REALITY/Hysteria 2 behaviour from the device, CPU/RAM/throughput during a tunnel.
+* Why port 53 does not reach a WSL2 socket (12.3.3) — observation only.
+* Whether the WSL2 LAN address survives a Windows/WSL restart, and whether the
+  owner's inbound allow is preserved by a Windows upgrade.
+* Happ's Kill Switch state; both probes ran with Happ connected (`xray.exe` pid 3272 on
+  `127.0.0.1:10808/10809/11111`) and were not affected.
+## 13. Stage 2A final corrections — address preflight, client lifecycle, approval gate
+
+This section supersedes 12.7 (the Stage 2B plan) and the helper descriptions in
+12.4/12.5/12.6 where they describe behaviour that has now changed. It records work
+done after an independent audit of 12; the measurements of 12.1–12.3 are unchanged
+and were not repeated. Nothing on Windows, in WSL2, on the router or in Happ was
+changed, and Stage 2B was not started.
+
+| Level | Result | Evidence |
+|---|---|---|
+| `Host-verified` | YES | helpers, preflight and self-tests ran on the build host |
+| `Network-path-verified` | unchanged from 12.3 | router → WSL2 TCP and UDP probes, measured once; not repeated |
+| `Router-verified` | **NO** | no Xray process has run on the device |
+
+### 13.1. B1 — the WSL2 address is resolved on the host, never on the device
+
+12.7 Phase 0 ran `wsl.exe` in a block of OpenWrt commands. The device has no
+`wsl.exe` and no WSL interfaces, so that step could never have worked.
+
+The corrected sequence separates the environments:
+
+1. **On Windows/WSL2, before connecting to the device.** `preflight-wsl.sh` reads the
+   IPv4 address from the live interface and prints it:
+
+   ```sh
+   $ sh tools/xray/preflight-wsl.sh          # prints SERVER_ADDR=192.168.x.y
+   ```
+
+   It refuses a missing global address and refuses loopback, `0.0.0.0` and
+   link-local values. The address is never assumed: the value measured in 12.2
+   (`192.168.1.132`) is only what DHCP had assigned at that moment.
+2. **The address is passed to the device explicitly**, as a value in the plan and as
+   the `--bind`/`--server-addr` arguments of `render-configs.py` (13.5). No command
+   on the device derives it.
+3. **Before every scenario** the same script re-checks the captured value:
+
+   ```sh
+   $ sh tools/xray/preflight-wsl.sh --expect "$SERVER_ADDR"
+   ```
+
+   On a mismatch it exits non-zero and says so. A stale address is never reused: the
+   run stops, the address is read again, the configs are re-rendered and the preflight
+   is repeated.
+
+Commands are now grouped by environment in 13.5: `Run in WSL2`, `Run on the device`,
+`Run in Windows`.
+
+### 13.2. B2 — the client is started by absolute path and cleanup no longer trusts `argv[0]`
+
+The blocking finding: 12.7 started the client as `./xray run -c client.json`, while
+`cleanup.sh` required `cmdline[0]` to be exactly `<dir>/xray`. A client started that
+way would not be recognised, the directory would be removed and the process would
+keep running.
+
+Two changes, so that neither side depends on the other being right:
+
+**Identity is taken from the kernel.** `cleanup.sh` now decides by
+`/proc/<pid>/exe` — which the kernel resolves and a process cannot fake — plus the
+start-time guard against PID reuse, plus the token directory implicitly contained in
+that path. The command line is not consulted at all: `./xray`, `xray` and the
+absolute path are the same executable, and a relative launch must not be able to
+escape cleanup.
+
+**The run records its PID.** The client is started by absolute path, and its PID is
+written to `/tmp/task78dl-<token>.pid`, one PID per line:
+
+```sh
+# Run on the device
+CLIENT="/tmp/task78-$TOKEN/xray"
+"$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" \
+  >"/tmp/task78dl-$TOKEN.client.log" 2>&1 &
+echo $! >"/tmp/task78dl-$TOKEN.pid"
+```
+
+`prepare.sh` refuses to run while such a record exists, so a record is never
+silently overwritten.
+
+**After the start, before any data check**, the run verifies:
+
+```sh
+# Run on the device
+PID=$(cat "/tmp/task78dl-$TOKEN.pid")
+[ -d "/proc/$PID" ] || echo "FAIL: client exited immediately"
+[ "$(readlink "/proc/$PID/exe")" = "/tmp/task78-$TOKEN/xray" ] || echo "FAIL: unexpected exe"
+tr '\0' ' ' <"/proc/$PID/cmdline"            # must show the absolute binary and client.json
+netstat -lnt | grep ':1080[1-7]'                  # must be 127.0.0.1 only
+```
+
+A scenario whose identity, listener or liveness check fails is failed and the run
+stops there; the next scenario is not started.
+
+**Cleanup, in the same system:**
+
+| Situation | Behaviour |
+|---|---|
+| PID record present, PID running, identity matches | `SIGTERM` that PID, wait up to 10 s, re-verify, then `SIGKILL` if needed, wait up to 3 s |
+| PID record present, PID running, identity does not match | `ABORT`: nothing signalled, nothing removed (reused or foreign PID) |
+| PID record present, PID already exited | reported as stale, cleanup continues |
+| PID record is empty, corrupt, a symlink, not a regular file or foreign-owned | `ABORT`: the process cannot be identified, nothing removed |
+| PID record absent | scan of `/proc` by executable path only |
+| Several processes for one token | all are stopped before anything is removed |
+| Directory gone, record still present | `ABORT`: the recorded process cannot be identified any more |
+| Cleanup runs twice | the second run reports `nothing to clean` and exits 0 |
+| Any own process survives | `FAIL`, directory kept |
+| A listening socket of the stopped process survives | `FAIL`, directory kept |
+
+The directory is removed only after every own process is confirmed gone, and the PID
+record is removed together with it. A process that cannot be identified is never
+terminated automatically — the earlier behaviour of "assume it is ours" is gone.
+
+### 13.3. B3 — the approval field no longer looks filled in
+
+12.4 (b) generated `APPROVED-BY-OWNER: owner approval <date>, <message or commit>`,
+which passed the old non-empty check while containing no decision.
+
+* The template now ships `APPROVED-BY-OWNER: PENDING`.
+* `prepare.sh` reads the value and accepts only two forms:
+
+  ```text
+  APPROVED-BY-OWNER: commit <7-40 lowercase hex>
+  APPROVED-BY-OWNER: message "<owner text, at least 8 characters>"
+  ```
+
+* It refuses `PENDING`, `TBD`/`TODO`/`UNSET`/`N/A` prefixes, an empty value, any
+  value containing `<...>`, and prose that starts with a word other than `commit` or
+  `message`.
+* The check is a format gate on a record. It does not verify a signature, a commit's
+  content or the identity of the author, and it is never described as proof of
+  consent. Stage 2B still requires the owner's explicit permission for that run.
+
+### 13.4. Files transferred to the device
+
+Every file, its source, its destination, its mode, its integrity check and its
+removal. Nothing is assumed to exist on the device; `/tmp` is cleared by a reboot.
+
+| File | Source (build host) | Device path | Mode | Integrity check | Needed for | Removed |
+|---|---|---|---|---|---|---|
+| Xray binary (AArch64) | `~/work/task78-work/build/openwrt-arm64/xray` | `/tmp/xray.task78` | `0700` | `sha256sum` = `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`, size 30015648 | `prepare.sh`, every scenario | `rm -f` after `prepare.sh` copied it; the copy in the test directory goes with `cleanup.sh` |
+| Client config | `<work-dir>/configs/client/<scenario>.json` (rendered, `--inline-client-certs`) | `/tmp/client.json` | `0600` | `sha256sum` compared with the host value | `prepare.sh` | `rm -f` after `prepare.sh`; the copy in the test directory goes with `cleanup.sh` |
+| `prepare.sh` | `tools/xray/router-tier2/prepare.sh` | `/tmp/prepare.sh` | `0600` (run as `sh /tmp/prepare.sh`) | `sha256sum` compared with the host value | Phase 3 | `rm -f` after the preparation |
+| `cleanup.sh` | `tools/xray/router-tier2/cleanup.sh` | `/tmp/cleanup.sh` | `0600` | `sha256sum` compared with the host value | Phase 5, and any abort | `rm -f` at the end of Phase 5 |
+| `plan-template.txt` | `tools/xray/router-tier2/plan-template.txt` | `/tmp/plan-template.txt` | `0600` | `sha256sum` compared with the host value | generating `plan.txt` | `rm -f` after `plan.txt` is generated |
+| `plan.txt` | generated on the device from the template (13.6) | `/tmp/plan.txt` | `0600` | the four `prepare.sh` plan checks | `prepare.sh` | `rm -f` after `prepare.sh` copied it; the copy in the test directory goes with `cleanup.sh` |
+| PID record | written on the device when the client starts | `/tmp/task78dl-<token>.pid` | `0600` | — | cleanup identity | `cleanup.sh` |
+| Payload | generated in WSL2, `<work-dir>/tests/serve/payload.bin` | **not transferred**; served by WSL2 on `127.0.0.1:19090` and reached through the tunnel | — | downloaded file's `sha256sum` compared with the payload's | the data check | the download is written to `/tmp/task78dl-<token>.bin` and removed by `cleanup`/`rm -f` |
+
+Why the payload is not copied: the client fetches it through the SOCKS inbound, so
+the server side (WSL2) serves it on loopback; a copy on the device would measure
+nothing and would bypass the tunnel.
+
+### 13.5. Stage 2B run sequence (not executed)
+
+> Phases 0, 2 and 6 are the revision-6 text: the scenario's server port is an
+> explicit validated number, the helpers run as systemd transient units, a helper
+> that does not stay active aborts the scenario, and cleanup verifies its own
+> checks fail-closed. The unit mechanism is in 15, the abort in 16 and the
+> verification corrections in 17.
+
+Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
+18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
+
+**Phase 0 — on the build host, before contacting the device**
+
+```sh
+# Run in WSL2
+WORK=/home/user/work/task78-stage2a
+REPO=/home/user/work/vpn-manager-openwrt
+SERVER_ADDR=$(sh "$REPO/tools/xray/preflight-wsl.sh" | sed -n 's/^SERVER_ADDR=//p')
+echo "server address: $SERVER_ADDR"
+SERVER_PORT=<scenario server port from matrix.json>   # e.g. 18443 for vless-reality-xhttp
+# The scenario port is a number, never a placeholder: it is defined once per scenario
+# here and used unchanged by Phase 2 (listener diagnostic) and Phase 6 (verification).
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
+python3 "$REPO/tools/xray/render-configs.py" --work-dir "$WORK" \
+  --xray /home/user/work/task78-work/build/wsl2-amd64/xray \
+  --templates "$REPO/tools/xray/configs" \
+  --bind "$SERVER_ADDR" --server-addr "$SERVER_ADDR" --inline-client-certs
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray WORK_DIR="$WORK" \
+  sh "$REPO/tools/xray/verify-configs.sh"            # 23/23 required
+sha256sum /home/user/work/task78-work/build/openwrt-arm64/xray          # must match the manifest
+sha256sum "$WORK/configs/client/<scenario>.json" "$REPO/tools/xray/router-tier2/prepare.sh" \
+  "$REPO/tools/xray/router-tier2/cleanup.sh" "$REPO/tools/xray/router-tier2/plan-template.txt"
+```
+
+**Phase 1 — read-only preflight on the device**
+
+```sh
+# Run on the device
+uname -m                                             # require aarch64
+. /etc/openwrt_release; echo "$DISTRIB_RELEASE $DISTRIB_REVISION"   # require 25.12.6 r33311
+df -Pk /tmp | awk 'NR==2 {print $4}'                 # require >= 32768
+awk '/^MemAvailable:/ {print $2}' /proc/meminfo      # require >= 65536
+for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = xray ] && echo "xray running: $p"; done
+for t in curl sha256sum jsonfilter hexdump find ls netstat timeout setsid date kill sleep; do printf '%s: ' "$t"; command -v $t || echo MISSING; done
+netstat -lntu | grep -E ':(1844[0-9]|1080[1-7])\b' || echo "test ports free"
+ls -d /tmp/task78* /tmp/task78dl-* 2>/dev/null || echo "no leftovers"
+```
+
+Stop if: architecture or release differ; resources are below the thresholds; any
+`xray` process exists; a test port is in use; `curl`, `sha256sum`, `jsonfilter`,
+`hexdump`, `find`, `netstat`, `timeout` or `setsid` is missing; a leftover test path
+exists.
+
+The list above is the whole of what the plan runs on the device; it was taken from
+the image, not from a desktop distribution (13.8, 14.2). `ss` is **not** required and
+is never used there — the image has no `ss`, and listening sockets are read with
+`netstat -lntu`. `nohup` is absent as well and is not used; the client is detached
+with `setsid`. `sleep` accepts whole seconds only, so every wait in the device
+scripts counts seconds (`sleep 1`) and no fractional sleep remains.
+
+**Phase 2 — server side in WSL2**, per scenario:
+
+```sh
+# Run in WSL2
+WORK=/home/user/work/task78-stage2a
+TOKEN=task78a
+SERVER_PORT=<scenario port>        # the scenario's own server port, from matrix.json
+mkdir -p "$WORK/logs"
+systemctl --user is-system-running          # must print `running`; stop the run otherwise
+sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still match
+# The port is a number, never a placeholder: an empty or non-numeric value would turn the
+# listener patterns below into a wildcard, so it is validated before anything starts.
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
+# One transient unit per role: the unit name task78-<token>-<role> is the identity, so
+# there is no PID record. KillMode=control-group (the default, set explicitly) makes a
+# stop or an expiry take the whole cgroup, children included. RuntimeMaxSec is the hard
+# bound; it is larger than the 180 s scenario budget because the helpers have to outlive
+# the client, which starts only after the transfer and the preparation.
+#
+# A mandatory helper that cannot be started, or that does not stay active, ends the
+# scenario here: the units of this token are stopped, their state and the log tails are
+# printed, and the shell exits with the failing status, so no transfer and no router-side
+# command follows in the same sequence. Only units of task78-$TOKEN are ever named.
+scenario_abort() {
+  rc=$?
+  echo "FAIL: $*" >&2
+  for role in http masq server; do
+    u="task78-$TOKEN-$role"
+    echo "--- $u ---" >&2
+    systemctl --user show "$u" -p LoadState -p ActiveState -p SubState -p Result \
+      -p ExecMainStatus >&2
+    systemctl --user stop "$u" 2>/dev/null || true
+  done
+  for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
+              "server:$WORK/logs/server-<scenario>.log"; do
+    echo "--- tail of ${spec#*:} ---" >&2
+    tail -10 "${spec#*:}" >&2
+  done
+  [ "$rc" -ne 0 ] || rc=1
+  exit "$rc"
+}
+systemd-run --user --unit="task78-$TOKEN-http" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/http.log" \
+  --property=StandardError=append:"$WORK/logs/http.log" \
+  -- python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-http"
+systemd-run --user --unit="task78-$TOKEN-masq" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/masquerade.log" \
+  --property=StandardError=append:"$WORK/logs/masquerade.log" \
+  -- python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
+     "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-masq"
+systemd-run --user --unit="task78-$TOKEN-server" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/server-<scenario>.log" \
+  --property=StandardError=append:"$WORK/logs/server-<scenario>.log" \
+  -- /home/user/work/task78-work/build/wsl2-amd64/xray run \
+     -c "$WORK/configs/server/<scenario>.json" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-server"
+# systemd-run returns once the job has started, not once the process has proven that it
+# stays up, so every mandatory unit is checked before anything else happens. A unit that
+# is `activating`, `failed` or already gone is not active, and the scenario stops.
+sleep 1
+for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
+            "server:$WORK/logs/server-<scenario>.log"; do
+  role=${spec%%:*}
+  systemctl --user is-active --quiet "task78-$TOKEN-$role" ||
+    scenario_abort "unit task78-$TOKEN-$role is not active; scenario aborted before any router-side step"
+done
+ss -lntup | grep -E ":($SERVER_PORT|19090|19091)\b"   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
+# `ss` is used here only: this block runs in WSL2, where it exists. The device side
+# of the same plan uses `netstat` exclusively.
+```
+
+**Phase 3 — transfer and preparation on the device**
+
+```sh
+# Run in WSL2 (transfer)
+TOKEN=task78a
+scp -O /home/user/work/task78-work/build/openwrt-arm64/xray   "root@192.168.1.1:/tmp/xray.task78"
+scp -O "$WORK/configs/client/<scenario>.json"                  "root@192.168.1.1:/tmp/client.json"
+scp -O "$REPO/tools/xray/router-tier2/prepare.sh"              "root@192.168.1.1:/tmp/prepare.sh"
+scp -O "$REPO/tools/xray/router-tier2/cleanup.sh"              "root@192.168.1.1:/tmp/cleanup.sh"
+scp -O "$REPO/tools/xray/router-tier2/plan-template.txt"       "root@192.168.1.1:/tmp/plan-template.txt"
+```
+
+```sh
+# Run on the device (verify and set modes)
+sha256sum /tmp/xray.task78                 # 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
+sha256sum /tmp/client.json /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+chmod 700 /tmp/xray.task78
+chmod 600 /tmp/client.json /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+```
+
+Each `sha256sum` on the device must equal the host value from Phase 0; a mismatch
+stops the run before anything is prepared.
+
+**Phase 4 — plan, prepare, start, verify**
+
+```sh
+# Run on the device
+TOKEN=task78a
+sed -e "s/^TOKEN: .*/TOKEN: $TOKEN/" \
+    -e "s|^ROLLBACK: .*|ROLLBACK: sh /tmp/cleanup.sh $TOKEN|" \
+    -e 's|^APPROVED-BY-OWNER: .*|APPROVED-BY-OWNER: commit <owner decision commit>|' \
+    -e "s/^SERVER_ADDR: .*/SERVER_ADDR: <WSL2 address from Phase 0>/" \
+    -e "s|^SERVER_CONFIG: .*|SERVER_CONFIG: <rendered server config>|" \
+    -e "s/^TEST_PORT: .*/TEST_PORT: <server port>/" \
+    -e "s/^CLIENT_SOCKS_PORT: .*/CLIENT_SOCKS_PORT: <socks port>/" \
+    -e "s/^TRANSPORT: .*/TRANSPORT: <tcp or udp>/" \
+    -e "s/^BINARY_SHA256: .*/BINARY_SHA256: 1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca/" \
+    -e "s/^PID_FILE: .*/PID_FILE: \/tmp\/task78dl-$TOKEN.pid/" \
+    -e "s/^MAX_RUNTIME_SECONDS: .*/MAX_RUNTIME_SECONDS: 180/" \
+    -e "s|^STOP_CONDITION: .*|STOP_CONDITION: any failed identity or checksum check|" \
+    -e "s|^CLEANUP: .*|CLEANUP: sh /tmp/cleanup.sh $TOKEN|" \
+    /tmp/plan-template.txt >/tmp/plan.txt
+grep -q '^APPROVED-BY-OWNER:[[:space:]]*commit [0-9a-f]\{7,40\}$' /tmp/plan.txt &&
+grep -q "^TOKEN:[[:space:]]*$TOKEN\$" /tmp/plan.txt &&
+grep -q '^BIND:[[:space:]]*127\.0\.0\.1$' /tmp/plan.txt &&
+grep -qi '^ROLLBACK:[[:space:]]*[^[:space:]]' /tmp/plan.txt && echo "plan checks: PASS"
+sh /tmp/prepare.sh --token "$TOKEN" --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
+rm -f /tmp/xray.task78 /tmp/client.json /tmp/plan.txt
+CLIENT="/tmp/task78-$TOKEN/xray"
+LOG="/tmp/task78dl-$TOKEN.client.log"
+PID_FILE="/tmp/task78dl-$TOKEN.pid"
+BUDGET=180
+DEADLINE=$(( $(date +%s) + BUDGET ))    # 14.3: the scenario's own clock starts here
+# setsid detaches the client from this shell, so a dropped SSH session does not
+# leave it unattended; `timeout -s TERM 180` is its hard bound and also outlives
+# that session, because sshd cannot signal a process it is no longer the parent of.
+setsid timeout -s TERM "$BUDGET" "$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" >"$LOG" 2>&1 &
+sleep 2
+# The recorded PID must be the client's own process: cleanup.sh confirms identity by
+# /proc/<pid>/exe == $CLIENT, and the PID of the `timeout` wrapper would not match it.
+PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe" 2>/dev/null)" = "$CLIENT" ] && echo "${p#/proc/}"; done)
+[ -n "$PID" ] || echo "FAIL: the client is not running; see $LOG"
+printf '%s\n' "$PID" >"$PID_FILE"
+[ -d "/proc/$PID" ] && [ "$(readlink "/proc/$PID/exe")" = "$CLIENT" ] || echo "FAIL: client identity"
+tr '\0' ' ' <"/proc/$PID/cmdline"            # must show the absolute binary and client.json
+netstat -lnt | grep ':1080[1-7]'        # 127.0.0.1 only
+[ "$(date +%s)" -lt "$DEADLINE" ] || echo "FAIL: the 180 s budget is already spent; run cleanup"
+```
+
+**Phase 5 — data check and measurements**
+
+```sh
+# Run on the device
+now=$(date +%s)
+[ "$now" -lt "$DEADLINE" ] || echo "FAIL: the 180 s budget is exhausted; run cleanup"
+[ -d "/proc/$PID" ] || echo "FAIL: the client is gone (its deadline fired); see $LOG"
+# The transfer is bounded by the budget that is actually left, not by a fixed 30 s.
+curl --socks5-hostname 127.0.0.1:<socks> -o "/tmp/task78dl-$TOKEN.bin" \
+  -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
+  --max-time "$((DEADLINE - now))" http://127.0.0.1:19090/payload.bin
+sha256sum "/tmp/task78dl-$TOKEN.bin"     # must equal the payload SHA-256
+grep -E 'VmRSS|Threads' "/proc/$(cat "/tmp/task78dl-$TOKEN.pid")/status"
+cat /proc/loadavg; awk '/^MemAvailable:/ {print $2}' /proc/meminfo
+```
+
+**Phase 6 — cleanup, after every scenario and after any interruption**
+
+```sh
+# Run on the device
+sh /tmp/cleanup.sh "$TOKEN"      # stops the verified PID(s), removes the directory and the PID record
+ls -d "/tmp/task78-$TOKEN" "/tmp/task78dl-$TOKEN.pid" 2>/dev/null || echo "removed"
+rm -f "/tmp/task78dl-$TOKEN.bin" "/tmp/task78dl-$TOKEN.client.log" \
+      /tmp/prepare.sh /tmp/cleanup.sh /tmp/plan-template.txt
+netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test listener"
+```
+
+```sh
+# Run in WSL2
+# The unit name is the identity, so cleanup needs no record file. A unit that has already
+# gone makes `systemctl stop` exit 5 ("not loaded"); that is tolerated here, and the state
+# is checked instead of the exit code. Only units of task78-$TOKEN are ever named, so a
+# cleanup never touches another scenario.
+#
+# Every check below is fail-closed: a failed command, a state field that is not there, a
+# port value that is not a number or an unreadable cgroup is a cleanup failure. None of
+# them is allowed to look like an empty result and pass as "nothing left".
+WORK=/home/user/work/task78-stage2a
+TOKEN=task78a
+SERVER_PORT=<scenario port>        # the scenario's own server port, from matrix.json
+SERVER_CFG="$WORK/configs/server/<scenario>.json"
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray
+CGROUP_ROOT=${CGROUP_ROOT:-/sys/fs/cgroup}   # overridden by the self-test only
+
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
+command -v ss >/dev/null 2>&1 || { echo "FAIL: ss is not available" >&2; exit 1; }
+
+for role in http masq server; do
+  systemctl --user stop "task78-$TOKEN-$role" 2>/dev/null || true
+done
+
+fail=0
+
+# 1. A unit of this token is either gone with its absence confirmed by systemd, or loaded
+#    and neither active nor activating. A failed `systemctl show`, a missing field or a
+#    LoadState/ActiveState this plan does not expect is a failure, not an empty answer.
+verify_unit() {
+  u=$1
+  out=$(systemctl --user show "$u" -p LoadState -p ActiveState -p ControlGroup 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: systemctl show $u exited $rc: $out" >&2
+    fail=1
+    return
+  fi
+  load=$(printf '%s\n' "$out" | sed -n 's/^LoadState=//p')
+  state=$(printf '%s\n' "$out" | sed -n 's/^ActiveState=//p')
+  cg=$(printf '%s\n' "$out" | sed -n 's/^ControlGroup=//p')
+  if [ -z "$load" ] || [ -z "$state" ]; then
+    echo "FAIL: systemctl show $u returned no LoadState/ActiveState: $out" >&2
+    fail=1
+    return
+  fi
+  case "$load" in
+  not-found) return 0 ;;   # absence is positively confirmed by systemd
+  loaded) ;;
+  *)
+    echo "FAIL: unit $u has LoadState=$load" >&2
+    fail=1
+    return
+    ;;
+  esac
+  case "$state" in
+  active | activating | deactivating | reloading)
+    echo "FAIL: unit $u is still $state" >&2
+    fail=1
+    ;;
+  inactive | failed) ;;
+  *)
+    echo "FAIL: unit $u has ActiveState=$state" >&2
+    fail=1
+    ;;
+  esac
+  # A loaded unit may keep its cgroup for a moment: the path must be readable and hold no
+  # process. An empty ControlGroup means systemd already released it.
+  [ -n "$cg" ] || return 0
+  [ -d "$CGROUP_ROOT$cg" ] || return 0
+  if [ ! -r "$CGROUP_ROOT$cg/cgroup.procs" ]; then
+    echo "FAIL: $CGROUP_ROOT$cg/cgroup.procs is not readable" >&2
+    fail=1
+    return
+  fi
+  procs=$(tr '\n' ' ' <"$CGROUP_ROOT$cg/cgroup.procs" 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    echo "FAIL: cannot read $CGROUP_ROOT$cg/cgroup.procs" >&2
+    fail=1
+    return
+  fi
+  [ -z "$procs" ] || {
+    echo "FAIL: the cgroup of $u still holds:$procs" >&2
+    fail=1
+  }
+}
+
+# 2. No listener on the scenario's own server port or on the two helper ports, TCP and
+#    UDP alike. `ss` reports an unusable filter on stderr and still exits 0, so its stderr
+#    and its status are both checked: a broken check must fail the cleanup instead of
+#    looking like a free port.
+verify_port() {
+  p=$1
+  err=$(mktemp) || {
+    echo "FAIL: cannot create a temporary file for the ss error output" >&2
+    fail=1
+    return
+  }
+  out=$(ss -lntuH "sport = :$p" 2>"$err")
+  rc=$?
+  errtext=$(cat "$err" 2>/dev/null)
+  rm -f "$err"
+  if [ "$rc" -ne 0 ] || [ -n "$errtext" ]; then
+    echo "FAIL: ss could not check port $p (exit $rc): $errtext" >&2
+    fail=1
+    return
+  fi
+  [ -z "$out" ] || {
+    echo "FAIL: port $p still has a listener: $out" >&2
+    fail=1
+  }
+}
+
+# 3. No Xray process of this scenario. The identity is this scenario's own config path as
+#    an argument plus the kernel-resolved executable: another scenario runs the same
+#    binary with another config and is not attributed here. The scan is read-only and
+#    signals nothing. A process that carries this config but is not that binary cannot be
+#    attributed either way and fails the verification instead of being ignored.
+verify_xray() {
+  left=""
+  for proc in /proc/[0-9]*; do
+    pid=${proc#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    exe=$(readlink "$proc/exe" 2>/dev/null)
+    cmd=$(tr '\0' '\n' <"$proc/cmdline" 2>/dev/null)
+    cmd_ok=$?
+    if [ "$exe" = "$XRAY" ]; then
+      if [ "$cmd_ok" -ne 0 ]; then
+        echo "FAIL: cannot read the command line of pid $pid running $XRAY; identity unverified" >&2
+        fail=1
+        continue
+      fi
+      printf '%s\n' "$cmd" | grep -qxF -- "$SERVER_CFG" && left="$left $pid"
+      continue
+    fi
+    if [ "$cmd_ok" -eq 0 ] && printf '%s\n' "$cmd" | grep -qxF -- "$SERVER_CFG"; then
+      echo "FAIL: pid $pid ($exe) runs with $SERVER_CFG but is not $XRAY; identity unverified" >&2
+      fail=1
+    fi
+  done
+  [ -z "$left" ] || {
+    echo "FAIL: the Xray process of this scenario is still running:$left" >&2
+    fail=1
+  }
+}
+
+for role in http masq server; do
+  verify_unit "task78-$TOKEN-$role"
+done
+for p in "$SERVER_PORT" 19090 19091; do
+  verify_port "$p"
+done
+verify_xray
+
+# 4. Units of other scenarios are reported, never stopped: a leftover of another token is
+#    the operator's to resolve, and its presence does not make this cleanup fail.
+systemctl --user list-units 'task78-*' --all --no-legend --plain
+
+[ "$fail" -eq 0 ] || {
+  echo "FAIL: cleanup of task78-$TOKEN did not complete; do not continue to the next scenario" >&2
+  exit 1
+}
+systemctl --user reset-failed "task78-$TOKEN-*" 2>/dev/null || true   # free the names for a re-run
+echo "cleanup verified: no unit, cgroup, listener or Xray process of task78-$TOKEN remains"
+```
+
+**Stop conditions**: the WSL2 user manager does not report `running`; a helper unit
+is not active after it was started; address re-check fails; SHA-256 or mode mismatch; any leftover
+test path; a client whose liveness, `exe` or listener check fails; a failed data
+check in a scenario; a cleanup that aborts; any step that would require changing
+router configuration, DNS, firewall or routing.
+
+### 13.6. Verification in this revision
+
+| Check | Result |
+|---|---|
+| `router-tier2/selftest.sh` | **85 PASS, 0 FAIL, 0 SKIP** (was 45), covering the plan and approval gate, the PID-record and lifecycle cases, the address preflight and every previous case |
+| `prepare.sh` leftover-record refusal | refused: `/tmp/task78dl-<token>.pid already exists …` |
+| Relative launch `./xray` | cleanup recognised and stopped it (the blocking case) |
+| Corrupt / empty PID record | refused, directory preserved |
+| Foreign or reused PID | refused, foreign process untouched, directory preserved |
+| Stale record (exited PID) | recognised as `already exited`, directory and record removed |
+| Two processes for one token | both stopped, directory removed |
+| Repeated cleanup | second run exits 0 with `nothing to clean` |
+| Listening socket | stand-in on `127.0.0.1:18455` stopped, port free afterwards |
+| Address preflight | current address accepted, stale address refused, no hard-coded address in the script |
+| Mode readback without `stat` | on the device `ls -ld` returns `-rwx------`, `-rw-------` and `drwx------`; `prepare.sh` compares exactly those forms |
+| Stage-1 render / `verify-configs.sh` | 23 configs, **23 PASS, 0 FAIL, 0 SKIP**, exit 0 |
+| Host-to-host `host-tests.sh` | **7/7 scenarios × 3 runs**, 4 MiB, `sha_match=yes`, HTTP 200, no listener left |
+| Artifact integrity | ARM64 `1d2987a9…54ca` (30015648 B), AMD64 `a16afe3a…0771` (32260256 B), `xray version` 26.11.9 |
+| Residue | no test listener, no `/tmp/task78-*`, no `/tmp/task78dl-*`, no stand-in process |
+
+### 13.7. What remains unverified
+
+* Execution of the ARM64 binary on the device — `Router-verified` stays **NO**.
+* Every Xray transport, the tunnel and the data check over the device: the plan is
+  written, not run.
+* The cleanup path against a real Xray process on the device: it is exercised with
+  stand-in processes on the build host (same executable path, same PID record), not
+  with Xray on the router.
+* Whether DHCP keeps the WSL2 address across a restart, and whether the owner's
+  inbound allow survives a Windows upgrade (12.3.3/12.8 remain open).
+### 13.8. Fourth defect found on the device: `stat` is missing
+
+While checking the commands of 13.5 against the real device, `stat` turned out to be
+absent from the OpenWrt 25.12.6 base image:
+
+```text
+stat: MISSING        (command -v stat)
+busybox stat         -> stat: applet not found
+```
+
+Both device-side helpers used it — `prepare.sh` read every mode back with
+`stat -c '%a'`, `cleanup.sh` checked the owner of the directory and of the PID
+record with `stat -c '%u'` — so on this device every preparation would have failed
+with "could not read the mode", and every cleanup with an unowned-directory abort.
+This is the same class as the `od` finding of 12.5: a coreutils tool that a desktop
+distribution always has and this image does not.
+
+Replacements, both verified on the device in this revision:
+
+* mode readback uses `ls -ld` and compares the symbolic form; the device returns
+  `-rwx------` for `0700`, `-rw-------` for `0600` and `drwx------` for a `0700`
+  directory, which is exactly what `prepare.sh` now expects;
+* ownership uses the shell's `test -O` (`[ -O path ]`), which the busybox `test`
+  supports on this image, instead of comparing a numeric uid.
+
+Related absences found in the same pass, already accounted for: `ss` is missing (the
+device has `netstat`, which the plan now uses), and `getconf` is missing (the
+existing `getconf CLK_TCK || 100` fallback applies; the device's `CLK_TCK` is 100).
+`od`, `python3`, `tftp` and `openssl` remain absent as recorded in 12.5.
+
+What this does **not** establish: `prepare.sh` and `cleanup.sh` have still never been
+executed on the device with the real binary. Their device-side tool requirements are
+now checked against the running image, and their logic is exercised on the build
+host, which is not the same as a run on the router.
+
+## 14. Revision 3 — corrections after the audit of `fc66570`
+
+Three findings of the independent audit of `fc6657095ef013c7bae329ebe4bf096c291ce77`
+are corrected here: the unsafe WSL2 cleanup (14.1), the device tool set (14.2) and the
+`MAX_RUNTIME_SECONDS` field that bounded nothing (14.3). 14.4 lists every changed
+file, 14.5 the tests that were run, 14.6 what remains open.
+
+Scope of this revision: code, tests and documentation in
+`task-78-stage-2a-preflight`, plus host and WSL2 checks. No step of Stage 2B was
+executed (14.7), nothing was copied to the device, no Xray was started on it and no
+router setting was read or written. `Router-verified: NO` is unchanged.
+
+> **Revision 4 note.** The WSL2 mechanism described in 14.1 and 14.3 —
+> `tools/xray/wsl-procs.sh` — was itself replaced by systemd transient units; 15 has
+> the measurement, the comparison and the plan text that applies now. Sections 14.1
+> and 14.3 are kept as the record of revision 3.
+
+### 14.1. Finding 1 — the WSL2 cleanup signalled PIDs it had not identified
+
+> **Superseded in revision 4.** This helper has been removed; the current mechanism is
+> in 15.4. The finding, the reasoning and the cases below are the record of revision 3.
+
+The audit quoted 13.5 Phase 6:
+
+```sh
+for pid in $(awk '{print $2}' "$WORK/logs/pids"); do kill "$pid"; done   # identity re-checked before each kill
+```
+
+The comment was false. The PID file was a plain list of `role pid` lines written by
+whoever started the process, and the loop killed every PID in it: nothing compared
+the executable, the start time or the job, so a reused PID, a truncated file or a
+hand-edited line would have terminated an unrelated process.
+
+**Mechanism.** A separate helper, `tools/xray/wsl-procs.sh`, now owns the WSL2
+lifecycle. It is a shell script with no dependencies beyond `/proc`, `readlink` and
+`sha256sum`, and it takes subcommands instead of a list of PIDs:
+
+```text
+wsl-procs.sh start --record FILE --role NAME [--timeout SECONDS] [--log FILE] -- CMD [ARG...]
+wsl-procs.sh stop  --record FILE
+wsl-procs.sh list  --record FILE
+```
+
+Every started process appends one line to the record:
+
+```text
+role=server pid=1234 exe=/path/xray start=1767225600 argv=<sha256> [child=1235 childexe=/usr/bin/xray]
+```
+
+| Field | What it proves |
+|---|---|
+| `exe` | the kernel-resolved executable (`/proc/<pid>/exe`), not `argv[0]` |
+| `start` | the process start time in epoch seconds: `/proc/stat` `btime` + field 22 of `/proc/<pid>/stat` / `CLK_TCK`, which a reused PID cannot reproduce |
+| `argv` | sha256 of the NUL-separated command line, so the same binary doing another job is not this job |
+| `role` | the job name the operator chose, reported in every message |
+| `child`/`childexe` | the first child of a `timeout` wrapper, so the wrapped process is covered too |
+
+`stop` verifies the whole record first and signals nothing until every line passes:
+
+| Situation | Behaviour |
+|---|---|
+| every line matches, process running | `SIGTERM`, wait up to 10 s, re-verify executable and start time, then `SIGKILL` only for the confirmed process, wait up to 3 s |
+| the executable differs (`/proc/<pid>/exe`) | `ABORT`: nothing signalled, record kept |
+| the start time differs (PID reused) | `ABORT`: nothing signalled, record kept |
+| the command line hash differs | `ABORT`: nothing signalled, record kept |
+| the process already exited | reported as `already exited`, its line skipped, the rest still handled |
+| every recorded process already exited | `no recorded process is still running`, record removed, exit 0 |
+| record absent | `nothing to stop`, exit 0 (a second cleanup is a no-op) |
+| record empty, unparsable or not a regular file | `ABORT`: nothing can be identified, nothing signalled |
+| a recorded process survives escalation | `FAIL`, record kept for inspection |
+| several processes for one scenario | all are verified, then all are stopped before the record is removed |
+
+No process is ever selected by name: the only PIDs that can be signalled are the ones
+written in the record, and only after all three checks. `pkill`, `killall` and
+pattern-wide termination appear nowhere in the helper, and the earlier `awk`-and-
+`kill` loop is gone from the plan.
+
+**Coverage of the finding's cases** (14.5): normal stop, already exited, repeated
+cleanup, reused PID, same name in another path (similar parameters, different
+executable), start-time mismatch, two processes for one scenario, refusal on
+ambiguous identity and proof that a foreign process stays alive.
+
+### 14.2. Finding 2 — `ss` in the device stop condition, and two more device tools
+
+The stop condition of Phase 1 still named `ss`, which the image does not have
+(13.8). It now reads:
+
+```text
+Stop if: … `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`,
+`timeout` or `setsid` is missing; a leftover test path exists.
+```
+
+Every command of every phase was then checked against the tool set of the running
+image rather than against a desktop distribution:
+
+| Phase | Needs | Present on the device |
+|---|---|---|
+| 1, preflight | `uname`, `df`, `awk`, `cat`, `netstat`, `command -v` | yes |
+| 3, transfer and modes | `sha256sum`, `chmod` | yes |
+| 4, plan and start | `sed`, `grep`, `date`, `readlink`, `setsid`, `timeout`, `netstat`, `kill`, `sleep` | yes |
+| 5, data check | `curl` (`--socks5-hostname`), `sha256sum`, `date` | yes |
+| 6, cleanup | `cleanup.sh` (13.8: `ls -ld`, `[ -O ]`, `netstat`), `rm` | yes |
+
+Not used anywhere on the device, because absent (each verified by `command -v` in
+12.5, 13.8 or the probe of 14.3): `ss`, `nohup`, `stat`, `od`, `getconf`, `python3`,
+`openssl`, `tftp`. Listening sockets on the device
+are read with `netstat -lnt` / `netstat -lntu` throughout; `ss` is used only in the
+WSL2 block, where `netstat` is the tool that is missing. No package is installed and
+no OpenWrt setting is changed to make a tool available.
+
+Two further defects surfaced from the same check and are fixed in this revision:
+
+* `cleanup.sh` waited for a process to exit with `sleep 0.2`, which this `sleep`
+  rejects (`sleep: invalid number '0.2'`). Under `set -e` that made the wait loop
+  abort the whole cleanup on the first iteration — the device would have reported a
+  cleanup failure while the process was still being stopped. The waits now count
+  whole seconds (`TERM_WAIT=10`, `KILL_WAIT=3`, `sleep 1`), which is also what the
+  documented "wait up to 10 s / 3 s" always meant.
+* `nohup` is absent as well, so the plan no longer uses it: the client is detached
+  with `setsid`, which the image has (14.3).
+
+### 14.3. Finding 3 — `MAX_RUNTIME_SECONDS: 180` bounded nothing
+
+The field was text in a file. Nothing stopped the client, nothing stopped a transfer
+and nothing happened when the operator's session died.
+
+**Device side.** The client is now started as
+
+```sh
+DEADLINE=$(( $(date +%s) + BUDGET ))
+setsid timeout -s TERM "$BUDGET" "$CLIENT" run -c "…/client.json" >"$LOG" 2>&1 &
+PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe")" = "$CLIENT" ] && echo "${p#/proc/}"; done)
+printf '%s\n' "$PID" >"$PID_FILE"
+```
+
+* `timeout -s TERM 180` is the bound: it covers the launch, the transfer and the
+  check, because the client lives through all three. When it fires, the client gets
+  `SIGTERM` and exits; `timeout` returns 124, and the start block reports the client
+  as gone, so an expired scenario cannot be read as a passing one.
+* `setsid` detaches the client from the SSH session: it is not in the login shell's
+  session any more, so an interrupted SSH connection cannot leave it in an unknown
+  state, and `timeout` keeps counting in the new session.
+* The recorded PID is the client's own, not the wrapper's, because `cleanup.sh`
+  confirms identity with `/proc/<pid>/exe == <dir>/xray`; a wrapper PID would have
+  failed that check and left the client unmanaged.
+* `DEADLINE` is the scenario's own clock, checked in Phase 4 and again in Phase 5
+  before the transfer, and the transfer uses the remaining time
+  (`curl --max-time $((DEADLINE - now))`) instead of a fixed 30 s. So the 180 s also
+  bounds the *steps*, not only the process; `curl --max-time` alone is no longer the
+  only limit.
+
+**WSL2 side.** Each helper (HTTP, TLS masquerade, server) is a transient unit with
+`RuntimeMaxSec` and `KillMode=control-group`, so it expires even when the operator's
+shell disappears and a stop takes its whole cgroup (15.4). Revision 3 wrapped the same
+three helpers in `wsl-procs.sh start --timeout 180`; the bound is the same in kind, and
+the identity is now the unit name instead of a record line.
+
+**Interruption of the controlling process.** The interrupted-session case was tested
+on the build host: a shell starts a bounded process and exits immediately; the
+process and its wrapped child still end at the deadline (14.5), because neither is
+a child of the shell any more. On the device the same property comes from `setsid`
+plus a bound that lives in the started process.
+
+**Limitation, stated rather than hidden.** If the client ignored `SIGTERM`, the
+deadline would signal it but not escalate, since the busybox `timeout` on this image
+was not verified to support `--kill-after`, and a dying SSH session cannot escalate
+anything. The recovery procedure is then:
+
+1. the PID record `/tmp/task78dl-<token>.pid` still identifies the process, and
+   `cleanup.sh` escalates `SIGTERM` → `SIGKILL` for the verified process;
+2. if cleanup itself cannot confirm the identity, it changes nothing — the process
+   then still belongs to `/tmp/task78-<token>/xray`, which the last resort clears:
+   `reboot` (the test directory and the record are in `/tmp`);
+3. a client that never got its `SIGTERM` because the device was powered off is gone
+   with the power loss.
+
+What is **not** claimed: the `timeout`/`setsid` behaviour on the device was
+established by the read-only probe of the previous revision (`timeout -s TERM 1
+sleep 5` → exit 124, signal delivered to the child; `setsid` present; `nohup`
+absent; `sleep 0.2` rejected). No new command was run on the device for this
+revision, and no Xray was started there.
+
+### 14.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `tools/xray/wsl-procs.sh` | **new** | verified start/stop of WSL2 helpers: record with executable, start time and command-line hash; refusal instead of a blind signal; bounded `SIGTERM` → `SIGKILL`; optional hard deadline |
+| `tools/xray/wsl-procs-selftest.sh` | **new** | 31 assertions covering the nine cases required by the finding plus the deadline, the controller-exit case and a real HTTP helper |
+| `tools/xray/router-tier2/cleanup.sh` | waits use `sleep 1` with `TERM_WAIT=10`/`KILL_WAIT=3` | `sleep 0.2` is invalid on the device and aborted cleanup there |
+| `tools/xray/router-tier2/plan-template.txt` | `MAX_RUNTIME_SECONDS` describes a real bound | the field was text only; it now documents how it is enforced and what the recovery step is |
+| `tools/xray/README.md` | one paragraph on `wsl-procs.sh` and the device bound | the helpers must be discoverable from the README that lists the rest |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 1/2/4/5/6 updated, §14 added | the plan must describe the corrected mechanism, and the audit findings must be recorded with their evidence |
+
+No other file changed: the device helpers `prepare.sh` and `selftest.sh` are untouched
+in this revision, and no artifact, config template or manifest was modified (14.5
+shows their checksums unchanged). Revision 4 (15) removes `tools/xray/wsl-procs.sh`
+and `tools/xray/wsl-procs-selftest.sh`, so the rows above that describe them belong to
+revision 3.
+
+### 14.5. Tests run for this revision
+
+All of them on the build host (WSL2) against copies of the working tree; the device
+was not contacted and the router was not touched.
+
+| Check | Command | Result |
+|---|---|---|
+| WSL2 lifecycle, new | `sh tools/xray/wsl-procs-selftest.sh` | **31 PASS, 0 FAIL** |
+| — normal stop | start `sleep 60`, `stop` | process gone, record removed, exit 0 |
+| — already exited | start `sleep 3`, wait 5, `stop` | `already exited`, record removed, exit 0 |
+| — repeated cleanup | `stop` again | `nothing to stop`, exit 0 |
+| — reused/foreign PID | record names a live PID with another executable | `ABORT`, nothing signalled, foreign process alive |
+| — same name, other path | `…/a/tool` recorded, `…/b/tool` running | `ABORT`, process alive |
+| — start-time mismatch | record's `start` altered | `ABORT`, process alive |
+| — two processes, one scenario | two `start` lines, one `stop` | both gone |
+| — empty record | `stop` on an empty file | `ABORT`, nothing signalled |
+| — hard deadline | `start --timeout 2 -- sleep 30` | wrapper and child gone after 5 s |
+| — deadline after controller exit | start from a shell that exits at once | still gone at the deadline |
+| — real helper | `python3 -m http.server` recorded, fetched, stopped | payload served, then port closed |
+| Router-tier2 helpers | `sh tools/xray/router-tier2/selftest.sh` | **85 PASS, 0 FAIL, 0 SKIP** |
+| Stage-1 configs | `sh tools/xray/verify-configs.sh` | **23 required PASS, 0 FAIL, 0 SKIP** |
+| Host-to-host transfers | `sh tools/xray/host-tests.sh` ×3 | 3 × **21/21 `sha_match=yes`**, HTTP 200 each run, no listener left |
+| Artifact integrity | `sha256sum` of both builds | ARM64 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (30015648 B), AMD64 `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` (32260256 B), `Xray 26.11.9` — unchanged |
+| Residue | `ss -lntup`, process scan, `/tmp` scan | no test listener on 1844x/19090/19091/1080x, no test process, no `/tmp/task78*` |
+
+These are host and WSL2 results. The `wsl-procs.sh` rows are revision 3; revision 4
+runs the unit checks of 15.6 instead. They exercise the logic with stand-in processes and
+with the real AMD64 binary over loopback; they are **not** router results and do not
+establish anything about the ARM64 binary on the device.
+
+### 14.6. What remains unverified after this revision
+
+* Execution of the WSL2 helper units of 15.4, `prepare.sh` and `cleanup.sh` on the
+  device: none of
+  them has been run there. `cleanup.sh`'s waits are now compatible with the image's
+  `sleep`, but that is a code-level conclusion, not a run.
+* `timeout` escalation (`--kill-after`) on this busybox: not verified, therefore not
+  used, therefore the manual recovery in 14.3 stands.
+* `setsid timeout … xray` against the real client on the device: the plan is written,
+  not executed.
+* Whether DHCP keeps the WSL2 address across a restart, and whether the owner's
+  inbound allow survives a Windows upgrade (12.3.3, 12.8).
+* Windows → WSL2 TCP, which did not work in Stage 2A and whose cause is still not
+  established (§12); it does not affect the router → WSL2 path the plan uses.
+
+### 14.7. Stage 2B was not run
+
+No scenario was executed: no Xray on the device, no binary or test environment
+copied to it, no `prepare.sh` or `cleanup.sh` run there, no UCI, firewall, routing,
+DNS, package or service change on OpenWrt, and no change to Windows Firewall, the
+Hyper-V firewall, `.wslconfig`, the WSL2 mode, routes or Happ in this revision. The
+network probes of Stage 2A were not repeated. Stage 2B remains a separate decision
+of the owner after this audit.
+
+## 15. Revision 4 — the WSL2 process lifecycle is systemd's
+
+Revision 3 answered the audit finding of 14.1 with an own helper,
+`tools/xray/wsl-procs.sh`: it recorded a PID, the executable path, the start time and
+a command-line hash, and stopped a process only after re-verifying all of them. It
+worked, and its self-test passed. But it re-implemented, with `/proc` and an
+escalation loop of our own, what the init system of the instance already provides.
+
+This revision asks a narrower question: does the systemd of this WSL2 instance cover
+the same requirements? It does (15.3, 15.4), so the helper and its self-test are
+removed and the plan uses the native commands. No new daemon, supervisor or process
+manager is added; there is now one mechanism fewer, not one more.
+
+### 15.1. What this instance actually provides (read-only)
+
+| Item | Measured | How |
+|---|---|---|
+| PID 1 | `systemd`, `/sbin/init` | `ps -p 1 -o pid=,comm=`, `readlink /proc/1/exe` |
+| systemd enabled for WSL | `[boot]` `systemd=true` | `cat /etc/wsl.conf` |
+| Manager state | `running` | `systemctl is-system-running` |
+| Version | `systemd 255 (255.4-1ubuntu8.19)`, `default-hierarchy=unified` | `systemctl --version` |
+| Cgroup | `cgroup2fs`; a `wsl.exe` shell itself sits in `0::/non-systemd` | `stat -fc %T /sys/fs/cgroup`, `cat /proc/self/cgroup` |
+| Tools | `/usr/bin/systemctl`, `/usr/bin/systemd-run`, `/usr/bin/systemd-analyze`, `/usr/bin/loginctl`, `/usr/bin/busctl` | `command -v` |
+| User manager | `user@1000.service` active, `XDG_RUNTIME_DIR=/run/user/1000`, system bus socket present | `systemctl is-active`, `loginctl list-sessions` |
+| Non-interactive root | **not available**: `sudo -n true` fails, a password is required | `sudo -n true` |
+
+The last row decides the design: a system-scope transient unit needs root, and root
+needs a password that an unattended scenario must not prompt for. The plan therefore
+uses `systemd-run --user`, and its units live under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`.
+
+`ss` exists in WSL2 and stays in the WSL2 blocks; the device side keeps `netstat`
+(14.2). No package was installed and no WSL or Windows setting was changed.
+
+### 15.2. Sources
+
+* `systemd-run(1)` — `--unit=`, `--property=`: a command becomes a transient
+  `.service` unit that "will show up in the output of `systemctl list-units`".
+* `systemd.service(5)`, `RuntimeMaxSec=`: "if the service has been active for longer
+  than the specified time it is terminated and put into a failure state".
+* `systemd.service(5)`, `TimeoutStopSec=`: the time to wait for the service to stop,
+  after which it "will be forcibly terminated by `SIGKILL` (see `KillMode=`)".
+* `systemd.kill(5)`, `KillMode=`: `control-group` kills "all remaining processes in
+  the control group of this unit" on stop; "Defaults to `control-group`".
+* `systemd.exec(5)`, `StandardOutput=`: the `append:` form appends to a file instead
+  of truncating it.
+
+Pages read at `freedesktop.org/software/systemd/man/latest/` via `man7.org`, which
+documents systemd 262 — newer than the 255.4 installed here — so every property used
+below was also reproduced on this instance. 15.3 is the measurement, not a quotation.
+
+### 15.3. Measured behaviour on this instance
+
+| # | Probe | Result |
+|---|---|---|
+| P1 | `systemd-run --user --unit=t78-probe-a /bin/sleep 300`, then `systemctl show` | `ActiveState=active`, `MainPID=393`, `KillMode=control-group`, `ControlGroup=/user.slice/user-1000.slice/user@1000.service/app.slice/t78-probe-a.service`, `CollectMode=inactive-or-failed` |
+| P2 | unit running `sh -c 'sleep 300 & sleep 300 & wait'`, then `systemctl stop` | the cgroup held three PIDs; after the stop the unit was `inactive`/`success` and the cgroup was gone |
+| P3 | the same shape with `RuntimeMaxSec=3`, timed | unit `failed`, `Result=timeout`, `ExecMainStatus=15`, elapsed **3 s**, no process and no listener left |
+| P4 | `KillMode=control-group`, `mixed`, `process`, each stopped | 0, 0 and **2** processes left: only the cgroup modes cover the grandchildren, so `control-group` is set explicitly |
+| P5 | `stop` twice, then `stop` of a name that never existed | `0`, then `5` (`Unit … not loaded`), then `5` — no side effect in either case |
+| P6 | `systemd-run` with a name that is still loaded | refused: `Unit t78-probe-e1.service was already loaded or has a fragment file.`; after `reset-failed` the name starts again |
+| P7 | `TimeoutStopSec=5` against a process that traps `SIGTERM` | stop took **5 s**, then the cgroup was empty and `Result=timeout` |
+| P8 | `--property=StandardOutput=append:FILE` (and stderr) | both streams landed in the file |
+| P9 | default environment of a unit | `cwd=/home/user`, `PATH` includes `/usr/bin` |
+| P10 | two units named `task78-demo-*`, one `stop` call | both listed by prefix, both stopped, no process left |
+| P11 | unit started in one `wsl.exe` session, inspected from a second | still `active`, same `MainPID`, listener open; stopped from the second session, listener closed |
+| P12 | P11 with the real AMD64 `xray run -c …/vless-reality-xhttp.json` | `active`, listener on `127.0.0.1:18443`, same `MainPID` across the two sessions, stopped cleanly |
+
+### 15.4. Requirement-by-requirement comparison
+
+| # | Requirement | `wsl-procs.sh` (revision 3) | systemd transient units (revision 4) |
+|---|---|---|---|
+| 1 | Start Xray and the HTTP/TLS helpers | own `start` subcommand, `nohup`, optional `timeout` wrapper, log redirect | `systemd-run --user --unit=… --property=… -- cmd`; measured with the real `xray run`, `python3 -m http.server` and a TLS-helper-shaped unit |
+| 2 | Unique identification of a scenario | a record line per process: role, PID, exe, start epoch, argv hash, all re-checked on stop | the unit name `task78-<token>-<role>`; membership is the kernel cgroup; a duplicate name is refused (P6) |
+| 3 | 180 s runtime limit | `--timeout 180` → `timeout -s TERM 180` wrapper | `RuntimeMaxSec=` on the unit; ends the unit and its whole cgroup (P3). The client keeps its device-side 180 s bound (14.3) |
+| 4 | Correct stop after the test | `SIGTERM` → 10 s → re-verify → `SIGKILL` → 3 s, plus the wrapper's first child | `systemctl --user stop`; `KillMode=control-group` + `TimeoutStopSec=10` give the same order without our own loop (P4, P7) |
+| 5 | Safe repeated cleanup | second `stop` prints `nothing to stop`, exit 0; an empty or corrupt record aborts | second `stop` exits 5 and changes nothing (P5); the documented cleanup ignores that code and checks state; `reset-failed` frees the name for a re-run |
+| 6 | No effect on foreign processes | only recorded PIDs, only after exe/start/argv checks | only the unit's cgroup; a foreign process started in another cgroup survived a stop and kept its listener, and was then closed by its own owner |
+| 7 | Closing the controlling session | `nohup` + `timeout` keep the process, the record still identifies it | the unit belongs to `user@1000.service`: P11/P12 started it in one session, found it active and stopped it from the next. `systemd-run(1)` documents that `user@.service` ends with the last session; if that happened here, the unit and its cgroup would be terminated with it — which is not an orphan either |
+| 8 | Proof that processes and listeners are gone | `alive` per recorded PID after escalation, `FAIL` if one survived | `systemctl show` state, the cgroup's `cgroup.procs`, the `ss` socket filter and a read-only process scan; cleanup reports success only when all of them pass (16.2) |
+
+What is **not** better: systemd proves which processes belong to the unit, not that the
+executable is the expected file. Neither did the helper — it compared the path, not the
+content — and the artifact's SHA-256 is checked separately in Phase 0 and again after
+the transfer, so nothing was lost here. A command line with a wrong path makes the
+unit fail at once instead of starting, which the post-start check reports as
+"not active" together with the unit's state and the log tail.
+
+Two behaviours deserve to be stated rather than assumed:
+
+* the bound for the WSL2 helpers is **600 s, not 180 s**. The 180 s budget belongs to
+  the client, which starts only after the transfer and the preparation, so helpers
+  bounded at 180 s could expire in the middle of a legitimate run. 600 s is still a
+  hard bound: a helper cannot outlive the run even if the operator disappears;
+* `RuntimeMaxSec` ends a unit in `failed` with `Result=timeout` (P3). A scenario must
+  read that state — a helper that expired must not be read as a successful one, just
+  as `timeout`'s exit status 124 on the device must not be.
+
+### 15.5. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `tools/xray/wsl-procs.sh` | **removed** | its PID record, start-time check, argv hash and escalation loop are replaced by the unit name, the cgroup and `KillMode`/`TimeoutStopSec` |
+| `tools/xray/wsl-procs-selftest.sh` | **removed** | it tested a mechanism that no longer exists |
+| `tools/xray/wsl-units-selftest.sh` | **new** | 40 assertions over the documented sequence: a real Xray unit, an HTTP helper unit, expiry, repeated cleanup, a foreign process, name reuse, several units stopped in one call, residue |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 2 and Phase 6 rewritten, stop conditions extended, notes in 12.7 and 14, section 15 added | the plan must describe the mechanism that is actually used |
+| `tools/xray/README.md` | the `wsl-procs.sh` paragraph replaced | the README is the entry point for the helpers |
+
+No device-side file changed: `prepare.sh`, `cleanup.sh`, `plan-template.txt`,
+`router-tier2/selftest.sh`, the config templates, `matrix.json` and the renderer are
+untouched by this revision.
+
+### 15.6. Checks run
+
+| Check | Command | Result |
+|---|---|---|
+| Unit lifecycle, new | `sh tools/xray/wsl-units-selftest.sh` | **40 PASS, 0 FAIL**, exit 0 |
+| — real Xray in a unit | `systemd-run … xray run -c …/vless-reality-xhttp.json` | unit active, `KillMode=control-group`, `RuntimeMaxSec=2min`, listener on `127.0.0.1:18443`, cgroup held one PID |
+| — HTTP helper in a unit | `systemd-run … python3 -m http.server 19090` | active, listener on `127.0.0.1:19090` |
+| — stop by name | two `systemctl --user stop` calls | both units inactive, both listeners gone |
+| — repeated cleanup | `stop` again (exit 5) then the documented form | nothing changed, still no listener |
+| — runtime limit | `RuntimeMaxSec=2` on a unit with a forked child | `failed`/`timeout` within 10 s, no process, no listener |
+| — foreign process | a plain background `http.server` in another cgroup | survived our stop with its listener, then closed by its owner |
+| — name reuse | start on a failed unit's name, `reset-failed`, start again | refused, then accepted and stopped |
+| — several units in one call | one `stop` with two names | both stopped |
+| — session close | unit started in one `wsl.exe` session, checked and stopped in a second | still active with the same `MainPID`, stopped cleanly (also with the real Xray) |
+| Residue | `systemctl list-units 'task78-*'`, `ss -lntH`, process scan | no self-test unit, no listener on 18443/19090/19091/19095, no leftover probe process |
+| Syntax | `sh -n` on the new script | clean |
+| Whitespace | `git diff --check` | clean |
+
+The first run of the new self-test failed 14 assertions. All fourteen were defects of
+the test itself — a `shift 3` that swallowed the command, a `stop` on an already gone
+unit asserted to exit 0, and an expected `inactive` where systemd reports `failed` —
+and each was fixed in the test before the recorded run; none of them was a defect of
+the mechanism. That run is what the 40 assertions above report.
+
+Not run in this revision, because no file they cover was touched: `router-tier2/selftest.sh`
+(device-side helpers unchanged), `verify-configs.sh` and `host-tests.sh` (no template,
+no renderer and no binary changed). Their last results stand as recorded in 14.5.
+
+### 15.7. What remains unverified
+
+* System-scope units: unusable here without an interactive password, so only the user
+  manager is exercised. If `systemd=true` were dropped from `/etc/wsl.conf`, there
+  would be no user manager and Phase 2 would stop at its preflight instead of falling
+  back silently.
+* `user@1000.service` lifetime: its termination with the last session is documented
+  upstream but did not happen in the two measured cases (P11, P12). Either behaviour
+  leaves no unmanaged process, but only the measured one is established for this
+  instance.
+* A WSL restart: transient units live in the manager's memory and disappear with it;
+  this was not measured, only the session close.
+* The real client against the router, the ARM64 binary on the device and every
+  transport: Stage 2B was not run, so all of it stays unverified — the unit mechanism
+  itself was exercised with the AMD64 binary on loopback.
+* `ss` output on this host was used only as a listener check; a socket in
+  `TIME_WAIT` is not a listener and is not treated as one.
+
+### 15.8. Stage 2B was not run
+
+No scenario was executed: no Xray on the device, nothing copied to it, no `prepare.sh`
+or `cleanup.sh` run there, no UCI, firewall, routing, DNS, package or service change
+on OpenWrt, and no change to Windows Firewall, the Hyper-V firewall, `.wslconfig`, the
+WSL2 mode, routes or Happ. The router was not contacted; the network probes of Stage
+2A were not repeated. `Router-verified: NO` is unchanged, and Stage 2B remains a
+separate decision of the owner.
+
+## 16. Revision 5 — the plan fails closed
+
+Revision 4 moved the WSL2 lifecycle to systemd, but two failure paths in 13.5 were
+still advisory: a mandatory helper that did not stay up printed a `FAIL` line and the
+sequence went on, and a cleanup was judged by `systemctl stop` returning 0. Both are
+corrected here. The mechanism is untouched — still one transient unit per role, still
+`systemd-run`/`systemctl` — and the change is in what the plan does with a failure.
+
+### 16.1. A mandatory helper that fails now ends the scenario
+
+Phase 2 used to end its start check with a message:
+
+```sh
+systemctl --user is-active --quiet "task78-$TOKEN-$role" || {
+  systemctl --user show …
+  tail -5 "$log"
+  echo "FAIL: unit task78-$TOKEN-$role did not stay up"
+}
+```
+
+Nothing consumed that message: the block continued with `ss`, and the next phases —
+the transfer and every router-side command — ran against a scenario with a dead
+helper. The block now defines an abort path before the first unit is created:
+
+| Property | How it is enforced |
+|---|---|
+| a failed start or a unit that does not stay active ends the scenario | `systemd-run … \|\| scenario_abort "…"` for all three units, and the same function for the `is-active` check of each role |
+| no router-side command and no transfer follows | `scenario_abort` ends with `exit`, so the sequence stops before Phase 3 in the same shell |
+| the failure status is preserved | the function captures `$?` of the failing command and exits with it, falling back to 1 when it was called with a zero status |
+| diagnostics are kept | for each of the three units: `LoadState`, `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, then the last ten lines of its log |
+| the scenario is cleaned up | the units `task78-$TOKEN-http`, `-masq` and `-server` are stopped before the exit |
+| another scenario is not touched | only unit names built from `$TOKEN` are ever named; a unit of a different token is neither stopped nor read |
+
+`systemd-run` returning non-zero is checked separately and not only through
+`is-active`, because a refused creation can leave an older unit of the same name
+active: `is-active` would then pass and the run would continue against a stale unit.
+
+### 16.2. Cleanup is verified, not assumed
+
+Phase 6 used to stop the three units, print their `ActiveState`/`ControlGroup` and
+declare success. A `stop` that returned 0 was the only evidence, and a helper that
+left a child in the cgroup, a listener on the scenario port or a process outside the
+unit was not detected. The block now performs four checks and reports success only when
+all of them pass:
+
+| # | Check | Evidence |
+|---|---|---|
+| 1 | no unit of this token is `active`, `activating`, `deactivating` or `reloading` | `systemctl --user show <unit> -p ActiveState --value` |
+| 2 | every cgroup of the token is absent or has an empty `cgroup.procs` | `ControlGroup` from `systemctl show`, then `/sys/fs/cgroup$cg/cgroup.procs` |
+| 3 | no listener on the scenario's server port or on 19090/19091 | `ss -lntuH "sport = :PORT"` (the documented socket filter, TCP and UDP alike) |
+| 4 | no process of the scenario is left | read-only scan of `/proc`: kernel-resolved `exe` equal to the scenario's Xray binary, or a command line of the HTTP/TLS helper; nothing is signalled and no PID is trusted |
+
+If any check fails the block prints the reason, exits 1 and says that the next
+scenario must not start; a failing check can therefore not be reported as a completed
+cleanup. Repeated cleanup stays a no-op: a unit that has already gone makes
+`systemctl stop` exit 5, which the block tolerates and then verifies by state.
+`reset-failed` runs only after the checks pass, so a failed cleanup keeps the unit
+records for inspection. Units of other tokens are listed for the operator but never
+stopped, and their presence does not make this cleanup fail.
+
+**A defect this revision introduced and then removed.** The first version of check 3
+read the local address from `ss -lntuH | awk '{print $4}'`. With `-u` the output gains a
+transport column (`tcp LISTEN … 127.0.0.1:18443 …`), so column 4 is the send queue and
+the check never matched: a stray listener on the scenario port was reported as a clean
+cleanup. The test in 16.5 caught it; the column position is gone and the socket filter
+does not depend on the output format.
+
+### 16.3. AGENTS.md states the rule
+
+Section 1 gains a subsection, *Prefer platform-native mechanisms*: before proposing a
+daemon, manager, supervisor, timer, process lifecycle script, abstraction or dependency,
+establish whether the platform or an existing component already provides the mechanism,
+check the documentation and the actual capabilities of the versions in use, identify
+concrete gaps, and use the existing mechanism when it covers the requirement — building
+a custom one only for a named gap, documented before implementation, across OpenWrt,
+Linux, WSL2, Xray, build and test infrastructure and development tools, with
+availability never mistaken for suitability. Section 7 gains one paragraph immediately
+before *Before editing*, requiring that check to be completed before implementation
+starts and the specific gap to be stated for a custom solution. No existing rule was
+removed, reordered or weakened.
+
+### 16.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `AGENTS.md` | §1 subsection and §7 paragraph added | the rule that this task itself followed must be written down once, not rediscovered per task |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 2 and Phase 6 replaced, 15.4 row 8 corrected, section 16 added | the plan must fail closed, and the report must record what is now enforced and how it was tested |
+
+No other file changed: `wsl-units-selftest.sh`, the device helpers, the config
+templates, the renderer, `matrix.json` and the binaries are untouched.
+
+### 16.5. Checks run for this revision
+
+The two blocks were **extracted from the report itself** and executed, so the test runs
+the documented text and not a copy of it.
+
+| Check | Result |
+|---|---|
+| T1, mandatory helper fails | blocker on 19090; `systemd-run` accepted all three units, `is-active` failed for `-http`, abort fired with status **3**, the message named the unit, `Result=exit-code`/`ExecMainStatus=1` and the log tail were printed, `-masq` and `-server` were stopped, the command after the abort never ran, a unit of another token stayed active |
+| T3, `systemd-run` itself refuses | a unit of this token already existed; the `\|\| scenario_abort` branch fired with **1**, nothing after it ran, the stale unit was stopped, no `sleep` was left |
+| T2a, cleanup of running units | exit **0**, `cleanup verified`, all three units not active, cgroups gone |
+| T2b, already stopped and repeated cleanup | exit **0** twice more, still `cleanup verified` |
+| T2c, listener left behind | stray `http.server` on the scenario port: exit **1**, `FAIL: port 18443 still has a listener`, the step after the block did not run; after removing it, exit **0** |
+| T2d, scenario process left behind | unmanaged real `xray run` on the scenario config: exit **1**, `FAIL: process(es) of this scenario are still running`, then exit **0** once it was stopped |
+| T2e, another scenario present | another token's unit and an unrelated listener on 19095: exit **0** for this scenario, both left untouched |
+| Residue | no `task78-*` unit, ports 18443/19090/19091/19095 free, no test process |
+| Syntax and whitespace | `sh -n` on the extracted blocks, `git diff --check` — clean |
+
+Totals: **30 PASS, 0 FAIL** for the block-level run, plus the four T3 assertions.
+Everything ran in WSL2 on loopback; the router was not contacted.
+
+### 16.6. What remains limited
+
+* The abort uses `exit`: it stops the sequence when the phases are run as one shell
+  session or one script, which is how the plan is written. An operator who pastes only
+  the second half of a block has no guard, and nothing in a shell snippet can prevent
+  that.
+* Check 4 identifies a helper by its command line. A helper started with another
+  command line would not be recognised by that scan, but it would still be in the unit's
+  cgroup, which check 2 covers.
+* The port check needs the scenario's server port and the two helper ports; a listener
+  on any other port is not this scenario's and is not examined.
+* These are plan-level corrections: they were executed here with stand-in units, the
+  real AMD64 binary and a real helper, not on the router and not as Stage 2B.
+
+### 16.7. Stage 2B was not run
+
+No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh` or
+`cleanup.sh` ran on the router, and no OpenWrt, UCI, firewall, routing, DNS, package or
+service setting was read or changed. Windows Firewall, the Hyper-V firewall,
+`.wslconfig`, the WSL2 mode, routes and Happ were not touched, and the Stage 2A network
+probes were not repeated. `Router-verified: NO` is unchanged.
+
+## 17. Revision 6 — explicit inputs, scenario-scoped identity, fail-closed state
+
+Three defects of the revision-5 cleanup block are corrected here, all of the same
+kind: a check could return an empty answer and the block read that as success.
+
+### 17.1. The scenario port is a validated number
+
+Revision 5 left the literal `"<server port>"` in the port loop. A placeholder is not a
+number, and the loop redirected `ss`'s stderr to `/dev/null`, so the check could not
+tell a broken filter from a free port: with an unusable filter this `ss` prints its
+error on stderr and **still exits 0**, which the loop read as "no listener" (measured:
+`ss -lntuH "sport = :abc"` → exit `0`, `Error: "abc" does not look like a port.` on
+stderr, nothing on stdout).
+
+The port is now defined once per scenario in Phase 0, as `SERVER_PORT`, validated as a
+decimal in 1–65535, and used unchanged by the Phase 2 listener diagnostic and by the
+Phase 6 verification. Phase 2 and Phase 6 each validate it again before using it, so
+either block is safe to run on its own; a non-numeric or out-of-range value exits
+immediately and no unit is created. The block no longer contains a placeholder in the
+loop: it reads `SERVER_PORT`, `19090` and `19091`, always all three.
+
+`verify_port` now separates the streams: `ss`'s stderr goes to a temporary file, its
+exit status is checked, and any stderr output is a failure. A failed invocation, an
+unusable filter and a real listener are three different messages, and none of them can
+be mistaken for a free port. `command -v ss` is checked before the loop, and a check
+whose temporary file cannot be created fails instead of being skipped. TCP and UDP
+stay covered because the same socket filter is applied to both families.
+
+### 17.2. The Xray process is identified by the scenario
+
+Revision 5 attributed every process whose resolved executable was the shared AMD64
+binary. Two scenarios use the same binary, and any unrelated `xray` process would have
+been reported as this scenario's — and, worse, would have failed a cleanup that had
+actually succeeded.
+
+The identity is now the pair: the kernel-resolved executable **and** this scenario's
+own config path as one whole argument of the command line. The command line is read
+NUL-separated and matched with `grep -qxF` against `$WORK/configs/server/<scenario>.json`,
+so another scenario, which runs the same binary with another config, is not attributed
+here. The scan is read-only: nothing is signalled and no PID is taken on trust.
+
+A process that carries this scenario's config but is not the Xray binary (a wrapper, a
+copy, something else started with the path) cannot be attributed either way. That is
+reported as `identity unverified` and fails the cleanup rather than being ignored, and
+a process whose command line cannot be read while it runs the binary fails the same
+way. The cgroup verification of the three helper units is unchanged.
+
+### 17.3. systemd state is read fail-closed
+
+Revision 5 called `systemctl show … --value` with `2>/dev/null` and treated an empty
+result as "nothing left". A bus failure, a permission problem or a malformed answer
+would have looked exactly like a clean unit.
+
+`verify_unit` now runs one `systemctl show` per unit with stdout and stderr captured,
+and checks its exit status before parsing. `LoadState` and `ActiveState` must both be
+present; a missing field is a failure. `LoadState=not-found` is the only accepted form
+of absence, and it is what systemd really reports for a unit that does not exist (exit
+0, `LoadState=not-found`, `ActiveState=inactive`, empty `ControlGroup` — measured, and
+asserted by the self-test). A loaded unit must be `inactive` or `failed`; `active`,
+`activating`, `deactivating`, `reloading` or any value this plan does not expect fails.
+A non-empty `ControlGroup` must resolve to a readable `cgroup.procs` with no process in
+it; an unreadable file, an unreadable directory or an empty answer from a failed read is
+a failure, never an empty cgroup.
+
+The block reads the cgroup root as `${CGROUP_ROOT:-/sys/fs/cgroup}`. The plan never
+sets it; the self-test does, because a `cgroup.procs` cannot be made unreadable without
+root and that branch has to be exercised somewhere.
+
+### 17.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 0, Phase 2 and Phase 6 replaced; header note updated; section 17 added | the plan must check its inputs instead of trusting a placeholder and must not read an empty answer as success |
+| `tools/xray/wsl-cleanup-selftest.sh` | **new** | the Phase 6 block is extracted from the report and exercised against prepared units, broken `ss`/`systemctl` stand-ins, and both a scenario's own and another scenario's Xray |
+| `tools/xray/README.md` | one sentence on the new self-test | the helper list must name it |
+
+Nothing else changed: the systemd architecture, the abort path of revision 5, AGENTS.md,
+`wsl-units-selftest.sh`, the device helpers, config templates, renderer, `matrix.json`
+and the binaries are untouched.
+
+### 17.5. Checks run for this revision
+
+`sh tools/xray/wsl-cleanup-selftest.sh` — **43 PASS, 0 FAIL**, exit 0. The script
+extracts the Phase 6 fence from the report, substitutes the token, the work directory,
+the scenario, its port and the binary path, verifies that no placeholder survived,
+runs `sh -n` on the result and then executes that exact text in each case.
+
+| Case | What was prepared | Result |
+|---|---|---|
+| C1/C8 | no unit, no listener; an absent unit confirmed as `LoadState=not-found` | exit 0, `cleanup verified` |
+| C2 | TCP listener on the scenario port | exit 1, `port 18443 still has a listener` |
+| C3 | UDP listener on the same port | exit 1, same message |
+| C4 | `ss` shim that fails | exit 1, `ss could not check port` |
+| C5 | the scenario's own `xray run -c …/<scenario>.json` | exit 1, `the Xray process of this scenario is still running` |
+| C6 | another scenario's `xray run` with the same binary | exit 0 — not attributed to this token |
+| C7 | `sh -c 'sleep 60' <scenario config>` (config, wrong executable) | exit 1, `identity unverified` |
+| C9 | `systemctl` shim whose `show` fails | exit 1, `systemctl show … exited 1` |
+| C10 | `systemctl` shim returning only `LoadState=loaded` | exit 1, `returned no LoadState/ActiveState` |
+| C11 | `ControlGroup` pointing at a `cgroup.procs` with mode 000 | exit 1, `is not readable` |
+| C12 | three running units, then a second run | exit 0 twice, all units inactive |
+| C13 | another token's unit and an unrelated listener on 19095 | exit 0 for this token, both left untouched |
+| Residue | — | no `task78-*` unit, ports 18443/19090/19091/19095 free |
+
+The Phase 2 block was checked separately, because it changed too: a non-numeric
+`SERVER_PORT` is refused before any unit is created (exit 1, `is not a decimal port`,
+no unit listed), and a helper that cannot bind still aborts the scenario (exit 3,
+`is not active`, the other two units stopped, the command after the block not run).
+`sh -n` on the new script and on the extracted block, and `git diff --check`, are clean.
+
+### 17.6. What remains limited
+
+* The self-test needs the AMD64 binary and the rendered server configs; without them it
+  stops with a message instead of reporting a pass, but it cannot then check the
+  process cases.
+* The process scan is same-user: a process outside this user's `/proc` permissions is
+  not examined. For an Xray owned by root the scan would not see it and the cgroup check
+  would not cover it either; the plan runs the helpers as this user.
+* A process can exit between the `readlink` and the `cmdline` read; that is treated as
+  "gone" only when the command line is unreadable as well, which is the behaviour of a
+  process that no longer exists.
+* The port check covers the scenario's own server port and the two helper ports, not
+  every port on the host. A helper that bound another port would be caught by its unit's
+  cgroup, not here.
+* `CGROUP_ROOT` exists so that the unreadable-cgroup branch can be tested; a real run
+  uses `/sys/fs/cgroup` and never sets it.
+* All of this ran in WSL2 on loopback. Nothing was executed on the router.
+
+### 17.7. Stage 2B was not run
+
+No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh` or
+`cleanup.sh` ran on the router, and no OpenWrt, UCI, firewall, routing, DNS, package or
+service setting was read or changed. Windows Firewall, the Hyper-V firewall,
+`.wslconfig`, the WSL2 mode, routes and Happ were not touched, and the Stage 2A network
+probes were not repeated. `Router-verified: NO` is unchanged.
+
+## 18. Stage 2A acceptance
+
+Recorded on the owner's instruction, after the implementation in this branch and the
+independent review of it (corrections in 10 through 17). This section records a status;
+it adds no measurement, changes no implementation and re-runs nothing.
+
+Head of `task-78-stage-2a-preflight` at the time of this record:
+`e2e2d8e63ca3bbecf151af583244217bfecbbd39`, on base
+`45484145bda7f8fec2073ec67287fe6d64a2c286`.
+
+| Item | Status |
+|---|---|
+| Stage 2A preflight | **accepted** |
+| Host verification — WSL2 and loopback: rendered configs, config tests, host-to-host transfers, observatory call, unit lifecycle, fail-closed cleanup block | **passed**, with the results as recorded in 12.6, 13.6, 14.5, 15.6, 16.5 and 17.5 |
+| Router → WSL2 TCP/UDP path | **passed as previously recorded** in 12.3: the TCP transfer over the router → WSL2 path and the UDP probes on the test port, with the limits stated there (port 53 did not reach, and Windows → WSL2 TCP is the separately recorded open point that this path does not use) |
+| Router verification of Xray | **not performed** — `Router-verified: NO`. No Xray ran on the device, no ARM64 binary was executed there, and no router setting was read or changed |
+| Stage 2B | **not executed**; it needs a separate owner authorization, and this acceptance is not that authorization |
+
+What the acceptance covers, and what it does not: it covers the Stage 2A preflight and the
+Stage 2B plan as written, at the status levels of `AGENTS.md` §7 —
+*documented*, *implemented*, *build passed* and *verified in the test environment* (WSL2
+and loopback). It does not raise anything to *verified on target router*: the ARM64
+binary has never run on the device, and no transport has been exercised through it. The
+release gates of `analysis/23-test-plan.md` — Test Build → procd Integration Test → test
+operation → owner decision → Release Candidate → owner approval — are unaffected and none
+of them is satisfied by this record.
