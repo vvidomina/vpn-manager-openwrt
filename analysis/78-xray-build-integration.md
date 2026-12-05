@@ -1227,7 +1227,7 @@ unchanged and is still covered by the helper self-test.
 > used `ss` on the device, `nohup` for the WSL2 helpers and a `pids` file whose PIDs
 > were killed after a re-check that was never implemented. The current plan uses
 > `netstat` on the device, `setsid` + `timeout -s TERM 180` for the client and
-> `wsl-procs.sh` for the WSL2 side.
+> systemd transient units for the WSL2 side (15.4).
 
 **Superseded by 13.5.** Kept as the record of the previous revision; the plan
 that applies is 13.5.
@@ -1479,9 +1479,10 @@ nothing and would bypass the tunnel.
 
 ### 13.5. Stage 2B run sequence (not executed)
 
-> Phase 2, 4, 5 and 6 below are the revision-3 text: the WSL2 helpers are started and
-> stopped through `wsl-procs.sh`, and the client runs under a hard 180 s bound. See
-> 14.1–14.3 for what changed and why.
+> Phases 2 and 6 are the revision-4 text: the WSL2 helpers run as systemd
+> transient units and are stopped by unit name, and the client runs under a hard
+> 180 s bound. The unit mechanism, its measurement and the comparison with the
+> revision-3 helper are in 15.
 
 Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
 18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
@@ -1536,21 +1537,45 @@ scripts counts seconds (`sleep 1`) and no fractional sleep remains.
 ```sh
 # Run in WSL2
 WORK=/home/user/work/task78-stage2a
-REC="$WORK/logs/procs-<scenario>.rec"
+TOKEN=task78a
+mkdir -p "$WORK/logs"
+systemctl --user is-system-running          # must print `running`; stop the run otherwise
 sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still match
-# Each helper is recorded with its executable, start time and command-line hash and
-# carries its own hard 180 s deadline (14.3), so none of them can outlive the run.
-sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role http --timeout 180 \
-  --log "$WORK/logs/http.log" \
+# One transient unit per role: the unit name task78-<token>-<role> is the identity, so
+# there is no PID record. KillMode=control-group (the default, set explicitly) makes a
+# stop or an expiry take the whole cgroup, children included. RuntimeMaxSec is the hard
+# bound; it is larger than the 180 s scenario budget because the helpers have to outlive
+# the client, which starts only after the transfer and the preparation.
+systemd-run --user --unit="task78-$TOKEN-http" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/http.log" \
+  --property=StandardError=append:"$WORK/logs/http.log" \
   -- python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve"
-sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role masq --timeout 180 \
-  --log "$WORK/logs/masquerade.log" \
+systemd-run --user --unit="task78-$TOKEN-masq" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/masquerade.log" \
+  --property=StandardError=append:"$WORK/logs/masquerade.log" \
   -- python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
      "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem"
-sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role server --timeout 180 \
-  --log "$WORK/logs/server-<scenario>.log" \
+systemd-run --user --unit="task78-$TOKEN-server" \
+  --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
+  --property=StandardOutput=append:"$WORK/logs/server-<scenario>.log" \
+  --property=StandardError=append:"$WORK/logs/server-<scenario>.log" \
   -- /home/user/work/task78-work/build/wsl2-amd64/xray run \
      -c "$WORK/configs/server/<scenario>.json"
+# systemd-run returns once the job has started, not once the process has proven that it
+# stays up, so the three units are checked as units: active, and the state and the log if
+# not. An expired or crashed unit must not be read as a running helper.
+sleep 1
+for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
+            "server:$WORK/logs/server-<scenario>.log"; do
+  role=${spec%%:*}; log=${spec#*:}
+  systemctl --user is-active --quiet "task78-$TOKEN-$role" || {
+    systemctl --user show "task78-$TOKEN-$role" -p ActiveState -p SubState -p Result
+    tail -5 "$log"
+    echo "FAIL: unit task78-$TOKEN-$role did not stay up"
+  }
+done
 ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
 # `ss` is used here only: this block runs in WSL2, where it exists. The device side
 # of the same plan uses `netstat` exclusively.
@@ -1654,11 +1679,26 @@ netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test 
 
 ```sh
 # Run in WSL2
-sh "$REPO/tools/xray/wsl-procs.sh" stop --record "$REC"   # verifies exe, start time and argv hash
+# The unit name is the identity, so cleanup needs no record file. A unit that has
+# already gone makes `systemctl stop` exit 5 ("not loaded"); that is tolerated here and
+# the state is checked instead of the exit code.
+for role in http masq server; do
+  systemctl --user stop "task78-$TOKEN-$role" 2>/dev/null || true
+done
+for role in http masq server; do
+  printf '%s: active=%s cgroup=%s\n' "$role" \
+    "$(systemctl --user is-active "task78-$TOKEN-$role" 2>/dev/null)" \
+    "$(systemctl --user show "task78-$TOKEN-$role" -p ControlGroup --value 2>/dev/null)"
+done
+# Any remaining task78 unit is reported, whatever its token: a mistyped token must not
+# look like a clean run.
+systemctl --user list-units 'task78-*' --all --no-legend --plain
+systemctl --user reset-failed "task78-$TOKEN-*" 2>/dev/null || true   # free the names for a re-run
 ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b' || echo "no test listener"
 ```
 
-**Stop conditions**: address re-check fails; SHA-256 or mode mismatch; any leftover
+**Stop conditions**: the WSL2 user manager does not report `running`; a helper unit
+is not active after it was started; address re-check fails; SHA-256 or mode mismatch; any leftover
 test path; a client whose liveness, `exe` or listener check fails; a failed data
 check in a scenario; a cleanup that aborts; any step that would require changing
 router configuration, DNS, firewall or routing.
@@ -1740,7 +1780,15 @@ Scope of this revision: code, tests and documentation in
 executed (14.7), nothing was copied to the device, no Xray was started on it and no
 router setting was read or written. `Router-verified: NO` is unchanged.
 
+> **Revision 4 note.** The WSL2 mechanism described in 14.1 and 14.3 —
+> `tools/xray/wsl-procs.sh` — was itself replaced by systemd transient units; 15 has
+> the measurement, the comparison and the plan text that applies now. Sections 14.1
+> and 14.3 are kept as the record of revision 3.
+
 ### 14.1. Finding 1 — the WSL2 cleanup signalled PIDs it had not identified
+
+> **Superseded in revision 4.** This helper has been removed; the current mechanism is
+> in 15.4. The finding, the reasoning and the cases below are the record of revision 3.
 
 The audit quoted 13.5 Phase 6:
 
@@ -1871,10 +1919,11 @@ printf '%s\n' "$PID" >"$PID_FILE"
   bounds the *steps*, not only the process; `curl --max-time` alone is no longer the
   only limit.
 
-**WSL2 side.** Each helper (HTTP, TLS masquerade, server) is started with
-`wsl-procs.sh start --timeout 180`, so the helper itself is wrapped in
-`timeout -s TERM 180` and expires even if the operator's shell disappears. The
-wrapper's first child is recorded too, so `stop` also covers the wrapped process.
+**WSL2 side.** Each helper (HTTP, TLS masquerade, server) is a transient unit with
+`RuntimeMaxSec` and `KillMode=control-group`, so it expires even when the operator's
+shell disappears and a stop takes its whole cgroup (15.4). Revision 3 wrapped the same
+three helpers in `wsl-procs.sh start --timeout 180`; the bound is the same in kind, and
+the identity is now the unit name instead of a record line.
 
 **Interruption of the controlling process.** The interrupted-session case was tested
 on the build host: a shell starts a bounded process and exits immediately; the
@@ -1914,7 +1963,9 @@ revision, and no Xray was started there.
 
 No other file changed: the device helpers `prepare.sh` and `selftest.sh` are untouched
 in this revision, and no artifact, config template or manifest was modified (14.5
-shows their checksums unchanged).
+shows their checksums unchanged). Revision 4 (15) removes `tools/xray/wsl-procs.sh`
+and `tools/xray/wsl-procs-selftest.sh`, so the rows above that describe them belong to
+revision 3.
 
 ### 14.5. Tests run for this revision
 
@@ -1941,13 +1992,15 @@ was not contacted and the router was not touched.
 | Artifact integrity | `sha256sum` of both builds | ARM64 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (30015648 B), AMD64 `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` (32260256 B), `Xray 26.11.9` — unchanged |
 | Residue | `ss -lntup`, process scan, `/tmp` scan | no test listener on 1844x/19090/19091/1080x, no test process, no `/tmp/task78*` |
 
-These are host and WSL2 results. They exercise the logic with stand-in processes and
+These are host and WSL2 results. The `wsl-procs.sh` rows are revision 3; revision 4
+runs the unit checks of 15.6 instead. They exercise the logic with stand-in processes and
 with the real AMD64 binary over loopback; they are **not** router results and do not
 establish anything about the ARM64 binary on the device.
 
 ### 14.6. What remains unverified after this revision
 
-* Execution of `wsl-procs.sh`, `prepare.sh` and `cleanup.sh` on the device: none of
+* Execution of the WSL2 helper units of 15.4, `prepare.sh` and `cleanup.sh` on the
+  device: none of
   them has been run there. `cleanup.sh`'s waits are now compatible with the image's
   `sleep`, but that is a code-level conclusion, not a run.
 * `timeout` escalation (`--kill-after`) on this busybox: not verified, therefore not
@@ -1967,3 +2020,170 @@ DNS, package or service change on OpenWrt, and no change to Windows Firewall, th
 Hyper-V firewall, `.wslconfig`, the WSL2 mode, routes or Happ in this revision. The
 network probes of Stage 2A were not repeated. Stage 2B remains a separate decision
 of the owner after this audit.
+
+## 15. Revision 4 — the WSL2 process lifecycle is systemd's
+
+Revision 3 answered the audit finding of 14.1 with an own helper,
+`tools/xray/wsl-procs.sh`: it recorded a PID, the executable path, the start time and
+a command-line hash, and stopped a process only after re-verifying all of them. It
+worked, and its self-test passed. But it re-implemented, with `/proc` and an
+escalation loop of our own, what the init system of the instance already provides.
+
+This revision asks a narrower question: does the systemd of this WSL2 instance cover
+the same requirements? It does (15.3, 15.4), so the helper and its self-test are
+removed and the plan uses the native commands. No new daemon, supervisor or process
+manager is added; there is now one mechanism fewer, not one more.
+
+### 15.1. What this instance actually provides (read-only)
+
+| Item | Measured | How |
+|---|---|---|
+| PID 1 | `systemd`, `/sbin/init` | `ps -p 1 -o pid=,comm=`, `readlink /proc/1/exe` |
+| systemd enabled for WSL | `[boot]` `systemd=true` | `cat /etc/wsl.conf` |
+| Manager state | `running` | `systemctl is-system-running` |
+| Version | `systemd 255 (255.4-1ubuntu8.19)`, `default-hierarchy=unified` | `systemctl --version` |
+| Cgroup | `cgroup2fs`; a `wsl.exe` shell itself sits in `0::/non-systemd` | `stat -fc %T /sys/fs/cgroup`, `cat /proc/self/cgroup` |
+| Tools | `/usr/bin/systemctl`, `/usr/bin/systemd-run`, `/usr/bin/systemd-analyze`, `/usr/bin/loginctl`, `/usr/bin/busctl` | `command -v` |
+| User manager | `user@1000.service` active, `XDG_RUNTIME_DIR=/run/user/1000`, system bus socket present | `systemctl is-active`, `loginctl list-sessions` |
+| Non-interactive root | **not available**: `sudo -n true` fails, a password is required | `sudo -n true` |
+
+The last row decides the design: a system-scope transient unit needs root, and root
+needs a password that an unattended scenario must not prompt for. The plan therefore
+uses `systemd-run --user`, and its units live under
+`user.slice/user-1000.slice/user@1000.service/app.slice/`.
+
+`ss` exists in WSL2 and stays in the WSL2 blocks; the device side keeps `netstat`
+(14.2). No package was installed and no WSL or Windows setting was changed.
+
+### 15.2. Sources
+
+* `systemd-run(1)` — `--unit=`, `--property=`: a command becomes a transient
+  `.service` unit that "will show up in the output of `systemctl list-units`".
+* `systemd.service(5)`, `RuntimeMaxSec=`: "if the service has been active for longer
+  than the specified time it is terminated and put into a failure state".
+* `systemd.service(5)`, `TimeoutStopSec=`: the time to wait for the service to stop,
+  after which it "will be forcibly terminated by `SIGKILL` (see `KillMode=`)".
+* `systemd.kill(5)`, `KillMode=`: `control-group` kills "all remaining processes in
+  the control group of this unit" on stop; "Defaults to `control-group`".
+* `systemd.exec(5)`, `StandardOutput=`: the `append:` form appends to a file instead
+  of truncating it.
+
+Pages read at `freedesktop.org/software/systemd/man/latest/` via `man7.org`, which
+documents systemd 262 — newer than the 255.4 installed here — so every property used
+below was also reproduced on this instance. 15.3 is the measurement, not a quotation.
+
+### 15.3. Measured behaviour on this instance
+
+| # | Probe | Result |
+|---|---|---|
+| P1 | `systemd-run --user --unit=t78-probe-a /bin/sleep 300`, then `systemctl show` | `ActiveState=active`, `MainPID=393`, `KillMode=control-group`, `ControlGroup=/user.slice/user-1000.slice/user@1000.service/app.slice/t78-probe-a.service`, `CollectMode=inactive-or-failed` |
+| P2 | unit running `sh -c 'sleep 300 & sleep 300 & wait'`, then `systemctl stop` | the cgroup held three PIDs; after the stop the unit was `inactive`/`success` and the cgroup was gone |
+| P3 | the same shape with `RuntimeMaxSec=3`, timed | unit `failed`, `Result=timeout`, `ExecMainStatus=15`, elapsed **3 s**, no process and no listener left |
+| P4 | `KillMode=control-group`, `mixed`, `process`, each stopped | 0, 0 and **2** processes left: only the cgroup modes cover the grandchildren, so `control-group` is set explicitly |
+| P5 | `stop` twice, then `stop` of a name that never existed | `0`, then `5` (`Unit … not loaded`), then `5` — no side effect in either case |
+| P6 | `systemd-run` with a name that is still loaded | refused: `Unit t78-probe-e1.service was already loaded or has a fragment file.`; after `reset-failed` the name starts again |
+| P7 | `TimeoutStopSec=5` against a process that traps `SIGTERM` | stop took **5 s**, then the cgroup was empty and `Result=timeout` |
+| P8 | `--property=StandardOutput=append:FILE` (and stderr) | both streams landed in the file |
+| P9 | default environment of a unit | `cwd=/home/user`, `PATH` includes `/usr/bin` |
+| P10 | two units named `task78-demo-*`, one `stop` call | both listed by prefix, both stopped, no process left |
+| P11 | unit started in one `wsl.exe` session, inspected from a second | still `active`, same `MainPID`, listener open; stopped from the second session, listener closed |
+| P12 | P11 with the real AMD64 `xray run -c …/vless-reality-xhttp.json` | `active`, listener on `127.0.0.1:18443`, same `MainPID` across the two sessions, stopped cleanly |
+
+### 15.4. Requirement-by-requirement comparison
+
+| # | Requirement | `wsl-procs.sh` (revision 3) | systemd transient units (revision 4) |
+|---|---|---|---|
+| 1 | Start Xray and the HTTP/TLS helpers | own `start` subcommand, `nohup`, optional `timeout` wrapper, log redirect | `systemd-run --user --unit=… --property=… -- cmd`; measured with the real `xray run`, `python3 -m http.server` and a TLS-helper-shaped unit |
+| 2 | Unique identification of a scenario | a record line per process: role, PID, exe, start epoch, argv hash, all re-checked on stop | the unit name `task78-<token>-<role>`; membership is the kernel cgroup; a duplicate name is refused (P6) |
+| 3 | 180 s runtime limit | `--timeout 180` → `timeout -s TERM 180` wrapper | `RuntimeMaxSec=` on the unit; ends the unit and its whole cgroup (P3). The client keeps its device-side 180 s bound (14.3) |
+| 4 | Correct stop after the test | `SIGTERM` → 10 s → re-verify → `SIGKILL` → 3 s, plus the wrapper's first child | `systemctl --user stop`; `KillMode=control-group` + `TimeoutStopSec=10` give the same order without our own loop (P4, P7) |
+| 5 | Safe repeated cleanup | second `stop` prints `nothing to stop`, exit 0; an empty or corrupt record aborts | second `stop` exits 5 and changes nothing (P5); the documented cleanup ignores that code and checks state; `reset-failed` frees the name for a re-run |
+| 6 | No effect on foreign processes | only recorded PIDs, only after exe/start/argv checks | only the unit's cgroup; a foreign process started in another cgroup survived a stop and kept its listener, and was then closed by its own owner |
+| 7 | Closing the controlling session | `nohup` + `timeout` keep the process, the record still identifies it | the unit belongs to `user@1000.service`: P11/P12 started it in one session, found it active and stopped it from the next. `systemd-run(1)` documents that `user@.service` ends with the last session; if that happened here, the unit and its cgroup would be terminated with it — which is not an orphan either |
+| 8 | Proof that processes and listeners are gone | `alive` per recorded PID after escalation, `FAIL` if one survived | `systemctl is-active`, `ControlGroup`, `/sys/fs/cgroup…/cgroup.procs` and `ss -lntup` on the scenario ports |
+
+What is **not** better: systemd proves which processes belong to the unit, not that the
+executable is the expected file. Neither did the helper — it compared the path, not the
+content — and the artifact's SHA-256 is checked separately in Phase 0 and again after
+the transfer, so nothing was lost here. A command line with a wrong path makes the
+unit fail at once instead of starting, which the post-start check reports as
+"not active" together with the unit's state and the log tail.
+
+Two behaviours deserve to be stated rather than assumed:
+
+* the bound for the WSL2 helpers is **600 s, not 180 s**. The 180 s budget belongs to
+  the client, which starts only after the transfer and the preparation, so helpers
+  bounded at 180 s could expire in the middle of a legitimate run. 600 s is still a
+  hard bound: a helper cannot outlive the run even if the operator disappears;
+* `RuntimeMaxSec` ends a unit in `failed` with `Result=timeout` (P3). A scenario must
+  read that state — a helper that expired must not be read as a successful one, just
+  as `timeout`'s exit status 124 on the device must not be.
+
+### 15.5. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `tools/xray/wsl-procs.sh` | **removed** | its PID record, start-time check, argv hash and escalation loop are replaced by the unit name, the cgroup and `KillMode`/`TimeoutStopSec` |
+| `tools/xray/wsl-procs-selftest.sh` | **removed** | it tested a mechanism that no longer exists |
+| `tools/xray/wsl-units-selftest.sh` | **new** | 40 assertions over the documented sequence: a real Xray unit, an HTTP helper unit, expiry, repeated cleanup, a foreign process, name reuse, several units stopped in one call, residue |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 2 and Phase 6 rewritten, stop conditions extended, notes in 12.7 and 14, section 15 added | the plan must describe the mechanism that is actually used |
+| `tools/xray/README.md` | the `wsl-procs.sh` paragraph replaced | the README is the entry point for the helpers |
+
+No device-side file changed: `prepare.sh`, `cleanup.sh`, `plan-template.txt`,
+`router-tier2/selftest.sh`, the config templates, `matrix.json` and the renderer are
+untouched by this revision.
+
+### 15.6. Checks run
+
+| Check | Command | Result |
+|---|---|---|
+| Unit lifecycle, new | `sh tools/xray/wsl-units-selftest.sh` | **40 PASS, 0 FAIL**, exit 0 |
+| — real Xray in a unit | `systemd-run … xray run -c …/vless-reality-xhttp.json` | unit active, `KillMode=control-group`, `RuntimeMaxSec=2min`, listener on `127.0.0.1:18443`, cgroup held one PID |
+| — HTTP helper in a unit | `systemd-run … python3 -m http.server 19090` | active, listener on `127.0.0.1:19090` |
+| — stop by name | two `systemctl --user stop` calls | both units inactive, both listeners gone |
+| — repeated cleanup | `stop` again (exit 5) then the documented form | nothing changed, still no listener |
+| — runtime limit | `RuntimeMaxSec=2` on a unit with a forked child | `failed`/`timeout` within 10 s, no process, no listener |
+| — foreign process | a plain background `http.server` in another cgroup | survived our stop with its listener, then closed by its owner |
+| — name reuse | start on a failed unit's name, `reset-failed`, start again | refused, then accepted and stopped |
+| — several units in one call | one `stop` with two names | both stopped |
+| — session close | unit started in one `wsl.exe` session, checked and stopped in a second | still active with the same `MainPID`, stopped cleanly (also with the real Xray) |
+| Residue | `systemctl list-units 'task78-*'`, `ss -lntH`, process scan | no self-test unit, no listener on 18443/19090/19091/19095, no leftover probe process |
+| Syntax | `sh -n` on the new script | clean |
+| Whitespace | `git diff --check` | clean |
+
+The first run of the new self-test failed 14 assertions. All fourteen were defects of
+the test itself — a `shift 3` that swallowed the command, a `stop` on an already gone
+unit asserted to exit 0, and an expected `inactive` where systemd reports `failed` —
+and each was fixed in the test before the recorded run; none of them was a defect of
+the mechanism. That run is what the 40 assertions above report.
+
+Not run in this revision, because no file they cover was touched: `router-tier2/selftest.sh`
+(device-side helpers unchanged), `verify-configs.sh` and `host-tests.sh` (no template,
+no renderer and no binary changed). Their last results stand as recorded in 14.5.
+
+### 15.7. What remains unverified
+
+* System-scope units: unusable here without an interactive password, so only the user
+  manager is exercised. If `systemd=true` were dropped from `/etc/wsl.conf`, there
+  would be no user manager and Phase 2 would stop at its preflight instead of falling
+  back silently.
+* `user@1000.service` lifetime: its termination with the last session is documented
+  upstream but did not happen in the two measured cases (P11, P12). Either behaviour
+  leaves no unmanaged process, but only the measured one is established for this
+  instance.
+* A WSL restart: transient units live in the manager's memory and disappear with it;
+  this was not measured, only the session close.
+* The real client against the router, the ARM64 binary on the device and every
+  transport: Stage 2B was not run, so all of it stays unverified — the unit mechanism
+  itself was exercised with the AMD64 binary on loopback.
+* `ss` output on this host was used only as a listener check; a socket in
+  `TIME_WAIT` is not a listener and is not treated as one.
+
+### 15.8. Stage 2B was not run
+
+No scenario was executed: no Xray on the device, nothing copied to it, no `prepare.sh`
+or `cleanup.sh` run there, no UCI, firewall, routing, DNS, package or service change
+on OpenWrt, and no change to Windows Firewall, the Hyper-V firewall, `.wslconfig`, the
+WSL2 mode, routes or Happ. The router was not contacted; the network probes of Stage
+2A were not repeated. `Router-verified: NO` is unchanged, and Stage 2B remains a
+separate decision of the owner.

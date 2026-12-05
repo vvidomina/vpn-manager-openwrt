@@ -188,17 +188,23 @@ interface (`SERVER_ADDR=<addr>`) and re-checks it before each scenario with
 `--expect ADDR`, so a stale value is never passed to the device. That helper runs
 in WSL2; the device has no `wsl.exe`.
 
-Every WSL2-side process of a scenario is started and stopped through
-`wsl-procs.sh`, never by name pattern. `start` records the executable path, the
-start time and the sha256 of the command line; `stop` re-checks all three before it
-signals anything, then `SIGTERM` → bounded wait → re-check → `SIGKILL` only for a
-process whose identity still matches. A PID that has been reused, an executable
-that differs or a start time that does not match makes `stop` refuse with `ABORT`
-and signal nothing, so a foreign process is never touched. `--timeout N` runs the
-process under `timeout -s TERM N`, so it ends at its deadline even when the
-controlling shell is already gone. `wsl-procs-selftest.sh` demonstrates these cases
-on the build host. On the device the equivalent bound is `setsid timeout -s TERM
-180`, and the recorded PID is the client's own, because `cleanup.sh` confirms
+Every WSL2-side process of a scenario runs as its own systemd transient unit,
+`task78-<token>-<role>`, started with
+`systemd-run --user --unit=… --property=KillMode=control-group --property=RuntimeMaxSec=…
+--property=TimeoutStopSec=10` and stopped with `systemctl --user stop <unit>`. The unit
+name is the identity: systemd puts every process of the unit into one cgroup, and
+`KillMode=control-group` (the default, set explicitly) makes a stop or an expiry take
+that whole cgroup — including a child the helper forked — so no PID, start time or
+command-line hash has to be tracked, and no process is ever selected by name pattern.
+A unit that has already gone makes `systemctl stop` exit 5; the documented cleanup
+tolerates that and then checks the state — active state, `ControlGroup` and the
+listening sockets — instead of trusting an exit code, and it lists any remaining
+`task78-*` unit so a mistyped token cannot look like a clean run. The units live in the
+user manager: a unit started in one `wsl.exe` session was still active with the same
+main PID, and still stoppable, in the next (`analysis/78-xray-build-integration.md`
+§15.3). `wsl-units-selftest.sh` runs the whole sequence on the build host with the real
+AMD64 binary, without a router. On the device the equivalent bound is `setsid timeout
+-s TERM 180`, and the recorded PID is the client's own, because `cleanup.sh` confirms
 identity by the resolved executable path.
 
 Reachability from the device needs the Hyper-V firewall of the WSL VM to accept
