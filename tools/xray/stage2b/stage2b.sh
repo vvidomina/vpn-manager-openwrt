@@ -15,6 +15,10 @@
 #   stage2b.sh status
 set -u -o pipefail
 
+# Git Bash would otherwise rewrite the absolute WSL2 paths in these arguments
+# into Windows paths before wsl.exe sees them.
+export MSYS2_ARG_CONV_EXCL='*'
+
 REPO=$(cd "$(dirname "$0")/../../.." && pwd)
 OUT="$REPO/.task78-2b/out"
 RUNLOG="$OUT/run.log"
@@ -24,7 +28,7 @@ WSL_SIDE="$WSL_REPO/tools/xray/stage2b/wsl-side.sh"
 WSL_DIAG=${WSL_DIAG:-/home/user/work/task78-stage2b}
 DEV=${DEV:-ax3000t}
 ARM64_SHA256_EXPECTED=1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca
-PAYLOAD="$WSL_DIAG/payload.sha256"
+PAYLOAD="$OUT/payload.sha256"
 APPROVAL='message "task78 stage 2b controlled xray run"'
 BUDGET=180
 
@@ -71,6 +75,7 @@ cmd_preflight() {
 
 	wslrun preflight >"$OUT/preflight-wsl.txt" 2>&1
 	local rc=$?
+
 	echo >>"$RUNLOG"
 	cat "$OUT/preflight-wsl.txt" | tee -a "$RUNLOG"
 	[ "$rc" -eq 0 ] || die "WSL2 preflight failed (see preflight-wsl.txt)"

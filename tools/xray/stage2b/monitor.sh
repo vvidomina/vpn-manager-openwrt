@@ -3,13 +3,22 @@
 # transient unit, never on the device, so it survives whatever the scenario does
 # to its own processes and keeps its log on the build host.
 #
-# It is read-only towards the device: `ping`, a TCP connect to port 22 and, once
-# per ~30 s, a single SSH sample (`boot_id`, uptime, load, MemAvailable) plus a
-# `logread` snapshot. It never changes device state and never restarts anything.
+# Every INTERVAL seconds it checks the router itself from outside:
+#   * ICMP to the router and a TCP connect to its SSH port — reachability and the
+#     administrative path;
+#   * once per SAMPLE_EVERY iterations, one SSH sample: boot_id, uptime, load,
+#     MemAvailable, WAN `up`, a ping to 1.1.1.1 from the device and a DNS query
+#     against the device's own resolver. Those are the signals that matter for the
+#     router's clients, and the build host cannot measure them: it has no
+#     dig/nslookup, and its own default route goes through the host tunnel rather
+#     than through this router.
+#   * once per LOGREAD_EVERY iterations, a `logread` snapshot to a file, so that
+#     pre-crash device logs are already on the build host.
 #
-# The loop ends when <diag>/STOP exists or when the unit's RuntimeMaxSec fires.
-# Every line is timestamped and appended to the unit's log file, which lives
-# outside /tmp on the build host.
+# Everything it runs on the device is read-only. It never changes device state
+# and never restarts anything. The loop ends when <diag>/STOP exists or when the
+# unit's RuntimeMaxSec fires; an unexpected boot_id change writes
+# <diag>/REBOOT-DETECTED, which the orchestrator treats as a stop condition.
 set -u
 
 DIAG=${DIAG:-/home/user/work/task78-stage2b}
@@ -26,33 +35,37 @@ STOPFILE="$DIAG/STOP"
 BOOTFILE="$DIAG/boot-id"
 REBOOTFILE="$DIAG/REBOOT-DETECTED"
 
-# The device is reachable only through the Windows SSH client: the WSL2 side has
-# no key and must not get a copy of one.
+ssh_device() {
+	timeout 25 "$SSH_EXE" -o BatchMode=yes -o ConnectTimeout=5 \
+		-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KH" \
+		-i "$SSH_ID" "root@$ROUTER" sh -s
+}
+
+# One line, so a single log line carries the whole device picture.
 remote_sample() {
-	printf '%s\n' \
-		'cat /proc/sys/kernel/random/boot_id' \
-		'cut -d" " -f1 /proc/uptime' \
-		'cat /proc/loadavg' \
-		'awk "/^MemAvailable:/ {print \$2}" /proc/meminfo' \
-		'echo sample-end' |
-		timeout 15 "$SSH_EXE" -o BatchMode=yes -o ConnectTimeout=5 \
-			-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KH" \
-			-i "$SSH_ID" "root@$ROUTER" sh -s 2>&1
+	ssh_device 2>&1 <<'EOS'
+b=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+u=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+l=$(cut -d' ' -f1 /proc/loadavg 2>/dev/null)
+m=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null)
+w=$(ubus call network.interface.wan status 2>/dev/null | grep -c '"up": true')
+wp=no; ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1 && wp=yes
+d=no; nslookup openwrt.org 127.0.0.1 >/dev/null 2>&1 && d=yes
+x=$(for p in /proc/[0-9]*; do [ "$(cat "$p/comm" 2>/dev/null)" = xray ] && echo yes; done | head -1)
+echo "boot=$b uptime=$u load=$l mem=$m wan_up=$w wanping=$wp dns=$d xray=${x:-no}"
+EOS
 }
 
 snapshot_logs() {
 	ts=$(date -u +%Y%m%dT%H%M%SZ)
-	printf '%s\n' 'logread -l 400' |
-		timeout 15 "$SSH_EXE" -o BatchMode=yes -o ConnectTimeout=5 \
-			-o StrictHostKeyChecking=yes -o UserKnownHostsFile="$SSH_KH" \
-			-i "$SSH_ID" "root@$ROUTER" sh -s \
-			>"$DIAG/logs/logread-$ts.log" 2>&1 ||
+	printf '%s\n' 'logread -l 400' | ssh_device >"$DIAG/logs/logread-$ts.log" 2>&1 ||
 		echo "monitor: logread snapshot $ts failed"
 }
 
 echo "monitor: start pid=$$ interval=${INTERVAL}s router=$ROUTER"
 prev_boot=""
 prev_state=""
+prev_sample=""
 i=0
 started=$(date +%s)
 
@@ -71,16 +84,10 @@ while :; do
 	ssh_ok=no
 	timeout 3 bash -c "exec 3<>/dev/tcp/$ROUTER/22" >/dev/null 2>&1 && ssh_ok=yes
 
-	dns_ok=no
-	timeout 6 dig +short +time=2 +tries=1 "@$ROUTER" openwrt.org >/dev/null 2>&1 && dns_ok=yes
-
-	inet_ok=no
-	ping -c 1 -W 2 1.1.1.1 >/dev/null 2>&1 && inet_ok=yes
-
-	state="$ping_ok/$ssh_ok/$dns_ok/$inet_ok"
-	echo "$ts alive ping=$ping_ok ssh22=$ssh_ok dns=$dns_ok inet=$inet_ok"
+	state="ping=$ping_ok ssh22=$ssh_ok"
+	echo "$ts alive $state"
 	if [ -n "$prev_state" ] && [ "$state" != "$prev_state" ]; then
-		echo "$ts CHANGE state $prev_state -> $state"
+		echo "$ts CHANGE reachability $prev_state -> $state"
 	fi
 	prev_state=$state
 	printf '%s %s\n' "$(date +%s)" "$state" >"$DIAG/monitor.heartbeat"
@@ -88,14 +95,16 @@ while :; do
 	if [ $((i % SAMPLE_EVERY)) -eq 0 ]; then
 		out=$(remote_sample)
 		rc=$?
-		boot=$(printf '%s\n' "$out" | sed -n '1p')
-		if [ "$rc" -ne 0 ] || [ -z "$boot" ]; then
-			echo "$ts ssh-sample failed rc=$rc: $(printf '%s' "$out" | tr '\n' ' ')"
+		boot=$(printf '%s\n' "$out" | sed -n 's/.*boot=\([^ ]*\).*/\1/p')
+		if [ "$rc" -ne 0 ] || [ -z "$boot" ] || [ "$boot" = "boot=" ]; then
+			echo "$ts ssh-sample FAILED rc=$rc: $(printf '%s' "$out" | tr '\n' ' ')"
 		else
-			uptime=$(printf '%s\n' "$out" | sed -n '2p')
-			load=$(printf '%s\n' "$out" | sed -n '3p')
-			mem=$(printf '%s\n' "$out" | sed -n '4p')
-			echo "$ts ssh-sample boot=$boot uptime=$uptime load=${load%% *} mem=$mem"
+			echo "$ts ssh-sample $out"
+			sig=$(printf '%s' "$out" | sed -n 's/.*\(wan_up=[^ ]* wanping=[^ ]* dns=[^ ]*\).*/\1/p')
+			if [ -n "$prev_sample" ] && [ "$sig" != "$prev_sample" ]; then
+				echo "$ts CHANGE device state: was [$prev_sample] now [$sig]"
+			fi
+			prev_sample=$sig
 			if [ -n "$prev_boot" ] && [ "$boot" != "$prev_boot" ]; then
 				echo "$ts REBOOT DETECTED previous=$prev_boot current=$boot"
 				printf 'previous=%s\ncurrent=%s\nat=%s\n' \
