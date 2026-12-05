@@ -1823,8 +1823,9 @@ image rather than against a desktop distribution:
 | 5, data check | `curl` (`--socks5-hostname`), `sha256sum`, `date` | yes |
 | 6, cleanup | `cleanup.sh` (13.8: `ls -ld`, `[ -O ]`, `netstat`), `rm` | yes |
 
-Not used anywhere on the device, because absent: `ss`, `nohup`, `stat`, `od`,
-`getconf`, `python3`, `openssl`, `tftp`, `tcpdump`. Listening sockets on the device
+Not used anywhere on the device, because absent (each verified by `command -v` in
+12.5, 13.8 or the probe of 14.3): `ss`, `nohup`, `stat`, `od`, `getconf`, `python3`,
+`openssl`, `tftp`. Listening sockets on the device
 are read with `netstat -lnt` / `netstat -lntu` throughout; `ss` is used only in the
 WSL2 block, where `netstat` is the tool that is missing. No package is installed and
 no OpenWrt setting is changed to make a tool available.
