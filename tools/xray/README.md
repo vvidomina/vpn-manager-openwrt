@@ -203,7 +203,9 @@ listening sockets — instead of trusting an exit code, and it lists any remaini
 user manager: a unit started in one `wsl.exe` session was still active with the same
 main PID, and still stoppable, in the next (`analysis/78-xray-build-integration.md`
 §15.3). `wsl-units-selftest.sh` runs the whole sequence on the build host with the real
-AMD64 binary, without a router. On the device the equivalent bound is `setsid timeout
+AMD64 binary, without a router. `wsl-cleanup-selftest.sh` runs the Phase 6 cleanup block itself, extracted
+from the report, against prepared units, failing `ss`/`systemctl` stand-ins and
+both this scenario's and another scenario's Xray process. On the device the equivalent bound is `setsid timeout
 -s TERM 180`, and the recorded PID is the client's own, because `cleanup.sh` confirms
 identity by the resolved executable path.
 

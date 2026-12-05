@@ -1479,10 +1479,11 @@ nothing and would bypass the tunnel.
 
 ### 13.5. Stage 2B run sequence (not executed)
 
-> Phases 2 and 6 are the revision-5 text: the WSL2 helpers run as systemd
-> transient units, a helper that does not stay active aborts the scenario, and
-> cleanup fails closed. The unit mechanism and its measurement are in 15; the
-> fail-closed corrections are in 16.
+> Phases 0, 2 and 6 are the revision-6 text: the scenario's server port is an
+> explicit validated number, the helpers run as systemd transient units, a helper
+> that does not stay active aborts the scenario, and cleanup verifies its own
+> checks fail-closed. The unit mechanism is in 15, the abort in 16 and the
+> verification corrections in 17.
 
 Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
 18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
@@ -1495,6 +1496,14 @@ WORK=/home/user/work/task78-stage2a
 REPO=/home/user/work/vpn-manager-openwrt
 SERVER_ADDR=$(sh "$REPO/tools/xray/preflight-wsl.sh" | sed -n 's/^SERVER_ADDR=//p')
 echo "server address: $SERVER_ADDR"
+SERVER_PORT=<scenario server port from matrix.json>   # e.g. 18443 for vless-reality-xhttp
+# The scenario port is a number, never a placeholder: it is defined once per scenario
+# here and used unchanged by Phase 2 (listener diagnostic) and Phase 6 (verification).
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
 python3 "$REPO/tools/xray/render-configs.py" --work-dir "$WORK" \
   --xray /home/user/work/task78-work/build/wsl2-amd64/xray \
   --templates "$REPO/tools/xray/configs" \
@@ -1538,9 +1547,17 @@ scripts counts seconds (`sleep 1`) and no fractional sleep remains.
 # Run in WSL2
 WORK=/home/user/work/task78-stage2a
 TOKEN=task78a
+SERVER_PORT=<scenario port>        # the scenario's own server port, from matrix.json
 mkdir -p "$WORK/logs"
 systemctl --user is-system-running          # must print `running`; stop the run otherwise
 sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still match
+# The port is a number, never a placeholder: an empty or non-numeric value would turn the
+# listener patterns below into a wildcard, so it is validated before anything starts.
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
 # One transient unit per role: the unit name task78-<token>-<role> is the identity, so
 # there is no PID record. KillMode=control-group (the default, set explicitly) makes a
 # stop or an expiry take the whole cgroup, children included. RuntimeMaxSec is the hard
@@ -1599,7 +1616,7 @@ for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
   systemctl --user is-active --quiet "task78-$TOKEN-$role" ||
     scenario_abort "unit task78-$TOKEN-$role is not active; scenario aborted before any router-side step"
 done
-ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
+ss -lntup | grep -E ":($SERVER_PORT|19090|19091)\b"   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
 # `ss` is used here only: this block runs in WSL2, where it exists. The device side
 # of the same plan uses `netstat` exclusively.
 ```
@@ -1706,67 +1723,158 @@ netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test 
 # gone makes `systemctl stop` exit 5 ("not loaded"); that is tolerated here, and the state
 # is checked instead of the exit code. Only units of task78-$TOKEN are ever named, so a
 # cleanup never touches another scenario.
+#
+# Every check below is fail-closed: a failed command, a state field that is not there, a
+# port value that is not a number or an unreadable cgroup is a cleanup failure. None of
+# them is allowed to look like an empty result and pass as "nothing left".
+WORK=/home/user/work/task78-stage2a
+TOKEN=task78a
+SERVER_PORT=<scenario port>        # the scenario's own server port, from matrix.json
+SERVER_CFG="$WORK/configs/server/<scenario>.json"
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray
+CGROUP_ROOT=${CGROUP_ROOT:-/sys/fs/cgroup}   # overridden by the self-test only
+
+case "$SERVER_PORT" in
+'' | *[!0-9]*) echo "FAIL: SERVER_PORT '$SERVER_PORT' is not a decimal port" >&2; exit 1 ;;
+esac
+{ [ "$SERVER_PORT" -ge 1 ] && [ "$SERVER_PORT" -le 65535 ]; } ||
+  { echo "FAIL: SERVER_PORT $SERVER_PORT is outside 1-65535" >&2; exit 1; }
+command -v ss >/dev/null 2>&1 || { echo "FAIL: ss is not available" >&2; exit 1; }
+
 for role in http masq server; do
   systemctl --user stop "task78-$TOKEN-$role" 2>/dev/null || true
 done
 
 fail=0
-# 1. No unit of this scenario is active, activating, deactivating or reloading, and its
-#    cgroup is gone or empty. A successful `stop` is not accepted as proof on its own.
-for role in http masq server; do
-  u="task78-$TOKEN-$role"
-  st=$(systemctl --user show "$u" -p ActiveState --value 2>/dev/null)
-  case "$st" in
+
+# 1. A unit of this token is either gone with its absence confirmed by systemd, or loaded
+#    and neither active nor activating. A failed `systemctl show`, a missing field or a
+#    LoadState/ActiveState this plan does not expect is a failure, not an empty answer.
+verify_unit() {
+  u=$1
+  out=$(systemctl --user show "$u" -p LoadState -p ActiveState -p ControlGroup 2>&1)
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    echo "FAIL: systemctl show $u exited $rc: $out" >&2
+    fail=1
+    return
+  fi
+  load=$(printf '%s\n' "$out" | sed -n 's/^LoadState=//p')
+  state=$(printf '%s\n' "$out" | sed -n 's/^ActiveState=//p')
+  cg=$(printf '%s\n' "$out" | sed -n 's/^ControlGroup=//p')
+  if [ -z "$load" ] || [ -z "$state" ]; then
+    echo "FAIL: systemctl show $u returned no LoadState/ActiveState: $out" >&2
+    fail=1
+    return
+  fi
+  case "$load" in
+  not-found) return 0 ;;   # absence is positively confirmed by systemd
+  loaded) ;;
+  *)
+    echo "FAIL: unit $u has LoadState=$load" >&2
+    fail=1
+    return
+    ;;
+  esac
+  case "$state" in
   active | activating | deactivating | reloading)
-    echo "FAIL: $u is still $st" >&2
+    echo "FAIL: unit $u is still $state" >&2
+    fail=1
+    ;;
+  inactive | failed) ;;
+  *)
+    echo "FAIL: unit $u has ActiveState=$state" >&2
     fail=1
     ;;
   esac
-  cg=$(systemctl --user show "$u" -p ControlGroup --value 2>/dev/null)
-  if [ -n "$cg" ] && [ -d "/sys/fs/cgroup$cg" ]; then
-    procs=$(tr '\n' ' ' <"/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null)
-    [ -z "$procs" ] || {
-      echo "FAIL: the cgroup of $u still holds:$procs" >&2
-      fail=1
-    }
+  # A loaded unit may keep its cgroup for a moment: the path must be readable and hold no
+  # process. An empty ControlGroup means systemd already released it.
+  [ -n "$cg" ] || return 0
+  [ -d "$CGROUP_ROOT$cg" ] || return 0
+  if [ ! -r "$CGROUP_ROOT$cg/cgroup.procs" ]; then
+    echo "FAIL: $CGROUP_ROOT$cg/cgroup.procs is not readable" >&2
+    fail=1
+    return
   fi
-done
-
-# 2. No listener of this scenario is left on its own server port or on the two helper
-#    ports. The documented socket filter is used instead of a column position, so the
-#    check does not depend on the output format: it covers the TCP transports and
-#    Hysteria's UDP port alike, and an empty result is the only passing outcome.
-for p in "<server port>" 19090 19091; do
-  [ -z "$(ss -lntuH "sport = :$p" 2>/dev/null)" ] || {
-    echo "FAIL: port $p still has a listener" >&2
+  procs=$(tr '\n' ' ' <"$CGROUP_ROOT$cg/cgroup.procs" 2>/dev/null)
+  if [ $? -ne 0 ]; then
+    echo "FAIL: cannot read $CGROUP_ROOT$cg/cgroup.procs" >&2
+    fail=1
+    return
+  fi
+  [ -z "$procs" ] || {
+    echo "FAIL: the cgroup of $u still holds:$procs" >&2
     fail=1
   }
-done
-
-# 3. No process of this scenario is left. Read-only scan: nothing is signalled and no PID
-#    is taken on trust. A process counts when its kernel-resolved executable is the
-#    scenario's Xray binary, or when its command line is one of the scenario's helpers;
-#    the checking shell and its parent are excluded because they carry these words.
-XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray
-left=""
-for proc in /proc/[0-9]*; do
-  pid=${proc#/proc/}
-  [ "$pid" = "$$" ] && continue
-  [ "$pid" = "$PPID" ] && continue
-  exe=$(readlink "$proc/exe" 2>/dev/null) || continue
-  if [ "$exe" = "$XRAY" ]; then
-    left="$left $pid"
-    continue
-  fi
-  cmd=$(tr '\0' ' ' <"$proc/cmdline" 2>/dev/null) || continue
-  case "$cmd" in
-  *"http.server 19090"* | *"tls-masquerade.py 19091"*) left="$left $pid" ;;
-  esac
-done
-[ -z "$left" ] || {
-  echo "FAIL: process(es) of this scenario are still running:$left" >&2
-  fail=1
 }
+
+# 2. No listener on the scenario's own server port or on the two helper ports, TCP and
+#    UDP alike. `ss` reports an unusable filter on stderr and still exits 0, so its stderr
+#    and its status are both checked: a broken check must fail the cleanup instead of
+#    looking like a free port.
+verify_port() {
+  p=$1
+  err=$(mktemp) || {
+    echo "FAIL: cannot create a temporary file for the ss error output" >&2
+    fail=1
+    return
+  }
+  out=$(ss -lntuH "sport = :$p" 2>"$err")
+  rc=$?
+  errtext=$(cat "$err" 2>/dev/null)
+  rm -f "$err"
+  if [ "$rc" -ne 0 ] || [ -n "$errtext" ]; then
+    echo "FAIL: ss could not check port $p (exit $rc): $errtext" >&2
+    fail=1
+    return
+  fi
+  [ -z "$out" ] || {
+    echo "FAIL: port $p still has a listener: $out" >&2
+    fail=1
+  }
+}
+
+# 3. No Xray process of this scenario. The identity is this scenario's own config path as
+#    an argument plus the kernel-resolved executable: another scenario runs the same
+#    binary with another config and is not attributed here. The scan is read-only and
+#    signals nothing. A process that carries this config but is not that binary cannot be
+#    attributed either way and fails the verification instead of being ignored.
+verify_xray() {
+  left=""
+  for proc in /proc/[0-9]*; do
+    pid=${proc#/proc/}
+    [ "$pid" = "$$" ] && continue
+    [ "$pid" = "$PPID" ] && continue
+    exe=$(readlink "$proc/exe" 2>/dev/null)
+    cmd=$(tr '\0' '\n' <"$proc/cmdline" 2>/dev/null)
+    cmd_ok=$?
+    if [ "$exe" = "$XRAY" ]; then
+      if [ "$cmd_ok" -ne 0 ]; then
+        echo "FAIL: cannot read the command line of pid $pid running $XRAY; identity unverified" >&2
+        fail=1
+        continue
+      fi
+      printf '%s\n' "$cmd" | grep -qxF -- "$SERVER_CFG" && left="$left $pid"
+      continue
+    fi
+    if [ "$cmd_ok" -eq 0 ] && printf '%s\n' "$cmd" | grep -qxF -- "$SERVER_CFG"; then
+      echo "FAIL: pid $pid ($exe) runs with $SERVER_CFG but is not $XRAY; identity unverified" >&2
+      fail=1
+    fi
+  done
+  [ -z "$left" ] || {
+    echo "FAIL: the Xray process of this scenario is still running:$left" >&2
+    fail=1
+  }
+}
+
+for role in http masq server; do
+  verify_unit "task78-$TOKEN-$role"
+done
+for p in "$SERVER_PORT" 19090 19091; do
+  verify_port "$p"
+done
+verify_xray
 
 # 4. Units of other scenarios are reported, never stopped: a leftover of another token is
 #    the operator's to resolve, and its presence does not make this cleanup fail.
@@ -1777,7 +1885,7 @@ systemctl --user list-units 'task78-*' --all --no-legend --plain
   exit 1
 }
 systemctl --user reset-failed "task78-$TOKEN-*" 2>/dev/null || true   # free the names for a re-run
-echo "cleanup verified: no unit, cgroup, listener or process of task78-$TOKEN remains"
+echo "cleanup verified: no unit, cgroup, listener or Xray process of task78-$TOKEN remains"
 ```
 
 **Stop conditions**: the WSL2 user manager does not report `running`; a helper unit
@@ -2397,6 +2505,141 @@ Everything ran in WSL2 on loopback; the router was not contacted.
   real AMD64 binary and a real helper, not on the router and not as Stage 2B.
 
 ### 16.7. Stage 2B was not run
+
+No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh` or
+`cleanup.sh` ran on the router, and no OpenWrt, UCI, firewall, routing, DNS, package or
+service setting was read or changed. Windows Firewall, the Hyper-V firewall,
+`.wslconfig`, the WSL2 mode, routes and Happ were not touched, and the Stage 2A network
+probes were not repeated. `Router-verified: NO` is unchanged.
+
+## 17. Revision 6 — explicit inputs, scenario-scoped identity, fail-closed state
+
+Three defects of the revision-5 cleanup block are corrected here, all of the same
+kind: a check could return an empty answer and the block read that as success.
+
+### 17.1. The scenario port is a validated number
+
+Revision 5 left the literal `"<server port>"` in the port loop. A placeholder is not a
+number, and the loop redirected `ss`'s stderr to `/dev/null`, so the check could not
+tell a broken filter from a free port: with an unusable filter this `ss` prints its
+error on stderr and **still exits 0**, which the loop read as "no listener" (measured:
+`ss -lntuH "sport = :abc"` → exit `0`, `Error: "abc" does not look like a port.` on
+stderr, nothing on stdout).
+
+The port is now defined once per scenario in Phase 0, as `SERVER_PORT`, validated as a
+decimal in 1–65535, and used unchanged by the Phase 2 listener diagnostic and by the
+Phase 6 verification. Phase 2 and Phase 6 each validate it again before using it, so
+either block is safe to run on its own; a non-numeric or out-of-range value exits
+immediately and no unit is created. The block no longer contains a placeholder in the
+loop: it reads `SERVER_PORT`, `19090` and `19091`, always all three.
+
+`verify_port` now separates the streams: `ss`'s stderr goes to a temporary file, its
+exit status is checked, and any stderr output is a failure. A failed invocation, an
+unusable filter and a real listener are three different messages, and none of them can
+be mistaken for a free port. `command -v ss` is checked before the loop, and a check
+whose temporary file cannot be created fails instead of being skipped. TCP and UDP
+stay covered because the same socket filter is applied to both families.
+
+### 17.2. The Xray process is identified by the scenario
+
+Revision 5 attributed every process whose resolved executable was the shared AMD64
+binary. Two scenarios use the same binary, and any unrelated `xray` process would have
+been reported as this scenario's — and, worse, would have failed a cleanup that had
+actually succeeded.
+
+The identity is now the pair: the kernel-resolved executable **and** this scenario's
+own config path as one whole argument of the command line. The command line is read
+NUL-separated and matched with `grep -qxF` against `$WORK/configs/server/<scenario>.json`,
+so another scenario, which runs the same binary with another config, is not attributed
+here. The scan is read-only: nothing is signalled and no PID is taken on trust.
+
+A process that carries this scenario's config but is not the Xray binary (a wrapper, a
+copy, something else started with the path) cannot be attributed either way. That is
+reported as `identity unverified` and fails the cleanup rather than being ignored, and
+a process whose command line cannot be read while it runs the binary fails the same
+way. The cgroup verification of the three helper units is unchanged.
+
+### 17.3. systemd state is read fail-closed
+
+Revision 5 called `systemctl show … --value` with `2>/dev/null` and treated an empty
+result as "nothing left". A bus failure, a permission problem or a malformed answer
+would have looked exactly like a clean unit.
+
+`verify_unit` now runs one `systemctl show` per unit with stdout and stderr captured,
+and checks its exit status before parsing. `LoadState` and `ActiveState` must both be
+present; a missing field is a failure. `LoadState=not-found` is the only accepted form
+of absence, and it is what systemd really reports for a unit that does not exist (exit
+0, `LoadState=not-found`, `ActiveState=inactive`, empty `ControlGroup` — measured, and
+asserted by the self-test). A loaded unit must be `inactive` or `failed`; `active`,
+`activating`, `deactivating`, `reloading` or any value this plan does not expect fails.
+A non-empty `ControlGroup` must resolve to a readable `cgroup.procs` with no process in
+it; an unreadable file, an unreadable directory or an empty answer from a failed read is
+a failure, never an empty cgroup.
+
+The block reads the cgroup root as `${CGROUP_ROOT:-/sys/fs/cgroup}`. The plan never
+sets it; the self-test does, because a `cgroup.procs` cannot be made unreadable without
+root and that branch has to be exercised somewhere.
+
+### 17.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 0, Phase 2 and Phase 6 replaced; header note updated; section 17 added | the plan must check its inputs instead of trusting a placeholder and must not read an empty answer as success |
+| `tools/xray/wsl-cleanup-selftest.sh` | **new** | the Phase 6 block is extracted from the report and exercised against prepared units, broken `ss`/`systemctl` stand-ins, and both a scenario's own and another scenario's Xray |
+| `tools/xray/README.md` | one sentence on the new self-test | the helper list must name it |
+
+Nothing else changed: the systemd architecture, the abort path of revision 5, AGENTS.md,
+`wsl-units-selftest.sh`, the device helpers, config templates, renderer, `matrix.json`
+and the binaries are untouched.
+
+### 17.5. Checks run for this revision
+
+`sh tools/xray/wsl-cleanup-selftest.sh` — **43 PASS, 0 FAIL**, exit 0. The script
+extracts the Phase 6 fence from the report, substitutes the token, the work directory,
+the scenario, its port and the binary path, verifies that no placeholder survived,
+runs `sh -n` on the result and then executes that exact text in each case.
+
+| Case | What was prepared | Result |
+|---|---|---|
+| C1/C8 | no unit, no listener; an absent unit confirmed as `LoadState=not-found` | exit 0, `cleanup verified` |
+| C2 | TCP listener on the scenario port | exit 1, `port 18443 still has a listener` |
+| C3 | UDP listener on the same port | exit 1, same message |
+| C4 | `ss` shim that fails | exit 1, `ss could not check port` |
+| C5 | the scenario's own `xray run -c …/<scenario>.json` | exit 1, `the Xray process of this scenario is still running` |
+| C6 | another scenario's `xray run` with the same binary | exit 0 — not attributed to this token |
+| C7 | `sh -c 'sleep 60' <scenario config>` (config, wrong executable) | exit 1, `identity unverified` |
+| C9 | `systemctl` shim whose `show` fails | exit 1, `systemctl show … exited 1` |
+| C10 | `systemctl` shim returning only `LoadState=loaded` | exit 1, `returned no LoadState/ActiveState` |
+| C11 | `ControlGroup` pointing at a `cgroup.procs` with mode 000 | exit 1, `is not readable` |
+| C12 | three running units, then a second run | exit 0 twice, all units inactive |
+| C13 | another token's unit and an unrelated listener on 19095 | exit 0 for this token, both left untouched |
+| Residue | — | no `task78-*` unit, ports 18443/19090/19091/19095 free |
+
+The Phase 2 block was checked separately, because it changed too: a non-numeric
+`SERVER_PORT` is refused before any unit is created (exit 1, `is not a decimal port`,
+no unit listed), and a helper that cannot bind still aborts the scenario (exit 3,
+`is not active`, the other two units stopped, the command after the block not run).
+`sh -n` on the new script and on the extracted block, and `git diff --check`, are clean.
+
+### 17.6. What remains limited
+
+* The self-test needs the AMD64 binary and the rendered server configs; without them it
+  stops with a message instead of reporting a pass, but it cannot then check the
+  process cases.
+* The process scan is same-user: a process outside this user's `/proc` permissions is
+  not examined. For an Xray owned by root the scan would not see it and the cgroup check
+  would not cover it either; the plan runs the helpers as this user.
+* A process can exit between the `readlink` and the `cmdline` read; that is treated as
+  "gone" only when the command line is unreadable as well, which is the behaviour of a
+  process that no longer exists.
+* The port check covers the scenario's own server port and the two helper ports, not
+  every port on the host. A helper that bound another port would be caught by its unit's
+  cgroup, not here.
+* `CGROUP_ROOT` exists so that the unreadable-cgroup branch can be tested; a real run
+  uses `/sys/fs/cgroup` and never sets it.
+* All of this ran in WSL2 on loopback. Nothing was executed on the router.
+
+### 17.7. Stage 2B was not run
 
 No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh` or
 `cleanup.sh` ran on the router, and no OpenWrt, UCI, firewall, routing, DNS, package or
