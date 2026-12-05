@@ -32,8 +32,10 @@
 set -eu
 
 OWNER_TAG="task78-owner-v1"
-TERM_WAIT=50   # 50 x 0.2 s = 10 s for SIGTERM before escalating
-KILL_WAIT=15   # 15 x 0.2 s = 3 s after SIGKILL
+# The device's sleep accepts whole seconds only (`sleep 0.2` is rejected there),
+# so the waits count seconds and use `sleep 1`.
+TERM_WAIT=10   # seconds to wait after SIGTERM before escalating
+KILL_WAIT=3    # seconds to wait after SIGKILL
 
 fail() {
 	echo "FAIL: $*" >&2
@@ -192,7 +194,7 @@ if [ -n "$ours" ]; then
 		remaining=$(scan)
 		[ -z "$remaining" ] && break
 		i=$((i + 1))
-		sleep 0.2
+		sleep 1
 	done
 	remaining=$(scan)
 	if [ -n "$remaining" ]; then
@@ -207,7 +209,7 @@ if [ -n "$ours" ]; then
 			remaining=$(scan)
 			[ -z "$remaining" ] && break
 			i=$((i + 1))
-			sleep 0.2
+			sleep 1
 		done
 	fi
 fi

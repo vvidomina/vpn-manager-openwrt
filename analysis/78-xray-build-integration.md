@@ -828,6 +828,10 @@ inline certificate, checksum) works end to end, which is the part the host can t
 
 ### 11.7. Stage 2B plan (not executed, awaiting approval)
 
+> **Superseded** by 12.7, 13.5 and 14.1–14.3. Kept as history: its `ss` listener
+> checks, its `nohup` launches and its `$WORK/logs/pids` cleanup are not part of the
+> current plan.
+
 **Superseded by 12.7.** Kept as the record of the previous run.
 
 The plan covers all 7 mandatory scenarios. Per scenario: server port, client SOCKS
@@ -1219,6 +1223,12 @@ unchanged and is still covered by the helper self-test.
 
 ### 12.7 Stage 2B plan, revision 2 (not executed)
 
+> **Superseded** by 13.5 as amended in 14.1–14.3. Kept as history: this revision still
+> used `ss` on the device, `nohup` for the WSL2 helpers and a `pids` file whose PIDs
+> were killed after a re-check that was never implemented. The current plan uses
+> `netstat` on the device, `setsid` + `timeout -s TERM 180` for the client and
+> `wsl-procs.sh` for the WSL2 side.
+
 **Superseded by 13.5.** Kept as the record of the previous revision; the plan
 that applies is 13.5.
 
@@ -1469,6 +1479,10 @@ nothing and would bypass the tunnel.
 
 ### 13.5. Stage 2B run sequence (not executed)
 
+> Phase 2, 4, 5 and 6 below are the revision-3 text: the WSL2 helpers are started and
+> stopped through `wsl-procs.sh`, and the client runs under a hard 180 s bound. See
+> 14.1–14.3 for what changed and why.
+
 Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
 18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
 
@@ -1500,30 +1514,46 @@ uname -m                                             # require aarch64
 df -Pk /tmp | awk 'NR==2 {print $4}'                 # require >= 32768
 awk '/^MemAvailable:/ {print $2}' /proc/meminfo      # require >= 65536
 for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = xray ] && echo "xray running: $p"; done
-for t in curl sha256sum jsonfilter hexdump find ls netstat; do printf '%s: ' "$t"; command -v $t || echo MISSING; done
+for t in curl sha256sum jsonfilter hexdump find ls netstat timeout setsid date kill sleep; do printf '%s: ' "$t"; command -v $t || echo MISSING; done
 netstat -lntu | grep -E ':(1844[0-9]|1080[1-7])\b' || echo "test ports free"
 ls -d /tmp/task78* /tmp/task78dl-* 2>/dev/null || echo "no leftovers"
 ```
 
 Stop if: architecture or release differ; resources are below the thresholds; any
 `xray` process exists; a test port is in use; `curl`, `sha256sum`, `jsonfilter`,
-`hexdump`, `find` or `ss` is missing; a leftover test path exists.
+`hexdump`, `find`, `netstat`, `timeout` or `setsid` is missing; a leftover test path
+exists.
+
+The list above is the whole of what the plan runs on the device; it was taken from
+the image, not from a desktop distribution (13.8, 14.2). `ss` is **not** required and
+is never used there — the image has no `ss`, and listening sockets are read with
+`netstat -lntu`. `nohup` is absent as well and is not used; the client is detached
+with `setsid`. `sleep` accepts whole seconds only, so every wait in the device
+scripts counts seconds (`sleep 1`) and no fractional sleep remains.
 
 **Phase 2 — server side in WSL2**, per scenario:
 
 ```sh
 # Run in WSL2
+WORK=/home/user/work/task78-stage2a
+REC="$WORK/logs/procs-<scenario>.rec"
 sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still match
-nohup python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve" \
-  >"$WORK/logs/http.log" 2>&1 & echo "http $!" >>"$WORK/logs/pids"
-cd "$WORK" || exit 1
-nohup python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
-  "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem" \
-  >"$WORK/logs/masquerade.log" 2>&1 & echo "masq $!" >>"$WORK/logs/pids"
-nohup /home/user/work/task78-work/build/wsl2-amd64/xray run \
-  -c "$WORK/configs/server/<scenario>.json" >"$WORK/logs/server-<scenario>.log" 2>&1 &
-echo "server $!" >>"$WORK/logs/pids"
+# Each helper is recorded with its executable, start time and command-line hash and
+# carries its own hard 180 s deadline (14.3), so none of them can outlive the run.
+sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role http --timeout 180 \
+  --log "$WORK/logs/http.log" \
+  -- python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve"
+sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role masq --timeout 180 \
+  --log "$WORK/logs/masquerade.log" \
+  -- python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
+     "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem"
+sh "$REPO/tools/xray/wsl-procs.sh" start --record "$REC" --role server --timeout 180 \
+  --log "$WORK/logs/server-<scenario>.log" \
+  -- /home/user/work/task78-work/build/wsl2-amd64/xray run \
+     -c "$WORK/configs/server/<scenario>.json"
 ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
+# `ss` is used here only: this block runs in WSL2, where it exists. The device side
+# of the same plan uses `netstat` exclusively.
 ```
 
 **Phase 3 — transfer and preparation on the device**
@@ -1575,21 +1605,37 @@ grep -qi '^ROLLBACK:[[:space:]]*[^[:space:]]' /tmp/plan.txt && echo "plan checks
 sh /tmp/prepare.sh --token "$TOKEN" --plan /tmp/plan.txt --config /tmp/client.json --binary /tmp/xray.task78
 rm -f /tmp/xray.task78 /tmp/client.json /tmp/plan.txt
 CLIENT="/tmp/task78-$TOKEN/xray"
-"$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" >"/tmp/task78dl-$TOKEN.client.log" 2>&1 &
-echo $! >"/tmp/task78dl-$TOKEN.pid"
+LOG="/tmp/task78dl-$TOKEN.client.log"
+PID_FILE="/tmp/task78dl-$TOKEN.pid"
+BUDGET=180
+DEADLINE=$(( $(date +%s) + BUDGET ))    # 14.3: the scenario's own clock starts here
+# setsid detaches the client from this shell, so a dropped SSH session does not
+# leave it unattended; `timeout -s TERM 180` is its hard bound and also outlives
+# that session, because sshd cannot signal a process it is no longer the parent of.
+setsid timeout -s TERM "$BUDGET" "$CLIENT" run -c "/tmp/task78-$TOKEN/client.json" >"$LOG" 2>&1 &
 sleep 2
-PID=$(cat "/tmp/task78dl-$TOKEN.pid")
+# The recorded PID must be the client's own process: cleanup.sh confirms identity by
+# /proc/<pid>/exe == $CLIENT, and the PID of the `timeout` wrapper would not match it.
+PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe" 2>/dev/null)" = "$CLIENT" ] && echo "${p#/proc/}"; done)
+[ -n "$PID" ] || echo "FAIL: the client is not running; see $LOG"
+printf '%s\n' "$PID" >"$PID_FILE"
 [ -d "/proc/$PID" ] && [ "$(readlink "/proc/$PID/exe")" = "$CLIENT" ] || echo "FAIL: client identity"
+tr '\0' ' ' <"/proc/$PID/cmdline"            # must show the absolute binary and client.json
 netstat -lnt | grep ':1080[1-7]'        # 127.0.0.1 only
+[ "$(date +%s)" -lt "$DEADLINE" ] || echo "FAIL: the 180 s budget is already spent; run cleanup"
 ```
 
 **Phase 5 — data check and measurements**
 
 ```sh
 # Run on the device
+now=$(date +%s)
+[ "$now" -lt "$DEADLINE" ] || echo "FAIL: the 180 s budget is exhausted; run cleanup"
+[ -d "/proc/$PID" ] || echo "FAIL: the client is gone (its deadline fired); see $LOG"
+# The transfer is bounded by the budget that is actually left, not by a fixed 30 s.
 curl --socks5-hostname 127.0.0.1:<socks> -o "/tmp/task78dl-$TOKEN.bin" \
   -w '%{http_code} %{size_download} %{time_connect} %{time_total} %{speed_download}' \
-  --max-time 30 http://127.0.0.1:19090/payload.bin
+  --max-time "$((DEADLINE - now))" http://127.0.0.1:19090/payload.bin
 sha256sum "/tmp/task78dl-$TOKEN.bin"     # must equal the payload SHA-256
 grep -E 'VmRSS|Threads' "/proc/$(cat "/tmp/task78dl-$TOKEN.pid")/status"
 cat /proc/loadavg; awk '/^MemAvailable:/ {print $2}' /proc/meminfo
@@ -1608,8 +1654,8 @@ netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test 
 
 ```sh
 # Run in WSL2
-for pid in $(awk '{print $2}' "$WORK/logs/pids"); do kill "$pid"; done   # identity re-checked before each kill
-rm -f "$WORK/logs/pids"
+sh "$REPO/tools/xray/wsl-procs.sh" stop --record "$REC"   # verifies exe, start time and argv hash
+ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b' || echo "no test listener"
 ```
 
 **Stop conditions**: address re-check fails; SHA-256 or mode mismatch; any leftover
@@ -1681,3 +1727,242 @@ What this does **not** establish: `prepare.sh` and `cleanup.sh` have still never
 executed on the device with the real binary. Their device-side tool requirements are
 now checked against the running image, and their logic is exercised on the build
 host, which is not the same as a run on the router.
+
+## 14. Revision 3 — corrections after the audit of `fc66570`
+
+Three findings of the independent audit of `fc6657095ef013c7bae329ebe4bf096c291ce77`
+are corrected here: the unsafe WSL2 cleanup (14.1), the device tool set (14.2) and the
+`MAX_RUNTIME_SECONDS` field that bounded nothing (14.3). 14.4 lists every changed
+file, 14.5 the tests that were run, 14.6 what remains open.
+
+Scope of this revision: code, tests and documentation in
+`task-78-stage-2a-preflight`, plus host and WSL2 checks. No step of Stage 2B was
+executed (14.7), nothing was copied to the device, no Xray was started on it and no
+router setting was read or written. `Router-verified: NO` is unchanged.
+
+### 14.1. Finding 1 — the WSL2 cleanup signalled PIDs it had not identified
+
+The audit quoted 13.5 Phase 6:
+
+```sh
+for pid in $(awk '{print $2}' "$WORK/logs/pids"); do kill "$pid"; done   # identity re-checked before each kill
+```
+
+The comment was false. The PID file was a plain list of `role pid` lines written by
+whoever started the process, and the loop killed every PID in it: nothing compared
+the executable, the start time or the job, so a reused PID, a truncated file or a
+hand-edited line would have terminated an unrelated process.
+
+**Mechanism.** A separate helper, `tools/xray/wsl-procs.sh`, now owns the WSL2
+lifecycle. It is a shell script with no dependencies beyond `/proc`, `readlink` and
+`sha256sum`, and it takes subcommands instead of a list of PIDs:
+
+```text
+wsl-procs.sh start --record FILE --role NAME [--timeout SECONDS] [--log FILE] -- CMD [ARG...]
+wsl-procs.sh stop  --record FILE
+wsl-procs.sh list  --record FILE
+```
+
+Every started process appends one line to the record:
+
+```text
+role=server pid=1234 exe=/path/xray start=1767225600 argv=<sha256> [child=1235 childexe=/usr/bin/xray]
+```
+
+| Field | What it proves |
+|---|---|
+| `exe` | the kernel-resolved executable (`/proc/<pid>/exe`), not `argv[0]` |
+| `start` | the process start time in epoch seconds: `/proc/stat` `btime` + field 22 of `/proc/<pid>/stat` / `CLK_TCK`, which a reused PID cannot reproduce |
+| `argv` | sha256 of the NUL-separated command line, so the same binary doing another job is not this job |
+| `role` | the job name the operator chose, reported in every message |
+| `child`/`childexe` | the first child of a `timeout` wrapper, so the wrapped process is covered too |
+
+`stop` verifies the whole record first and signals nothing until every line passes:
+
+| Situation | Behaviour |
+|---|---|
+| every line matches, process running | `SIGTERM`, wait up to 10 s, re-verify executable and start time, then `SIGKILL` only for the confirmed process, wait up to 3 s |
+| the executable differs (`/proc/<pid>/exe`) | `ABORT`: nothing signalled, record kept |
+| the start time differs (PID reused) | `ABORT`: nothing signalled, record kept |
+| the command line hash differs | `ABORT`: nothing signalled, record kept |
+| the process already exited | reported as `already exited`, its line skipped, the rest still handled |
+| every recorded process already exited | `no recorded process is still running`, record removed, exit 0 |
+| record absent | `nothing to stop`, exit 0 (a second cleanup is a no-op) |
+| record empty, unparsable or not a regular file | `ABORT`: nothing can be identified, nothing signalled |
+| a recorded process survives escalation | `FAIL`, record kept for inspection |
+| several processes for one scenario | all are verified, then all are stopped before the record is removed |
+
+No process is ever selected by name: the only PIDs that can be signalled are the ones
+written in the record, and only after all three checks. `pkill`, `killall` and
+pattern-wide termination appear nowhere in the helper, and the earlier `awk`-and-
+`kill` loop is gone from the plan.
+
+**Coverage of the finding's cases** (14.5): normal stop, already exited, repeated
+cleanup, reused PID, same name in another path (similar parameters, different
+executable), start-time mismatch, two processes for one scenario, refusal on
+ambiguous identity and proof that a foreign process stays alive.
+
+### 14.2. Finding 2 — `ss` in the device stop condition, and two more device tools
+
+The stop condition of Phase 1 still named `ss`, which the image does not have
+(13.8). It now reads:
+
+```text
+Stop if: … `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`,
+`timeout` or `setsid` is missing; a leftover test path exists.
+```
+
+Every command of every phase was then checked against the tool set of the running
+image rather than against a desktop distribution:
+
+| Phase | Needs | Present on the device |
+|---|---|---|
+| 1, preflight | `uname`, `df`, `awk`, `cat`, `netstat`, `command -v` | yes |
+| 3, transfer and modes | `sha256sum`, `chmod` | yes |
+| 4, plan and start | `sed`, `grep`, `date`, `readlink`, `setsid`, `timeout`, `netstat`, `kill`, `sleep` | yes |
+| 5, data check | `curl` (`--socks5-hostname`), `sha256sum`, `date` | yes |
+| 6, cleanup | `cleanup.sh` (13.8: `ls -ld`, `[ -O ]`, `netstat`), `rm` | yes |
+
+Not used anywhere on the device, because absent: `ss`, `nohup`, `stat`, `od`,
+`getconf`, `python3`, `openssl`, `tftp`, `tcpdump`. Listening sockets on the device
+are read with `netstat -lnt` / `netstat -lntu` throughout; `ss` is used only in the
+WSL2 block, where `netstat` is the tool that is missing. No package is installed and
+no OpenWrt setting is changed to make a tool available.
+
+Two further defects surfaced from the same check and are fixed in this revision:
+
+* `cleanup.sh` waited for a process to exit with `sleep 0.2`, which this `sleep`
+  rejects (`sleep: invalid number '0.2'`). Under `set -e` that made the wait loop
+  abort the whole cleanup on the first iteration — the device would have reported a
+  cleanup failure while the process was still being stopped. The waits now count
+  whole seconds (`TERM_WAIT=10`, `KILL_WAIT=3`, `sleep 1`), which is also what the
+  documented "wait up to 10 s / 3 s" always meant.
+* `nohup` is absent as well, so the plan no longer uses it: the client is detached
+  with `setsid`, which the image has (14.3).
+
+### 14.3. Finding 3 — `MAX_RUNTIME_SECONDS: 180` bounded nothing
+
+The field was text in a file. Nothing stopped the client, nothing stopped a transfer
+and nothing happened when the operator's session died.
+
+**Device side.** The client is now started as
+
+```sh
+DEADLINE=$(( $(date +%s) + BUDGET ))
+setsid timeout -s TERM "$BUDGET" "$CLIENT" run -c "…/client.json" >"$LOG" 2>&1 &
+PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe")" = "$CLIENT" ] && echo "${p#/proc/}"; done)
+printf '%s\n' "$PID" >"$PID_FILE"
+```
+
+* `timeout -s TERM 180` is the bound: it covers the launch, the transfer and the
+  check, because the client lives through all three. When it fires, the client gets
+  `SIGTERM` and exits; `timeout` returns 124, and the start block reports the client
+  as gone, so an expired scenario cannot be read as a passing one.
+* `setsid` detaches the client from the SSH session: it is not in the login shell's
+  session any more, so an interrupted SSH connection cannot leave it in an unknown
+  state, and `timeout` keeps counting in the new session.
+* The recorded PID is the client's own, not the wrapper's, because `cleanup.sh`
+  confirms identity with `/proc/<pid>/exe == <dir>/xray`; a wrapper PID would have
+  failed that check and left the client unmanaged.
+* `DEADLINE` is the scenario's own clock, checked in Phase 4 and again in Phase 5
+  before the transfer, and the transfer uses the remaining time
+  (`curl --max-time $((DEADLINE - now))`) instead of a fixed 30 s. So the 180 s also
+  bounds the *steps*, not only the process; `curl --max-time` alone is no longer the
+  only limit.
+
+**WSL2 side.** Each helper (HTTP, TLS masquerade, server) is started with
+`wsl-procs.sh start --timeout 180`, so the helper itself is wrapped in
+`timeout -s TERM 180` and expires even if the operator's shell disappears. The
+wrapper's first child is recorded too, so `stop` also covers the wrapped process.
+
+**Interruption of the controlling process.** The interrupted-session case was tested
+on the build host: a shell starts a bounded process and exits immediately; the
+process and its wrapped child still end at the deadline (14.5), because neither is
+a child of the shell any more. On the device the same property comes from `setsid`
+plus a bound that lives in the started process.
+
+**Limitation, stated rather than hidden.** If the client ignored `SIGTERM`, the
+deadline would signal it but not escalate, since the busybox `timeout` on this image
+was not verified to support `--kill-after`, and a dying SSH session cannot escalate
+anything. The recovery procedure is then:
+
+1. the PID record `/tmp/task78dl-<token>.pid` still identifies the process, and
+   `cleanup.sh` escalates `SIGTERM` → `SIGKILL` for the verified process;
+2. if cleanup itself cannot confirm the identity, it changes nothing — the process
+   then still belongs to `/tmp/task78-<token>/xray`, which the last resort clears:
+   `reboot` (the test directory and the record are in `/tmp`);
+3. a client that never got its `SIGTERM` because the device was powered off is gone
+   with the power loss.
+
+What is **not** claimed: the `timeout`/`setsid` behaviour on the device was
+established by the read-only probe of the previous revision (`timeout -s TERM 1
+sleep 5` → exit 124, signal delivered to the child; `setsid` present; `nohup`
+absent; `sleep 0.2` rejected). No new command was run on the device for this
+revision, and no Xray was started there.
+
+### 14.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `tools/xray/wsl-procs.sh` | **new** | verified start/stop of WSL2 helpers: record with executable, start time and command-line hash; refusal instead of a blind signal; bounded `SIGTERM` → `SIGKILL`; optional hard deadline |
+| `tools/xray/wsl-procs-selftest.sh` | **new** | 31 assertions covering the nine cases required by the finding plus the deadline, the controller-exit case and a real HTTP helper |
+| `tools/xray/router-tier2/cleanup.sh` | waits use `sleep 1` with `TERM_WAIT=10`/`KILL_WAIT=3` | `sleep 0.2` is invalid on the device and aborted cleanup there |
+| `tools/xray/router-tier2/plan-template.txt` | `MAX_RUNTIME_SECONDS` describes a real bound | the field was text only; it now documents how it is enforced and what the recovery step is |
+| `tools/xray/README.md` | one paragraph on `wsl-procs.sh` and the device bound | the helpers must be discoverable from the README that lists the rest |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 1/2/4/5/6 updated, §14 added | the plan must describe the corrected mechanism, and the audit findings must be recorded with their evidence |
+
+No other file changed: the device helpers `prepare.sh` and `selftest.sh` are untouched
+in this revision, and no artifact, config template or manifest was modified (14.5
+shows their checksums unchanged).
+
+### 14.5. Tests run for this revision
+
+All of them on the build host (WSL2) against copies of the working tree; the device
+was not contacted and the router was not touched.
+
+| Check | Command | Result |
+|---|---|---|
+| WSL2 lifecycle, new | `sh tools/xray/wsl-procs-selftest.sh` | **31 PASS, 0 FAIL** |
+| — normal stop | start `sleep 60`, `stop` | process gone, record removed, exit 0 |
+| — already exited | start `sleep 3`, wait 5, `stop` | `already exited`, record removed, exit 0 |
+| — repeated cleanup | `stop` again | `nothing to stop`, exit 0 |
+| — reused/foreign PID | record names a live PID with another executable | `ABORT`, nothing signalled, foreign process alive |
+| — same name, other path | `…/a/tool` recorded, `…/b/tool` running | `ABORT`, process alive |
+| — start-time mismatch | record's `start` altered | `ABORT`, process alive |
+| — two processes, one scenario | two `start` lines, one `stop` | both gone |
+| — empty record | `stop` on an empty file | `ABORT`, nothing signalled |
+| — hard deadline | `start --timeout 2 -- sleep 30` | wrapper and child gone after 5 s |
+| — deadline after controller exit | start from a shell that exits at once | still gone at the deadline |
+| — real helper | `python3 -m http.server` recorded, fetched, stopped | payload served, then port closed |
+| Router-tier2 helpers | `sh tools/xray/router-tier2/selftest.sh` | **85 PASS, 0 FAIL, 0 SKIP** |
+| Stage-1 configs | `sh tools/xray/verify-configs.sh` | **23 required PASS, 0 FAIL, 0 SKIP** |
+| Host-to-host transfers | `sh tools/xray/host-tests.sh` ×3 | 3 × **21/21 `sha_match=yes`**, HTTP 200 each run, no listener left |
+| Artifact integrity | `sha256sum` of both builds | ARM64 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (30015648 B), AMD64 `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` (32260256 B), `Xray 26.11.9` — unchanged |
+| Residue | `ss -lntup`, process scan, `/tmp` scan | no test listener on 1844x/19090/19091/1080x, no test process, no `/tmp/task78*` |
+
+These are host and WSL2 results. They exercise the logic with stand-in processes and
+with the real AMD64 binary over loopback; they are **not** router results and do not
+establish anything about the ARM64 binary on the device.
+
+### 14.6. What remains unverified after this revision
+
+* Execution of `wsl-procs.sh`, `prepare.sh` and `cleanup.sh` on the device: none of
+  them has been run there. `cleanup.sh`'s waits are now compatible with the image's
+  `sleep`, but that is a code-level conclusion, not a run.
+* `timeout` escalation (`--kill-after`) on this busybox: not verified, therefore not
+  used, therefore the manual recovery in 14.3 stands.
+* `setsid timeout … xray` against the real client on the device: the plan is written,
+  not executed.
+* Whether DHCP keeps the WSL2 address across a restart, and whether the owner's
+  inbound allow survives a Windows upgrade (12.3.3, 12.8).
+* Windows → WSL2 TCP, which did not work in Stage 2A and whose cause is still not
+  established (§12); it does not affect the router → WSL2 path the plan uses.
+
+### 14.7. Stage 2B was not run
+
+No scenario was executed: no Xray on the device, no binary or test environment
+copied to it, no `prepare.sh` or `cleanup.sh` run there, no UCI, firewall, routing,
+DNS, package or service change on OpenWrt, and no change to Windows Firewall, the
+Hyper-V firewall, `.wslconfig`, the WSL2 mode, routes or Happ in this revision. The
+network probes of Stage 2A were not repeated. Stage 2B remains a separate decision
+of the owner after this audit.

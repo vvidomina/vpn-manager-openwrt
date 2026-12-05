@@ -188,6 +188,19 @@ interface (`SERVER_ADDR=<addr>`) and re-checks it before each scenario with
 `--expect ADDR`, so a stale value is never passed to the device. That helper runs
 in WSL2; the device has no `wsl.exe`.
 
+Every WSL2-side process of a scenario is started and stopped through
+`wsl-procs.sh`, never by name pattern. `start` records the executable path, the
+start time and the sha256 of the command line; `stop` re-checks all three before it
+signals anything, then `SIGTERM` → bounded wait → re-check → `SIGKILL` only for a
+process whose identity still matches. A PID that has been reused, an executable
+that differs or a start time that does not match makes `stop` refuse with `ABORT`
+and signal nothing, so a foreign process is never touched. `--timeout N` runs the
+process under `timeout -s TERM N`, so it ends at its deadline even when the
+controlling shell is already gone. `wsl-procs-selftest.sh` demonstrates these cases
+on the build host. On the device the equivalent bound is `setsid timeout -s TERM
+180`, and the recorded PID is the client's own, because `cleanup.sh` confirms
+identity by the resolved executable path.
+
 Reachability from the device needs the Hyper-V firewall of the WSL VM to accept
 inbound connections. Stage 2A relies on the owner's global
 `DefaultInboundAction=Allow` for the WSL Creator ID: no per-port Hyper-V rule is

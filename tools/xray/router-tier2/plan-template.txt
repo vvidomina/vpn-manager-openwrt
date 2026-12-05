@@ -32,6 +32,12 @@ CLIENT_SOCKS_PORT: <client SOCKS port from matrix.json>
 TRANSPORT: <tcp | udp>
 BINARY_SHA256: <sha256 from tools/xray/manifest.json for openwrt-arm64>
 PID_FILE: /tmp/task78dl-<token>.pid
-MAX_RUNTIME_SECONDS: <bounded run time for the client process>
+# The client is started as `setsid timeout -s TERM <N> xray run ...`, so this value
+# is a real bound and not a note: it has to cover the launch, the data transfer and
+# the result check of one scenario. 180 for Stage 2B. If the client outlives it
+# because it ignored SIGTERM, the PID record still identifies it and cleanup.sh
+# stops it; the operator's recovery step is written down in
+# analysis/78-xray-build-integration.md 14.3.
+MAX_RUNTIME_SECONDS: <whole seconds; 180 for Stage 2B>
 STOP_CONDITION: <what aborts the run immediately>
 CLEANUP: <exact cleanup commands, including the cleanup.sh invocation>
