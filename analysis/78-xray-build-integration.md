@@ -1479,10 +1479,10 @@ nothing and would bypass the tunnel.
 
 ### 13.5. Stage 2B run sequence (not executed)
 
-> Phases 2 and 6 are the revision-4 text: the WSL2 helpers run as systemd
-> transient units and are stopped by unit name, and the client runs under a hard
-> 180 s bound. The unit mechanism, its measurement and the comparison with the
-> revision-3 helper are in 15.
+> Phases 2 and 6 are the revision-5 text: the WSL2 helpers run as systemd
+> transient units, a helper that does not stay active aborts the scenario, and
+> cleanup fails closed. The unit mechanism and its measurement are in 15; the
+> fail-closed corrections are in 16.
 
 Supersedes 12.7. Scenarios and ports are unchanged: 18443/10801, 18444/10802,
 18445/10803, 18446/10804, 18447/10805, 18448/10806 (TCP), 18449/10807 (UDP/QUIC).
@@ -1546,35 +1546,58 @@ sh "$REPO/tools/xray/preflight-wsl.sh" --expect "$SERVER_ADDR"     # must still 
 # stop or an expiry take the whole cgroup, children included. RuntimeMaxSec is the hard
 # bound; it is larger than the 180 s scenario budget because the helpers have to outlive
 # the client, which starts only after the transfer and the preparation.
+#
+# A mandatory helper that cannot be started, or that does not stay active, ends the
+# scenario here: the units of this token are stopped, their state and the log tails are
+# printed, and the shell exits with the failing status, so no transfer and no router-side
+# command follows in the same sequence. Only units of task78-$TOKEN are ever named.
+scenario_abort() {
+  rc=$?
+  echo "FAIL: $*" >&2
+  for role in http masq server; do
+    u="task78-$TOKEN-$role"
+    echo "--- $u ---" >&2
+    systemctl --user show "$u" -p LoadState -p ActiveState -p SubState -p Result \
+      -p ExecMainStatus >&2
+    systemctl --user stop "$u" 2>/dev/null || true
+  done
+  for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
+              "server:$WORK/logs/server-<scenario>.log"; do
+    echo "--- tail of ${spec#*:} ---" >&2
+    tail -10 "${spec#*:}" >&2
+  done
+  [ "$rc" -ne 0 ] || rc=1
+  exit "$rc"
+}
 systemd-run --user --unit="task78-$TOKEN-http" \
   --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
   --property=StandardOutput=append:"$WORK/logs/http.log" \
   --property=StandardError=append:"$WORK/logs/http.log" \
-  -- python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve"
+  -- python3 -m http.server 19090 --bind 127.0.0.1 --directory "$WORK/tests/serve" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-http"
 systemd-run --user --unit="task78-$TOKEN-masq" \
   --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
   --property=StandardOutput=append:"$WORK/logs/masquerade.log" \
   --property=StandardError=append:"$WORK/logs/masquerade.log" \
   -- python3 "$REPO/tools/xray/testdata/tls-masquerade.py" 19091 \
-     "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem"
+     "$WORK/secrets/tls-cert.pem" "$WORK/secrets/tls-key.pem" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-masq"
 systemd-run --user --unit="task78-$TOKEN-server" \
   --property=KillMode=control-group --property=RuntimeMaxSec=600 --property=TimeoutStopSec=10 \
   --property=StandardOutput=append:"$WORK/logs/server-<scenario>.log" \
   --property=StandardError=append:"$WORK/logs/server-<scenario>.log" \
   -- /home/user/work/task78-work/build/wsl2-amd64/xray run \
-     -c "$WORK/configs/server/<scenario>.json"
+     -c "$WORK/configs/server/<scenario>.json" \
+  || scenario_abort "systemd-run could not create task78-$TOKEN-server"
 # systemd-run returns once the job has started, not once the process has proven that it
-# stays up, so the three units are checked as units: active, and the state and the log if
-# not. An expired or crashed unit must not be read as a running helper.
+# stays up, so every mandatory unit is checked before anything else happens. A unit that
+# is `activating`, `failed` or already gone is not active, and the scenario stops.
 sleep 1
 for spec in "http:$WORK/logs/http.log" "masq:$WORK/logs/masquerade.log" \
             "server:$WORK/logs/server-<scenario>.log"; do
-  role=${spec%%:*}; log=${spec#*:}
-  systemctl --user is-active --quiet "task78-$TOKEN-$role" || {
-    systemctl --user show "task78-$TOKEN-$role" -p ActiveState -p SubState -p Result
-    tail -5 "$log"
-    echo "FAIL: unit task78-$TOKEN-$role did not stay up"
-  }
+  role=${spec%%:*}
+  systemctl --user is-active --quiet "task78-$TOKEN-$role" ||
+    scenario_abort "unit task78-$TOKEN-$role is not active; scenario aborted before any router-side step"
 done
 ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b'   # only $SERVER_ADDR:<port> and 127.0.0.1 helpers
 # `ss` is used here only: this block runs in WSL2, where it exists. The device side
@@ -1679,22 +1702,82 @@ netstat -lntu | grep -E ':(1844[0-9]|1080[1-7]|19090|19091)\b' || echo "no test 
 
 ```sh
 # Run in WSL2
-# The unit name is the identity, so cleanup needs no record file. A unit that has
-# already gone makes `systemctl stop` exit 5 ("not loaded"); that is tolerated here and
-# the state is checked instead of the exit code.
+# The unit name is the identity, so cleanup needs no record file. A unit that has already
+# gone makes `systemctl stop` exit 5 ("not loaded"); that is tolerated here, and the state
+# is checked instead of the exit code. Only units of task78-$TOKEN are ever named, so a
+# cleanup never touches another scenario.
 for role in http masq server; do
   systemctl --user stop "task78-$TOKEN-$role" 2>/dev/null || true
 done
+
+fail=0
+# 1. No unit of this scenario is active, activating, deactivating or reloading, and its
+#    cgroup is gone or empty. A successful `stop` is not accepted as proof on its own.
 for role in http masq server; do
-  printf '%s: active=%s cgroup=%s\n' "$role" \
-    "$(systemctl --user is-active "task78-$TOKEN-$role" 2>/dev/null)" \
-    "$(systemctl --user show "task78-$TOKEN-$role" -p ControlGroup --value 2>/dev/null)"
+  u="task78-$TOKEN-$role"
+  st=$(systemctl --user show "$u" -p ActiveState --value 2>/dev/null)
+  case "$st" in
+  active | activating | deactivating | reloading)
+    echo "FAIL: $u is still $st" >&2
+    fail=1
+    ;;
+  esac
+  cg=$(systemctl --user show "$u" -p ControlGroup --value 2>/dev/null)
+  if [ -n "$cg" ] && [ -d "/sys/fs/cgroup$cg" ]; then
+    procs=$(tr '\n' ' ' <"/sys/fs/cgroup$cg/cgroup.procs" 2>/dev/null)
+    [ -z "$procs" ] || {
+      echo "FAIL: the cgroup of $u still holds:$procs" >&2
+      fail=1
+    }
+  fi
 done
-# Any remaining task78 unit is reported, whatever its token: a mistyped token must not
-# look like a clean run.
+
+# 2. No listener of this scenario is left on its own server port or on the two helper
+#    ports. The documented socket filter is used instead of a column position, so the
+#    check does not depend on the output format: it covers the TCP transports and
+#    Hysteria's UDP port alike, and an empty result is the only passing outcome.
+for p in "<server port>" 19090 19091; do
+  [ -z "$(ss -lntuH "sport = :$p" 2>/dev/null)" ] || {
+    echo "FAIL: port $p still has a listener" >&2
+    fail=1
+  }
+done
+
+# 3. No process of this scenario is left. Read-only scan: nothing is signalled and no PID
+#    is taken on trust. A process counts when its kernel-resolved executable is the
+#    scenario's Xray binary, or when its command line is one of the scenario's helpers;
+#    the checking shell and its parent are excluded because they carry these words.
+XRAY=/home/user/work/task78-work/build/wsl2-amd64/xray
+left=""
+for proc in /proc/[0-9]*; do
+  pid=${proc#/proc/}
+  [ "$pid" = "$$" ] && continue
+  [ "$pid" = "$PPID" ] && continue
+  exe=$(readlink "$proc/exe" 2>/dev/null) || continue
+  if [ "$exe" = "$XRAY" ]; then
+    left="$left $pid"
+    continue
+  fi
+  cmd=$(tr '\0' ' ' <"$proc/cmdline" 2>/dev/null) || continue
+  case "$cmd" in
+  *"http.server 19090"* | *"tls-masquerade.py 19091"*) left="$left $pid" ;;
+  esac
+done
+[ -z "$left" ] || {
+  echo "FAIL: process(es) of this scenario are still running:$left" >&2
+  fail=1
+}
+
+# 4. Units of other scenarios are reported, never stopped: a leftover of another token is
+#    the operator's to resolve, and its presence does not make this cleanup fail.
 systemctl --user list-units 'task78-*' --all --no-legend --plain
+
+[ "$fail" -eq 0 ] || {
+  echo "FAIL: cleanup of task78-$TOKEN did not complete; do not continue to the next scenario" >&2
+  exit 1
+}
 systemctl --user reset-failed "task78-$TOKEN-*" 2>/dev/null || true   # free the names for a re-run
-ss -lntup | grep -E ':(1844[0-9]|19090|19091)\b' || echo "no test listener"
+echo "cleanup verified: no unit, cgroup, listener or process of task78-$TOKEN remains"
 ```
 
 **Stop conditions**: the WSL2 user manager does not report `running`; a helper unit
@@ -2100,7 +2183,7 @@ below was also reproduced on this instance. 15.3 is the measurement, not a quota
 | 5 | Safe repeated cleanup | second `stop` prints `nothing to stop`, exit 0; an empty or corrupt record aborts | second `stop` exits 5 and changes nothing (P5); the documented cleanup ignores that code and checks state; `reset-failed` frees the name for a re-run |
 | 6 | No effect on foreign processes | only recorded PIDs, only after exe/start/argv checks | only the unit's cgroup; a foreign process started in another cgroup survived a stop and kept its listener, and was then closed by its own owner |
 | 7 | Closing the controlling session | `nohup` + `timeout` keep the process, the record still identifies it | the unit belongs to `user@1000.service`: P11/P12 started it in one session, found it active and stopped it from the next. `systemd-run(1)` documents that `user@.service` ends with the last session; if that happened here, the unit and its cgroup would be terminated with it — which is not an orphan either |
-| 8 | Proof that processes and listeners are gone | `alive` per recorded PID after escalation, `FAIL` if one survived | `systemctl is-active`, `ControlGroup`, `/sys/fs/cgroup…/cgroup.procs` and `ss -lntup` on the scenario ports |
+| 8 | Proof that processes and listeners are gone | `alive` per recorded PID after escalation, `FAIL` if one survived | `systemctl show` state, the cgroup's `cgroup.procs`, the `ss` socket filter and a read-only process scan; cleanup reports success only when all of them pass (16.2) |
 
 What is **not** better: systemd proves which processes belong to the unit, not that the
 executable is the expected file. Neither did the helper — it compared the path, not the
@@ -2187,3 +2270,136 @@ on OpenWrt, and no change to Windows Firewall, the Hyper-V firewall, `.wslconfig
 WSL2 mode, routes or Happ. The router was not contacted; the network probes of Stage
 2A were not repeated. `Router-verified: NO` is unchanged, and Stage 2B remains a
 separate decision of the owner.
+
+## 16. Revision 5 — the plan fails closed
+
+Revision 4 moved the WSL2 lifecycle to systemd, but two failure paths in 13.5 were
+still advisory: a mandatory helper that did not stay up printed a `FAIL` line and the
+sequence went on, and a cleanup was judged by `systemctl stop` returning 0. Both are
+corrected here. The mechanism is untouched — still one transient unit per role, still
+`systemd-run`/`systemctl` — and the change is in what the plan does with a failure.
+
+### 16.1. A mandatory helper that fails now ends the scenario
+
+Phase 2 used to end its start check with a message:
+
+```sh
+systemctl --user is-active --quiet "task78-$TOKEN-$role" || {
+  systemctl --user show …
+  tail -5 "$log"
+  echo "FAIL: unit task78-$TOKEN-$role did not stay up"
+}
+```
+
+Nothing consumed that message: the block continued with `ss`, and the next phases —
+the transfer and every router-side command — ran against a scenario with a dead
+helper. The block now defines an abort path before the first unit is created:
+
+| Property | How it is enforced |
+|---|---|
+| a failed start or a unit that does not stay active ends the scenario | `systemd-run … \|\| scenario_abort "…"` for all three units, and the same function for the `is-active` check of each role |
+| no router-side command and no transfer follows | `scenario_abort` ends with `exit`, so the sequence stops before Phase 3 in the same shell |
+| the failure status is preserved | the function captures `$?` of the failing command and exits with it, falling back to 1 when it was called with a zero status |
+| diagnostics are kept | for each of the three units: `LoadState`, `ActiveState`, `SubState`, `Result`, `ExecMainStatus`, then the last ten lines of its log |
+| the scenario is cleaned up | the units `task78-$TOKEN-http`, `-masq` and `-server` are stopped before the exit |
+| another scenario is not touched | only unit names built from `$TOKEN` are ever named; a unit of a different token is neither stopped nor read |
+
+`systemd-run` returning non-zero is checked separately and not only through
+`is-active`, because a refused creation can leave an older unit of the same name
+active: `is-active` would then pass and the run would continue against a stale unit.
+
+### 16.2. Cleanup is verified, not assumed
+
+Phase 6 used to stop the three units, print their `ActiveState`/`ControlGroup` and
+declare success. A `stop` that returned 0 was the only evidence, and a helper that
+left a child in the cgroup, a listener on the scenario port or a process outside the
+unit was not detected. The block now performs four checks and reports success only when
+all of them pass:
+
+| # | Check | Evidence |
+|---|---|---|
+| 1 | no unit of this token is `active`, `activating`, `deactivating` or `reloading` | `systemctl --user show <unit> -p ActiveState --value` |
+| 2 | every cgroup of the token is absent or has an empty `cgroup.procs` | `ControlGroup` from `systemctl show`, then `/sys/fs/cgroup$cg/cgroup.procs` |
+| 3 | no listener on the scenario's server port or on 19090/19091 | `ss -lntuH "sport = :PORT"` (the documented socket filter, TCP and UDP alike) |
+| 4 | no process of the scenario is left | read-only scan of `/proc`: kernel-resolved `exe` equal to the scenario's Xray binary, or a command line of the HTTP/TLS helper; nothing is signalled and no PID is trusted |
+
+If any check fails the block prints the reason, exits 1 and says that the next
+scenario must not start; a failing check can therefore not be reported as a completed
+cleanup. Repeated cleanup stays a no-op: a unit that has already gone makes
+`systemctl stop` exit 5, which the block tolerates and then verifies by state.
+`reset-failed` runs only after the checks pass, so a failed cleanup keeps the unit
+records for inspection. Units of other tokens are listed for the operator but never
+stopped, and their presence does not make this cleanup fail.
+
+**A defect this revision introduced and then removed.** The first version of check 3
+read the local address from `ss -lntuH | awk '{print $4}'`. With `-u` the output gains a
+transport column (`tcp LISTEN … 127.0.0.1:18443 …`), so column 4 is the send queue and
+the check never matched: a stray listener on the scenario port was reported as a clean
+cleanup. The test in 16.5 caught it; the column position is gone and the socket filter
+does not depend on the output format.
+
+### 16.3. AGENTS.md states the rule
+
+Section 1 gains a subsection, *Prefer platform-native mechanisms*: before proposing a
+daemon, manager, supervisor, timer, process lifecycle script, abstraction or dependency,
+establish whether the platform or an existing component already provides the mechanism,
+check the documentation and the actual capabilities of the versions in use, identify
+concrete gaps, and use the existing mechanism when it covers the requirement — building
+a custom one only for a named gap, documented before implementation, across OpenWrt,
+Linux, WSL2, Xray, build and test infrastructure and development tools, with
+availability never mistaken for suitability. Section 7 gains one paragraph immediately
+before *Before editing*, requiring that check to be completed before implementation
+starts and the specific gap to be stated for a custom solution. No existing rule was
+removed, reordered or weakened.
+
+### 16.4. Files changed in this revision
+
+| File | Change | Why |
+|---|---|---|
+| `AGENTS.md` | §1 subsection and §7 paragraph added | the rule that this task itself followed must be written down once, not rediscovered per task |
+| `analysis/78-xray-build-integration.md` | 13.5 Phase 2 and Phase 6 replaced, 15.4 row 8 corrected, section 16 added | the plan must fail closed, and the report must record what is now enforced and how it was tested |
+
+No other file changed: `wsl-units-selftest.sh`, the device helpers, the config
+templates, the renderer, `matrix.json` and the binaries are untouched.
+
+### 16.5. Checks run for this revision
+
+The two blocks were **extracted from the report itself** and executed, so the test runs
+the documented text and not a copy of it.
+
+| Check | Result |
+|---|---|
+| T1, mandatory helper fails | blocker on 19090; `systemd-run` accepted all three units, `is-active` failed for `-http`, abort fired with status **3**, the message named the unit, `Result=exit-code`/`ExecMainStatus=1` and the log tail were printed, `-masq` and `-server` were stopped, the command after the abort never ran, a unit of another token stayed active |
+| T3, `systemd-run` itself refuses | a unit of this token already existed; the `\|\| scenario_abort` branch fired with **1**, nothing after it ran, the stale unit was stopped, no `sleep` was left |
+| T2a, cleanup of running units | exit **0**, `cleanup verified`, all three units not active, cgroups gone |
+| T2b, already stopped and repeated cleanup | exit **0** twice more, still `cleanup verified` |
+| T2c, listener left behind | stray `http.server` on the scenario port: exit **1**, `FAIL: port 18443 still has a listener`, the step after the block did not run; after removing it, exit **0** |
+| T2d, scenario process left behind | unmanaged real `xray run` on the scenario config: exit **1**, `FAIL: process(es) of this scenario are still running`, then exit **0** once it was stopped |
+| T2e, another scenario present | another token's unit and an unrelated listener on 19095: exit **0** for this scenario, both left untouched |
+| Residue | no `task78-*` unit, ports 18443/19090/19091/19095 free, no test process |
+| Syntax and whitespace | `sh -n` on the extracted blocks, `git diff --check` — clean |
+
+Totals: **30 PASS, 0 FAIL** for the block-level run, plus the four T3 assertions.
+Everything ran in WSL2 on loopback; the router was not contacted.
+
+### 16.6. What remains limited
+
+* The abort uses `exit`: it stops the sequence when the phases are run as one shell
+  session or one script, which is how the plan is written. An operator who pastes only
+  the second half of a block has no guard, and nothing in a shell snippet can prevent
+  that.
+* Check 4 identifies a helper by its command line. A helper started with another
+  command line would not be recognised by that scan, but it would still be in the unit's
+  cgroup, which check 2 covers.
+* The port check needs the scenario's server port and the two helper ports; a listener
+  on any other port is not this scenario's and is not examined.
+* These are plan-level corrections: they were executed here with stand-in units, the
+  real AMD64 binary and a real helper, not on the router and not as Stage 2B.
+
+### 16.7. Stage 2B was not run
+
+No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh` or
+`cleanup.sh` ran on the router, and no OpenWrt, UCI, firewall, routing, DNS, package or
+service setting was read or changed. Windows Firewall, the Hyper-V firewall,
+`.wslconfig`, the WSL2 mode, routes and Happ were not touched, and the Stage 2A network
+probes were not repeated. `Router-verified: NO` is unchanged.
