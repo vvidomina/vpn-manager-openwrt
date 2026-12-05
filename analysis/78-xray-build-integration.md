@@ -2646,3 +2646,30 @@ No scenario was executed, nothing was copied to the device, no Xray, `prepare.sh
 service setting was read or changed. Windows Firewall, the Hyper-V firewall,
 `.wslconfig`, the WSL2 mode, routes and Happ were not touched, and the Stage 2A network
 probes were not repeated. `Router-verified: NO` is unchanged.
+
+## 18. Stage 2A acceptance
+
+Recorded on the owner's instruction, after the implementation in this branch and the
+independent review of it (corrections in 10 through 17). This section records a status;
+it adds no measurement, changes no implementation and re-runs nothing.
+
+Head of `task-78-stage-2a-preflight` at the time of this record:
+`e2e2d8e63ca3bbecf151af583244217bfecbbd39`, on base
+`45484145bda7f8fec2073ec67287fe6d64a2c286`.
+
+| Item | Status |
+|---|---|
+| Stage 2A preflight | **accepted** |
+| Host verification — WSL2 and loopback: rendered configs, config tests, host-to-host transfers, observatory call, unit lifecycle, fail-closed cleanup block | **passed**, with the results as recorded in 12.6, 13.6, 14.5, 15.6, 16.5 and 17.5 |
+| Router → WSL2 TCP/UDP path | **passed as previously recorded** in 12.3: the TCP transfer over the router → WSL2 path and the UDP probes on the test port, with the limits stated there (port 53 did not reach, and Windows → WSL2 TCP is the separately recorded open point that this path does not use) |
+| Router verification of Xray | **not performed** — `Router-verified: NO`. No Xray ran on the device, no ARM64 binary was executed there, and no router setting was read or changed |
+| Stage 2B | **not executed**; it needs a separate owner authorization, and this acceptance is not that authorization |
+
+What the acceptance covers, and what it does not: it covers the Stage 2A preflight and the
+Stage 2B plan as written, at the status levels of `AGENTS.md` §7 —
+*documented*, *implemented*, *build passed* and *verified in the test environment* (WSL2
+and loopback). It does not raise anything to *verified on target router*: the ARM64
+binary has never run on the device, and no transport has been exercised through it. The
+release gates of `analysis/23-test-plan.md` — Test Build → procd Integration Test → test
+operation → owner decision → Release Candidate → owner approval — are unaffected and none
+of them is satisfied by this record.
