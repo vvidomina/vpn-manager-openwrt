@@ -437,11 +437,17 @@ func (m *ProcessManager) findForeignXray() ([]procInfo, error) {
 	}
 	self := os.Getpid()
 	m.mu.Lock()
-	ownPID := m.pid
+	ownPID, ownStart := m.pid, m.childStart
 	m.mu.Unlock()
 	foreign := make([]procInfo, 0, len(found))
 	for _, p := range found {
-		if p.PID == self || (ownPID > 0 && p.PID == ownPID) {
+		if p.PID == self {
+			continue
+		}
+		// The own child is identified by PID and start time; an unknown start
+		// time falls back to the PID alone, which errs towards the manager's
+		// own child rather than towards a false refusal.
+		if ownPID > 0 && p.PID == ownPID && (ownStart == 0 || p.StartTime == ownStart) {
 			continue
 		}
 		foreign = append(foreign, p)
