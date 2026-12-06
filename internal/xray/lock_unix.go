@@ -16,7 +16,9 @@ import (
 //
 // The descriptor keeps FD_CLOEXEC cleared so it survives execve and the child
 // holds the lock for its whole lifetime; the kernel releases it when the last
-// descriptor is closed.
+// descriptor is closed. A consequence of the cleared flag is that any child the
+// daemon forks inherits the descriptor; vpnmand forks only the Xray child, and
+// a lost descriptor never releases the lock while another holder exists.
 func acquireLock(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {

@@ -26,7 +26,7 @@ func Build(version string, cfg config.Config, snap state.Snapshot, warnings ...s
 	if cfg.Intent == config.IntentEnabled && snap.State != state.StateActive {
 		all = append(all, "intent=enabled, но состояние "+string(snap.State)+": сетевые признаки в этапе 1 не наблюдаются")
 	}
-	all = append(all, "политика сети (nftables, fwmark, ip rule) и Observatory (gRPC) не реализованы; управление процессом Xray реализовано без генерации конфигурации")
+	all = append(all, "управление процессом Xray реализовано; не реализовано: генерация конфигурации Xray, политика сети (nftables, fwmark, ip rule), Observatory (gRPC)")
 
 	return state.Report{
 		Version:       version,

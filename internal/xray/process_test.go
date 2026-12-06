@@ -584,13 +584,16 @@ func TestDaemonShutdownStopsOnlyTheOwnedChild(t *testing.T) {
 	m := f.manager()
 	c, _ := newCore(t, m)
 
-	st, err := m.Start(ctxT(t), []byte(testConfig))
-	if err != nil {
-		t.Fatalf("Start: %v", err)
-	}
+	// The unrelated process is started before the launcher clears FD_CLOEXEC
+	// on the lock descriptor, so it does not inherit a copy of the lock.
 	unrelated := exec.Command("/bin/sleep", "300")
 	if err := unrelated.Start(); err != nil {
 		t.Fatalf("start the unrelated process: %v", err)
+	}
+
+	st, err := m.Start(ctxT(t), []byte(testConfig))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	defer func() {
 		_ = unrelated.Process.Kill()
