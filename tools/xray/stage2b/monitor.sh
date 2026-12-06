@@ -6,26 +6,50 @@
 # Every INTERVAL seconds it checks the router itself from outside:
 #   * ICMP to the router and a TCP connect to its SSH port — reachability and the
 #     administrative path;
-#   * once per SAMPLE_EVERY iterations, one SSH sample: boot_id, uptime, load,
-#     MemAvailable, WAN `up`, a ping to 1.1.1.1 from the device and a DNS query
-#     against the device's own resolver. Those are the signals that matter for the
-#     router's clients, and the build host cannot measure them: it has no
-#     dig/nslookup, and its own default route goes through the host tunnel rather
-#     than through this router.
+#   * once per SAMPLE_EVERY iterations (and once at start), one SSH sample:
+#     boot_id, uptime, load, MemAvailable, WAN `up`, a ping to 1.1.1.1 from the
+#     device and a DNS query against the device's own resolver. Those are the
+#     signals that matter for the router's clients, and the build host cannot
+#     measure them: it has no dig/nslookup, and its own default route goes through
+#     the host tunnel rather than through this router.
 #   * once per LOGREAD_EVERY iterations, a `logread` snapshot to a file, so that
 #     pre-crash device logs are already on the build host.
+#
+# Two files carry the result, and the orchestrator decides on the first one:
+#
+#   <diag>/monitor.status     key=value, rewritten atomically every iteration:
+#                             ts, iter, state, reason, since, ping, ping_streak,
+#                             ssh22, ssh_streak, sample, sample_age,
+#                             sample_fail_streak, boot, wan_up, wanping, dns, xray.
+#                             `state` is ok only when a control cycle succeeded and
+#                             is not older than SAMPLE_MAX_AGE; `unknown` when the
+#                             monitor cannot vouch for the router; `critical` once
+#                             a stop condition was observed.
+#   <diag>/monitor.heartbeat  the human-readable one-liner printed to the log.
+#
+# A critical event latches: `reason` keeps the first one and `state` stays
+# `critical`, so a transient recovery cannot make a session that already lost
+# control look healthy again. A single lost ICMP reply is not critical — only
+# PING_FAIL_LIMIT consecutive misses are, so a short Wi-Fi hiccup does not abort a
+# run while a real loss of the management path does. WAN, DNS and a reboot are
+# reported on the first observation, because they are not packet-loss artefacts.
 #
 # Everything it runs on the device is read-only. It never changes device state
 # and never restarts anything. The loop ends when <diag>/STOP exists or when the
 # unit's RuntimeMaxSec fires; an unexpected boot_id change writes
-# <diag>/REBOOT-DETECTED, which the orchestrator treats as a stop condition.
+# <diag>/REBOOT-DETECTED as well, for the transcript.
 set -u
 
 DIAG=${DIAG:-/home/user/work/task78-stage2b}
 ROUTER=${ROUTER:-192.168.1.1}
+SSH_PORT=${SSH_PORT:-22}
 INTERVAL=${INTERVAL:-5}
 SAMPLE_EVERY=${SAMPLE_EVERY:-6}     # SSH sample every N iterations (~30 s)
 LOGREAD_EVERY=${LOGREAD_EVERY:-12}  # logread snapshot every N iterations (~60 s)
+PING_FAIL_LIMIT=${PING_FAIL_LIMIT:-3}
+SSH_FAIL_LIMIT=${SSH_FAIL_LIMIT:-3}
+SAMPLE_FAIL_LIMIT=${SAMPLE_FAIL_LIMIT:-2}
+SAMPLE_MAX_AGE=${SAMPLE_MAX_AGE:-$((SAMPLE_EVERY * INTERVAL * 3))}
 SSH_EXE=${SSH_EXE:-/mnt/c/Windows/System32/OpenSSH/ssh.exe}
 SSH_ID=${SSH_ID:-C:/Users/user/.ssh/id_ax3000t}
 SSH_KH=${SSH_KH:-C:/Users/user/.ssh/known_hosts}
@@ -34,6 +58,7 @@ mkdir -p "$DIAG/logs" || exit 1
 STOPFILE="$DIAG/STOP"
 BOOTFILE="$DIAG/boot-id"
 REBOOTFILE="$DIAG/REBOOT-DETECTED"
+STATUSFILE="$DIAG/monitor.status"
 
 ssh_device() {
 	timeout 25 "$SSH_EXE" -o BatchMode=yes -o ConnectTimeout=5 \
@@ -62,11 +87,70 @@ snapshot_logs() {
 		echo "monitor: logread snapshot $ts failed"
 }
 
-echo "monitor: start pid=$$ interval=${INTERVAL}s router=$ROUTER"
+# Latch the first critical event. Later events are logged, never substituted.
+crit() {
+	[ "$crit_reason" = none ] || return 0
+	crit_reason=$1
+	crit_since=$(date +%s)
+	echo "monitor: CRITICAL $crit_reason"
+}
+
+# The status is replaced in one rename, so the orchestrator never reads a
+# half-written file.
+write_status() {
+	now=$(date +%s)
+	if [ "$last_sample_ts" -gt 0 ]; then
+		age=$((now - last_sample_ts))
+	else
+		age=-1
+	fi
+	if [ "$crit_reason" != none ]; then
+		state=critical
+	elif [ "$sample_state" != ok ] || [ "$age" -lt 0 ] || [ "$age" -gt "$SAMPLE_MAX_AGE" ]; then
+		state=unknown
+	else
+		state=ok
+	fi
+	{
+		printf 'ts=%s\n' "$now"
+		printf 'iter=%s\n' "$i"
+		printf 'state=%s\n' "$state"
+		printf 'reason=%s\n' "$crit_reason"
+		printf 'since=%s\n' "$crit_since"
+		printf 'ping=%s\n' "$ping_ok"
+		printf 'ping_streak=%s\n' "$ping_streak"
+		printf 'ssh22=%s\n' "$ssh_ok"
+		printf 'ssh_streak=%s\n' "$ssh_streak"
+		printf 'sample=%s\n' "$sample_state"
+		printf 'sample_age=%s\n' "$age"
+		printf 'sample_fail_streak=%s\n' "$sample_fail_streak"
+		printf 'boot=%s\n' "$last_boot"
+		printf 'wan_up=%s\n' "$wan_up"
+		printf 'wanping=%s\n' "$wanping"
+		printf 'dns=%s\n' "$dns"
+		printf 'xray=%s\n' "$xray"
+	} >"$STATUSFILE.new" 2>/dev/null &&
+		mv -f "$STATUSFILE.new" "$STATUSFILE" 2>/dev/null ||
+		echo "monitor: FAILED to write $STATUSFILE" >&2
+}
+
+echo "monitor: start pid=$$ interval=${INTERVAL}s router=$ROUTER:$SSH_PORT sample_max_age=${SAMPLE_MAX_AGE}s"
 prev_boot=""
 prev_state=""
 prev_sample=""
 i=0
+ping_streak=0
+ssh_streak=0
+sample_fail_streak=0
+sample_state=pending
+last_sample_ts=0
+last_boot=-
+wan_up=-
+wanping=-
+dns=-
+xray=-
+crit_reason=none
+crit_since=0
 started=$(date +%s)
 
 while :; do
@@ -79,28 +163,57 @@ while :; do
 	ts=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 
 	ping_ok=no
-	ping -c 1 -W 2 "$ROUTER" >/dev/null 2>&1 && ping_ok=yes
+	if ping -c 1 -W 2 "$ROUTER" >/dev/null 2>&1; then
+		ping_ok=yes
+		ping_streak=0
+	else
+		ping_streak=$((ping_streak + 1))
+		[ "$ping_streak" -lt "$PING_FAIL_LIMIT" ] ||
+			crit "icmp-loss: $ping_streak consecutive ICMP misses"
+	fi
 
 	ssh_ok=no
-	timeout 3 bash -c "exec 3<>/dev/tcp/$ROUTER/22" >/dev/null 2>&1 && ssh_ok=yes
+	if timeout 3 bash -c "exec 3<>/dev/tcp/$ROUTER/$SSH_PORT" >/dev/null 2>&1; then
+		ssh_ok=yes
+		ssh_streak=0
+	else
+		ssh_streak=$((ssh_streak + 1))
+		[ "$ssh_streak" -lt "$SSH_FAIL_LIMIT" ] ||
+			crit "ssh-loss: no TCP connection to $ROUTER:$SSH_PORT in $ssh_streak attempts"
+	fi
 
 	state="ping=$ping_ok ssh22=$ssh_ok"
-	echo "$ts alive $state"
+	echo "$ts alive $state ping_streak=$ping_streak ssh_streak=$ssh_streak"
 	if [ -n "$prev_state" ] && [ "$state" != "$prev_state" ]; then
 		echo "$ts CHANGE reachability $prev_state -> $state"
 	fi
 	prev_state=$state
 	printf '%s %s\n' "$(date +%s)" "$state" >"$DIAG/monitor.heartbeat"
 
-	if [ $((i % SAMPLE_EVERY)) -eq 0 ]; then
+	# The first cycle is sampled immediately: a monitor that has never obtained a
+	# sample cannot vouch for the router, and the orchestrator refuses to start a
+	# scenario on such a monitor.
+	if [ "$i" -eq 1 ] || [ $((i % SAMPLE_EVERY)) -eq 0 ]; then
 		out=$(remote_sample)
 		rc=$?
 		boot=$(printf '%s\n' "$out" | sed -n 's/.*boot=\([^ ]*\).*/\1/p')
-		if [ "$rc" -ne 0 ] || [ -z "$boot" ] || [ "$boot" = "boot=" ]; then
+		if [ "$rc" -ne 0 ] || [ -z "$boot" ]; then
+			sample_state=failed
+			sample_fail_streak=$((sample_fail_streak + 1))
 			echo "$ts ssh-sample FAILED rc=$rc: $(printf '%s' "$out" | tr '\n' ' ')"
+			[ "$sample_fail_streak" -lt "$SAMPLE_FAIL_LIMIT" ] ||
+				crit "ssh-sample-failed: $sample_fail_streak consecutive control cycles failed"
 		else
+			sample_state=ok
+			sample_fail_streak=0
+			last_sample_ts=$(date +%s)
+			last_boot=$boot
+			wan_up=$(printf '%s\n' "$out" | sed -n 's/.* wan_up=\([^ ]*\).*/\1/p')
+			wanping=$(printf '%s\n' "$out" | sed -n 's/.* wanping=\([^ ]*\).*/\1/p')
+			dns=$(printf '%s\n' "$out" | sed -n 's/.* dns=\([^ ]*\).*/\1/p')
+			xray=$(printf '%s\n' "$out" | sed -n 's/.* xray=\([^ ]*\).*/\1/p')
 			echo "$ts ssh-sample $out"
-			sig=$(printf '%s' "$out" | sed -n 's/.*\(wan_up=[^ ]* wanping=[^ ]* dns=[^ ]*\).*/\1/p')
+			sig="wan_up=$wan_up wanping=$wanping dns=$dns"
 			if [ -n "$prev_sample" ] && [ "$sig" != "$prev_sample" ]; then
 				echo "$ts CHANGE device state: was [$prev_sample] now [$sig]"
 			fi
@@ -109,9 +222,16 @@ while :; do
 				echo "$ts REBOOT DETECTED previous=$prev_boot current=$boot"
 				printf 'previous=%s\ncurrent=%s\nat=%s\n' \
 					"$prev_boot" "$boot" "$ts" >"$REBOOTFILE"
+				crit "reboot: boot_id changed from $prev_boot to $boot"
 			fi
 			prev_boot=$boot
 			printf '%s\n' "$boot" >"$BOOTFILE"
+			[ "$wan_up" = 0 ] &&
+				crit "wan-down: the WAN interface reports down"
+			[ "$wanping" = no ] &&
+				crit "wan-ping-failed: the device could not reach 1.1.1.1"
+			[ "$dns" = no ] &&
+				crit "dns-failed: the device resolver did not answer"
 		fi
 	fi
 
@@ -119,8 +239,10 @@ while :; do
 		snapshot_logs
 	fi
 
+	write_status
+
 	if [ $((i % 60)) -eq 0 ]; then
-		echo "monitor: heartbeat iterations=$i elapsed=$(( $(date +%s) - started ))s"
+		echo "monitor: heartbeat iterations=$i elapsed=$(( $(date +%s) - started ))s state=$state"
 	fi
 
 	sleep "$INTERVAL"
