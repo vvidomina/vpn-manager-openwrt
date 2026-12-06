@@ -2673,3 +2673,122 @@ binary has never run on the device, and no transport has been exercised through 
 release gates of `analysis/23-test-plan.md` — Test Build → procd Integration Test → test
 operation → owner decision → Release Candidate → owner approval — are unaffected and none
 of them is satisfied by this record.
+
+## 19. Stage 2B — the router run (executed)
+
+Status of this section: **verified on target router** for the seven scenarios
+below, through a SOCKS client that ran on the device and a server that ran in
+WSL2. It is not a statement about the device's WAN path, about procd, about
+interception or about any transport that is not in the table.
+
+Run date 2026-12-06, branch `task-78-stage-2b-router-run` from
+`main` `1f3f364da739df6412d64a6747808312e2c411c5`.
+
+### 19.1 Environment as verified before the run
+
+| Item | Measured |
+|---|---|
+| Device | Xiaomi AX3000T, `aarch64`, OpenWrt `25.12.6 r33311-981c978eff`, Linux `6.12.112`, `mediatek/filogic` |
+| Boot id before / after | `31cbfd90-db27-4603-a4d3-a26342d1db37` both times — no reboot |
+| Uptime | 936 227 s before, 1 039 981 s after, monotonic |
+| `/tmp` free, `MemAvailable` | 119 148 kB and 116–120 MB before the run |
+| Tools required on the device | `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`, `timeout`, `setsid` — all present |
+| Existing `xray` processes | none |
+| Test ports | all free |
+| WSL2 server address | `eth2 192.168.1.132/24`, re-checked before every scenario |
+| ARM64 binary | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`, 30 015 648 bytes |
+| Payload (`payload.bin`, WSL2 only) | 1 048 576 bytes, `12d9e67b4f0b0852b2fb420a26018649ffce47bd4da3712ff882cd93754e0f92` |
+| Config tests | 23 PASS, 0 FAIL, 0 SKIP on configs rendered for this address |
+
+### 19.2 The sequence actually executed
+
+Phases 0–6 of 13.5, one scenario at a time, driven by `tools/xray/stage2b`
+(19.5). For every scenario: device preflight (no `xray`, memory, `/tmp`, ports,
+no leftovers), server helpers as three transient units with an active check,
+`scp -O` of the five files with a SHA-256 comparison on the device, explicit
+modes, `plan.txt` with a decision reference, `prepare.sh`, the client started as
+`setsid timeout -s TERM 180 <absolute binary> run -c <absolute config>` with its
+PID recorded and its `exe` verified, the SOCKS data check, `cleanup.sh` on the
+device and the fail-closed verification of the WSL2 side.
+
+### 19.3 Results
+
+Each row is one 1 MiB transfer fetched with `curl --socks5-hostname` from the
+device's loopback SOCKS port through the tunnel to the WSL2 helper on
+`127.0.0.1:19090`; every download matched the payload SHA-256.
+
+| Scenario | Server port | Transport | SOCKS | HTTP | Bytes | Total | Throughput | Client RSS | Threads |
+|---|---|---|---|---|---|---|---|---|---|
+| vless-reality-xhttp | 18443 | TCP | 10801 | 200 | 1 048 576 | 0.165 s | 6.37 MB/s | 29 520 kB | 8 |
+| vless-reality-tcp-vision | 18444 | TCP | 10802 | 200 | 1 048 576 | 0.140 s | 7.54 MB/s | 28 600 kB | 7 |
+| vless-tls-xhttp | 18445 | TCP | 10803 | 200 | 1 048 576 | 0.184 s | 5.70 MB/s | 30 904 kB | 8 |
+| vless-grpc-tls | 18446 | TCP | 10804 | 200 | 1 048 576 | 0.176 s | 5.97 MB/s | 31 792 kB | 8 |
+| vmess-ws-tls | 18447 | TCP | 10805 | 200 | 1 048 576 | 0.165 s | 6.36 MB/s | 30 260 kB | 8 |
+| trojan-tls | 18448 | TCP | 10806 | 200 | 1 048 576 | 0.162 s | 6.47 MB/s | 29 596 kB | 8 |
+| hysteria2 (QUIC) | 18449 | UDP | 10807 | 200 | 1 048 576 | 0.183 s | 5.74 MB/s | 31 264 kB | 8 |
+
+`connect` was 0.0005–0.0008 s in every row, so the total is essentially the
+transfer itself. The throughput is the LAN path between the device and WSL2; it
+is not a measurement of the device's WAN throughput and no such claim is made.
+
+Cleanup verified after every scenario on both sides: no unit, cgroup, listener or
+scenario Xray in WSL2 (`WSL_CLEANUP=OK`), and on the device no test directory, no
+PID record, no test listener, no `xray` process and no leftover `/tmp` file
+(`residual_paths=0`, `test_listeners=0`, `xray_processes=0`).
+
+### 19.4 Device state around the run
+
+Before and after the seven scenarios the same read-only survey was captured
+(`boot_id`, interfaces, `ubus` WAN status, `nft list ruleset` line count, routes
+in all tables, `ip rule`, resolv.conf servers, a resolver query against `127.0.0.1`,
+`ping 1.1.1.1` and an HTTPS 204 check). After stripping digits, the two captures
+are byte-identical: WAN `up` on `pppoe-wan`, DNS answering, direct internet
+`http_code=204`, one `inet fw4` table with 157 lines, the same three `ip rule`
+entries and the same routes.
+
+The external monitor ran for the whole session as a WSL2 transient unit: ICMP and
+a TCP connect to port 22 every 5 s, plus a 25 s SSH sample of `boot_id`, uptime,
+load, `MemAvailable`, WAN state, a ping from the device and a query against its own
+resolver, plus a `logread` snapshot every ~60 s. It recorded no
+`CHANGE`, no `REBOOT` and no failed sample.
+
+The resources the run created on the device were `/tmp/xray.task78`,
+`/tmp/client.json`, `/tmp/prepare.sh`, `/tmp/cleanup.sh`,
+`/tmp/plan-template.txt`, the generated `/tmp/plan.txt`, `/tmp/task78-<token>/`
+(the binary, the client config, `plan.txt` and the ownership marker) and
+`/tmp/task78dl-<token>.pid`, `.client.log`, `.bin`. All of them are removed; no
+UCI, firewall, routing, DNS, package or service setting was read for change or
+modified, and nothing was installed.
+
+### 19.5 Tooling added for the run
+
+`tools/xray/stage2b/` — `stage2b.sh` (orchestrator, Windows), `wsl-side.sh`
+(phases 0/2/6 in WSL2) and `monitor.sh` (the external observer), documented in its
+README. Three environment facts had to be handled before the scenarios could run,
+and each is a real property of the environments rather than a test detail:
+
+* the Windows working tree has CRLF, and BusyBox `sh` on the device rejected the
+  first line of `prepare.sh`; the helpers are staged from the WSL2 clone;
+* `wsl.exe` rewrites Unix-looking arguments, so a WSL2 path converted through
+  `wslpath` came back as `/mnt/c/home/...`; paths that cross the boundary are now
+  built explicitly and the payload is staged into a shared directory;
+* WSL2 shuts the distribution down when its last session ends, which also ends a
+  transient unit; the run keeps one session open for its duration.
+
+### 19.6 What this run does not establish
+
+* The client bound `127.0.0.1` only; no interception was configured, `tproxy` was
+  not exercised, and no firewall, routing or DNS rule was created or changed.
+* The client ran as a plain process under `setsid timeout`, not under procd: no
+  service integration, no restart behaviour and no supervision were tested.
+* Only one 1 MiB transfer per scenario, one run each; no repetition, no
+  long-lived load, no concurrency.
+* `hysteria2` was verified as QUIC between the device and WSL2 on port 18449 only.
+* No statement about the device's WAN throughput, about IPv6, or about any
+  scenario outside the seven above.
+* The monitor's 30 s SSH sample did not coincide with any scenario's ~15 s client
+  process, so its `xray=` field stayed `no` throughout; what it did observe
+  continuously was reachability and the device's WAN, DNS, memory and load.
+* Diagnostics for this run live on the build host at
+  `/home/user/work/task78-stage2b` (`monitor.log`, `logs/logread-*.log`,
+  `logs/run.log`, `host/`); they are not repository content.

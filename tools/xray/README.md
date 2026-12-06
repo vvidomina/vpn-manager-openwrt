@@ -62,6 +62,7 @@ tools/xray/verify-configs.sh          # `xray run -test -c` for every config
 tools/xray/host-tests.sh              # real loopback client <-> server transfers
 tools/xray/observatory-check.sh       # real GetOutboundStatus gRPC call
 tools/xray/router-tier2/selftest.sh   # stage-2 helper safety, no router involved
+tools/xray/stage2b/stage2b.sh          # stage-2b scenario on the device; see stage2b/README.md
 ```
 
 `fetch-upstream.sh` and `build.sh` refuse to continue when the tag, the archive
