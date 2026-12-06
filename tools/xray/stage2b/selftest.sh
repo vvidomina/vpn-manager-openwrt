@@ -52,11 +52,15 @@ BIN=$W/bin
 MONRUN_PID=""
 LISTEN_PID=""
 DECOY_PID=""
+SIG_PID=""
+RECOVER_PID=""
 
 cleanup() {
 	[ -n "$MONRUN_PID" ] && kill "$MONRUN_PID" 2>/dev/null
 	[ -n "$DECOY_PID" ] && kill "$DECOY_PID" 2>/dev/null
 	[ -n "$LISTEN_PID" ] && kill "$LISTEN_PID" 2>/dev/null
+	[ -n "$SIG_PID" ] && kill -TERM "$SIG_PID" 2>/dev/null
+	[ -n "$RECOVER_PID" ] && kill -TERM "$RECOVER_PID" 2>/dev/null
 	if [ "${KEEP:-0}" = 1 ]; then
 		echo "fixture kept at $W"
 	else
@@ -85,13 +89,20 @@ EOF
 
 cat >"$BIN/fake-ssh" <<'EOF'
 #!/bin/sh
-# Stand-in for the SSH client of the monitor's control cycle.
+# Stand-in for the SSH client of the monitor's control cycle. When
+# <state>/sample.line exists, that line is the sample verbatim: it is how the test
+# presents a cycle that is missing a field or carries a malformed one.
 s=${MON_STATE:?}
 cat >/dev/null 2>&1
 n=$(( $(cat "$s/sample.calls" 2>/dev/null || echo 0) + 1 ))
 printf '%s\n' "$n" >"$s/sample.calls"
+if [ -f "$s/sample.line" ]; then
+	cat "$s/sample.line"
+	echo
+	exit 0
+fi
 mode=$(cat "$s/sample.mode" 2>/dev/null || echo ok)
-boot=$(cat "$s/sample.boot" 2>/dev/null || echo bootA)
+boot=$(cat "$s/sample.boot" 2>/dev/null || echo 11111111-aaaa-bbbb-cccc-000000000001)
 wan_up=1
 wanping=yes
 dns=yes
@@ -100,7 +111,7 @@ fail) echo "ssh: connect to host simulated port 22: Connection refused" >&2; exi
 wan-down) wan_up=0 ;;
 wanping-fail) wanping=no ;;
 dns-fail) dns=no ;;
-reboot) [ "$n" -ge 2 ] && boot=bootB ;;
+reboot) [ "$n" -ge 2 ] && boot=22222222-aaaa-bbbb-cccc-000000000002 ;;
 esac
 printf 'boot=%s uptime=1000 load=0.1 mem=120000 wan_up=%s wanping=%s dns=%s xray=no\n' \
 	"$boot" "$wan_up" "$wanping" "$dns"
@@ -211,6 +222,7 @@ fi
 body=$(cat)
 case "$body" in
 *'arch='*)
+	[ -n "${FAKE_SLOW:-}" ] && sleep "$FAKE_SLOW"
 	printf 'arch=aarch64\nrelease=25.12.6\nrevision=r33311-selftest\nkernel=6.12.112\nboot_id=bootA\nuptime=1000\ntmp_free_kb=60000\nmem_avail_kb=120000\nloadavg=0.10 0.10 0.10\nxray_running=no\nmissing_tools=none\nbusy_ports=0\nleftovers=0\n'
 	exit 0 ;;
 *xray_running=*)
@@ -234,6 +246,9 @@ case "$body" in
 	printf 'sha256=12d9e67b\nsha_match=yes\nclient_rss=30000\nclient_threads=5\nclient_alive=yes\n'
 	exit 0 ;;
 *'residual_paths='*)
+	# A slow cleanup gives the signal tests a window in which the recovery is
+	# running, without changing what the cleanup does.
+	[ -n "${FAKE_SLOW:-}" ] && sleep "$FAKE_SLOW"
 	if [ "${FAKE_FAIL:-}" = cleanup ]; then
 		echo "FAIL: cleanup.sh failed" >&2
 		exit 1
@@ -391,6 +406,75 @@ else
 fi
 
 # --------------------------------------------------------------------------
+# monitor.sh: a cycle is only successful when every mandatory field is there
+# --------------------------------------------------------------------------
+echo
+echo "== control-cycle completeness =="
+
+# mon_line_case NAME LINE [DURATION] — one sample is produced, and its exact text
+# is the line given here. Only the first iteration samples, so a single incomplete
+# cycle is observed instead of a streak that would legitimately become critical.
+mon_line_case() {
+	name=$1
+	line=$2
+	dur=${3:-3}
+	dir=$W/mon/$name
+	rm -rf "$dir"
+	mkdir -p "$dir"
+	printf 'up\n' >"$dir/ping.mode"
+	printf '%s\n' "$line" >"$dir/sample.line"
+	DIAG=$dir ROUTER=127.0.0.1 SSH_PORT=$SSH_PORT INTERVAL=1 \
+		SAMPLE_EVERY=100000 LOGREAD_EVERY=100000 \
+		PING_FAIL_LIMIT=3 SSH_FAIL_LIMIT=3 SAMPLE_FAIL_LIMIT=2 SAMPLE_MAX_AGE=600 \
+		SSH_EXE=$BIN/fake-ssh MON_STATE=$dir PATH="$BIN:$PATH" \
+		sh "$MON" >>"$dir/monitor.log" 2>&1 &
+	MONRUN_PID=$!
+	sleep "$dur"
+	: >"$dir/STOP"
+	wait "$MONRUN_PID" 2>/dev/null
+	MONRUN_PID=""
+	MON_DIR=$dir
+}
+
+valid_line='boot=11111111-aaaa-bbbb-cccc-000000000001 uptime=1000 load=0.1 mem=120000 wan_up=1 wanping=yes dns=yes xray=no'
+mon_line_case full "$valid_line"
+if [ "$(st_field "$MON_DIR" state)" = ok ] && [ "$(st_field "$MON_DIR" sample)" = ok ]; then
+	pass "a complete cycle publishes state=ok"
+else
+	fail "a complete cycle: state=$(st_field "$MON_DIR" state) sample=$(st_field "$MON_DIR" sample)"
+fi
+
+for spec in \
+	"no-boot:uptime=1000 wan_up=1 wanping=yes dns=yes xray=no" \
+	"no-wan-up:boot=11111111-aaaa-bbbb-cccc-000000000001 uptime=1000 wanping=yes dns=yes xray=no" \
+	"no-wanping:boot=11111111-aaaa-bbbb-cccc-000000000001 uptime=1000 wan_up=1 dns=yes xray=no" \
+	"no-dns:boot=11111111-aaaa-bbbb-cccc-000000000001 uptime=1000 wan_up=1 wanping=yes xray=no" \
+	"empty-boot:boot= wan_up=1 wanping=yes dns=yes xray=no" \
+	"empty-wan-up:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up= wanping=yes dns=yes xray=no" \
+	"empty-dns:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=yes dns= xray=no" \
+	"bad-wan-up:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=yes wanping=yes dns=yes xray=no" \
+	"bad-dns:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=yes dns=2 xray=no" \
+	"bad-boot:boot=zz wan_up=1 wanping=yes dns=yes xray=no"; do
+	name=${spec%%:*}
+	line=${spec#*:}
+	mon_line_case "$name" "$line"
+	if [ "$(st_field "$MON_DIR" state)" = unknown ] &&
+		[ "$(st_field "$MON_DIR" reason)" = none ] &&
+		[ "$(st_field "$MON_DIR" sample)" = failed ]; then
+		pass "$name: state=unknown, sample=failed, and no confirmed fault is claimed"
+	else
+		fail "$name: state=$(st_field "$MON_DIR" state) reason=$(st_field "$MON_DIR" reason) sample=$(st_field "$MON_DIR" sample)"
+	fi
+done
+
+mon_line_case no-dns-values "boot=11111111-aaaa-bbbb-cccc-000000000001 uptime=1000 wan_up=1 wanping=yes xray=no" 3
+if [ "$(st_field "$MON_DIR" wan_up)" = "-" ] && [ "$(st_field "$MON_DIR" dns)" = "-" ]; then
+	pass "an incomplete cycle publishes no measured value instead of a stale one"
+else
+	fail "an incomplete cycle published wan_up=$(st_field "$MON_DIR" wan_up) dns=$(st_field "$MON_DIR" dns)"
+fi
+
+# --------------------------------------------------------------------------
 # stage2b.sh: the monitor gate
 # --------------------------------------------------------------------------
 echo
@@ -410,7 +494,7 @@ ssh_streak=0
 sample=ok
 sample_age=3
 sample_fail_streak=0
-boot=bootA
+boot=11111111-aaaa-bbbb-cccc-000000000001
 wan_up=1
 wanping=yes
 dns=yes
@@ -497,6 +581,15 @@ else
 	fail "a recorded reboot sentinel passed the gate: $(printf '%s' "$out" | tr '\n' ' ')"
 fi
 
+# The new monitor state is refused too: unknown means the router's health was not
+# established, so the scenario must not start or continue.
+out=$(lib gate-unknown "$(mon_status_ok | sed 's/^state=ok$/state=unknown/')" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
+if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'cannot be established'; then
+	pass "an unknown monitor state is refused, naming the reason"
+else
+	fail "an unknown monitor state passed the gate: $(printf '%s' "$out" | tr '\n' ' ')"
+fi
+
 # --------------------------------------------------------------------------
 # stage2b.sh: the recovery path
 # --------------------------------------------------------------------------
@@ -506,12 +599,11 @@ echo "== recovery path =="
 report_field() { sed -n "s/^$2=//p" "$1/out/recovery.log" 2>/dev/null | tail -n 1; }
 call_count() { cat "$1/state/calls.$2" 2>/dev/null || echo 0; }
 
-# orch_case NAME STATUS_TEXT [ENV ASSIGNMENT...] — one full `run` against the
-# stand-ins. ORCH_RC and ORCH_DIR carry the result.
-orch_case() {
+# orch_fixture NAME STATUS_TEXT — a fresh preflight record, monitored run and
+# diagnostics directory. ORCH_DIR carries the path.
+orch_fixture() {
 	name=$1
 	status=$2
-	shift 2
 	dir=$W/orch/$name
 	rm -rf "$dir"
 	mkdir -p "$dir/state" "$dir/out/stage" "$dir/diag"
@@ -522,12 +614,22 @@ orch_case() {
 	else
 		printf '%s\n' "$status" >"$dir/state/monitor.status"
 	fi
-	FAKE_STATE=$dir/state FAKE_STAGE=$dir/out/stage OUT=$dir/out RUNLOG=$dir/out/run.log WSL_DIAG=$dir/diag \
+	ORCH_DIR=$dir
+}
+
+# orch_case NAME STATUS_TEXT [ENV ASSIGNMENT...] — one full `run` against the
+# stand-ins. ORCH_RC and ORCH_DIR carry the result.
+orch_case() {
+	name=$1
+	status=$2
+	shift 2
+	orch_fixture "$name" "$status"
+	FAKE_STATE=$ORCH_DIR/state FAKE_STAGE=$ORCH_DIR/out/stage OUT=$ORCH_DIR/out \
+		RUNLOG=$ORCH_DIR/out/run.log WSL_DIAG=$ORCH_DIR/diag \
 		PATH="$BIN:$PATH" env "$@" \
 		bash "$ORCH" run "$SCENARIO" "$TOKEN" "$PORT" "$SOCKS" tcp \
-		>>"$dir/stdout" 2>&1
+		>>"$ORCH_DIR/stdout" 2>&1
 	ORCH_RC=$?
-	ORCH_DIR=$dir
 }
 
 orch_case happy ok
@@ -674,6 +776,86 @@ if printf '%s' "$out" | grep -q 'first=0' &&
 	pass "the recovery path runs once per invocation; a second call is a no-op"
 else
 	fail "the recovery path ran twice: $(printf '%s' "$out" | tr '\n' ' '), stop calls=$(cat "$dir/state/calls.stop" 2>/dev/null || echo 0)"
+fi
+
+echo
+echo "== signals during the recovery =="
+
+# The first signal starts the existing recovery; every later one must be
+# discarded. The device cleanup of this fixture sleeps for FAKE_SLOW seconds, so
+# the signals arrive while the recovery is running rather than before it starts.
+# A background job of a non-interactive shell has INT and QUIT set to ignore, so
+# `env --default-signal` restores their default disposition before the run: without
+# it a SIGINT test would prove nothing.
+sig_case() { # name, signal
+	name=$1
+	sig=$2
+	orch_fixture "$name" ok
+	FAKE_STATE=$ORCH_DIR/state FAKE_STAGE=$ORCH_DIR/out/stage OUT=$ORCH_DIR/out \
+		RUNLOG=$ORCH_DIR/out/run.log WSL_DIAG=$ORCH_DIR/diag \
+		PATH="$BIN:$PATH" FAKE_FAIL=sha FAKE_SLOW=3 \
+		env --default-signal=INT --default-signal=TERM \
+		bash "$ORCH" run "$SCENARIO" "$TOKEN" "$PORT" "$SOCKS" tcp \
+		>>"$ORCH_DIR/stdout" 2>&1 &
+	SIG_PID=$!
+	sleep 2
+	kill -"$sig" "$SIG_PID" 2>/dev/null
+	sleep 0.4
+	kill -INT "$SIG_PID" 2>/dev/null
+	sleep 0.2
+	kill -TERM "$SIG_PID" 2>/dev/null
+	wait "$SIG_PID" 2>/dev/null
+	SIG_RC=$?
+	SIG_PID=""
+}
+
+for sc in "sig-int:INT" "sig-term:TERM"; do
+	name=${sc%%:*}
+	sig=${sc#*:}
+	sig_case "$name" "$sig"
+	if [ "$SIG_RC" = 2 ] &&
+		[ "$(report_field "$ORCH_DIR" device_cleanup)" = ok ] &&
+		[ "$(report_field "$ORCH_DIR" wsl2_cleanup)" = ok ] &&
+		[ "$(report_field "$ORCH_DIR" diagnostics)" = ok ] &&
+		[ "$(report_field "$ORCH_DIR" status)" = ok ] &&
+		[ "$(call_count "$ORCH_DIR" stop)" = 1 ] &&
+		[ -f "$ORCH_DIR/diag/logs/recovery.log" ] &&
+		[ "$(grep -c 'recovery: token' "$ORCH_DIR/stdout")" -eq 1 ]; then
+		pass "SIG$sig during the recovery: it completed, status ok, exit 2, units stopped once, report copied"
+	else
+		fail "SIG$sig during the recovery: exit $SIG_RC, device=$(report_field "$ORCH_DIR" device_cleanup), wsl2=$(report_field "$ORCH_DIR" wsl2_cleanup), diagnostics=$(report_field "$ORCH_DIR" diagnostics), recoveries=$(grep -c 'recovery: token' "$ORCH_DIR/stdout")"
+	fi
+done
+
+# The explicit recovery is the start and the end of the same window: the signals
+# are sent as it begins and while it is completing, and the verdict must still be
+# written and copied.
+orch_fixture sig-recover ok
+FAKE_STATE=$ORCH_DIR/state FAKE_STAGE=$ORCH_DIR/out/stage OUT=$ORCH_DIR/out \
+	RUNLOG=$ORCH_DIR/out/run.log WSL_DIAG=$ORCH_DIR/diag \
+	PATH="$BIN:$PATH" FAKE_SLOW=3 \
+	env --default-signal=INT --default-signal=TERM \
+	bash "$ORCH" recover "$TOKEN" "$SCENARIO" "$PORT" \
+	>>"$ORCH_DIR/stdout" 2>&1 &
+RECOVER_PID=$!
+sleep 1
+kill -INT "$RECOVER_PID" 2>/dev/null
+sleep 1
+kill -TERM "$RECOVER_PID" 2>/dev/null
+sleep 1.5
+kill -INT "$RECOVER_PID" 2>/dev/null
+wait "$RECOVER_PID" 2>/dev/null
+RECOVER_RC=$?
+RECOVER_PID=""
+if [ "$RECOVER_RC" = 0 ] &&
+	[ "$(report_field "$ORCH_DIR" device_cleanup)" = ok ] &&
+	[ "$(report_field "$ORCH_DIR" wsl2_cleanup)" = ok ] &&
+	[ "$(report_field "$ORCH_DIR" diagnostics)" = ok ] &&
+	[ "$(report_field "$ORCH_DIR" status)" = ok ] &&
+	[ -f "$ORCH_DIR/diag/logs/recovery.log" ]; then
+	pass "an explicit recovery survives signals at its start, in the middle and at its end: status ok, exit 0"
+else
+	fail "an explicit recovery under signals: exit $RECOVER_RC, device=$(report_field "$ORCH_DIR" device_cleanup), wsl2=$(report_field "$ORCH_DIR" wsl2_cleanup), diagnostics=$(report_field "$ORCH_DIR" diagnostics), status=$(report_field "$ORCH_DIR" status)"
 fi
 
 echo

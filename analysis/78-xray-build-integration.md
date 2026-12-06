@@ -2928,3 +2928,46 @@ systemd unit is created by the test.
 * The recovery was not exercised against a device that is unreachable *and* whose
   WSL2 side is unavailable at the same time; the two failures are tested
   separately.
+
+### 20.7 Follow-up: repeated signals and control-cycle completeness
+
+A later review found two more defects in this tooling. Both were corrected in the
+same branch, without changing the architecture, the protocol configurations, the
+binaries or the results of the seven scenarios.
+
+**A repeated SIGINT/SIGTERM could end the process inside the recovery.** The signal
+handler tested `RECOVERY_DONE` and exited 130 when it was set, so a second signal
+could land between two cleanup steps: after the device had been cleaned, before the
+units were stopped and the report was copied. The handler now sets `INT`/`TERM` to
+ignore as its first statement, and `abort_run`, `recover_all` and `cmd_recover` do
+the same before they perform any step. From the decision to recover onwards the
+disposition is "ignore", so the kernel discards later signals before any handler can
+run; the process always completes the fixed order device -> units -> report and
+exits 2 or 3. The recovery is still entered at most once (`RECOVERY_DONE` is
+unchanged), and the order, the independent results and the verdict are unchanged.
+
+**A control cycle counted as successful without all mandatory indicators.** Only a
+non-empty `boot` was required, so a truncated or malformed sample could publish
+`state=ok` while `wan_up`, `wanping` or `dns` were missing. A cycle now counts only
+when `boot` is a hexadecimal boot id of at least eight characters, `wan_up` is `0` or
+`1`, and `wanping` and `dns` are `yes` or `no`. Anything else — absent, empty, out of
+range — is `sample=failed`: the published values become `-`, `state` stays `unknown`,
+and `SAMPLE_FAIL_LIMIT` consecutive such cycles remain the stop condition. Missing
+data is never turned into `wan-down`, `wan-ping-failed` or `dns-failed`; those remain
+reserved for a confirmed value. The ICMP/SSH thresholds, the latched `reason` and the
+file format are unchanged, and the orchestrator still refuses `unknown` and
+`critical`.
+
+Verification: `tools/xray/stage2b/selftest.sh` now runs 48 checks, all passing — ten
+control-cycle completeness cases (each mandatory field absent, empty and malformed,
+the complete cycle, and the `-` publication), the `unknown` gate, a SIGINT and a
+SIGTERM during a running recovery (all three cleanup steps verified, units stopped
+once, report copied, exit 2), and an explicit recovery signalled at its start, in
+the middle and at its end (status ok, exit 0). The signal tests run the orchestrator
+through `env --default-signal=INT --default-signal=TERM`, because a background job
+of a non-interactive shell inherits `INT` as ignored and the test would otherwise
+prove nothing.
+
+Still not established: the signal window was exercised against the stand-ins, not
+during a real run against the device, and the monitor thresholds remain unmeasured on
+real hardware.

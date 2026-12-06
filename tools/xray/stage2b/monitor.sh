@@ -87,6 +87,53 @@ snapshot_logs() {
 		echo "monitor: logread snapshot $ts failed"
 }
 
+# One key from the single line a sample produces. An absent key yields nothing,
+# which the completeness check below treats as missing data.
+field() {
+	printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -n 1
+}
+
+# /proc/sys/kernel/random/boot_id: a non-empty hexadecimal UUID.
+boot_id_ok() {
+	case "$1" in '' | *[!0-9a-fA-F-]*) return 1 ;; esac
+	[ "${#1}" -ge 8 ]
+}
+
+# A control cycle counts as successful only when every mandatory indicator is
+# present, well-formed and in its allowed set. These are the fields the status
+# file publishes for a decision; xray, uptime, load and mem are informational and
+# are not part of it. An empty or malformed value leaves `incomplete_field` set so
+# the log names what was missing.
+sample_complete() {
+	incomplete_field=""
+	if ! boot_id_ok "$1"; then
+		incomplete_field=boot
+		return 1
+	fi
+	case "$2" in
+	0 | 1) ;;
+	*)
+		incomplete_field=wan_up
+		return 1
+		;;
+	esac
+	case "$3" in
+	yes | no) ;;
+	*)
+		incomplete_field=wanping
+		return 1
+		;;
+	esac
+	case "$4" in
+	yes | no) ;;
+	*)
+		incomplete_field=dns
+		return 1
+		;;
+	esac
+	return 0
+}
+
 # Latch the first critical event. Later events are logged, never substituted.
 crit() {
 	[ "$crit_reason" = none ] || return 0
@@ -196,22 +243,37 @@ while :; do
 	if [ "$i" -eq 1 ] || [ $((i % SAMPLE_EVERY)) -eq 0 ]; then
 		out=$(remote_sample)
 		rc=$?
-		boot=$(printf '%s\n' "$out" | sed -n 's/.*boot=\([^ ]*\).*/\1/p')
-		if [ "$rc" -ne 0 ] || [ -z "$boot" ]; then
+		boot=$(field "$out" boot)
+		wan_up=$(field "$out" wan_up)
+		wanping=$(field "$out" wanping)
+		dns=$(field "$out" dns)
+		xray=$(field "$out" xray)
+		sample_problem=""
+		if [ "$rc" -ne 0 ]; then
+			sample_problem="rc=$rc"
+		elif ! sample_complete "$boot" "$wan_up" "$wanping" "$dns"; then
+			sample_problem="incomplete:$incomplete_field"
+		fi
+		if [ -n "$sample_problem" ]; then
+			# Missing or malformed data is missing evidence, not a confirmed fault:
+			# the cycle fails, the published values stop claiming a measurement, and
+			# no reboot, wan-down or dns-failed is raised from it. A cycle that keeps
+			# failing still stops the session, because the router's state cannot be
+			# established at all.
 			sample_state=failed
 			sample_fail_streak=$((sample_fail_streak + 1))
-			echo "$ts ssh-sample FAILED rc=$rc: $(printf '%s' "$out" | tr '\n' ' ')"
+			wan_up=-
+			wanping=-
+			dns=-
+			xray=-
+			echo "$ts ssh-sample INCOMPLETE reason=$sample_problem: $(printf '%s' "$out" | tr '\n' ' ')"
 			[ "$sample_fail_streak" -lt "$SAMPLE_FAIL_LIMIT" ] ||
-				crit "ssh-sample-failed: $sample_fail_streak consecutive control cycles failed"
+				crit "ssh-sample-failed: $sample_fail_streak consecutive control cycles did not complete"
 		else
 			sample_state=ok
 			sample_fail_streak=0
 			last_sample_ts=$(date +%s)
 			last_boot=$boot
-			wan_up=$(printf '%s\n' "$out" | sed -n 's/.* wan_up=\([^ ]*\).*/\1/p')
-			wanping=$(printf '%s\n' "$out" | sed -n 's/.* wanping=\([^ ]*\).*/\1/p')
-			dns=$(printf '%s\n' "$out" | sed -n 's/.* dns=\([^ ]*\).*/\1/p')
-			xray=$(printf '%s\n' "$out" | sed -n 's/.* xray=\([^ ]*\).*/\1/p')
 			echo "$ts ssh-sample $out"
 			sig="wan_up=$wan_up wanping=$wanping dns=$dns"
 			if [ -n "$prev_sample" ] && [ "$sig" != "$prev_sample" ]; then

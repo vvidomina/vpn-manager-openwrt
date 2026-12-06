@@ -50,9 +50,15 @@ Two exit paths exist, and which one is used is decided by one flag:
 The monitor publishes `monitor.status` (key/value: `ts`, `state`, `reason`,
 `ping_streak`, `ssh_streak`, `sample`, `sample_age`, the device fields) and the
 orchestrator decides on it, not on the heartbeat — the heartbeat is written every
-iteration, including the ones whose control cycle failed. `state` is `ok` only
-with a successful control cycle no older than 90 s; `unknown` when the monitor
-cannot vouch for the router; `critical` once one of these was observed and stays
+iteration, including the ones whose control cycle failed. A cycle is successful
+only when it returned and every mandatory indicator is present, well-formed and in
+its allowed set: `boot` is a hexadecimal boot id of at least eight characters,
+`wan_up` is `0` or `1`, `wanping` and `dns` are `yes` or `no`. An absent, empty or
+malformed value fails the cycle (`sample=failed`, the published values become `-`),
+which is missing evidence, not a fault: it never raises `wan-down`, `wan-ping-failed`
+or `dns-failed`. `state` is `ok` only with such a successful control cycle no older
+than 90 s; `unknown` when the monitor cannot vouch for the router; `critical` once
+one of these was observed and stays
 latched: `icmp-loss` (3 consecutive ICMP misses), `ssh-loss` (3 consecutive failed
 connects to the SSH port), `ssh-sample-failed` (2 consecutive failed cycles),
 `wan-down`, `wan-ping-failed`, `dns-failed`, `reboot`. One missed ICMP reply with
@@ -72,6 +78,14 @@ already attempted in the same run is not retried, so an unreachable router is
 contacted once for the cleanup and once for a read-only residue probe, and the
 report then states that the remote cleanup is unconfirmed. The recovery runs at
 most once per invocation; `SIGINT`/`SIGTERM` take the same path.
+
+From the moment that path is chosen, and for its whole duration, the process sets
+`INT` and `TERM` to ignore — in the signal handler's first statement, in
+`abort_run`, in `recover_all` and in `recover`. A repeated signal is therefore
+discarded by the kernel before any handler can run: it cannot end the process
+between two cleanup steps, cannot interrupt the device cleanup, the unit stop or
+the diagnostics copy, and cannot start a second recovery. The run always finishes
+the fixed order and exits 2 or 3.
 
 ## What the scripts deliberately do not do
 

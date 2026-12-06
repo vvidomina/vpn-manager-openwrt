@@ -721,6 +721,12 @@ compute_status() {
 # The single recovery path
 # --------------------------------------------------------------------------
 recover_all() {
+	# From here on the process refuses INT and TERM outright: the cleanup and the
+	# diagnostics of a recovery must not be cut in half by the next signal, and a
+	# signal that arrives while this runs must not start a second one. Sets the
+	# disposition to "ignore", so a repeated signal is discarded by the kernel
+	# before any handler could run, including between the steps below.
+	trap '' INT TERM
 	if [ "$RECOVERY_DONE" -eq 1 ]; then
 		log "recovery: already performed in this run (status $RECOVERY_STATUS); not repeating it"
 		case "$RECOVERY_STATUS" in ok) return 0 ;; *) return 1 ;; esac
@@ -798,6 +804,10 @@ recover_all() {
 
 # Every failure after the first temporary resource ends here.
 abort_run() {
+	# Signals are ignored before anything else happens, so the transition from the
+	# failure to the recovery is not a window in which a signal can end the process
+	# after it decided to clean up.
+	trap '' INT TERM
 	RECOVERY_REASON=$1
 	log "ABORT: $1"
 	if [ "$RESOURCES" -eq 0 ]; then
@@ -815,11 +825,16 @@ abort_run() {
 }
 
 on_signal() {
-	# A second signal must not interrupt the cleanup the first one asked for.
+	# The first statement discards every later INT/TERM at the kernel level, so no
+	# later signal can interrupt the cleanup this one starts, and no second handler
+	# can run while it is in progress. The process is never left half-way through a
+	# recovery: a repeated signal is not a reason to exit.
 	trap '' INT TERM
 	if [ "$RECOVERY_DONE" -eq 1 ]; then
+		# Unreachable while the disposition above is in force; kept as a guard in
+		# case a later change installs a handler for the recovery itself.
 		log "signal $1 received during recovery; the recovery continues"
-		exit 130
+		return 0
 	fi
 	abort_run "interrupted by SIG$1"
 	exit 130
@@ -866,6 +881,8 @@ cmd_recover() {
 	RUN_SCENARIO=$2
 	RUN_PORT=$3
 	RESOURCES=1
+	# An explicit recovery is not interruptible either, for the same reason.
+	trap '' INT TERM
 	RECOVERY_REASON=${RECOVERY_REASON:-explicit recovery request}
 	log "--- explicit recovery for token $RUN_TOKEN / scenario $RUN_SCENARIO ---"
 	if recover_all; then
