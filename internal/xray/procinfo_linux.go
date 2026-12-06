@@ -16,6 +16,59 @@ import (
 // running binary was removed or replaced after the process started (an upgrade).
 const deletedSuffix = " (deleted)"
 
+// identityAttempts bounds how often a process is re-inspected when its kernel
+// identity changes between the two stat reads. Exhausting it is an error, never
+// an empty result: an identity that cannot be pinned down must not authorize a
+// launch.
+const identityAttempts = 3
+
+// procInspector reads process facts from a process file system. Production uses
+// the kernel inspector; tests substitute it to model an identity change
+// deterministically.
+type procInspector struct {
+	readStat func(root string, pid int) (procInfo, bool, error)
+	isXray   func(root string, pid int, binary string) (bool, error)
+}
+
+// kernelInspector inspects the real process file system.
+var kernelInspector = procInspector{readStat: readProcessStat, isXray: processIsXray}
+
+// stable returns the identity of pid and whether it runs Xray, but only when the
+// kernel reports the same (pid, starttime) pair before and after the executable
+// inspection. A process can exit and its PID be reused in between; the earlier
+// inspection then describes a process that no longer exists and is never used as
+// evidence about the new one. Such a process is re-inspected a bounded number of
+// times, and an identity that does not settle is an error.
+func (in procInspector) stable(root string, pid int, binary string) (procInfo, bool, error) {
+	for attempt := 0; attempt < identityAttempts; attempt++ {
+		before, alive, err := in.readStat(root, pid)
+		if err != nil {
+			return procInfo{}, false, err
+		}
+		if !alive {
+			return procInfo{}, false, nil
+		}
+		match, err := in.isXray(root, pid, binary)
+		if err != nil {
+			return procInfo{}, false, err
+		}
+		after, alive, err := in.readStat(root, pid)
+		if err != nil {
+			return procInfo{}, false, err
+		}
+		if !alive {
+			// The process exited while it was inspected.
+			return procInfo{}, false, nil
+		}
+		if after.StartTime == before.StartTime {
+			return before, match, nil
+		}
+		// The PID now names a different process. The inspection above belongs
+		// to the earlier one and must not be applied to this identity.
+	}
+	return procInfo{}, false, fmt.Errorf("process %d changed identity while it was being inspected", pid)
+}
+
 // scanXrayProcesses enumerates the process file system under root and returns
 // the live processes that are the Xray binary. Identity comes from the kernel,
 // not from a PID file: /proc/<pid>/exe names the executable a process actually
@@ -37,17 +90,9 @@ func scanXrayProcesses(root, binaryPath string) ([]procInfo, error) {
 		if convErr != nil || pid <= 0 {
 			continue
 		}
-		info, alive, statErr := readProcessStat(root, pid)
-		if statErr != nil {
-			return nil, statErr
-		}
-		if !alive {
-			// The process disappeared between ReadDir and the stat read.
-			continue
-		}
-		match, idErr := processIsXray(root, pid, binary)
-		if idErr != nil {
-			return nil, idErr
+		info, match, inspectErr := kernelInspector.stable(root, pid, binary)
+		if inspectErr != nil {
+			return nil, inspectErr
 		}
 		if match {
 			found = append(found, info)

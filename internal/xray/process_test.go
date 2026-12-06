@@ -5,6 +5,7 @@ package xray
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -1142,6 +1143,146 @@ func TestFailedStartRemovesItsRuntimeConfig(t *testing.T) {
 	}
 	if !lockHeld(t, f.lockPath) {
 		t.Fatal("the restarted child does not hold the lock")
+	}
+}
+
+// 21. A stable identity is returned with the inspection result.
+func TestProcessIdentityStaysStableDuringInspection(t *testing.T) {
+	in := procInspector{
+		readStat: func(root string, pid int) (procInfo, bool, error) {
+			return procInfo{PID: pid, StartTime: 4242}, true, nil
+		},
+		isXray: func(root string, pid int, binary string) (bool, error) { return true, nil },
+	}
+	info, match, err := in.stable("/proc", 77, "/usr/bin/xray")
+	if err != nil {
+		t.Fatalf("stable inspection: %v", err)
+	}
+	if !match {
+		t.Fatal("the inspected process was not identified")
+	}
+	if info.PID != 77 || info.StartTime != 4242 {
+		t.Fatalf("identity is %+v, want pid 77 start 4242", info)
+	}
+}
+
+// 22. A process that exits while it is inspected is skipped without error.
+func TestProcessDisappearsDuringInspection(t *testing.T) {
+	reads := 0
+	in := procInspector{
+		readStat: func(root string, pid int) (procInfo, bool, error) {
+			reads++
+			if reads == 1 {
+				return procInfo{PID: pid, StartTime: 1000}, true, nil
+			}
+			return procInfo{}, false, nil
+		},
+		isXray: func(root string, pid int, binary string) (bool, error) { return true, nil },
+	}
+	info, match, err := in.stable("/proc", 78, "/usr/bin/xray")
+	if err != nil {
+		t.Fatalf("disappearance must not be an inspection error: %v", err)
+	}
+	if match {
+		t.Fatalf("a process that exited during inspection was reported: %+v", info)
+	}
+}
+
+// 23. An inspection result gathered before the PID was reused is not applied to
+// the new process: the stale negative cannot hide an Xray that took the PID.
+func TestReusedPIDDiscardsTheEarlierInspection(t *testing.T) {
+	starts := []uint64{100, 200}
+	reads := 0
+	inspections := 0
+	in := procInspector{
+		readStat: func(root string, pid int) (procInfo, bool, error) {
+			index := reads
+			reads++
+			if index >= len(starts) {
+				index = len(starts) - 1
+			}
+			return procInfo{PID: pid, StartTime: starts[index]}, true, nil
+		},
+		isXray: func(root string, pid int, binary string) (bool, error) {
+			inspections++
+			// The first process is not Xray; the process that reused its PID is.
+			return inspections > 1, nil
+		},
+	}
+	info, match, err := in.stable("/proc", 79, "/usr/bin/xray")
+	if err != nil {
+		t.Fatalf("re-inspection: %v", err)
+	}
+	if !match {
+		t.Fatal("the stale inspection result hid the Xray that reused the PID")
+	}
+	if info.StartTime != 200 {
+		t.Fatalf("reported identity has start time %d, want the new process 200", info.StartTime)
+	}
+	if inspections != 2 {
+		t.Fatalf("%d inspections, want one per identity", inspections)
+	}
+}
+
+// 24. An identity that changes on every read is never accepted: the bounded
+// re-inspection ends in an error, which the launcher reports as a refusal.
+func TestUnsettledIdentityIsAnError(t *testing.T) {
+	var clock uint64
+	in := procInspector{
+		readStat: func(root string, pid int) (procInfo, bool, error) {
+			clock++
+			return procInfo{PID: pid, StartTime: clock}, true, nil
+		},
+		isXray: func(root string, pid int, binary string) (bool, error) { return true, nil },
+	}
+	info, match, err := in.stable("/proc", 80, "/usr/bin/xray")
+	if err == nil {
+		t.Fatalf("an unsettled identity was accepted: %+v, match %v", info, match)
+	}
+	if match {
+		t.Fatal("an unsettled identity produced a match")
+	}
+	if !strings.Contains(err.Error(), "changed identity") {
+		t.Fatalf("the error does not describe the identity change: %v", err)
+	}
+	if clock != 2*identityAttempts {
+		t.Fatalf("%d stat reads, want the bounded %d", clock, 2*identityAttempts)
+	}
+}
+
+// 25. A failed removal of the attempt's runtime configuration is reported, not
+// hidden, and the primary refusal reason is preserved.
+func TestRefusalReportsConfigCleanupFailure(t *testing.T) {
+	f := newFixture(t)
+	m := f.manager()
+	// A non-empty directory cannot be removed as a file, which models a failing
+	// cleanup deterministically without touching permissions or the process state.
+	blocked := filepath.Join(f.runtime, ".xray-blocked.json")
+	if err := os.MkdirAll(filepath.Join(blocked, "child"), 0o700); err != nil {
+		t.Fatalf("create the blocked path: %v", err)
+	}
+	primary := vmerrors.New(vmerrors.CodeConflict, "xray.start", "orphan_xray: test refusal")
+	err := m.refuseStart(primary, blocked)
+	if err == nil {
+		t.Fatal("a failed configuration removal was reported as success")
+	}
+	if !errors.Is(err, primary) {
+		t.Fatalf("the primary refusal error was replaced: %v", err)
+	}
+	if !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("the reported error lost its code: %v", err)
+	}
+	if !strings.Contains(err.Error(), "could not be removed") {
+		t.Fatalf("the cleanup failure is not in the error: %v", err)
+	}
+	if !strings.Contains(err.Error(), "orphan_xray") {
+		t.Fatalf("the refusal reason is not in the error: %v", err)
+	}
+	if _, statErr := os.Stat(blocked); statErr != nil {
+		t.Fatalf("the blocked path disappeared although removal failed: %v", statErr)
+	}
+	if err := m.removeRuntimeConfig(filepath.Join(f.runtime, "absent.json")); err != nil {
+		t.Fatalf("an absent configuration must be a successful cleanup, got %v", err)
 	}
 }
 

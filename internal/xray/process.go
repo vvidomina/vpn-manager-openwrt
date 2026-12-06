@@ -204,8 +204,7 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	// ownership this launcher cannot prove: refuse, do not adopt, do not kill.
 	lock, err := acquireLock(m.lockPath)
 	if err != nil {
-		_ = os.Remove(cfgPath)
-		return Status{}, err
+		return Status{}, m.refuseStart(err, cfgPath)
 	}
 
 	// The lock is ours, so no engine launched through this launcher is running.
@@ -215,8 +214,7 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	// section 4.7). A scan that cannot complete also refuses the launch.
 	if err := m.checkForeignProcess(); err != nil {
 		_ = lock.Close()
-		_ = os.Remove(cfgPath)
-		return Status{}, err
+		return Status{}, m.refuseStart(err, cfgPath)
 	}
 
 	cmd := exec.Command(m.binary, "run", "-config", cfgPath)
@@ -228,18 +226,12 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	cmd.ExtraFiles = []*os.File{lock}
 
 	if err := cmd.Start(); err != nil {
-		startErr := vmerrors.Wrap(vmerrors.CodeInternal, "xray.start", err)
 		_ = lock.Close()
 		// No child was created, so the private configuration of this attempt
 		// must not outlive it. A cleanup failure is reported, never allowed to
 		// replace the start error that explains the failure.
-		if rmErr := os.Remove(cfgPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
-			m.logWarn("xray runtime configuration of the failed start was not removed",
-				"path", cfgPath, "error", rmErr)
-			return Status{}, vmerrors.New(vmerrors.CodeInternal, "xray.start",
-				fmt.Sprintf("xray could not be started: %v; its temporary configuration %s could not be removed: %v", err, cfgPath, rmErr))
-		}
-		return Status{}, startErr
+		return Status{}, m.refuseStart(
+			vmerrors.Wrap(vmerrors.CodeInternal, "xray.start", err), cfgPath)
 	}
 
 	done := make(chan struct{})
@@ -364,7 +356,7 @@ func (m *ProcessManager) wait(cmd *exec.Cmd, lock *os.File, done chan struct{}, 
 	// here, the child's when it terminated.
 	_ = lock.Close()
 	m.removePIDFile(pid)
-	_ = os.Remove(cfgPath)
+	_ = m.removeRuntimeConfig(cfgPath)
 
 	info := ExitInfo{
 		PID:        pid,
@@ -504,6 +496,39 @@ func (m *ProcessManager) writeConfig(body []byte) (string, error) {
 		return "", vmerrors.Wrap(vmerrors.CodeStorage, "xray.config", err)
 	}
 	return name, nil
+}
+
+// removeRuntimeConfig removes the temporary configuration of one launch attempt.
+// A failure is logged and returned, never hidden; an already absent file is a
+// successful cleanup.
+func (m *ProcessManager) removeRuntimeConfig(cfgPath string) error {
+	if err := os.Remove(cfgPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		m.logWarn("xray runtime configuration was not removed",
+			"path", cfgPath, "error", err)
+		return err
+	}
+	return nil
+}
+
+// refuseStart reports a launch that did not create a child. The primary error
+// stays the reason for the refusal; a failed configuration removal is added as
+// diagnostic context instead of replacing it.
+func (m *ProcessManager) refuseStart(primary error, cfgPath string) error {
+	cleanupErr := m.removeRuntimeConfig(cfgPath)
+	if cleanupErr == nil {
+		return primary
+	}
+	code := vmerrors.CodeOf(primary)
+	if code == "" {
+		code = vmerrors.CodeInternal
+	}
+	op := "xray.start"
+	if ve, ok := primary.(*vmerrors.Error); ok && ve.Op != "" {
+		op = ve.Op
+	}
+	return vmerrors.Wrap(code, op,
+		fmt.Errorf("%w; the temporary configuration %s could not be removed: %v",
+			primary, cfgPath, cleanupErr))
 }
 
 // writePIDFile records the child PID for diagnostics only. A failure is logged
