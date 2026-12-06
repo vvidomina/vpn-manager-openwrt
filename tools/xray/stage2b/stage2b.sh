@@ -38,6 +38,17 @@ log() {
 	printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$RUNLOG"
 }
 
+# The Windows path of a directory in the workspace, mapped to the WSL2 view of
+# the same directory. wsl.exe rewrites Unix-looking arguments itself, so a path
+# is never handed to WSL2 and converted back.
+to_wsl_path() {
+	local win drive rest
+	win=$(cd "$1" && pwd -W) || return 1
+	drive=$(printf '%s' "${win:0:1}" | tr 'A-Z' 'a-z')
+	rest=$(printf '%s' "${win:2}" | tr '\\' '/')
+	printf '/mnt/%s%s\n' "$drive" "$rest"
+}
+
 die() {
 	log "FAIL: $*"
 	exit 1
@@ -54,10 +65,10 @@ dev() {
 # Synchronise the host-side transcript to WSL2 after every phase, so that a lost
 # router or a lost Windows process cannot take the diagnostics with it.
 sync_logs() {
-	local wsl_tmp
-	wsl_tmp=$(wsl.exe -d "$WSL_DISTRO" -- wslpath -a "$(cd "$OUT" && pwd -W)" 2>/dev/null) || return 1
+	local wsl_out
+	wsl_out=$(to_wsl_path "$OUT") || return 1
 	wsl.exe -d "$WSL_DISTRO" -- bash -c \
-		"mkdir -p '$WSL_DIAG/logs' && cp -f '$wsl_tmp'/*.log '$WSL_DIAG/logs/' 2>/dev/null; true" \
+		"mkdir -p '$WSL_DIAG/logs' && cp -f '$wsl_out'/*.log '$WSL_DIAG/logs/' 2>/dev/null; true" \
 		>/dev/null 2>&1
 	return 0
 }
@@ -242,15 +253,23 @@ EOS
 
 	# --- phase 3: transfer and verification --------------------------------
 	local bin="/home/user/work/task78-work/build/openwrt-arm64/xray"
-	local bin_host
-	bin_host=$(wsl.exe -d "$WSL_DISTRO" -- wslpath -a "$bin" 2>/dev/null | tr -d '\r')
 	local prepare="$REPO/tools/xray/router-tier2/prepare.sh"
 	local cleanup="$REPO/tools/xray/router-tier2/cleanup.sh"
 	local template="$REPO/tools/xray/router-tier2/plan-template.txt"
-	local cfg_host
-	cfg_host=$(wsl.exe -d "$WSL_DISTRO" -- wslpath -a "$wsl_client" 2>/dev/null | tr -d '\r')
-	[ -f "$bin_host" ] || die "ARM64 binary not accessible at $bin_host"
-	[ -f "$cfg_host" ] || die "client config not accessible at $cfg_host"
+
+	# The binary and the client config live in WSL2; they are staged into a
+	# directory both environments can see, so that no path is converted back and
+	# forth between them.
+	local wsl_out stage
+	wsl_out=$(to_wsl_path "$OUT") || { cmd_recover "$token" "$scenario" "$port"; die "cannot map $OUT into the WSL2 filesystem"; }
+	stage="$wsl_out/stage"
+	mkdir -p "$OUT/stage" || { cmd_recover "$token" "$scenario" "$port"; die "cannot create $OUT/stage"; }
+	wsl.exe -d "$WSL_DISTRO" -- bash -c "mkdir -p '$stage' && cp -f '$bin' '$stage/xray' && cp -f '$wsl_client' '$stage/client.json'" \
+		|| { cmd_recover "$token" "$scenario" "$port"; die "cannot stage the binary and the client config"; }
+	local bin_host="$OUT/stage/xray"
+	local cfg_host="$OUT/stage/client.json"
+	[ -f "$bin_host" ] || { cmd_recover "$token" "$scenario" "$port"; die "ARM64 binary was not staged at $bin_host"; }
+	[ -f "$cfg_host" ] || { cmd_recover "$token" "$scenario" "$port"; die "client config was not staged at $cfg_host"; }
 	local bin_sha cfg_sha prep_sha clean_sha tmpl_sha
 	bin_sha=$(host_sha "$bin_host")
 	[ "$bin_sha" = "$ARM64_SHA256_EXPECTED" ] || die "ARM64 binary sha256 $bin_sha is unexpected"
