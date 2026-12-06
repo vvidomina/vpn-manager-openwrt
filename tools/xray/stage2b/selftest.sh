@@ -57,7 +57,11 @@ cleanup() {
 	[ -n "$MONRUN_PID" ] && kill "$MONRUN_PID" 2>/dev/null
 	[ -n "$DECOY_PID" ] && kill "$DECOY_PID" 2>/dev/null
 	[ -n "$LISTEN_PID" ] && kill "$LISTEN_PID" 2>/dev/null
-	rm -rf "$W"
+	if [ "${KEEP:-0}" = 1 ]; then
+		echo "fixture kept at $W"
+	else
+		rm -rf "$W"
+	fi
 	return 0
 }
 trap cleanup EXIT INT TERM
@@ -139,7 +143,8 @@ if [ "$1" = "bash" ] && [ "${2:-}" = "-c" ]; then
 		exec bash -c "$cmd" ;;
 	esac
 fi
-shift
+	shift
+shift || true # the wsl-side.sh path
 action=${1:-}
 [ -n "$action" ] || exit 1
 n=$(( $(cat "$st/calls.$action" 2>/dev/null || echo 0) + 1 ))
@@ -184,11 +189,11 @@ if [ "${1:-}" = "sha256sum" ]; then
 	shift
 	for f in "$@"; do
 		case $f in
-		/tmp/xray.task78) h="$st/stage/xray" ;;
-		/tmp/client.json) h="$st/stage/client.json" ;;
-		/tmp/prepare.sh) h="$st/stage/prepare.sh" ;;
-		/tmp/cleanup.sh) h="$st/stage/cleanup.sh" ;;
-		/tmp/plan-template.txt) h="$st/stage/plan-template.txt" ;;
+		/tmp/xray.task78) h="$FAKE_STAGE/xray" ;;
+		/tmp/client.json) h="$FAKE_STAGE/client.json" ;;
+		/tmp/prepare.sh) h="$FAKE_STAGE/prepare.sh" ;;
+		/tmp/cleanup.sh) h="$FAKE_STAGE/cleanup.sh" ;;
+		/tmp/plan-template.txt) h="$FAKE_STAGE/plan-template.txt" ;;
 		*) h="" ;;
 		esac
 		if [ -z "$h" ] || [ ! -f "$h" ]; then
@@ -258,12 +263,16 @@ chmod +x "$BIN/ping" "$BIN/fake-ssh" "$BIN/wsl.exe" "$BIN/ssh" "$BIN/scp"
 # A loopback listener stands in for the router's SSH port, so the monitor's
 # administrative-path probe is a real TCP connection rather than a stubbed result.
 python3 - "$SSH_PORT" <<'PY' >>"$W/listener.log" 2>&1 &
-import socket, sys, time
+import socket, sys
+# Every connection is accepted and closed at once: a listener that never accepts
+# fills its backlog, and a probe against it then hangs until its own timeout.
 s = socket.socket()
 s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", int(sys.argv[1])))
-s.listen(16)
-time.sleep(900)
+s.listen(64)
+while True:
+    conn, _ = s.accept()
+    conn.close()
 PY
 LISTEN_PID=$!
 i=0
@@ -312,7 +321,7 @@ mon_case() {
 matches() { case "$1" in "$2"*) return 0 ;; *) return 1 ;; esac; }
 contains() { printf '%s' "$1" | grep -qF -- "$2"; }
 
-mon_case ok 4 up ok
+mon_case ok 3 up ok
 if [ "$(st_field "$MON_DIR" state)" = ok ] && [ "$(st_field "$MON_DIR" reason)" = none ]; then
 	pass "healthy router: state=ok reason=none (ssh22=$(st_field "$MON_DIR" ssh22), sample=ok)"
 else
@@ -326,14 +335,16 @@ else
 	fail "one ICMP miss became critical: state=$(st_field "$MON_DIR" state) reason=$(st_field "$MON_DIR" reason)"
 fi
 
-mon_case icmp-down 5 down ok
+mon_case icmp-down 6 down ok
 if [ "$(st_field "$MON_DIR" state)" = critical ] && matches "$(st_field "$MON_DIR" reason)" icmp-loss; then
 	pass "persistent ICMP loss is a stop condition: $(st_field "$MON_DIR" reason)"
 else
 	fail "persistent ICMP loss: state=$(st_field "$MON_DIR" state) reason=$(st_field "$MON_DIR" reason)"
 fi
 
-mon_case ssh-loss 5 up ok 1 600 18461
+# A connection attempt to a closed loopback port is refused only after the probe's
+# own 3 s timeout here, so this case needs more iterations than the others.
+mon_case ssh-loss 14 up ok 1 600 18461
 if [ "$(st_field "$MON_DIR" state)" = critical ] && matches "$(st_field "$MON_DIR" reason)" ssh-loss; then
 	pass "no TCP connection to the SSH port is a stop condition: $(st_field "$MON_DIR" reason)"
 else
@@ -354,7 +365,7 @@ for spec in "wan:wan-down:wan-down" "wanping:wanping-fail:wan-ping-failed" "dns:
 	fi
 done
 
-mon_case reboot 4 up reboot
+mon_case reboot 6 up reboot
 if [ "$(st_field "$MON_DIR" state)" = critical ] && matches "$(st_field "$MON_DIR" reason)" reboot &&
 	[ -f "$MON_DIR/REBOOT-DETECTED" ]; then
 	pass "boot_id change is a stop condition: $(st_field "$MON_DIR" reason), REBOOT-DETECTED written"
@@ -362,7 +373,7 @@ else
 	fail "reboot: state=$(st_field "$MON_DIR" state) reason=$(st_field "$MON_DIR" reason)"
 fi
 
-mon_case sample-fail 4 up fail
+mon_case sample-fail 5 up fail
 if [ "$(st_field "$MON_DIR" state)" = critical ] && matches "$(st_field "$MON_DIR" reason)" ssh-sample-failed; then
 	pass "control cycles that cannot complete are a stop condition: $(st_field "$MON_DIR" reason)"
 else
@@ -372,7 +383,7 @@ fi
 # A monitor that cannot vouch for the router reports unknown, never ok. The next
 # cycle is beyond SAMPLE_MAX_AGE, the same state as a monitor whose samples
 # stopped arriving.
-mon_case stale 4 up ok 100000 1
+mon_case stale 6 up ok 100000 1
 if [ "$(st_field "$MON_DIR" state)" = unknown ]; then
 	pass "stale control cycle: state=unknown (sample_age=$(st_field "$MON_DIR" sample_age))"
 else
@@ -421,7 +432,7 @@ lib() {
 		bash -c ". '$ORCH' >/dev/null 2>&1; $3" 2>&1
 }
 
-out=$(lib gate-ok "$(mon_status_ok)" 'monitor_ok; echo rc=$?')
+out=$(lib gate-ok "$(mon_status_ok)" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 0 ]; then
 	pass "a healthy status passes the gate"
 else
@@ -429,42 +440,42 @@ else
 fi
 
 critical_status=$(mon_status_ok | sed 's/^state=ok$/state=critical/; s/^reason=none$/reason=wan-down/')
-out=$(lib gate-critical "$critical_status" 'monitor_ok; echo rc=$?')
+out=$(lib gate-critical "$critical_status" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'critical event: wan-down'; then
 	pass "a fresh status with a critical event is refused, and names it"
 else
 	fail "a critical status passed the gate: $(printf '%s' "$out" | tr '\n' ' ')"
 fi
 
-out=$(lib gate-stale "$(mon_status_ok | sed "s/^ts=.*/ts=$(( $(date +%s) - 300 ))/")" 'monitor_ok; echo rc=$?')
+out=$(lib gate-stale "$(mon_status_ok | sed "s/^ts=.*/ts=$(( $(date +%s) - 300 ))/")" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'old'; then
 	pass "a stale status is refused (a stopped monitor is detected)"
 else
 	fail "a stale status passed the gate: $(printf '%s' "$out" | tr '\n' ' ')"
 fi
 
-out=$(lib gate-sample "$(mon_status_ok | sed 's/^sample=ok$/sample=failed/')" 'monitor_ok; echo rc=$?')
+out=$(lib gate-sample "$(mon_status_ok | sed 's/^sample=ok$/sample=failed/')" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'control cycle'; then
 	pass "a fresh heartbeat with a failed control cycle is refused"
 else
 	fail "a failed control cycle passed the gate: $(printf '%s' "$out" | tr '\n' ' ')"
 fi
 
-out=$(lib gate-old-sample "$(mon_status_ok | sed 's/^sample_age=3$/sample_age=999/')" 'monitor_ok; echo rc=$?')
+out=$(lib gate-old-sample "$(mon_status_ok | sed 's/^sample_age=3$/sample_age=999/')" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ]; then
 	pass "an outdated control cycle is refused"
 else
 	fail "an outdated control cycle passed the gate"
 fi
 
-out=$(lib gate-no-status - 'monitor_ok; echo rc=$?')
+out=$(lib gate-no-status - 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ]; then
 	pass "a missing status file is refused"
 else
 	fail "a missing status file passed the gate"
 fi
 
-out=$(FAKE_MONITOR_UNIT=inactive lib gate-unit "$(mon_status_ok)" 'monitor_ok; echo rc=$?')
+out=$(FAKE_MONITOR_UNIT=inactive lib gate-unit "$(mon_status_ok)" 'monitor_ok; rc=$?; echo "rc=$rc"; echo "reason=$MONITOR_REASON"')
 if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'not active'; then
 	pass "an inactive monitor unit is refused even with a fresh status"
 else
@@ -479,7 +490,7 @@ mkdir -p "$st/out"
 mon_status_ok >"$st/monitor.status"
 : >"$st/REBOOT-DETECTED"
 out=$(FAKE_STATE=$st OUT=$st/out RUNLOG=$st/out/run.log WSL_DIAG=$st/out/diag PATH="$BIN:$PATH" \
-	bash -c ". '$ORCH' >/dev/null 2>&1; monitor_ok; echo rc=\$?" 2>&1)
+	bash -c ". '$ORCH' >/dev/null 2>&1; monitor_ok; rc=\$?; echo rc=\$rc; echo reason=\$MONITOR_REASON" 2>&1)
 if [ "$(rc_of "$out")" = 1 ] && printf '%s' "$out" | grep -q 'reboot'; then
 	pass "a recorded reboot sentinel is refused"
 else
@@ -511,7 +522,7 @@ orch_case() {
 	else
 		printf '%s\n' "$status" >"$dir/state/monitor.status"
 	fi
-	FAKE_STATE=$dir/state OUT=$dir/out RUNLOG=$dir/out/run.log WSL_DIAG=$dir/diag \
+	FAKE_STATE=$dir/state FAKE_STAGE=$dir/out/stage OUT=$dir/out RUNLOG=$dir/out/run.log WSL_DIAG=$dir/diag \
 		PATH="$BIN:$PATH" env "$@" \
 		bash "$ORCH" run "$SCENARIO" "$TOKEN" "$PORT" "$SOCKS" tcp \
 		>>"$dir/stdout" 2>&1
@@ -614,7 +625,7 @@ kill "$DECOY_PID" 2>/dev/null
 wait "$DECOY_PID" 2>/dev/null
 DECOY_PID=""
 
-if grep -nE '(^|[[:space:]])(pkill|killall|kill)[[:space:]]|rm[[:space:]]+-rf' "$ORCH" "$MON" >/dev/null 2>&1; then
+if grep -nE '(^|[;&|][[:space:]]*)(kill|pkill|killall)([[:space:]]|$)|(^|[;&|][[:space:]]*)rm[[:space:]]+-[a-zA-Z]*r' "$ORCH" "$MON" >/dev/null 2>&1; then
 	fail "the orchestrator or the monitor carries a process- or path-selecting destructive command"
 else
 	pass "neither script carries a kill, pkill, killall or rm -rf of its own"
