@@ -38,6 +38,7 @@ if [ -f "$FAKE_XRAY_MODE_FILE" ]; then
 fi
 case "$mode" in
 hold) exec /bin/sleep "${FAKE_XRAY_SLEEP:-300}" ;;
+orphan) while :; do /bin/sleep 0.1; done ;;
 delay) /bin/sleep 0.4; exit 7 ;;
 exit1) echo "fake xray: invalid configuration" >&2; exit 1 ;;
 stubborn) trap '' TERM; while :; do /bin/sleep 0.1; done ;;
@@ -856,6 +857,291 @@ func TestRealXrayStartStopStop(t *testing.T) {
 	}
 	if status, err := bad.Status(ctxT(t)); err != nil || status.Running {
 		t.Fatalf("invalid real configuration status: %+v, %v", status, err)
+	}
+}
+
+// 16. A live Xray process that does not hold the launcher's lock is refused.
+// The PID file naming that process does not make it owned, and the refused
+// launch touches neither the process nor its diagnostics file.
+func TestLiveXrayWithoutLockIsRefused(t *testing.T) {
+	f := newFixture(t)
+	f.setMode("orphan")
+	bin := resolveBinary(f.binary)
+
+	orphanCounter := filepath.Join(f.dir, "orphan-starts")
+	foreign := exec.Command(bin)
+	foreign.Env = append(os.Environ(),
+		"FAKE_XRAY_COUNTER="+orphanCounter,
+		"FAKE_XRAY_MODE_FILE="+f.modeFile,
+	)
+	foreign.Stdout, foreign.Stderr = io.Discard, io.Discard
+	if err := foreign.Start(); err != nil {
+		t.Fatalf("start the unmanaged Xray process: %v", err)
+	}
+	defer func() {
+		_ = foreign.Process.Kill()
+		_, _ = foreign.Process.Wait()
+	}()
+	waitFor(t, "the unmanaged process to identify itself", func() bool {
+		raw, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", foreign.Process.Pid))
+		return err == nil && strings.Contains(string(raw), bin)
+	})
+
+	// A PID file naming the live process is diagnostics only and never proves
+	// ownership.
+	body := []byte(strconv.Itoa(foreign.Process.Pid) + "\n")
+	if err := os.WriteFile(f.pidPath, body, 0o600); err != nil {
+		t.Fatalf("write the diagnostics PID file: %v", err)
+	}
+
+	m := f.manager()
+	_, err := m.Start(ctxT(t), []byte(testConfig))
+	if !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("Start reported %v, want VM_ERR_CONFLICT", err)
+	}
+	if !strings.Contains(err.Error(), "orphan_xray") {
+		t.Fatalf("the refusal does not name the orphaned process: %v", err)
+	}
+	if f.startCount() != 0 {
+		t.Fatalf("%d child processes were created, want 0", f.startCount())
+	}
+	if !pidAlive(foreign.Process.Pid) {
+		t.Fatalf("the unmanaged process %d was affected by the refused start", foreign.Process.Pid)
+	}
+	if got, err := os.ReadFile(f.pidPath); err != nil || string(got) != string(body) {
+		t.Fatalf("the diagnostics PID file was removed or overwritten: %q, %v", got, err)
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the launcher left the lock held after refusing to start")
+	}
+	if left := runtimeConfigs(t, f.runtime); len(left) != 0 {
+		t.Fatalf("the refused start left runtime configurations behind: %v", left)
+	}
+
+	// The daemon reports the situation as a diagnostic degraded state and stays
+	// available; the unmanaged process is not adopted.
+	cfg := config.Default()
+	cfg.Intent = config.IntentEnabled
+	c := core.New(cfg, logging.New(io.Discard, logging.LevelError), state.NewStore())
+	if err := c.Register(NewComponent(m)); err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if err := c.Start(context.Background()); err == nil {
+		t.Fatal("core start succeeded next to an unmanaged Xray process")
+	}
+	if snap := c.Status(); snap.State != state.StateDegraded {
+		t.Fatalf("state is %s, want DEGRADED", snap.State)
+	} else if !strings.Contains(snap.Reason, "orphan_xray") {
+		t.Fatalf("the degraded reason does not report the orphaned process: %q", snap.Reason)
+	}
+	if !pidAlive(foreign.Process.Pid) {
+		t.Fatalf("the unmanaged process %d was terminated by the daemon", foreign.Process.Pid)
+	}
+}
+
+// 17. The manager's own child is not classified as foreign; an unmanaged Xray
+// next to it still is.
+func TestOwnChildIsNotForeign(t *testing.T) {
+	f := newFixture(t)
+	f.setMode("orphan")
+	bin := resolveBinary(f.binary)
+	m := NewProcessManager(ProcessOptions{
+		BinaryPath:  bin,
+		RuntimeDir:  f.runtime,
+		LockPath:    f.lockPath,
+		PIDPath:     f.pidPath,
+		Output:      io.Discard,
+		StartupWait: 250 * time.Millisecond,
+	})
+	f.mu.Lock()
+	f.managers = append(f.managers, m)
+	f.mu.Unlock()
+
+	st, err := m.Start(ctxT(t), []byte(testConfig))
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	// The child keeps its Xray identity without exec-ing another program, so a
+	// scan that ignores ownership would report it.
+	foreignFound, err := m.findForeignXray()
+	if err != nil {
+		t.Fatalf("find foreign processes: %v", err)
+	}
+	if len(foreignFound) != 0 {
+		t.Fatalf("the manager's own child %d is classified as foreign: %+v", st.PID, foreignFound)
+	}
+
+	orphanCounter := filepath.Join(f.dir, "orphan-starts")
+	orphan := exec.Command(bin)
+	orphan.Env = append(os.Environ(),
+		"FAKE_XRAY_COUNTER="+orphanCounter,
+		"FAKE_XRAY_MODE_FILE="+f.modeFile,
+	)
+	orphan.Stdout, orphan.Stderr = io.Discard, io.Discard
+	if err := orphan.Start(); err != nil {
+		t.Fatalf("start the unmanaged process: %v", err)
+	}
+	defer func() {
+		_ = orphan.Process.Kill()
+		_, _ = orphan.Process.Wait()
+	}()
+	waitFor(t, "the unmanaged process to be reported", func() bool {
+		got, err := m.findForeignXray()
+		return err == nil && len(got) == 1 && got[0].PID == orphan.Process.Pid
+	})
+	got, err := m.findForeignXray()
+	if err != nil {
+		t.Fatalf("find foreign processes: %v", err)
+	}
+	if len(got) != 1 || got[0].PID != orphan.Process.Pid {
+		t.Fatalf("foreign processes are %+v, want only %d", got, orphan.Process.Pid)
+	}
+	if got[0].StartTime == 0 {
+		t.Fatal("the reported process has no kernel start time")
+	}
+	if !pidAlive(st.PID) {
+		t.Fatalf("the owned child %d was affected", st.PID)
+	}
+}
+
+// 18. Process identity comes from the process file system, not from a command
+// line substring, and a process that disappears during inspection is skipped.
+func TestScanIdentityUsesProcessFileSystem(t *testing.T) {
+	f := newFixture(t)
+	root := filepath.Join(f.dir, "proc")
+	bin := resolveBinary(f.binary)
+
+	writeStat := func(pid int) {
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", dir, err)
+		}
+		body := fmt.Sprintf("%d (xray) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0", pid, 1000+pid)
+		if err := os.WriteFile(filepath.Join(dir, "stat"), []byte(body), 0o644); err != nil {
+			t.Fatalf("write stat: %v", err)
+		}
+	}
+	writeExe := func(pid int, target string) {
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		if err := os.Symlink(target, filepath.Join(dir, "exe")); err != nil {
+			t.Fatalf("symlink exe: %v", err)
+		}
+	}
+	writeCmdline := func(pid int, args ...string) {
+		dir := filepath.Join(root, strconv.Itoa(pid))
+		if err := os.WriteFile(filepath.Join(dir, "cmdline"), []byte(strings.Join(args, "\x00")+"\x00"), 0o644); err != nil {
+			t.Fatalf("write cmdline: %v", err)
+		}
+	}
+
+	// 101: the executable link names the Xray binary.
+	writeStat(101)
+	writeExe(101, bin)
+	// 102: a script run through its interpreter; the kernel argv carries the path.
+	writeStat(102)
+	writeExe(102, "/bin/sh")
+	writeCmdline(102, "/bin/sh", bin, "run", "-config", "/tmp/x.json")
+	// 103: an unrelated process that only mentions the name on its command line.
+	writeStat(103)
+	writeExe(103, "/usr/bin/other")
+	writeCmdline(103, "other", "xray")
+	// 104: disappeared between enumeration and inspection: stat only.
+	writeStat(104)
+
+	found, err := scanXrayProcesses(root, bin)
+	if err != nil {
+		t.Fatalf("scan: %v", err)
+	}
+	pids := map[int]bool{}
+	for _, p := range found {
+		pids[p.PID] = true
+		if p.StartTime == 0 {
+			t.Fatalf("process %d has no start time", p.PID)
+		}
+	}
+	if !pids[101] || !pids[102] {
+		t.Fatalf("identified processes are %v, want 101 and 102", pids)
+	}
+	if pids[103] {
+		t.Fatal("a command-line substring match was treated as process identity")
+	}
+	if pids[104] {
+		t.Fatal("a vanished process was reported as live")
+	}
+}
+
+// 19. A scan that cannot complete refuses the launch instead of permitting a
+// second Xray.
+func TestUnverifiableInspectionRefusesStart(t *testing.T) {
+	f := newFixture(t)
+	m := f.manager()
+	m.procRoot = filepath.Join(f.dir, "absent-proc")
+
+	_, err := m.Start(ctxT(t), []byte(testConfig))
+	if !vmerrors.Is(err, vmerrors.CodeInternal) {
+		t.Fatalf("Start reported %v, want VM_ERR_INTERNAL", err)
+	}
+	if !strings.Contains(err.Error(), "cannot verify") {
+		t.Fatalf("the refusal does not report the failed inspection: %v", err)
+	}
+	if f.startCount() != 0 {
+		t.Fatalf("%d child processes were created, want 0", f.startCount())
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the lock stays held after a refused start")
+	}
+	if left := runtimeConfigs(t, f.runtime); len(left) != 0 {
+		t.Fatalf("the refused start left runtime configurations behind: %v", left)
+	}
+}
+
+// 20. A start failure after the configuration was written removes exactly that
+// configuration, releases the lock and keeps the start error.
+func TestFailedStartRemovesItsRuntimeConfig(t *testing.T) {
+	f := newFixture(t)
+	// A file that exists and is executable but is not a valid program: execve
+	// fails after the manager has already written its runtime configuration.
+	if err := os.WriteFile(f.binary, []byte("not an executable image\n"), 0o755); err != nil {
+		t.Fatalf("replace the binary: %v", err)
+	}
+	unrelated := filepath.Join(f.runtime, "unrelated.json")
+	if err := os.WriteFile(unrelated, []byte("{}\n"), 0o600); err != nil {
+		t.Fatalf("write the unrelated runtime file: %v", err)
+	}
+
+	m := f.manager()
+	_, err := m.Start(ctxT(t), []byte(testConfig))
+	if err == nil {
+		t.Fatal("Start accepted an executable it cannot run")
+	}
+	if !vmerrors.Is(err, vmerrors.CodeInternal) {
+		t.Fatalf("Start reported %v, want VM_ERR_INTERNAL", err)
+	}
+	if !strings.Contains(err.Error(), "exec format error") {
+		t.Fatalf("the start error was not preserved: %v", err)
+	}
+	if left := runtimeConfigs(t, f.runtime); len(left) != 0 {
+		t.Fatalf("the failed start left its runtime configuration behind: %v", left)
+	}
+	if body, err := os.ReadFile(unrelated); err != nil || string(body) != "{}\n" {
+		t.Fatalf("an unrelated runtime file was removed or changed: %q, %v", body, err)
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the failed start left the lock held")
+	}
+	if _, err := os.Stat(f.pidPath); err == nil {
+		t.Fatal("a PID file was written for a start that never produced a child")
+	}
+
+	// The lock can be reacquired when the binary becomes usable again.
+	if err := os.WriteFile(f.binary, []byte(fakeXray), 0o755); err != nil {
+		t.Fatalf("restore the binary: %v", err)
+	}
+	if _, err := m.Start(ctxT(t), []byte(testConfig)); err != nil {
+		t.Fatalf("Start after the failed attempt: %v", err)
+	}
+	if !lockHeld(t, f.lockPath) {
+		t.Fatal("the restarted child does not hold the lock")
 	}
 }
 

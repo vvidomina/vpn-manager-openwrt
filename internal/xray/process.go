@@ -42,7 +42,19 @@ const (
 
 	// EngineDownReason is the published reason of D-16.
 	EngineDownReason = "DEGRADED/ENGINE_DOWN"
+
+	// defaultProcRoot is the kernel process file system used to prove process
+	// identity. It is a field of the manager only so tests can substitute an
+	// isolated tree.
+	defaultProcRoot = "/proc"
 )
+
+// procInfo identifies a live process as the kernel sees it: a PID alone is
+// reusable, the pair (PID, start time) is not.
+type procInfo struct {
+	PID       int
+	StartTime uint64
+}
 
 // ExitInfo describes the observed termination of the child process. It is the
 // diagnostic evidence D-16 requires; it never carries configuration content.
@@ -85,6 +97,7 @@ type ProcessManager struct {
 	startupWait time.Duration
 	output      io.Writer
 	log         logging.Logger
+	procRoot    string
 
 	// OnExit is called from the wait goroutine after the child terminated
 	// without a Stop request (D-16). It must not call back into the manager.
@@ -92,13 +105,14 @@ type ProcessManager struct {
 
 	opMu sync.Mutex // serializes Start and Stop
 
-	mu        sync.Mutex
-	cmd       *exec.Cmd
-	pid       int
-	startedAt time.Time
-	done      chan struct{}
-	stopping  bool
-	exit      ExitInfo
+	mu         sync.Mutex
+	cmd        *exec.Cmd
+	pid        int
+	childStart uint64
+	startedAt  time.Time
+	done       chan struct{}
+	stopping   bool
+	exit       ExitInfo
 }
 
 // NewProcessManager creates the manager. No files are created and no process is
@@ -114,6 +128,7 @@ func NewProcessManager(opts ProcessOptions) *ProcessManager {
 		startupWait: opts.StartupWait,
 		output:      opts.Output,
 		log:         opts.Log,
+		procRoot:    defaultProcRoot,
 	}
 	if m.binary == "" {
 		m.binary = DefaultBinaryPath
@@ -193,6 +208,17 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 		return Status{}, err
 	}
 
+	// The lock is ours, so no engine launched through this launcher is running.
+	// Any live Xray process is therefore one this manager does not own: an
+	// orphan of a previous generation, or a process started by hand. Refuse
+	// without adopting, signalling or overwriting anything (Q-8, document 71
+	// section 4.7). A scan that cannot complete also refuses the launch.
+	if err := m.checkForeignProcess(); err != nil {
+		_ = lock.Close()
+		_ = os.Remove(cfgPath)
+		return Status{}, err
+	}
+
 	cmd := exec.Command(m.binary, "run", "-config", cfgPath)
 	cmd.Stdout = m.output
 	cmd.Stderr = m.output
@@ -202,14 +228,25 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	cmd.ExtraFiles = []*os.File{lock}
 
 	if err := cmd.Start(); err != nil {
+		startErr := vmerrors.Wrap(vmerrors.CodeInternal, "xray.start", err)
 		_ = lock.Close()
-		return Status{}, vmerrors.Wrap(vmerrors.CodeInternal, "xray.start", err)
+		// No child was created, so the private configuration of this attempt
+		// must not outlive it. A cleanup failure is reported, never allowed to
+		// replace the start error that explains the failure.
+		if rmErr := os.Remove(cfgPath); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
+			m.logWarn("xray runtime configuration of the failed start was not removed",
+				"path", cfgPath, "error", rmErr)
+			return Status{}, vmerrors.New(vmerrors.CodeInternal, "xray.start",
+				fmt.Sprintf("xray could not be started: %v; its temporary configuration %s could not be removed: %v", err, cfgPath, rmErr))
+		}
+		return Status{}, startErr
 	}
 
 	done := make(chan struct{})
 	m.mu.Lock()
 	m.cmd = cmd
 	m.pid = cmd.Process.Pid
+	m.childStart = readStartTime(m.procRoot, cmd.Process.Pid)
 	m.startedAt = time.Now()
 	m.done = done
 	m.stopping = false
@@ -340,6 +377,7 @@ func (m *ProcessManager) wait(cmd *exec.Cmd, lock *os.File, done chan struct{}, 
 	m.mu.Lock()
 	m.cmd = nil
 	m.pid = 0
+	m.childStart = 0
 	m.done = nil
 	m.stopping = false
 	m.exit = info
@@ -385,6 +423,51 @@ func (m *ProcessManager) checkBinary() error {
 			"xray binary path is a directory: "+m.binary)
 	}
 	return nil
+}
+
+// findForeignXray returns live Xray processes that this manager does not own.
+// The PID file is not consulted: it is diagnostics only and proves nothing about
+// ownership. The manager's own child is excluded by its PID, and the kernel
+// start time is carried with every match so a reused PID is not mistaken for a
+// live process. An inspection failure is returned as an error.
+func (m *ProcessManager) findForeignXray() ([]procInfo, error) {
+	found, err := scanXrayProcesses(m.procRoot, m.binary)
+	if err != nil {
+		return nil, err
+	}
+	self := os.Getpid()
+	m.mu.Lock()
+	ownPID := m.pid
+	m.mu.Unlock()
+	foreign := make([]procInfo, 0, len(found))
+	for _, p := range found {
+		if p.PID == self || (ownPID > 0 && p.PID == ownPID) {
+			continue
+		}
+		foreign = append(foreign, p)
+	}
+	return foreign, nil
+}
+
+// checkForeignProcess refuses a launch when an Xray process that this manager
+// does not own is alive. An incomplete or failed inspection refuses as well:
+// it is not evidence that no Xray process exists.
+func (m *ProcessManager) checkForeignProcess() error {
+	foreign, err := m.findForeignXray()
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeInternal, "xray.start",
+			"cannot verify that no Xray process is running: "+err.Error())
+	}
+	if len(foreign) == 0 {
+		return nil
+	}
+	pids := make([]string, 0, len(foreign))
+	for _, p := range foreign {
+		pids = append(pids, strconv.Itoa(p.PID))
+	}
+	return vmerrors.New(vmerrors.CodeConflict, "xray.start",
+		"orphan_xray: an Xray process this manager does not own is running without the launcher's lock (pid "+
+			strings.Join(pids, ",")+"); it is neither adopted nor terminated")
 }
 
 // writeConfig publishes the runtime configuration that the child reads. The
@@ -504,16 +587,21 @@ func NewComponent(m *ProcessManager) *Component { return &Component{m: m} }
 func (c *Component) Name() string { return "xray" }
 
 // Start verifies that no other process holds the Xray lock and starts nothing:
-// there is no generated configuration in Task 79. A held lock is reported as a
-// diagnostic degraded state by the core; the holder is not adopted or killed.
-// The probe releases the lock because the lock belongs to a running Xray, not to
-// an idle daemon.
+// there is no generated configuration in Task 79. A held lock, or a live Xray
+// process that does not hold the lock and that this manager does not own, is
+// reported as a diagnostic degraded state by the core; neither is adopted or
+// killed. The probe releases the lock because the lock belongs to a running
+// Xray, not to an idle daemon.
 func (c *Component) Start(ctx context.Context) error {
 	if err := c.m.checkPaths(); err != nil {
 		return err
 	}
 	lock, err := acquireLock(c.m.lockPath)
 	if err != nil {
+		return err
+	}
+	if err := c.m.checkForeignProcess(); err != nil {
+		_ = lock.Close()
 		return err
 	}
 	return lock.Close()
