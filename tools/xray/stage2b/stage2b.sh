@@ -253,9 +253,6 @@ EOS
 
 	# --- phase 3: transfer and verification --------------------------------
 	local bin="/home/user/work/task78-work/build/openwrt-arm64/xray"
-	local prepare="$REPO/tools/xray/router-tier2/prepare.sh"
-	local cleanup="$REPO/tools/xray/router-tier2/cleanup.sh"
-	local template="$REPO/tools/xray/router-tier2/plan-template.txt"
 
 	# The binary and the client config live in WSL2; they are staged into a
 	# directory both environments can see, so that no path is converted back and
@@ -264,10 +261,16 @@ EOS
 	wsl_out=$(to_wsl_path "$OUT") || { cmd_recover "$token" "$scenario" "$port"; die "cannot map $OUT into the WSL2 filesystem"; }
 	stage="$wsl_out/stage"
 	mkdir -p "$OUT/stage" || { cmd_recover "$token" "$scenario" "$port"; die "cannot create $OUT/stage"; }
-	wsl.exe -d "$WSL_DISTRO" -- bash -c "mkdir -p '$stage' && cp -f '$bin' '$stage/xray' && cp -f '$wsl_client' '$stage/client.json'" \
-		|| { cmd_recover "$token" "$scenario" "$port"; die "cannot stage the binary and the client config"; }
+	# The three helper scripts are staged from the WSL2 clone as well: the Windows
+	# working tree has CRLF line endings, and BusyBox sh on the device rejects them.
+	wsl.exe -d "$WSL_DISTRO" -- bash -c \
+		"mkdir -p '$stage' && cp -f '$bin' '$stage/xray' && cp -f '$wsl_client' '$stage/client.json' && cp -f '$WSL_REPO/tools/xray/router-tier2/prepare.sh' '$stage/prepare.sh' && cp -f '$WSL_REPO/tools/xray/router-tier2/cleanup.sh' '$stage/cleanup.sh' && cp -f '$WSL_REPO/tools/xray/router-tier2/plan-template.txt' '$stage/plan-template.txt'" \
+		|| { cmd_recover "$token" "$scenario" "$port"; die "cannot stage the run payload"; }
 	local bin_host="$OUT/stage/xray"
 	local cfg_host="$OUT/stage/client.json"
+	local prepare="$OUT/stage/prepare.sh"
+	local cleanup="$OUT/stage/cleanup.sh"
+	local template="$OUT/stage/plan-template.txt"
 	[ -f "$bin_host" ] || { cmd_recover "$token" "$scenario" "$port"; die "ARM64 binary was not staged at $bin_host"; }
 	[ -f "$cfg_host" ] || { cmd_recover "$token" "$scenario" "$port"; die "client config was not staged at $cfg_host"; }
 	local bin_sha cfg_sha prep_sha clean_sha tmpl_sha
