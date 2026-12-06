@@ -86,16 +86,24 @@ procd, Xray, gRPC or routing.
 
 ## 2. Next planned work
 
-1. Decide the Task 78 stage 2 network path (mirrored WSL networking or a
-   TCP-only portproxy with explicit rules) and, if approved, run the ARM64
-   client tests on the AX3000T.
-2. R4 — Xray launcher and Xray Manager, single-instance locking, generated
-   configuration and validation.
+Outstanding work only: finished items are removed rather than kept as context.
+The order is the repository's dependency order, not a schedule.
+
+1. E-05 prerequisites that need no router access: pin the ARM64 `vpnmand`
+   artifact, implement the test harness of
+   `80-e05-target-integration-test-plan.md` §7, and add `test-install.sh`,
+   `test-remove.sh` and the install manifest. The plan cannot run until these
+   exist.
+2. The product launch path: configuration generation (`Build`), `xray run -test`
+   validation (`Validate`) and the apply step that calls
+   `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
+   but no product workflow calls them, so `procd → vpnmand → Xray` does not
+   exist yet.
+3. The procd Integration Test (E-05) in an owner-approved router window, which
+   also carries the device-side preflight.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
-6. `test-install.sh`, `test-remove.sh`, install manifest, Test Build and procd
-   Integration Test.
-7. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
    operation, Release Candidate.
 
 ## 3. Document ownership, type and currency
@@ -106,7 +114,7 @@ than restating its values.
 | Subject | Owner | Notes |
 |---|---|---|
 | Project navigation, status, ownership | `00-README.md` | This file |
-| Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only |
+| Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only; §2 carries the English-only Go comment rule |
 | Architecture, staged apply, resource ownership | `10-stage2-architecture.md` | State axes summarized here, detailed in 20 |
 | Component contracts and responsibilities | `11-stage2-component-contracts.md` | |
 | ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API/ACL registry; 52 §5–§6 applies it |
@@ -218,7 +226,8 @@ owner:
 
 ## 5. Documentation rules
 
-- Repository-authored content is English (see `AGENTS.md` §2).
+- Repository-authored content is English (see `AGENTS.md` §2, including the
+  English-only Go comment rule under "Code and comment language").
 - Reports keep their execution-time state and must not be read as current
   status.
 - Document type and currency are recorded independently (§3).
