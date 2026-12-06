@@ -31,6 +31,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/ubus"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
 )
 
 // Version is the daemon version.
@@ -80,6 +81,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	runtimeDir := fs.String("runtime-dir", defaultRuntimeDir, "runtime directory")
 	logLevel := fs.String("log-level", "info", "log level: debug|info|warn|error")
 	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "ubusd socket path; an empty value disables object registration")
+	xrayBinary := fs.String("xray-binary", xray.DefaultBinaryPath, "path to the Xray binary owned by the daemon")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -140,12 +142,39 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	st := state.NewStore()
 	c := core.New(cfg, log, st, opts...)
+
+	// The daemon owns the single Xray child process; procd owns only vpnmand.
+	// The lock and the PID file live in the approved runtime directory, and
+	// nothing starts Xray except the manager's launcher.
+	xrayMgr := xray.NewProcessManager(xray.ProcessOptions{
+		BinaryPath: *xrayBinary,
+		RuntimeDir: *runtimeDir,
+		LockPath:   filepath.Join(env.lockDir, xray.LockFileName),
+		PIDPath:    filepath.Join(env.lockDir, xray.PIDFileName),
+		Output:     os.Stderr,
+		Log:        log,
+	})
+	// D-16: an already running Xray that terminates unexpectedly leaves the
+	// daemon alive, publishes DEGRADED/ENGINE_DOWN and is never restarted
+	// automatically. The daemon does not exit, so procd is not used as an
+	// indirect Xray restart path.
+	xrayMgr.OnExit = func(info xray.ExitInfo) {
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d)",
+			xray.EngineDownReason, info.PID, info.Code)
+		if err := c.Degrade(reason); err != nil {
+			log.Error("engine-down state not published", "error", err)
+		}
+		log.Error("xray is down: explicit administrative recovery required",
+			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
+	}
+
 	for _, comp := range []core.Component{
 		policy.NewStub(),
 		devices.NewStub(),
 		subscriptions.NewStub(),
 		profiles.NewStub(),
 		txn.NewStub(),
+		xray.NewComponent(xrayMgr),
 	} {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)
