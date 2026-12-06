@@ -1,6 +1,6 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap based on the repository state at `main` commit `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (2026-12-03).
+**Status:** Proposed execution roadmap based on the repository state at `main` commit `c24f8c7a4b5dfdfbd7f5c126f008b7f393fee84e` (2026-12-06).
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -29,7 +29,7 @@ The current `main` already contains a useful foundation:
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray binary integration, Xray configuration generation, process launcher/supervision, singleton lock, and Observatory gRPC client.
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle (launcher, `flock` singleton, Start/Stop/Status, D-16 handling) is implemented on `task-79-xray-lifecycle` (Task 79) and is not merged into `main` yet.
 - Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.
@@ -39,7 +39,7 @@ The following are **not implemented** in current `main` and must not be treated 
 - Functional LuCI screens beyond the initial Overview.
 - Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
 
-The repository currently has `main` at the baseline commit above. Task76 and Task77 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is in progress on `task-78-xray-build-integration`: stage 1 is `Build-verified` and `Host-verified`, stage 2 on the router is BLOCKED on an owner decision about the Windows/WSL2 network path (`analysis/78-xray-build-integration.md`). Task72 is a parked prototype and is not an implementation base.
+The repository currently has `main` at the baseline commit above. Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is the current Phase 2 implementation on `task-79-xray-lifecycle`. Task72 is a parked prototype and is not an implementation base.
 
 ## 3. Execution rules and completion evidence
 
@@ -107,7 +107,10 @@ Work:
 
 **Exit gate:** Reproducible target binary; verified source identity; required features and config validation work; no unsupported claims about target runtime.
 
-**Status (2026-12-04, Task 78, revision 2):** `Build-verified` — both architectures built reproducibly from the pinned tree, provenance and static checks recorded, build repeated after the audit corrections. `Host-verified` on AMD64 — 23/23 required configurations accepted by the real binary (including the TPROXY syntax check, which is now part of the mandatory matrix), 7/7 mandatory loopback transfers with matching checksums for VLESS+REALITY (XHTTP and TCP+Vision), VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC, and a real `ObservatoryService.GetOutboundStatus` response. **Not** `Router-verified`: stage 2 is BLOCKED on the WSL2 network path decision; the ARM64 binary has never been executed. The exit gate is therefore not yet met.
+**Status (2026-12-04, Task 78, revision 2):** `Build-verified` — both architectures built reproducibly from the pinned tree, provenance and static checks recorded, build repeated after the audit corrections. `Host-verified` on AMD64 — 23/23 required configurations accepted by the real binary (including the TPROXY syntax check, which is now part of the mandatory matrix), 7/7 mandatory loopback transfers with matching checksums for VLESS+REALITY (XHTTP and TCP+Vision), VLESS+TLS+XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS and Hysteria v2 over QUIC, and a real `ObservatoryService.GetOutboundStatus` response.
+
+**Status (2026-12-06, Task 78 Stage 2B, accepted and merged in `c24f8c7`):** the ARM64 binary was executed on the target Xiaomi AX3000T, so stage 2 is `Target-verified` for exactly the following scope. Seven mandatory scenarios (VLESS+REALITY XHTTP, VLESS+REALITY TCP+Vision, VLESS+TLS XHTTP, VLESS+gRPC+TLS, VMess+WS+TLS, Trojan+TLS, Hysteria 2 over QUIC) each fetched one 1 MiB payload from the device's loopback SOCKS client through the tunnel to a WSL2 helper; every download returned HTTP 200 and matched the payload SHA-256; both sides were verified clean after every scenario, and the read-only device survey before and after was identical (same `boot_id`, no reboot, unchanged `nft` table, rules, routes and DNS). The stop-condition and recovery corrections of `analysis/78` §20 carry their own host self-tests (53 checks) but were **not** repeated on the device: §19 remains the only record of the seven scenarios.
+**Limitations, not to be read as more:** the client bound `127.0.0.1` only — no interception, `tproxy`, firewall, routing or DNS change was exercised; the client ran under `setsid timeout`, not under procd (no service integration, restart or supervision); one transfer per scenario, no repetition, no concurrency; no claim about WAN throughput, IPv6, or any scenario outside the seven. The procd integration check E-05 remains a separate owner-approved test window, so the phase exit gate is still not met.
 
 ### Phase 2 — Xray runtime and process ownership
 
@@ -122,6 +125,9 @@ Work:
 - Implement the local, loopback-only gRPC client for Xray `ObservatoryService`; no metrics endpoint, debug HTTP endpoint, or additional Xray API service.
 - Exercise process crashes, invalid config, missing binary, lock contention, daemon shutdown, and restart/reboot recovery in controlled tests.
 - Perform the target procd integration check (E-05) in an explicitly approved router test window.
+
+**Status (2026-12-06, Task 79, branch `task-79-xray-lifecycle`, not merged):** the real Xray Manager and the single launcher are implemented behind the existing contract. `vpnmand` starts Xray only through the launcher, which opens `/var/run/vpn-manager/xray.lock`, takes a non-blocking `flock(LOCK_EX | LOCK_NB)` and passes the descriptor across `execve` without `FD_CLOEXEC`; the PID file is diagnostics only. Start, Stop and Status are real, with a bounded graceful stop, one SIGKILL escalation that is reported instead of hidden, a bounded startup window that prevents a false RUNNING, child exit detection, and cleanup of the run's runtime artefacts after confirmed termination. A held lock is refused without adopting or terminating the holder, and the daemon reports it as a diagnostic degraded state; a live Xray process found while the lock is free is refused the same way, identified from `/proc/<pid>/exe` and the kernel start time rather than from the PID file, and an inspection that cannot complete also refuses instead of permitting a second process. A start that fails after the runtime configuration was written removes that file and releases the lock. An unexpected child exit leaves `vpnmand` alive and publishes `DEGRADED/ENGINE_DOWN` (D-16) with no automatic restart; normal daemon shutdown stops only the owned child.
+**Evidence:** `Implemented` and `Integration-verified` on the Linux host with real processes and the Task 78 AMD64 build (15 focused tests, race detector clean); `Build-verified` for `aarch64` (`CGO_ENABLED=0`, static, stripped, 3 408 032 B). **Not done in this task:** configuration generation and `xray run -test` validation (Phase 4), the Observatory gRPC client (separate task), and E-05 on the target router. **Not** `Target-verified`. The exit gate is therefore not yet met.
 
 **Exit gate:** Real Xray process starts and stops under daemon ownership; singleton and failure semantics pass; target procd behavior is verified or explicitly remains a release blocker.
 

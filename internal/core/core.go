@@ -268,6 +268,24 @@ func panicError(op, name string, recovered any) *vmerrors.Error {
 		fmt.Sprintf("паника компонента %s: %v", name, recovered))
 }
 
+// Degrade publishes DEGRADED with the given reason while keeping the
+// configuration axis. It is used by a component that observed a failure it must
+// not repair itself (D-16: unexpected Xray exit). Readiness is not withdrawn:
+// the daemon stays available for diagnostics and explicit administrative
+// recovery. An invalid configuration keeps its stronger, already published
+// reason.
+func (c *Core) Degrade(reason string) error {
+	if reason == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.degrade", "empty reason")
+	}
+	cfgState, cfgErr := c.ConfigStatus()
+	if cfgState == state.ConfigInvalid {
+		return nil
+	}
+	return c.state.Set(state.Degraded(cfgState, cfgErr, reason,
+		c.cfg.Intent == config.IntentEnabled, c.now()))
+}
+
 // publishDegraded публикует состояние деградации, сохраняя ось конфигурации.
 func (c *Core) publishDegraded(reason string, intentEnabled bool) {
 	cfgState, cfgErr := c.ConfigStatus()
