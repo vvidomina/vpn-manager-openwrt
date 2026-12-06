@@ -2949,7 +2949,8 @@ unchanged), and the order, the independent results and the verdict are unchanged
 **A control cycle counted as successful without all mandatory indicators.** Only a
 non-empty `boot` was required, so a truncated or malformed sample could publish
 `state=ok` while `wan_up`, `wanping` or `dns` were missing. A cycle now counts only
-when `boot` is a hexadecimal boot id of at least eight characters, `wan_up` is `0` or
+when `boot` is a UUID in the exact 8-4-4-4-12 hexadecimal form (`boot_id_ok` rejects a
+run of dashes, a dash in the wrong position or a missing group), `wan_up` is `0` or
 `1`, and `wanping` and `dns` are `yes` or `no`. Anything else — absent, empty, out of
 range — is `sample=failed`: the published values become `-`, `state` stays `unknown`,
 and `SAMPLE_FAIL_LIMIT` consecutive such cycles remain the stop condition. Missing
@@ -2958,7 +2959,7 @@ reserved for a confirmed value. The ICMP/SSH thresholds, the latched `reason` an
 file format are unchanged, and the orchestrator still refuses `unknown` and
 `critical`.
 
-Verification: `tools/xray/stage2b/selftest.sh` now runs 48 checks, all passing — ten
+Verification: `tools/xray/stage2b/selftest.sh` now runs 53 checks, all passing — fifteen
 control-cycle completeness cases (each mandatory field absent, empty and malformed,
 the complete cycle, and the `-` publication), the `unknown` gate, a SIGINT and a
 SIGTERM during a running recovery (all three cleanup steps verified, units stopped
@@ -2966,7 +2967,9 @@ once, report copied, exit 2), and an explicit recovery signalled at its start, i
 the middle and at its end (status ok, exit 0). The signal tests run the orchestrator
 through `env --default-signal=INT --default-signal=TERM`, because a background job
 of a non-interactive shell inherits `INT` as ignored and the test would otherwise
-prove nothing.
+prove nothing. The boot-id check itself was executed under both `dash` and `bash` with
+identical results on a valid UUID, a run of dashes, a shifted dash, a trailing suffix, a
+non-hexadecimal character and an empty value.
 
 Still not established: the signal window was exercised against the stand-ins, not
 during a real run against the device, and the monitor thresholds remain unmeasured on

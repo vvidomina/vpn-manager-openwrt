@@ -93,10 +93,22 @@ field() {
 	printf '%s\n' "$1" | tr ' ' '\n' | sed -n "s/^$2=//p" | head -n 1
 }
 
-# /proc/sys/kernel/random/boot_id: a non-empty hexadecimal UUID.
+# /proc/sys/kernel/random/boot_id is a UUID: 8-4-4-4-12 hexadecimal characters.
+# The value is split on '-' and every group length is checked, so a run of dashes
+# or an ID with a dash in the wrong place is rejected. Only the function's own
+# positional parameters and IFS are touched, and both are restored on return; no
+# external command and no Bash-only syntax is used.
 boot_id_ok() {
 	case "$1" in '' | *[!0-9a-fA-F-]*) return 1 ;; esac
-	[ "${#1}" -ge 8 ]
+	[ "${#1}" -eq 36 ] || return 1
+	boot_id_ifs=$IFS
+	IFS=-
+	# shellcheck disable=SC2086 # the split on '-' is the point here
+	set -- $1
+	IFS=$boot_id_ifs
+	[ "$#" -eq 5 ] || return 1
+	[ "${#1}" -eq 8 ] && [ "${#2}" -eq 4 ] && [ "${#3}" -eq 4 ] &&
+		[ "${#4}" -eq 4 ] && [ "${#5}" -eq 12 ]
 }
 
 # A control cycle counts as successful only when every mandatory indicator is

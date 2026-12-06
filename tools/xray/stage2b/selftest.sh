@@ -454,7 +454,12 @@ for spec in \
 	"empty-dns:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=yes dns= xray=no" \
 	"bad-wan-up:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=yes wanping=yes dns=yes xray=no" \
 	"bad-dns:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=yes dns=2 xray=no" \
-	"bad-boot:boot=zz wan_up=1 wanping=yes dns=yes xray=no"; do
+	"bad-boot:boot=zz wan_up=1 wanping=yes dns=yes xray=no" \
+	"bad-boot-dashes:boot=-------- wan_up=1 wanping=yes dns=yes xray=no" \
+	"bad-boot-shift:boot=1111111-1aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=yes dns=yes xray=no" \
+	"bad-boot-suffix:boot=11111111-aaaa-bbbb-cccc-000000000001zz wan_up=1 wanping=yes dns=yes xray=no" \
+	"empty-wanping:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping= dns=yes xray=no" \
+	"bad-wanping:boot=11111111-aaaa-bbbb-cccc-000000000001 wan_up=1 wanping=maybe dns=yes xray=no"; do
 	name=${spec%%:*}
 	line=${spec#*:}
 	mon_line_case "$name" "$line"
