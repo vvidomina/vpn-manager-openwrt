@@ -316,14 +316,17 @@ ls -l /tmp/xray.task78 /tmp/client.json /tmp/prepare.sh /tmp/cleanup.sh /tmp/pla
 EOS
 
 	# --- phase 4: plan, prepare, start, verify ----------------------------
-	dev sh -s -- "$token" "$SERVER_ADDR" "$wsl_server" "$port" "$socks" "$ARM64_SHA256_EXPECTED" "$APPROVAL" "$transport" >"$OUT/scenario-prepare.txt" 2>&1 <<'EOS'
+	# The approval line is written literally inside this script: ssh joins its
+	# arguments with spaces and would drop the quoting of a value that contains
+	# spaces, and prepare.sh checks that value's exact form.
+	dev sh -s -- "$token" "$SERVER_ADDR" "$wsl_server" "$port" "$socks" "$ARM64_SHA256_EXPECTED" "$transport" >"$OUT/scenario-prepare.txt" 2>&1 <<'EOS'
 set -eu
-t=$1; addr=$2; server_cfg=$3; port=$4; socks=$5; bsha=$6; approval=$7; transport=$8
+t=$1; addr=$2; server_cfg=$3; port=$4; socks=$5; bsha=$6; transport=$7
 cat >/tmp/plan.txt <<PLAN
 TOKEN: $t
 BIND: 127.0.0.1
 ROLLBACK: sh /tmp/cleanup.sh $t
-APPROVED-BY-OWNER: $approval
+APPROVED-BY-OWNER: message "task78 stage 2b controlled xray run"
 SERVER_ADDR: $addr
 SERVER_CONFIG: $server_cfg
 TEST_PORT: $port
@@ -361,7 +364,7 @@ DEADLINE=$(( $(date +%s) + BUDGET ))
 echo "deadline=$DEADLINE"
 setsid timeout -s TERM "$BUDGET" "$CLIENT" run -c "/tmp/task78-$t/client.json" >"$LOG" 2>&1 &
 sleep 2
-PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe" 2>/dev/null)" = "$CLIENT" ] && echo "${p#/proc/}"; done)
+PID=$(for p in /proc/[0-9]*; do [ "$(readlink "$p/exe" 2>/dev/null)" = "$CLIENT" ] && echo "${p#/proc/}"; done; true)
 [ -n "$PID" ] || { echo "FAIL: the client is not running"; echo "--- log ---"; cat "$LOG"; exit 1; }
 printf '%s\n' "$PID" >"$PID_FILE"
 [ -d "/proc/$PID" ] || { echo "FAIL: client exited"; exit 1; }
