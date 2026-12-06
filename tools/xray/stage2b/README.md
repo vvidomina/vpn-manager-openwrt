@@ -52,7 +52,8 @@ The monitor publishes `monitor.status` (key/value: `ts`, `state`, `reason`,
 orchestrator decides on it, not on the heartbeat — the heartbeat is written every
 iteration, including the ones whose control cycle failed. A cycle is successful
 only when it returned and every mandatory indicator is present, well-formed and in
-its allowed set: `boot` is a hexadecimal boot id of at least eight characters,
+its allowed set: `boot` is a boot id in UUID form, `8-4-4-4-12` hexadecimal
+characters (36 characters including the hyphens),
 `wan_up` is `0` or `1`, `wanping` and `dns` are `yes` or `no`. An absent, empty or
 malformed value fails the cycle (`sample=failed`, the published values become `-`),
 which is missing evidence, not a fault: it never raises `wan-down`, `wan-ping-failed`
