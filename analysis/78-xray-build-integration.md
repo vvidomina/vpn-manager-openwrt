@@ -2673,3 +2673,304 @@ binary has never run on the device, and no transport has been exercised through 
 release gates of `analysis/23-test-plan.md` — Test Build → procd Integration Test → test
 operation → owner decision → Release Candidate → owner approval — are unaffected and none
 of them is satisfied by this record.
+
+## 19. Stage 2B — the router run (executed)
+
+Status of this section: **verified on target router** for the seven scenarios
+below, through a SOCKS client that ran on the device and a server that ran in
+WSL2. It is not a statement about the device's WAN path, about procd, about
+interception or about any transport that is not in the table.
+
+Run date 2026-12-06, branch `task-78-stage-2b-router-run` from
+`main` `1f3f364da739df6412d64a6747808312e2c411c5`.
+
+### 19.1 Environment as verified before the run
+
+| Item | Measured |
+|---|---|
+| Device | Xiaomi AX3000T, `aarch64`, OpenWrt `25.12.6 r33311-981c978eff`, Linux `6.12.112`, `mediatek/filogic` |
+| Boot id before / after | `31cbfd90-db27-4603-a4d3-a26342d1db37` both times — no reboot |
+| Uptime | 936 227 s before, 1 039 981 s after, monotonic |
+| `/tmp` free, `MemAvailable` | 119 148 kB and 116–120 MB before the run |
+| Tools required on the device | `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`, `timeout`, `setsid` — all present |
+| Existing `xray` processes | none |
+| Test ports | all free |
+| WSL2 server address | `eth2 192.168.1.132/24`, re-checked before every scenario |
+| ARM64 binary | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`, 30 015 648 bytes |
+| Payload (`payload.bin`, WSL2 only) | 1 048 576 bytes, `12d9e67b4f0b0852b2fb420a26018649ffce47bd4da3712ff882cd93754e0f92` |
+| Config tests | 23 PASS, 0 FAIL, 0 SKIP on configs rendered for this address |
+
+### 19.2 The sequence actually executed
+
+Phases 0–6 of 13.5, one scenario at a time, driven by `tools/xray/stage2b`
+(19.5). For every scenario: device preflight (no `xray`, memory, `/tmp`, ports,
+no leftovers), server helpers as three transient units with an active check,
+`scp -O` of the five files with a SHA-256 comparison on the device, explicit
+modes, `plan.txt` with a decision reference, `prepare.sh`, the client started as
+`setsid timeout -s TERM 180 <absolute binary> run -c <absolute config>` with its
+PID recorded and its `exe` verified, the SOCKS data check, `cleanup.sh` on the
+device and the fail-closed verification of the WSL2 side.
+
+### 19.3 Results
+
+Each row is one 1 MiB transfer fetched with `curl --socks5-hostname` from the
+device's loopback SOCKS port through the tunnel to the WSL2 helper on
+`127.0.0.1:19090`; every download matched the payload SHA-256.
+
+| Scenario | Server port | Transport | SOCKS | HTTP | Bytes | Total | Throughput | Client RSS | Threads |
+|---|---|---|---|---|---|---|---|---|---|
+| vless-reality-xhttp | 18443 | TCP | 10801 | 200 | 1 048 576 | 0.165 s | 6.37 MB/s | 29 520 kB | 8 |
+| vless-reality-tcp-vision | 18444 | TCP | 10802 | 200 | 1 048 576 | 0.140 s | 7.54 MB/s | 28 600 kB | 7 |
+| vless-tls-xhttp | 18445 | TCP | 10803 | 200 | 1 048 576 | 0.184 s | 5.70 MB/s | 30 904 kB | 8 |
+| vless-grpc-tls | 18446 | TCP | 10804 | 200 | 1 048 576 | 0.176 s | 5.97 MB/s | 31 792 kB | 8 |
+| vmess-ws-tls | 18447 | TCP | 10805 | 200 | 1 048 576 | 0.165 s | 6.36 MB/s | 30 260 kB | 8 |
+| trojan-tls | 18448 | TCP | 10806 | 200 | 1 048 576 | 0.162 s | 6.47 MB/s | 29 596 kB | 8 |
+| hysteria2 (QUIC) | 18449 | UDP | 10807 | 200 | 1 048 576 | 0.183 s | 5.74 MB/s | 31 264 kB | 8 |
+
+`connect` was 0.0005–0.0008 s in every row, so the total is essentially the
+transfer itself. The throughput is the LAN path between the device and WSL2; it
+is not a measurement of the device's WAN throughput and no such claim is made.
+
+Cleanup verified after every scenario on both sides: no unit, cgroup, listener or
+scenario Xray in WSL2 (`WSL_CLEANUP=OK`), and on the device no test directory, no
+PID record, no test listener, no `xray` process and no leftover `/tmp` file
+(`residual_paths=0`, `test_listeners=0`, `xray_processes=0`).
+
+### 19.4 Device state around the run
+
+Before and after the seven scenarios the same read-only survey was captured
+(`boot_id`, interfaces, `ubus` WAN status, `nft list ruleset` line count, routes
+in all tables, `ip rule`, resolv.conf servers, a resolver query against `127.0.0.1`,
+`ping 1.1.1.1` and an HTTPS 204 check). After stripping digits, the two captures
+are byte-identical: WAN `up` on `pppoe-wan`, DNS answering, direct internet
+`http_code=204`, one `inet fw4` table with 157 lines, the same three `ip rule`
+entries and the same routes.
+
+The external monitor ran for the whole session as a WSL2 transient unit: ICMP and
+a TCP connect to port 22 every 5 s, plus a 25 s SSH sample of `boot_id`, uptime,
+load, `MemAvailable`, WAN state, a ping from the device and a query against its own
+resolver, plus a `logread` snapshot every ~60 s. It recorded no
+`CHANGE`, no `REBOOT` and no failed sample.
+
+The resources the run created on the device were `/tmp/xray.task78`,
+`/tmp/client.json`, `/tmp/prepare.sh`, `/tmp/cleanup.sh`,
+`/tmp/plan-template.txt`, the generated `/tmp/plan.txt`, `/tmp/task78-<token>/`
+(the binary, the client config, `plan.txt` and the ownership marker) and
+`/tmp/task78dl-<token>.pid`, `.client.log`, `.bin`. All of them are removed; no
+UCI, firewall, routing, DNS, package or service setting was read for change or
+modified, and nothing was installed.
+
+### 19.5 Tooling added for the run
+
+`tools/xray/stage2b/` — `stage2b.sh` (orchestrator, Windows), `wsl-side.sh`
+(phases 0/2/6 in WSL2) and `monitor.sh` (the external observer), documented in its
+README. Three environment facts had to be handled before the scenarios could run,
+and each is a real property of the environments rather than a test detail:
+
+* the Windows working tree has CRLF, and BusyBox `sh` on the device rejected the
+  first line of `prepare.sh`; the helpers are staged from the WSL2 clone;
+* `wsl.exe` rewrites Unix-looking arguments, so a WSL2 path converted through
+  `wslpath` came back as `/mnt/c/home/...`; paths that cross the boundary are now
+  built explicitly and the payload is staged into a shared directory;
+* WSL2 shuts the distribution down when its last session ends, which also ends a
+  transient unit; the run keeps one session open for its duration.
+
+### 19.6 What this run does not establish
+
+* The client bound `127.0.0.1` only; no interception was configured, `tproxy` was
+  not exercised, and no firewall, routing or DNS rule was created or changed.
+* The client ran as a plain process under `setsid timeout`, not under procd: no
+  service integration, no restart behaviour and no supervision were tested.
+* Only one 1 MiB transfer per scenario, one run each; no repetition, no
+  long-lived load, no concurrency.
+* `hysteria2` was verified as QUIC between the device and WSL2 on port 18449 only.
+* No statement about the device's WAN throughput, about IPv6, or about any
+  scenario outside the seven above.
+* The monitor's 30 s SSH sample did not coincide with any scenario's ~15 s client
+  process, so its `xray=` field stayed `no` throughout; what it did observe
+  continuously was reachability and the device's WAN, DNS, memory and load.
+* Diagnostics for this run live on the build host at
+  `/home/user/work/task78-stage2b` (`monitor.log`, `logs/logread-*.log`,
+  `logs/run.log`, `host/`); they are not repository content.
+## 20. Stage 2B — stop conditions and the recovery path (correction)
+
+Stage 2B (§19) was executed with tooling that recorded its observations but did not
+act on all of them, and whose cleanup could be skipped by a failure between two
+cleanup steps. This section states the three defects, what replaced them, and what
+was and was not verified. No scenario was re-run: §19 is still the only record of
+the seven scenarios on the device.
+
+### 20.1 The three defects
+
+* **The monitor observed stop conditions and only logged them.** `monitor.sh` wrote
+  `CHANGE` lines for a lost reachability, a WAN state change, a failing DNS query
+  or a failing SSH sample, and it wrote `REBOOT-DETECTED` only for a boot-ID
+  change. The orchestrator read a heartbeat file written every 5 s — including the
+  iterations whose control cycle had failed — and the reboot sentinel. A fresh
+  heartbeat therefore proved only that the loop was alive, not that the router was
+  healthy, and the run continued through a loss of WAN or of the management path.
+* **`cmd_cleanup_device()` called `die()`.** A failed device cleanup terminated the
+  whole process, so the WSL2 units were never stopped, the recovery never finished
+  and its result was never recorded.
+* **Failures between the phases bypassed the cleanup.** Every phase failure called
+  `cmd_recover` and then `die`, but a checksum mismatch after the WSL2 units had
+  started returned a bare `die` before any cleanup, and `cmd_recover` itself could
+  exit through one of the same `die` paths.
+
+### 20.2 The monitor status contract
+
+`monitor.sh` now publishes `monitor.status` — key/value, replaced atomically every
+iteration — and the orchestrator decides on it, not on the heartbeat:
+
+```text
+ts, iter, state, reason, since, ping, ping_streak, ssh22, ssh_streak,
+sample, sample_age, sample_fail_streak, boot, wan_up, wanping, dns, xray
+```
+
+* `state=ok` only when a control cycle succeeded and `sample_age` is within
+  `SAMPLE_MAX_AGE` (`SAMPLE_EVERY * INTERVAL * 3`, 90 s with the documented
+  values);
+* `state=unknown` when no cycle has succeeded or the last one is older than that:
+  the monitor cannot vouch for the router, and the orchestrator refuses to continue
+  rather than proceed in an unknown state;
+* `state=critical` with the first `reason` latched: `icmp-loss`, `ssh-loss`,
+  `ssh-sample-failed`, `wan-down`, `wan-ping-failed`, `dns-failed`, `reboot`.
+
+Thresholds separate a transient loss from a real one: ICMP and the TCP connect to
+the SSH port each need `PING_FAIL_LIMIT` / `SSH_FAIL_LIMIT` consecutive failures
+(3, i.e. 15 s) before they are critical, so one missed reply with the management
+path intact does not abort a run (§8). WAN, the direct ping and DNS are reported on
+the first observation, because they are not packet-loss artefacts. A critical event
+latches, so a transient recovery cannot make a session that already lost control
+look healthy again.
+
+The orchestrator checks the monitor before the scenario, after the device
+preflight, after the WSL2 units start, after the transfer, after the client starts
+and after the data check. It requires a fresh status, an active monitor unit, an
+absent reboot sentinel, `state=ok`, `reason=none` and a successful control cycle
+within `MONITOR_SAMPLE_MAX_AGE` (150 s). `monitor-start` no longer reports success
+until such a status exists, so a monitor that cannot see the router stops the
+session at its start.
+
+### 20.3 The recovery contract
+
+`stage2b.sh` now has two exit paths and no third:
+
+* `die` — only before the first temporary resource (usage, a stale preflight
+  record, a monitor that cannot vouch for the router). Nothing has to be cleaned
+  up.
+* `abort_run` — every failure from the moment the WSL2 units are requested
+  (`RESOURCES=1`, set before `systemd-run` because a start can fail after creating
+  a unit). It runs the single recovery path and exits 2 when the recovery verified
+  and 3 when it did not.
+
+The recovery performs its steps in a fixed order, each with its own result, and no
+step can skip the next:
+
+1. device cleanup (`cmd_cleanup_device`, returns a status, never exits);
+2. WSL2 unit stop (`wsl_stop`, returns a status, never exits);
+3. the recovery report: body, verdict, then the copy to the WSL2 diagnostics
+   directory;
+4. a verdict computed from the three recorded results —
+   `ok` or `incomplete:device,wsl2,diagnostics`.
+
+A cleanup already attempted in the same run is not retried, so an unreachable
+router is contacted once for the cleanup and once for a read-only residue probe,
+and the report then states that the remote cleanup is unconfirmed instead of
+retrying blindly. The recovery runs at most once per invocation; a second call
+returns the recorded status. An explicit `recover TOKEN SCENARIO PORT` is the same
+path in a new process, so it verifies an already clean token again and reports
+`ok`. `SIGINT`/`SIGTERM` take the same path, and a second signal does not interrupt
+the cleanup the first one started.
+
+The report is written whatever the other steps returned, and a failed write or copy
+sets `diagnostics=failed` and makes the recovery incomplete: the diagnostics are
+never reported as saved when the write failed. It contains the abort reason, the
+last monitor status and control cycle, the critical events, both cleanup results,
+the residue found on each side and the transcript tail.
+
+### 20.4 Destruction limits unchanged
+
+No new destructive operation was added. The device side is still `cleanup.sh`, with
+its ownership marker, kernel-resolved `exe` and start-time guard; the WSL2 side is
+still `systemctl --user stop` on this token's units followed by a fail-closed
+verification of units, cgroups, ports and the scenario-scoped Xray identity.
+Neither script carries a `kill`, `pkill`, `killall` or `rm -rf` of its own — the
+self-test checks that — so an unidentified process or an unknown file cannot be
+reached by the new code.
+
+### 20.5 Verification
+
+`tools/xray/stage2b/selftest.sh` drives the real `monitor.sh` and the real
+`stage2b.sh` functions on the build host. Only the environment is substituted:
+`ping`, the SSH client, `scp` and `wsl.exe` are stand-ins on `PATH`, the router's
+SSH port is a loopback listener, and every path is a temporary directory. It covers
+the monitor stop conditions (SSH loss, WAN, DNS, direct ping, reboot, failing
+control cycles, a stale cycle, a single ICMP miss that must not abort), the
+orchestrator gate (fresh heartbeat with a critical or failed cycle, stale status,
+missing status, inactive unit, reboot sentinel), and the recovery path (a checksum
+mismatch after the units started, a failed transfer, a failed device cleanup that
+still stops the units, a failed WSL2 stop that still saves the diagnostics, a
+failed diagnostics copy, an unreachable router with bounded attempts, a foreign
+process and file left untouched, an idempotent repeated recovery, and the
+single-execution guard). No router is contacted, no Xray process is started and no
+systemd unit is created by the test.
+
+### 20.6 What this does not establish
+
+* The seven scenarios were not repeated: §19 remains the only evidence that they
+  pass, and this correction changes no configuration, port or protocol.
+* The monitor's thresholds were exercised against the stand-ins and a loopback
+  listener, not against a real 15 s scenario on the device. Whether a real Wi-Fi
+  hiccup stays below three consecutive ICMP misses is not measured.
+* The `unknown` state is reported and refused; no automatic pause-and-resume exists
+  and none was added.
+* The recovery was not exercised against a device that is unreachable *and* whose
+  WSL2 side is unavailable at the same time; the two failures are tested
+  separately.
+
+### 20.7 Follow-up: repeated signals and control-cycle completeness
+
+A later review found two more defects in this tooling. Both were corrected in the
+same branch, without changing the architecture, the protocol configurations, the
+binaries or the results of the seven scenarios.
+
+**A repeated SIGINT/SIGTERM could end the process inside the recovery.** The signal
+handler tested `RECOVERY_DONE` and exited 130 when it was set, so a second signal
+could land between two cleanup steps: after the device had been cleaned, before the
+units were stopped and the report was copied. The handler now sets `INT`/`TERM` to
+ignore as its first statement, and `abort_run`, `recover_all` and `cmd_recover` do
+the same before they perform any step. From the decision to recover onwards the
+disposition is "ignore", so the kernel discards later signals before any handler can
+run; the process always completes the fixed order device -> units -> report and
+exits 2 or 3. The recovery is still entered at most once (`RECOVERY_DONE` is
+unchanged), and the order, the independent results and the verdict are unchanged.
+
+**A control cycle counted as successful without all mandatory indicators.** Only a
+non-empty `boot` was required, so a truncated or malformed sample could publish
+`state=ok` while `wan_up`, `wanping` or `dns` were missing. A cycle now counts only
+when `boot` is a UUID in the exact 8-4-4-4-12 hexadecimal form (`boot_id_ok` rejects a
+run of dashes, a dash in the wrong position or a missing group), `wan_up` is `0` or
+`1`, and `wanping` and `dns` are `yes` or `no`. Anything else — absent, empty, out of
+range — is `sample=failed`: the published values become `-`, `state` stays `unknown`,
+and `SAMPLE_FAIL_LIMIT` consecutive such cycles remain the stop condition. Missing
+data is never turned into `wan-down`, `wan-ping-failed` or `dns-failed`; those remain
+reserved for a confirmed value. The ICMP/SSH thresholds, the latched `reason` and the
+file format are unchanged, and the orchestrator still refuses `unknown` and
+`critical`.
+
+Verification: `tools/xray/stage2b/selftest.sh` now runs 53 checks, all passing — fifteen
+control-cycle completeness cases (each mandatory field absent, empty and malformed,
+the complete cycle, and the `-` publication), the `unknown` gate, a SIGINT and a
+SIGTERM during a running recovery (all three cleanup steps verified, units stopped
+once, report copied, exit 2), and an explicit recovery signalled at its start, in
+the middle and at its end (status ok, exit 0). The signal tests run the orchestrator
+through `env --default-signal=INT --default-signal=TERM`, because a background job
+of a non-interactive shell inherits `INT` as ignored and the test would otherwise
+prove nothing. The boot-id check itself was executed under both `dash` and `bash` with
+identical results on a valid UUID, a run of dashes, a shifted dash, a trailing suffix, a
+non-hexadecimal character and an empty value.
+
+Still not established: the signal window was exercised against the stand-ins, not
+during a real run against the device, and the monitor thresholds remain unmeasured on
+real hardware.
