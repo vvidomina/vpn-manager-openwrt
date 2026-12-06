@@ -681,6 +681,8 @@ No module bypasses the resource owner: only Xray Manager writes the Xray config 
 
 `Build`, `Validate`, `Preflight`, `Start`, `Stop`, `VerifyTraffic`, `Switch` — as in No. 11 §5. Implementation in No. 56 did not start; stage 1 stubs return `not_implemented`.
 
+Task 79 implements the process half of the contract in `internal/xray`: `Start`, `Stop` and `Status` behind the single launcher of §8.2, with the lock, child-exit detection and cleanup described there. `Build`, `Validate`, `Preflight`, `VerifyTraffic` and `Switch` remain not implemented: configuration generation and `xray run -test` validation belong to the configuration phase, and the traffic proof to the transaction phase.
+
 ### 10.3. Observatory/gRPC
 
 Approved (OQ-14, option B): listener only on `127.0.0.1:<port>`, in `api.services` exactly `ObservatoryService`, without Metrics, `/debug/vars`, HTTP API, dokodemo-door, separate routing. Deadline for one call — 2 s, no automatic retries.
