@@ -299,5 +299,48 @@ rm -rf "$R/usr"
 
 expect "cleanup after manifest tests" 0 run_remove --all --confirm-delete-data
 
+# 8. Symlink в родительском каталоге payload: отказ до любых удалений, для
+# обычного удаления и для --all.
+install_ok "symlink payload parent"
+mkdir -p "$T/ext-parent/usr-sbin-probe"
+printf 'sentinel\n' > "$T/ext-parent/sentinel"
+printf 'probe\n' > "$T/ext-parent/usr-sbin-probe/keep"
+mv "$R/usr/sbin/vpnmand" "$T/stash-vpnmand"
+rm -rf "$R/usr/sbin"
+if ln -s "$T/ext-parent" "$R/usr/sbin" 2>/dev/null && [ -L "$R/usr/sbin" ]; then
+	before_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+	snapshot "$T/before-symlink-ordinary"
+	expect "ordinary remove refuses symlinked payload parent" 4 run_remove
+	assert_content "$T/ext-parent/sentinel" sentinel "sentinel сохранён (обычное удаление)"
+	assert_content "$T/ext-parent/usr-sbin-probe/keep" probe "внешний каталог не изменён (обычное удаление)"
+	assert_present /etc/init.d/vpnmanager "другой payload не удалён (обычное удаление)"
+	assert_present /usr/libexec/vpnmanager/vpmtestctl "vpmtestctl не удалён (обычное удаление)"
+	assert_present /etc/vpnmanager-test/manifest.json "manifest сохранён (обычное удаление)"
+	[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$before_manifest" ] && ok "manifest не изменён (обычное удаление)" || bad "manifest изменён (обычное удаление)"
+	snapshot "$T/after-symlink-ordinary"
+	cmp -s "$T/before-symlink-ordinary" "$T/after-symlink-ordinary" && ok "отказ не изменил root (обычное удаление)" || bad "отказ изменил root (обычное удаление)"
+
+	mkdir -p "$R/etc/vpnmanager"
+	printf 'app-data\n' > "$R/etc/vpnmanager/user.json"
+	snapshot "$T/before-symlink-all"
+	expect "all refuses symlinked payload parent" 4 run_remove --all --confirm-delete-data
+	assert_content "$R/etc/vpnmanager/user.json" app-data "данные приложения сохранены (--all)"
+	assert_content "$T/ext-parent/sentinel" sentinel "sentinel сохранён (--all)"
+	assert_present /usr/libexec/vpnmanager/vpmtestctl "payload сохранён (--all)"
+	assert_present /etc/vpnmanager-test/manifest.json "manifest сохранён (--all)"
+	[ -L "$R/usr/sbin" ] && ok "symlink-родитель не удалён отказом" || bad "symlink-родитель удалён отказом"
+	snapshot "$T/after-symlink-all"
+	cmp -s "$T/before-symlink-all" "$T/after-symlink-all" && ok "отказ --all не изменил root" || bad "отказ --all изменил root"
+
+	rm -f "$R/usr/sbin"
+	rm -rf "$R/etc/vpnmanager"
+	expect "all after symlink-parent refusals" 0 run_remove --all --confirm-delete-data
+	assert_roots_absent "after symlink-parent refusals"
+else
+	blocked "symlink в родительском каталоге payload (нет symlink)"
+	rm -rf "$R/etc/vpnmanager"
+	expect "cleanup after unavailable symlink test" 0 run_remove --all --confirm-delete-data
+fi
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

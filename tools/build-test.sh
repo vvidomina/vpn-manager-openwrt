@@ -30,6 +30,8 @@ resolve_out() {
 	case "$out_raw" in
 		*'
 '*) die_out "перевод строки в пути недопустим" ;;
+		*'*'* | *'?'* | *'['* | *']'*)
+			die_out "glob-метасимволы в пути недопустимы: $out_raw" ;;
 	esac
 	while [ "${out_raw%/}" != "$out_raw" ]; do out_raw=${out_raw%/}; done
 	[ -n "$out_raw" ] || die_out "путь указывает на корень: ${OUT:-}"
@@ -41,6 +43,9 @@ resolve_out() {
 	out_norm=""
 	old_ifs=$IFS
 	IFS='/'
+	# Разбор обязан быть лексическим: без set -f значение с метасимволом
+	# раскрылось бы в имена файлов и путь перестал бы быть детерминированным.
+	set -f
 	for out_comp in $out_logical; do
 		case "$out_comp" in
 			'' | .) continue ;;
@@ -48,6 +53,7 @@ resolve_out() {
 		esac
 		out_norm="$out_norm/$out_comp"
 	done
+	set +f
 	IFS=$old_ifs
 	out_norm=${out_norm:-/}
 	[ "$out_norm" = "/" ] && die_out "путь указывает на корень"

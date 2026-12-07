@@ -66,6 +66,11 @@ reject "вложенный внешний путь" "$T/sentinel/nested/deep"
 reject "сам каталог временной области" "${TMPDIR:-/tmp}/vpm-testbuild"
 reject "traversal из временной области" "${TMPDIR:-/tmp}/vpm-testbuild/../sentinel"
 reject "перевод строки в пути" "$(printf 'build/\ntest')"
+reject "glob * в пути" "build/*"
+reject "glob ? в пути" "build/?"
+reject "glob [ в пути" "build/[ab]"
+reject "glob как весь путь" "*"
+reject "glob во внешнем пути" "$T/sentinel/*"
 
 # Symlink: цель удаления не должна раскрываться в чужой каталог.
 if ln -s "$T/sentinel" "$ROOT_DIR/build/guard-link" 2>/dev/null && [ -L "$ROOT_DIR/build/guard-link" ]; then
@@ -83,6 +88,11 @@ if ln -s "$T/sentinel" "$ROOT_DIR/build/guard-link" 2>/dev/null && [ -L "$ROOT_D
 else
 	blocked "symlink-сценарии: платформа не создаёт symlink"
 fi
+
+# Ни одно значение с метасимволом не должно создать каталог с таким именем.
+check "каталог с именем * не создан" "$([ -e "$ROOT_DIR/build/*" ] && echo yes || echo no)" no
+check "каталог с именем ? не создан" "$([ -e "$ROOT_DIR/build/?" ] && echo yes || echo no)" no
+check "каталог с именем [ab] не создан" "$([ -e "$ROOT_DIR/build/[ab]" ] && echo yes || echo no)" no
 
 # Все внешние объекты обязаны остаться байт в байт.
 check "внешние объекты не изменены" "$(tree_hash "$T")" "$BEFORE"

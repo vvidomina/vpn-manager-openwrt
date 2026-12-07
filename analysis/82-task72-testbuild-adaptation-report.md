@@ -37,14 +37,14 @@ file already existed at `995cece` and was not touched by this task.
 | `luci/acl.d/luci-app-vpnmanager.json`, `luci/menu.d/luci-app-vpnmanager.json` | Shipped as-is. |
 | `luci/ucode/controller.uc`, `luci/htdocs/luci-static/resources/view/vpnmanager/overview.js` | Shipped as-is. |
 | `internal/xray`, `internal/storage`, `internal/core` | Task 79 implementations, used as a dependency only. |
-| `internal/testmanifest/*` | Present in `main`; used unchanged, tests unchanged. |
 
 ### 2.2 Imported from Task 72 without content changes
 
 | File | Note |
 |---|---|
-| `tools/test-lifecycle.sh` | Imported with the Task 72 test body; only an additional section 7 for the allowlist was appended later (§5.3, §4 of the follow-up) — the pre-existing 143 checks are untouched. |
-| `internal/testmanifest/manifest.go`, `manifest_test.go` | Imported unchanged; still the strict parser. |
+| `tools/test-lifecycle.sh` | Imported with the Task 72 test body; sections 7 and 8 (allowlist and symlink-parent refusals) were appended later (§5.3, §5.4) — the pre-existing 143 checks are untouched. |
+| `internal/testmanifest/manifest.go` | **Absent from `main`.** Imported from Task 72, content unchanged; still the strict parser. |
+| `internal/testmanifest/manifest_test.go` | **Absent from `main`.** Imported from Task 72, content unchanged. |
 | `packaging/vpnmanager/Makefile` | **Absent from `main`.** Imported from Task 72, content unchanged. |
 | `packaging/vpnmanager/README.md` | **Absent from `main`.** Imported from Task 72, content unchanged. |
 
@@ -111,8 +111,9 @@ trusted value, so the cleanup target is now derived and validated before anythin
    one. An empty value is rejected; it is not silently replaced by the default.
 2. **Lexical normalisation without the filesystem.** The value is made absolute against the repository, split
    on `/`, and `''`/`.` dropped while `..` pops one component. `..` therefore cannot escape `/`.
-3. **Name checks.** Trailing slashes are stripped, then `/`, `.`, `..`, an empty name and a newline in the
-   path are rejected.
+3. **Name checks.** Trailing slashes are stripped, then `/`, `.`, `..`, an empty name, a newline and the glob
+   metacharacters `*`, `?`, `[`, `]` are rejected. The component split additionally runs under `set -f`, so
+   the lexical pass cannot expand a pattern into file names even if a metacharacter ever reached it.
 4. **Physical resolution of the nearest existing ancestor.** The loop walks up until an existing directory is
    found and resolves *that* with `cd -P`. Symlinks in the parent chain are therefore expanded, so a link
    cannot redirect the target; no directory is created to find this out, so a rejection leaves no trace.
@@ -130,7 +131,7 @@ area: `OUT=$TMPDIR/vpm-testbuild/<name>` instead of any path under `$TMPDIR`. Th
 
 ### 4.2 Negative tests — `tools/test-build-guard.sh`
 
-`PASS=48 FAIL=0 BLOCKED=0`. Every case creates its sentinels in a fresh temporary directory outside both
+`PASS=61 FAIL=0 BLOCKED=0`. Every case creates its sentinels in a fresh temporary directory outside both
 permitted areas, and all rejected values must exit 9 with a message:
 
 | Rejected `OUT` | Reason |
@@ -145,6 +146,9 @@ permitted areas, and all rejected values must exit 9 with a message:
 | `${TMPDIR}/vpm-testbuild` | the temporary area itself |
 | `${TMPDIR}/vpm-testbuild/../sentinel` | traversal out of the area |
 | `build/` + literal newline + `test` | newline in the path |
+| `build/*`, `build/?`, `build/[ab]` | glob metacharacters in a component |
+| `*` | glob metacharacter as the whole value |
+| `<tmp>/sentinel/*` | glob metacharacter outside the areas |
 | `build/guard-link` (symlink to an outside directory) | target is a symlink |
 | `build/guard-link/sub` | symlinked parent component |
 | `build/guard-dir/out` (parent symlink to an outside directory) | physical parent is outside the areas |
@@ -155,7 +159,8 @@ What the test asserts after the rejections, comparing a recursive SHA-256/readli
   content;
 - no directory was created outside the area (`<tmp>/out` absent);
 - the symlink probes are still present (a refusal never cleaned anything up);
-- the repository listing is unchanged.
+- the repository listing is unchanged, and no directory with a literal `*`, `?` or `[ab]` name was created
+  under the build area (the value is rejected, never expanded and never used as a name).
 
 Positive control in the same run: `OUT=${TMPDIR}/vpm-testbuild/guard-ok` builds with `exit 0`, produces
 `root/usr/sbin/vpnmand` and an `install-manifest.txt` containing the allowlisted target.
@@ -218,13 +223,24 @@ staging directory, atomic `mv`, `sync`, mode and ownership checks are untouched.
 
 `test-remove.sh` applies the same source→target check to every manifest entry before computing the payload
 plan (`fail 6` on a mismatch). Removal is therefore not a way to make a tampered manifest delete an arbitrary
-file. Normal removal semantics are unchanged: a file whose SHA no longer matches, or that belongs to an APK, is
+file.
+
+Removal additionally refuses a symlink in any existing parent component of a payload target:
+
+- **preflight** — `testbuild_parents_safe` runs for every manifest entry while the payload plan is built,
+  before the service is stopped and before the first `rm`. A symlinked parent is `fail 4`, so no payload file
+  and no application data is touched;
+- **immediately before deletion** — the same check is repeated in the `--all` payload loop and in the ordinary
+  removal loop, because a parent could have been replaced by a symlink after the preflight. `rm -f` is never
+  allowed to resolve a link into a foreign directory.
+
+Normal removal semantics are unchanged: a file whose SHA no longer matches, or that belongs to an APK, is
 reported and preserved, and `--all` still refuses to run without confirmation.
 
 ### 5.4 Negative tests
 
-Added as section 7 of `tools/test-lifecycle.sh`, each in the isolated `VPNM_TEST_ROOT` with a byte-for-byte
-snapshot comparison of the whole root before and after the rejected run:
+Added as sections 7 and 8 of `tools/test-lifecycle.sh`, each in the isolated `VPNM_TEST_ROOT` with a
+byte-for-byte snapshot comparison of the whole root before and after the rejected run:
 
 | Case | Expected | Result |
 |---|---|---|
@@ -237,6 +253,8 @@ snapshot comparison of the whole root before and after the rejected run:
 | fifo in `root/` | `3` | PASS, root unchanged |
 | pre-existing `usr/sbin/vpnmand` without a manifest | `4` | PASS, file content preserved |
 | symlinked parent (`usr/share/vpnmanager` → outside) | `4` | PASS, nothing written through the link |
+| ordinary removal with a symlinked payload parent (`usr/sbin` → external dir) | `4` | PASS, external sentinel and directory unchanged, other payload and manifest untouched |
+| `--all` with the same symlinked payload parent | `4` | PASS, sentinel, application data and manifest unchanged |
 
 The duplicate case is rejected by the duplicate detection: the allowlist maps each source to exactly one
 target, so two equal targets necessarily also duplicate a source. Both checks remain in place as defence in
@@ -272,17 +290,20 @@ that needs unix semantics. Nothing was executed on the router.
 | Build | `go build ./...` | exit 0 |
 | Vet | `go vet ./...` | exit 0 |
 | Manifest tests | `go test ./internal/testmanifest/` | ok |
-| Install/remove lifecycle | `tools/test-lifecycle.sh` | `RESULT pass=166 fail=0 blocked=0` |
+| Install/remove lifecycle | `tools/test-lifecycle.sh` | `RESULT pass=189 fail=0 blocked=0` |
 | Harness | `tools/test-harness.sh` | `PASS=28 FAIL=0 BLOCKED=1` |
-| `OUT` cleanup guard | `tools/test-build-guard.sh` | `PASS=48 FAIL=0 BLOCKED=0` |
+| `OUT` cleanup guard | `tools/test-build-guard.sh` | `PASS=61 FAIL=0 BLOCKED=0` |
 | Real layout install → repeat → remove | `test-install.sh` ×2, `test-remove.sh`, 9-entry manifest | rc 0 / 0 / 0; modes 0755 for binaries and init, 0644 for data and LuCI files; a foreign `user.json` was preserved |
 | Reproducibility | second ARM64 build, `cmp` | byte-identical for both binaries |
 | Whitespace | `git diff --check` | clean |
 
-**Lifecycle count changed from 143 to 166.** The addition is section 7 (allowlist rejections, snapshots and
-the preserved-content assertions); no pre-existing check was removed, skipped or weakened. The harness count
-is unchanged at 28/0/1: the harness does not use `common.sh` and no harness code was touched by this
-follow-up.
+**Lifecycle count changed from 143 to 189.** The additions are section 7 (allowlist rejections, snapshots and
+the preserved-content assertions) and section 8 (symlinked payload parent for ordinary removal and for
+`--all`, with sentinel, payload, data and manifest preservation checks); no pre-existing check was removed,
+skipped or weakened. **The `OUT` guard changed from 48 to 61** with the five glob values and three
+name-not-created assertions. The harness count is unchanged at 28/0/1: the harness does not use `common.sh`
+and no harness code was touched by this follow-up. No Go code changed in either follow-up; only the manifest
+test package was re-run as a sanity check.
 
 `BLOCKED` in the harness run remains the "foreign Xray process" case: it needs the real `/proc` and the router
 kernel, and the host stub never matches a foreign executable.
@@ -327,6 +348,7 @@ and no Xray SHA-256. B-7 stays open until a build is made with the Task 78 artif
 | `OUT` guard | The permitted areas are fixed (`<repo>/build`, `$TMPDIR/vpm-testbuild`). A temporary build outside those areas is now refused by design. |
 | Removal of files modified after installation | Reported and preserved, never restored. SHA-256 is an integrity check, not a backup. |
 | Symlinked or unexpected objects in payload roots | Refused/reported by the scripts and covered by the lifecycle test, but not verified on the target filesystem. |
+| Symlinked parent replaced after the removal preflight | The pre-deletion revalidation is defence in depth. It is not deterministically exercised by the tests, which cover the preflight refusal; a race between preflight and deletion is not reproduced. |
 
 ## 11. Status vocabulary
 

@@ -109,6 +109,9 @@ while IFS='|' read -r path mode uid gid sha source state; do
 	# совпасть с разрешённой раскладкой Test Build.
 	expected_target=$(testbuild_target_for "$source") || fail 6 "manifest: source вне allowlist: $source"
 	[ "$path" = "$expected_target" ] || fail 6 "manifest: цель вне allowlist: $path"
+	# Symlink в любом существующем родительском каталоге цели запрещён до
+	# первого удаления: иначе rm -f прошёл бы по ссылке в чужой каталог.
+	testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
 	target="$(p "$path")"
 	if [ ! -e "$target" ] && [ ! -L "$target" ]; then
 		printf '%s\n' "$path" >> "$WORK/payload.txt"
@@ -206,6 +209,9 @@ if [ "$ALL" -eq 1 ]; then
 	# 3. Payload вне корней.
 	while IFS='|' read -r path action; do
 		is_under_root "$path" && continue
+		# Повторная проверка непосредственно перед удалением: родитель мог
+		# стать symlink после предпроверки.
+		testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
 		target="$(p "$path")"
 		[ -e "$target" ] || [ -L "$target" ] || continue
 		[ -L "$target" ] && fail 4 "payload-путь стал symlink: $path"
@@ -249,6 +255,8 @@ fi
 # Обычное удаление: только payload с совпадающим SHA.
 while IFS='|' read -r path action; do
 	[ "$action" = "delete" ] || continue
+	# Повторная проверка непосредственно перед удалением.
+	testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
 	rm -f "$(p "$path")" || fail 8 "не удалён payload: $path"
 done < "$WORK/payload.txt"
 rc_dir="$(p /etc/rc.d)"
