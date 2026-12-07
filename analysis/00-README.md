@@ -5,10 +5,10 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-06 (Task 81, E-05 readiness; E-05 plan revision 5 imported) |
+| Date of this revision | 2026-12-07 (Task 83, E-05 readiness audit; plan revision 6) |
 | Permanent branch | `main` |
 | Baseline `main` | `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (Task 79 integration) |
-| Working branch | `task-81-e05-readiness` |
+| Working branch | `task-81-e05-readiness` (readiness documents); `task-72-testbuild-adapt` (Test Build tooling, not merged) |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
@@ -47,7 +47,7 @@ the moment any individual report was written.
 ### Not implemented or not verified
 
 - **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
-  exists (`80-e05-target-integration-test-plan.md`, revision 5) and is now part of
+  exists (`80-e05-target-integration-test-plan.md`, revision 6) and is now part of
   this branch; no router command has run. The plan keeps the procd service
   lifecycle, harness-level `ProcessManager` and product integration as separate
   claims, never modifies a pre-existing file, and compares network state in a
@@ -64,8 +64,10 @@ the moment any individual report was written.
   only; the procd integration check remains E-05).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
-- **Release lifecycle.** `tools/test-install.sh`, `tools/test-remove.sh` and the
-  shared install manifest do not exist.
+- **Release lifecycle.** The Test Build installer, remover and install manifest
+  exist on `task-72-testbuild-adapt` (`b9b75c3`): `Implemented`, host-verified,
+  **not merged** and not `Target-verified`. APK install, remove and upgrade
+  remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
   `xray-core`, `sysupgrade` retention: not tested.
 - **Target operation.** Test Build, procd Integration Test, trial operation,
@@ -89,18 +91,21 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. E-05 prerequisites that need no router access: pin the ARM64 `vpnmand`
-   artifact, implement the test harness of
-   `80-e05-target-integration-test-plan.md` §7, and add `test-install.sh`,
-   `test-remove.sh` and the install manifest. The plan cannot run until these
-   exist.
+1. Review and merge `task-72-testbuild-adapt`: it already holds the Test Build
+   (`tools/build-test.sh`, `test-install.sh`, `test-remove.sh`, install
+   manifest) and the §7 harness (`cmd/vpmtestctl`), host-verified, with an ARM64
+   `vpnmand` pin recorded in `82-task72-testbuild-adaptation-report.md` §12. Until the merge, the E-05 plan can use
+   only tooling from that branch or a manual PF-06 installation.
 2. The product launch path: configuration generation (`Build`), `xray run -test`
    validation (`Validate`) and the apply step that calls
    `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
    but no product workflow calls them, so `procd → vpnmand → Xray` does not
    exist yet.
 3. The procd Integration Test (E-05) in an owner-approved router window, which
-   also carries the device-side preflight.
+   also carries the device-side preflight. Under the split form recommended in
+   `80-e05-target-integration-test-plan.md` §16.1 it can run **before** item 2 as C-1 plus C-2 evidence; the
+   combined `procd → vpnmand → Xray` claim (C-3) stays blocked until item 2
+   exists. The owner chooses the form.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
 6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
@@ -131,7 +136,7 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 5); not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 6); not executed; E-05 remains BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -201,7 +206,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 5; no test executed |
+| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 6; no test executed |
 
 ## 4. Where the constraints are defined
 
