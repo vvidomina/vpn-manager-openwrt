@@ -325,11 +325,13 @@ kernel, and the host stub never matches a foreign executable.
 
 | Artifact | Size (bytes) | SHA-256 |
 |---|---|---|
-| `root/usr/sbin/vpnmand` | 3 473 568 | `09931cbcc7c7f89fa3ec2dd4c43a9aa98d90444b6a4e6f6738f37df74642d4e6` |
+| `root/usr/sbin/vpnmand` | 3 473 568 | `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` |
 | `root/usr/libexec/vpnmanager/vpmtestctl` | 3 211 424 | `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697` |
 
 `file` reports `ELF 64-bit LSB executable, ARM aarch64, statically linked`. A rebuild produced
-byte-identical binaries. The layout was built on the Linux filesystem under `$TMPDIR/vpm-testbuild/release`
+byte-identical binaries. The digests above are from an LF checkout; the `vpnmand` value originally
+recorded in this section was measured from a CRLF worktree and is superseded by §13, which also records
+the complete ten-entry build. The layout was built on the Linux filesystem under `$TMPDIR/vpm-testbuild/release`
 because `/mnt/c` cannot record unix permissions. The 9-entry manifest was installed and removed successfully
 against an isolated root, which exercises the allowlist for the LuCI targets as well.
 
@@ -351,7 +353,7 @@ and no Xray SHA-256. B-7 stays open until a build is made with the Task 78 artif
 |---|---|
 | E-05 on the target router | Not executed. Host results do not open the gate. |
 | B-2: product call of `ProcessManager.Start()` | Still absent; separate architectural task, out of scope here. |
-| B-7: pinned Xray binary in the Test Build | Not built with `XRAY_BIN`; no Xray SHA-256 yet. |
+| B-7: pinned Xray binary in the Test Build | **Closed by Task 84** (§13): the complete ten-entry Test Build contains `/usr/bin/xray`, 30 015 648 B, `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`, verifying the Task 78 pin; earlier builds in §8 and §12 had nine entries because `XRAY_BIN` was not supplied. |
 | Foreign Xray process and inspection failure | Host-`BLOCKED`; needs real `/proc` and the `internal/xray` test binary. |
 | Install/remove on OpenWrt (BusyBox `ash`, `stat`, APK ownership) | Only verified under the host's `sh` with mocked APK ownership. APK lifecycle and `packaging/vpnmanager` were **not** verified on the router. |
 | Modes on a Windows-mounted filesystem | `chmod` is a no-op on WSL2 9p (`/mnt/c`); the script refuses such a layout. |
@@ -392,13 +394,86 @@ that the allowlist deliberately omits it and that adding the path requires addin
 
 | Artifact | Size (bytes) | SHA-256 |
 |---|---|---|
-| `root/usr/sbin/vpnmand` | 3 473 568 | `09931cbcc7c7f89fa3ec2dd4c43a9aa98d90444b6a4e6f6738f37df74642d4e6` |
+| `root/usr/sbin/vpnmand` | 3 473 568 | `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` |
 | `root/usr/libexec/vpnmanager/vpmtestctl` | 3 211 424 | `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697` |
 
 `BUILD_ID=20261207T140639Z-bd9c594`, `VERSION=0.2.0-lifecycle`, `GOOS=linux`, `GOARCH=arm64`,
-`CGO_ENABLED=0`. Two consecutive builds were byte-identical for both binaries. The layout has nine manifest
+`CGO_ENABLED=0`. Two consecutive builds were byte-identical for both binaries. The `vpnmand` digest of
+this section is superseded by §13: it was measured from a CRLF worktree, while §12 measured `vpmtestctl`
+from an LF checkout, so the pair cannot be produced by one build. The layout has nine manifest
 entries because `XRAY_BIN` was not supplied; `usr/bin/xray` is the tenth allowlist target and stays optional.
 `cmd/vpnmand` and `internal/**` are unchanged between `main` `995cece` and this commit, so this `vpnmand`
 binary corresponds to the merged Task 79 source.
 
 Not verified: OpenWrt/BusyBox/APK behaviour, the target filesystem, `/proc` on the device, and E-05 itself.
+
+## 13. Complete Test Build and reproducibility correction (Task 84)
+
+Task 84 reviewed this branch against `main` `995cece` and built the **complete ten-entry**
+Test Build from `b9b75c3` with the Task 78 ARM64 Xray artifact. No mechanism was redesigned;
+one documentation defect and one reproducibility defect were corrected.
+
+### 13.1. The recorded digests could not come from one build
+
+§8 and §12 recorded `vpnmand` `09931cb…` and `vpmtestctl` `192ce0f6…`, but the two values were
+measured from different working trees. A CRLF checkout changes (a) the Go build ID embedded in
+the binaries and (b) the bytes `tools/build-test.sh` hashes into `install-manifest.txt`. The
+size does not change, so nothing looks wrong without comparing digests. Measured on the same
+commit, in the same toolchain:
+
+| Source checkout | `vpnmand` SHA-256 | `vpmtestctl` SHA-256 |
+|---|---|---|
+| LF — the repository blobs, a Linux clone or `git archive` | `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` | `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697` |
+| CRLF — Windows worktree with `core.autocrlf=true` | `09931cbcc7c7f89fa3ec2dd4c43a9aa98d90444b6a4e6f6738f37df74642d4e6` | `3169ac006153f4154c0540e15c8ed98b606b384eab00f47c4311438774772f15` |
+
+Every stored blob is LF (`CR` count 0 for all nine build inputs); only the Windows checkout was
+CRLF. Verified by building the same commit from `git archive`, from a CRLF worktree and from
+the normalized worktree.
+
+### 13.2. Fix
+
+`.gitattributes` now forces `eol=lf` for `*.go`, `files/**` and `luci/**` — the inputs of the
+two Go binaries and of the install manifest — next to the existing shell-script rule, so one
+commit produces one artifact identity in every checkout. No payload blob changed and no line
+ending was rewritten in the repository; the attribute is the only change. A build made from a
+CRLF checkout is still caught loudly: `analysis/80` PF-03 re-verifies these digests on the
+device and the window stops on a mismatch.
+
+### 13.3. Complete build, measured
+
+Two consecutive builds from the LF worktree, and one from a clean `git archive` export of the
+same commit, produced byte-identical `root/` trees and the same manifest.
+
+`SOURCE_COMMIT=b9b75c337f656bf2aed77b16d806c0d279a78d9e`, `BUILD_ID=20261207T151557Z-b9b75c3`,
+`VERSION=0.2.0-lifecycle`, `GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`, `LD_FLAGS=-s -w`.
+`XRAY_BIN` was the Task 78 ARM64 binary: 30 015 648 B,
+`1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (unchanged, re-verified).
+
+| Target | Mode | Size (bytes) | SHA-256 |
+|---|---|---|---|
+| `/etc/init.d/vpnmanager` | 0755 | 1 473 | `ab0ca091f1dbc3a8ca808c0150887a9d77c68edab56b22f7f483f9eaba76e788` |
+| `/lib/upgrade/keep.d/vpnmanager` | 0644 | 92 | `3a3e34c01329a82f17856b3e3458be47a687fd9be7e9dd9bf90572fec29b7431` |
+| `/usr/bin/xray` | 0755 | 30 015 648 | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
+| `/usr/libexec/vpnmanager/vpmtestctl` | 0755 | 3 211 424 | `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697` |
+| `/usr/sbin/vpnmand` | 0755 | 3 473 568 | `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` |
+| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` | 0644 | 204 | `9048da0f0ed4353b95aa6d3e4c8da303aaff41a0de549b4868b941dd4610877c` |
+| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | 0644 | 2 868 | `55963fe95531b01c3cc835930068b260009a97022061188ae21cc0f09a5e9c56` |
+| `/usr/share/ucode/luci/controller/vpnmanager.uc` | 0644 | 1 276 | `eaebadd24e550da467a19a94c491d2a43446d0210f1cd872abeca04154b1082d` |
+| `/usr/share/vpnmanager/defaults/settings.json` | 0644 | 339 | `a10ca2f93529748e6f3418768f78b225c404154db48bfc4abad9066f488cb86f` |
+| `/www/luci-static/resources/view/vpnmanager/overview.js` | 0644 | 1 996 | `a4f800a538d95a400b9f9490d9bcbfa279af4d1ef9482262b58e00f2357650ce` |
+
+`install-manifest.txt` holds these ten entries with mode, `0:0`, digest and source, and the
+build asserts that the manifest equals the actual `root/` content. The Xray pin of Task 78 was
+not replaced: the binary is the accepted artifact and its digest matches the accepted value.
+
+### 13.4. Review of the rest of the branch (Task 84)
+
+The host checks were re-run on this commit: `go vet ./...` 0, `go test
+./internal/testmanifest/ ./internal/xray/ ./internal/storage/` ok, `sh -n` 8/8,
+`tools/test-build-guard.sh` `PASS=61 FAIL=0 BLOCKED=0`, `tools/test-lifecycle.sh`
+`pass=212 fail=0 blocked=0`, `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1`, `git diff
+--check` clean. No code defect was found; the installer allowlist, removal ordering, test-hook
+isolation and Task 79 compatibility are unchanged from §12.
+
+Not verified by this section: any OpenWrt, BusyBox, APK or `/proc` behaviour, the target
+filesystem, E-05, and the `BLOCKED` foreign-process harness case.
