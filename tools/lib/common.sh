@@ -197,6 +197,68 @@ stop_test_service() {
 	fail 5 "vpnmand не завершился за 20 с"
 }
 
+# Единственная разрешённая раскладка Test Build: source (путь внутри root/)
+# → target (путь на устройстве). Манифест не является разрешением: и установщик,
+# и удаление сверяют пару source/target с этой таблицей, а не доверяют путям
+# из файла. Таблица описывает ровно тот layout, который собирает
+# tools/build-test.sh.
+testbuild_target_for() {
+	case "$1" in
+		usr/bin/xray) printf '%s' /usr/bin/xray ;;
+		usr/sbin/vpnmand) printf '%s' /usr/sbin/vpnmand ;;
+		usr/libexec/vpnmanager/vpmtestctl) printf '%s' /usr/libexec/vpnmanager/vpmtestctl ;;
+		etc/init.d/vpnmanager) printf '%s' /etc/init.d/vpnmanager ;;
+		usr/share/vpnmanager/defaults/settings.json) printf '%s' /usr/share/vpnmanager/defaults/settings.json ;;
+		lib/upgrade/keep.d/vpnmanager) printf '%s' /lib/upgrade/keep.d/vpnmanager ;;
+		usr/share/rpcd/acl.d/luci-app-vpnmanager.json) printf '%s' /usr/share/rpcd/acl.d/luci-app-vpnmanager.json ;;
+		usr/share/luci/menu.d/luci-app-vpnmanager.json) printf '%s' /usr/share/luci/menu.d/luci-app-vpnmanager.json ;;
+		usr/share/ucode/luci/controller/vpnmanager.uc) printf '%s' /usr/share/ucode/luci/controller/vpnmanager.uc ;;
+		www/luci-static/resources/view/vpnmanager/overview.js) printf '%s' /www/luci-static/resources/view/vpnmanager/overview.js ;;
+		*) return 1 ;;
+	esac
+}
+
+# Все source разрешённой раскладки, по одному в строке. Каталоги Test Build
+# обязаны быть предками одного из них, поэтому пустой необязательный каталог
+# (usr/bin без XRAY_BIN) остаётся допустимым, а посторонний — нет.
+testbuild_sources() {
+	cat <<'EOF'
+usr/bin/xray
+usr/sbin/vpnmand
+usr/libexec/vpnmanager/vpmtestctl
+etc/init.d/vpnmanager
+usr/share/vpnmanager/defaults/settings.json
+lib/upgrade/keep.d/vpnmanager
+usr/share/rpcd/acl.d/luci-app-vpnmanager.json
+usr/share/luci/menu.d/luci-app-vpnmanager.json
+usr/share/ucode/luci/controller/vpnmanager.uc
+www/luci-static/resources/view/vpnmanager/overview.js
+EOF
+}
+
+# Ожидаемый режим для source из той же таблицы: исполняемые файлы 0755,
+# данные 0644. Любой другой mode в манифесте не соответствует layout.
+testbuild_mode_for() {
+	case "$1" in
+		usr/bin/xray | usr/sbin/vpnmand | usr/libexec/vpnmanager/vpmtestctl | etc/init.d/vpnmanager)
+			printf '%s' 0755 ;;
+		*)
+			printf '%s' 0644 ;;
+	esac
+}
+
+# Отказ, если существующий родительский компонент цели — symlink: установка
+# не должна проходить по ссылке в чужой каталог.
+testbuild_parents_safe() {
+	parents_dir="$1"
+	while [ "$parents_dir" != "/" ] && [ -n "$parents_dir" ]; do
+		parents_dir=$(dirname "$parents_dir")
+		[ "$parents_dir" = "/" ] && break
+		[ -L "$(p "$parents_dir")" ] && return 1
+	done
+	return 0
+}
+
 safe_abs_path() {
 	case "$1" in
 		/*) ;;

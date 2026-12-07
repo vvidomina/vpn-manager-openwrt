@@ -96,14 +96,16 @@ while IFS= read -r line; do
 	sha=$(printf '%s\n' "$line" | cut -d'|' -f5)
 	rel=$(printf '%s\n' "$line" | cut -d'|' -f6)
 	safe_abs_path "$path" || fail 3 "недопустимый целевой путь: $path"
+	safe_rel_path "$rel" || fail 3 "недопустимый source: $path"
+	# Пути из манифеста не считаются доверенными: пара source/target обязана
+	# совпасть с единственной разрешённой раскладкой Test Build.
+	expected_target=$(testbuild_target_for "$rel") || fail 3 "source вне allowlist Test Build: $rel"
+	[ "$path" = "$expected_target" ] || fail 3 "целевой путь вне allowlist Test Build: $path (для $rel ожидается $expected_target)"
+	expected_mode=$(testbuild_mode_for "$rel")
+	[ "$mode" = "$expected_mode" ] || fail 3 "недопустимый mode для $path: $mode (ожидается $expected_mode)"
 	printf '%s' "$mode" | grep -Eq '^[0-7]{4}$' || fail 3 "недопустимый mode: $path"
 	[ "$uid" = "0" ] && [ "$gid" = "0" ] || fail 3 "поддерживается только 0:0: $path"
 	printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || fail 3 "недопустимый SHA: $path"
-	safe_rel_path "$rel" || fail 3 "недопустимый source: $path"
-	case "$path" in
-		/etc/config/vpnmanager|/var/lib/vpnmanager|/etc/vpnmanager/*|/tmp/vpnmanager/*|/var/log/vpnmanager/*)
-			fail 3 "запрещённый payload-путь: $path" ;;
-	esac
 	source_file="$ROOT_SRC/$rel"
 	is_regular "$source_file" || fail 3 "source не является обычным файлом: $rel"
 	actual=$(sha256_file "$source_file")
@@ -118,8 +120,27 @@ sort "$WORK/paths.txt" | uniq -d | grep -q . && fail 3 "повторяющийс
 sort "$WORK/sources.txt" | uniq -d | grep -q . && fail 3 "повторяющийся source в install-manifest"
 find "$ROOT_SRC" -type f -print | sed "s#^$ROOT_SRC/##" | sort > "$WORK/root-files.txt"
 find "$ROOT_SRC" -type l -print | grep -q . && fail 3 "symlink в root источника запрещён"
+# Только обычные файлы и каталоги: fifo/socket/устройство установить нельзя.
+find "$ROOT_SRC" ! -type d ! -type f -print | grep -q . && fail 3 "неподдерживаемый тип файла в root источника"
 sort "$WORK/sources.txt" > "$WORK/sources-sorted.txt"
 cmp -s "$WORK/sources-sorted.txt" "$WORK/root-files.txt" || fail 3 "root содержит файлы, не перечисленные в install-manifest"
+# В root не должно быть каталогов, не являющихся предками ни одного source
+# разрешённой раскладки (пустой необязательный каталог допустим).
+cat "$WORK/sources.txt" > "$WORK/dir-sources.txt"
+testbuild_sources >> "$WORK/dir-sources.txt"
+find "$ROOT_SRC" -mindepth 1 -type d -print | sed "s#^$ROOT_SRC/##" | LC_ALL=C sort > "$WORK/root-dirs.txt"
+while IFS= read -r dir; do
+	[ -n "$dir" ] || continue
+	expected_dir=0
+	while IFS= read -r src_rel; do
+		case "$src_rel" in "$dir"/*) expected_dir=1; break ;; esac
+	done < "$WORK/dir-sources.txt"
+	[ "$expected_dir" -eq 1 ] || fail 3 "неожиданный каталог в root источника: $dir"
+done < "$WORK/root-dirs.txt"
+# Symlink в существующем родительском каталоге цели запрещён до любых изменений.
+while IFS= read -r path; do
+	testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
+done < "$WORK/paths.txt"
 
 # build_sha256 детерминированно покрывает BUILD, список и все payload-файлы.
 {

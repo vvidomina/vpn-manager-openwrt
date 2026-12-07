@@ -221,5 +221,83 @@ assert_present /etc/vpnmanager-test/manifest.json "orphan refusal сохрани
 expect "all retry after orphan" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after orphan retry"
 
+# 7. Строгий allowlist целей установки. Каждый отказ обязан произойти до
+# любых изменений в изолированном root.
+fresh_src() {
+	rm -rf "$T/src-bad"
+	cp -R "$SRC" "$T/src-bad"
+	printf '%s' "$T/src-bad"
+}
+run_install_at() {
+	src_bad="$1"
+	shift
+	VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$src_bad" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-install.sh "$@"
+}
+reject_install() {
+	reject_name="$1"
+	reject_rc="$2"
+	reject_src="$3"
+	snapshot "$T/before-reject"
+	expect "$reject_name" "$reject_rc" run_install_at "$reject_src"
+	snapshot "$T/after-reject"
+	cmp -s "$T/before-reject" "$T/after-reject" && ok "$reject_name: root не изменён" || bad "$reject_name: root изменён"
+}
+mkdir -p "$T/outside-rpcd"
+printf 'outside-rpcd\n' > "$T/outside-rpcd/control"
+
+BAD=$(fresh_src)
+sed 's#^/usr/sbin/vpnmand|#/bin/sh|#' "$BAD/install-manifest.txt" > "$BAD/m" && mv "$BAD/m" "$BAD/install-manifest.txt"
+reject_install "manifest: цель вне allowlist" 3 "$BAD"
+assert_absent /bin/sh "manifest: посторонняя цель не создана"
+
+BAD=$(fresh_src)
+sed 's#^/etc/init.d/vpnmanager|#/usr/share/../etc/init.d/vpnmanager|#' "$BAD/install-manifest.txt" > "$BAD/m" && mv "$BAD/m" "$BAD/install-manifest.txt"
+reject_install "manifest: traversal в цели" 3 "$BAD"
+
+BAD=$(fresh_src)
+grep '^/usr/sbin/vpnmand|' "$BAD/install-manifest.txt" > "$BAD/dup" && cat "$BAD/dup" >> "$BAD/install-manifest.txt"
+LC_ALL=C sort -t'|' -k1,1 "$BAD/install-manifest.txt" -o "$BAD/install-manifest.txt"
+reject_install "manifest: дублирующаяся цель" 3 "$BAD"
+
+BAD=$(fresh_src)
+sed 's#^/usr/sbin/vpnmand|0755|#/usr/sbin/vpnmand|0777|#' "$BAD/install-manifest.txt" > "$BAD/m" && mv "$BAD/m" "$BAD/install-manifest.txt"
+reject_install "manifest: недопустимый mode" 3 "$BAD"
+
+BAD=$(fresh_src)
+mkdir -p "$BAD/root/opt"
+printf 'evil\n' > "$BAD/root/opt/evil"
+printf '/opt/evil|0644|0|0|%s|opt/evil\n' "$(sha256sum "$BAD/root/opt/evil" | awk '{print $1}')" >> "$BAD/install-manifest.txt"
+reject_install "manifest: неожиданный элемент" 3 "$BAD"
+
+BAD=$(fresh_src)
+mkdir -p "$BAD/root/opt"
+reject_install "root: неожиданный каталог" 3 "$BAD"
+
+BAD=$(fresh_src)
+if mkfifo "$BAD/root/unexpected-fifo" 2>/dev/null; then
+	reject_install "root: неподдерживаемый тип файла" 3 "$BAD"
+else
+	blocked "root: неподдерживаемый тип файла (mkfifo недоступен)"
+fi
+
+mkdir -p "$R/usr/sbin"
+printf 'foreign\n' > "$R/usr/sbin/vpnmand"
+reject_install "установка: неуправляемая цель не перезаписана" 4 "$SRC"
+assert_content "$R/usr/sbin/vpnmand" foreign "неуправляемая цель сохранена"
+rm -rf "$R/usr"
+
+mkdir -p "$R/usr/share"
+if ln -s "$T/outside-rpcd" "$R/usr/share/vpnmanager" 2>/dev/null && [ -L "$R/usr/share/vpnmanager" ]; then
+	reject_install "установка: symlink в родительском каталоге" 4 "$SRC"
+	assert_content "$T/outside-rpcd/control" outside-rpcd "внешний каталог symlink-родителя не изменён"
+	[ -e "$T/outside-rpcd/defaults" ] && bad "symlink-родитель: запись через symlink" || ok "symlink-родитель: запись через symlink не выполнена"
+	rm -f "$R/usr/share/vpnmanager"
+else
+	blocked "установка: symlink в родительском каталоге (нет symlink)"
+fi
+rm -rf "$R/usr"
+
+expect "cleanup after manifest tests" 0 run_remove --all --confirm-delete-data
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

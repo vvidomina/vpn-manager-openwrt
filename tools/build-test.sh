@@ -3,21 +3,128 @@
 # Не является APK и не устанавливает файлы на устройство.
 set -eu
 
-ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+ROOT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
 cd "$ROOT_DIR"
 GO="${GO:-go}"
-OUT="${OUT:-build/test}"
 VERSION="${VERSION:-0.2.0-lifecycle}"
 GOOS_VALUE="${GOOS:-linux}"
 GOARCH_VALUE="${GOARCH:-arm64}"
 SOURCE_COMMIT=$(git rev-parse HEAD 2>/dev/null || printf '0000000000000000000000000000000000000000')
 BUILD_ID="${BUILD_ID:-$(date -u +%Y%m%dT%H%M%SZ)-$(printf '%s' "$SOURCE_COMMIT" | cut -c1-7)}"
 
+die_out() { printf 'OUT: %s\n' "$*" >&2; exit 9; }
+
+# OUT приходит из окружения, а каталог вывода — единственное, что скрипт удаляет
+# рекурсивно. До любого удаления путь проверяется целиком:
+#   1) лексическая нормализация ('' , '.', '..') без обращения к ФС;
+#   2) физический путь ближайшего существующего предка: symlink раскрывается,
+#      поэтому ссылка не уводит удаление в чужой каталог;
+#   3) отказ на любом symlink-компоненте пути;
+#   4) строгая граница разрешённой области сборки (не сама область, не её предок);
+#   5) проверка файлового объекта: каталог вывода обязан быть реальным каталогом,
+#      а не symlink, не файлом и не точкой монтирования области.
+# Любая неоднозначность — отказ (exit 9) до первого удаления.
+resolve_out() {
+	if [ "${OUT+x}" = x ]; then out_raw="$OUT"; else out_raw=build/test; fi
+	[ -n "$out_raw" ] || die_out "пустой путь недопустим"
+	case "$out_raw" in
+		*'
+'*) die_out "перевод строки в пути недопустим" ;;
+	esac
+	while [ "${out_raw%/}" != "$out_raw" ]; do out_raw=${out_raw%/}; done
+	[ -n "$out_raw" ] || die_out "путь указывает на корень: ${OUT:-}"
+
+	case "$out_raw" in
+		/*) out_logical="$out_raw" ;;
+		*) out_logical="$ROOT_DIR/$out_raw" ;;
+	esac
+	out_norm=""
+	old_ifs=$IFS
+	IFS='/'
+	for out_comp in $out_logical; do
+		case "$out_comp" in
+			'' | .) continue ;;
+			..) out_norm=${out_norm%/*}; continue ;;
+		esac
+		out_norm="$out_norm/$out_comp"
+	done
+	IFS=$old_ifs
+	out_norm=${out_norm:-/}
+	[ "$out_norm" = "/" ] && die_out "путь указывает на корень"
+
+	out_base=${out_norm##*/}
+	out_parent=${out_norm%/*}
+	[ -n "$out_parent" ] || out_parent=/
+	case "$out_base" in
+		'' | . | ..) die_out "недопустимое имя каталога: $out_norm" ;;
+	esac
+
+	# Ближайший существующий предок: он есть, поэтому физический путь известен
+	# без создания каталогов. Отказ не должен ничего создавать на диске.
+	out_probe=$out_parent
+	out_rest=""
+	while [ ! -d "$out_probe" ]; do
+		[ "$out_probe" = "/" ] && break
+		out_rest="/${out_probe##*/}$out_rest"
+		out_probe=${out_probe%/*}
+		[ -n "$out_probe" ] || out_probe=/
+	done
+	out_probe_phys=$(CDPATH= cd -P -- "$out_probe" && pwd) || die_out "не разрешён путь: $out_probe"
+	OUT_ABS="$out_probe_phys$out_rest/$out_base"
+	[ "$OUT_ABS" = "/" ] && die_out "путь указывает на корень"
+
+	out_walk=$OUT_ABS
+	while [ "$out_walk" != "/" ]; do
+		out_walk=${out_walk%/*}
+		[ -n "$out_walk" ] || out_walk=/
+		[ -L "$out_walk" ] && die_out "symlink в пути вывода: $out_walk"
+	done
+
+	# Область сборки: каталог репозитория build/ либо выделенный каталог во
+	# временной ФС (нужен, когда репозиторий лежит на 9p без unix-прав).
+	out_area_allowed=0
+	OUT_AREA=""
+	for out_area in "$ROOT_DIR/build" "${TMPDIR:-/tmp}/vpm-testbuild"; do
+		area_phys=""
+		if [ -L "$out_area" ]; then
+			die_out "каталог сборки является symlink: $out_area"
+		elif [ -d "$out_area" ]; then
+			area_phys=$(CDPATH= cd -P -- "$out_area" && pwd) || continue
+		elif [ ! -e "$out_area" ]; then
+			area_parent=${out_area%/*}
+			area_name=${out_area##*/}
+			[ -d "$area_parent" ] || continue
+			area_phys="$(CDPATH= cd -P -- "$area_parent" && pwd)/$area_name"
+		fi
+		[ -n "$area_phys" ] || continue
+		[ "$OUT_ABS" = "$area_phys" ] && continue
+		case "$OUT_ABS" in
+			"$area_phys"/*) out_area_allowed=1; OUT_AREA="$area_phys" ;;
+		esac
+	done
+	[ "$out_area_allowed" -eq 1 ] || die_out "путь вне разрешённой области сборки: $OUT_ABS (допустимо: $ROOT_DIR/build/<name> или ${TMPDIR:-/tmp}/vpm-testbuild/<name>; не сам каталог и не его предок)"
+	return 0
+}
+
+resolve_out
+OUT="$OUT_ABS"
+
 command -v "$GO" >/dev/null 2>&1 || { echo "go не найден" >&2; exit 3; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum не найден" >&2; exit 3; }
 
-rm -rf "$OUT"
-mkdir -p "$OUT/root/usr/sbin" "$OUT/root/usr/libexec/vpnmanager" "$OUT/root/etc/init.d" \
+# Удаляется ровно проверенный каталог: реальный каталог, не symlink, строго
+# внутри области сборки. Граница перепроверяется непосредственно перед удалением.
+if [ -e "$OUT" ] || [ -L "$OUT" ]; then
+	[ -L "$OUT" ] && die_out "каталог вывода является symlink: $OUT"
+	[ -d "$OUT" ] || die_out "каталог вывода не является каталогом: $OUT"
+	[ "$OUT" = "$OUT_AREA" ] && die_out "каталог вывода совпадает с областью сборки: $OUT"
+	case "$OUT" in
+		"$OUT_AREA"/*) ;;
+		*) die_out "каталог вывода вне области сборки: $OUT" ;;
+	esac
+	rm -rf -- "$OUT"
+fi
+mkdir -p -- "$OUT/root/usr/sbin" "$OUT/root/usr/bin" "$OUT/root/usr/libexec/vpnmanager" "$OUT/root/etc/init.d" \
 	"$OUT/root/usr/share/vpnmanager/defaults" "$OUT/root/lib/upgrade/keep.d" \
 	"$OUT/root/usr/share/rpcd/acl.d" "$OUT/root/usr/share/luci/menu.d" \
 	"$OUT/root/usr/share/ucode/luci/controller" \
@@ -57,7 +164,7 @@ fi
 for check in usr/sbin/vpnmand usr/libexec/vpnmanager/vpmtestctl etc/init.d/vpnmanager; do
 	mode=$(stat -c '%a' "$OUT/root/$check" 2>/dev/null || stat -f '%Lp' "$OUT/root/$check")
 	[ "$mode" = "755" ] || {
-		echo "cannot record unix permissions for $check (mode $mode): build the Test Build on a Linux filesystem, e.g. OUT=\$TMPDIR/vpm-test" >&2
+		echo "cannot record unix permissions for $check (mode $mode): build the Test Build on a Linux filesystem, e.g. OUT=\$TMPDIR/vpm-testbuild/test" >&2
 		exit 8
 	}
 done

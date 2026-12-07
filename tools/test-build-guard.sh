@@ -1,0 +1,108 @@
+#!/bin/sh
+# Негативные проверки OUT в tools/build-test.sh.
+# Доказывают, что опасное значение OUT не удаляет и не изменяет ничего вне
+# разрешённой области сборки. Все внешние объекты — одноразовые, во временном
+# каталоге; реальные /, /etc и репозиторий не используются как цель удаления.
+set -eu
+
+ROOT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$0")/.." && pwd)
+cd "$ROOT_DIR"
+T=$(mktemp -d "${TMPDIR:-/tmp}/vpm-build-guard.XXXXXX")
+LOG=$(mktemp -d "${TMPDIR:-/tmp}/vpm-build-guard-log.XXXXXX")
+PASS=0
+FAIL=0
+BLOCKED=0
+
+cleanup() {
+	rm -rf "$T" "$LOG"
+	rm -f "$ROOT_DIR/build/guard-link" "$ROOT_DIR/build/guard-dir"
+	rm -rf "${TMPDIR:-/tmp}/vpm-testbuild/guard-ok"
+}
+trap cleanup EXIT HUP INT TERM
+
+ok() { PASS=$((PASS + 1)); printf 'PASS %s\n' "$1"; }
+bad() { FAIL=$((FAIL + 1)); printf 'FAIL %s\n' "$1"; }
+blocked() { BLOCKED=$((BLOCKED + 1)); printf 'BLOCKED %s\n' "$1"; }
+check() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (ожидалось '$3', получено '$2')"; fi; }
+
+tree_hash() {
+	find "$1" \( -type f -o -type l \) -exec sh -c 'for p; do if [ -L "$p" ]; then printf "L %s -> %s\n" "$p" "$(readlink "$p")"; else sha256sum "$p"; fi; done' sh {} \; | LC_ALL=C sort
+}
+
+mkdir -p "$T/sentinel/sub" "$T/sentinel/nested"
+printf 'keep-a\n' > "$T/sentinel/keep-a"
+printf 'keep-b\n' > "$T/sentinel/sub/keep-b"
+printf 'keep-c\n' > "$T/sentinel/nested/keep-c"
+mkdir -p "$T/outside-area"
+printf 'outside\n' > "$T/outside-area/control"
+BEFORE=$(tree_hash "$T")
+mkdir -p "$ROOT_DIR/build"
+REPO_LIST_BEFORE=$(ls -A "$ROOT_DIR" | LC_ALL=C sort)
+
+# Каждый «опасный» OUT обязан быть отвергнут с кодом 9 до любых действий.
+reject() {
+	guard_name="$1"
+	guard_value="$2"
+	set +e
+	OUT="$guard_value" "$ROOT_DIR/tools/build-test.sh" >"$LOG/out" 2>"$LOG/err"
+	guard_rc=$?
+	set -e
+	check "$guard_name: отказ (exit 9)" "$guard_rc" 9
+	if [ -s "$LOG/err" ]; then ok "$guard_name: отказ объяснён"; else bad "$guard_name: нет сообщения об отказе"; fi
+}
+
+reject "пустой OUT" ""
+reject "OUT=." "."
+reject "OUT=.." ".."
+reject "OUT=/" "/"
+reject "корень репозитория" "$ROOT_DIR"
+reject "корень репозитория со слэшем" "$ROOT_DIR/"
+reject "сам каталог сборки build/" "$ROOT_DIR/build"
+reject "build/.. выходит из области" "build/.."
+reject "traversal из области" "build/../.."
+reject "абсолютный путь вне области" "$T/sentinel"
+reject "внешний путь со слэшем" "$T/sentinel/"
+reject "вложенный внешний путь" "$T/sentinel/nested/deep"
+reject "сам каталог временной области" "${TMPDIR:-/tmp}/vpm-testbuild"
+reject "traversal из временной области" "${TMPDIR:-/tmp}/vpm-testbuild/../sentinel"
+reject "перевод строки в пути" "$(printf 'build/\ntest')"
+
+# Symlink: цель удаления не должна раскрываться в чужой каталог.
+if ln -s "$T/sentinel" "$ROOT_DIR/build/guard-link" 2>/dev/null && [ -L "$ROOT_DIR/build/guard-link" ]; then
+	reject "OUT — symlink на внешний каталог" "build/guard-link"
+	reject "symlink в родительском компоненте" "build/guard-link/sub"
+	ln -s "$T" "$ROOT_DIR/build/guard-dir" 2>/dev/null || true
+	if [ -L "$ROOT_DIR/build/guard-dir" ]; then
+		reject "symlink-родитель ведёт вне области" "build/guard-dir/out"
+		if [ -e "$T/out" ]; then bad "symlink-родитель: создан каталог вне области"; else ok "symlink-родитель: каталог вне области не создан"; fi
+	else
+		blocked "symlink-родитель: платформа не создаёт symlink"
+	fi
+	check "symlink не удалён отказом" "$([ -L "$ROOT_DIR/build/guard-link" ] && echo yes || echo no)" yes
+	check "цель symlink сохранена" "$(cat "$T/sentinel/keep-a")" keep-a
+else
+	blocked "symlink-сценарии: платформа не создаёт symlink"
+fi
+
+# Все внешние объекты обязаны остаться байт в байт.
+check "внешние объекты не изменены" "$(tree_hash "$T")" "$BEFORE"
+check "репозиторий не изменился" "$(ls -A "$ROOT_DIR" | LC_ALL=C sort)" "$REPO_LIST_BEFORE"
+for guard_file in "$T/sentinel/keep-a" "$T/sentinel/sub/keep-b" "$T/sentinel/nested/keep-c" "$T/outside-area/control"; do
+	[ -f "$guard_file" ] && ok "сохранён $(basename "$guard_file")" || bad "удалён внешний файл $guard_file"
+done
+
+# Положительный контроль: разрешённая область по-прежнему работает.
+set +e
+OUT="${TMPDIR:-/tmp}/vpm-testbuild/guard-ok" GOOS=linux GOARCH=arm64 "$ROOT_DIR/tools/build-test.sh" >"$LOG/ok" 2>&1
+guard_rc=$?
+set -e
+check "разрешённый OUT: сборка (exit 0)" "$guard_rc" 0
+check "разрешённый OUT: layout в области сборки" "$([ -f "${TMPDIR:-/tmp}/vpm-testbuild/guard-ok/root/usr/sbin/vpnmand" ] && echo yes || echo no)" yes
+if grep -q '^/usr/sbin/vpnmand|0755|0|0|' "${TMPDIR:-/tmp}/vpm-testbuild/guard-ok/install-manifest.txt" 2>/dev/null; then
+	ok "разрешённый OUT: manifest содержит allowlist-цель"
+else
+	bad "разрешённый OUT: manifest не содержит allowlist-цель"
+fi
+
+printf '\nPASS=%d FAIL=%d BLOCKED=%d\n' "$PASS" "$FAIL" "$BLOCKED"
+[ "$FAIL" -eq 0 ]

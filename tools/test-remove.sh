@@ -105,6 +105,10 @@ is_under_root() {
 # Payload: проверка типа, ownership и SHA до первого удаления.
 while IFS='|' read -r path mode uid gid sha source state; do
 	safe_abs_path "$path" || fail 6 "недопустимый путь в manifest: $path"
+	# Удаление не доверяет путям манифеста: пара source/target обязана
+	# совпасть с разрешённой раскладкой Test Build.
+	expected_target=$(testbuild_target_for "$source") || fail 6 "manifest: source вне allowlist: $source"
+	[ "$path" = "$expected_target" ] || fail 6 "manifest: цель вне allowlist: $path"
 	target="$(p "$path")"
 	if [ ! -e "$target" ] && [ ! -L "$target" ]; then
 		printf '%s\n' "$path" >> "$WORK/payload.txt"
