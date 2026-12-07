@@ -366,3 +366,39 @@ Reused and adapted tooling: `implemented` and `verified in test environment` (ho
 `build passed`. The harness: `implemented`, `verified in test environment` (host, against the real manager
 with a stub Xray). Nothing here is `verified on target router`. The Phase 8 exit gate is not met, and no gate
 in `analysis/23` is satisfied by this report.
+
+## 12. Independent audit (Task 83, 07.12.2026)
+
+Audited commit: `bd9c5944b79dab8e5abce58584b1efe8829e5f8f`; base `main`
+`995ceceeeecf9c72be1b6d0e27750aa2bbf16817`. This is a read-only audit of the branch against `main` plus a
+full re-run of the host checks. No code defect was found and no code was changed by the audit.
+
+| Area | Method | Result |
+|---|---|---|
+| Build output confinement | `tools/test-build-guard.sh` and a reading of `resolve_out` | 61 checks pass; `OUT` is refused with exit 9 for glob characters, symlinked components, the area itself, its ancestors, foreign areas and a filesystem without unix modes |
+| Installer validation | Section 7 of `tools/test-lifecycle.sh`; `tools/test-install.sh` review | Allowlist, mode, ownership, file type, duplicate and unexpected-directory rejections pass; a symlinked parent is refused before any change |
+| Removal ordering | Sections 5, 6, 8 and 9 of `tools/test-lifecycle.sh` | Preflight, service stop, orphan check, the plan-wide parent revalidation and the per-file checks run in that order; every refusal leaves the isolated root byte-identical |
+| Test-only hooks | `tools/lib/common.sh`, `tools/test-install.sh` | Every hook that changes behaviour (`VPNM_TEST_ORPHAN`, `VPNM_TEST_LOCK_HELD`, `VPNM_TEST_ACTIVE`, `VPNM_TEST_APK_OWNED`/`UNKNOWN`, `VPNM_TEST_STOP_HOOK`) sits inside an `is_test_root` branch. `VPNM_TEST_SRC` and `VPNM_TEST_HELPER` only redirect input, are documented as test-only, and need root plus an explicitly set variable; an operator with root can already replace the script itself |
+| Task 79 compatibility | `go build ./...`, `go vet ./...`, `go test ./internal/testmanifest/ ./internal/xray/ ./internal/storage/`, `tools/test-harness.sh` | build and vet exit 0, tests ok, harness `PASS=28 FAIL=0 BLOCKED=1`; `cmd/vpmtestctl` uses the merged `ProcessManager` API unchanged |
+| Shell syntax | `sh -n` on the eight scripts | 8/8 ok |
+| Lifecycle | `tools/test-lifecycle.sh` | `RESULT pass=212 fail=0 blocked=0` |
+| Whitespace | `git diff --check` | clean |
+
+One documentation inconsistency was found and corrected: `analysis/71` §5.3 proposes
+`etc/logrotate.d/vpnmanager`, which the Test Build does not produce while W-15 is open. Appendix D now states
+that the allowlist deliberately omits it and that adding the path requires adding the file to the build.
+
+**Pinned ARM64 artifact, measured from `bd9c594` rather than copied from an earlier report:**
+
+| Artifact | Size (bytes) | SHA-256 |
+|---|---|---|
+| `root/usr/sbin/vpnmand` | 3 473 568 | `09931cbcc7c7f89fa3ec2dd4c43a9aa98d90444b6a4e6f6738f37df74642d4e6` |
+| `root/usr/libexec/vpnmanager/vpmtestctl` | 3 211 424 | `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697` |
+
+`BUILD_ID=20261207T140639Z-bd9c594`, `VERSION=0.2.0-lifecycle`, `GOOS=linux`, `GOARCH=arm64`,
+`CGO_ENABLED=0`. Two consecutive builds were byte-identical for both binaries. The layout has nine manifest
+entries because `XRAY_BIN` was not supplied; `usr/bin/xray` is the tenth allowlist target and stays optional.
+`cmd/vpnmand` and `internal/**` are unchanged between `main` `995cece` and this commit, so this `vpnmand`
+binary corresponds to the merged Task 79 source.
+
+Not verified: OpenWrt/BusyBox/APK behaviour, the target filesystem, `/proc` on the device, and E-05 itself.

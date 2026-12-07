@@ -1321,3 +1321,6 @@ the current `main`, and which corrections the adaptation required.
   been executed, and no gate of No. 23 or No. 80 is satisfied by this appendix. Follow-up of 07.12.2026: `OUT`
   is validated before any cleanup (exit 9, only `<repo>/build/<name>` or `$TMPDIR/vpm-testbuild/<name>`), and
   install/remove accept only the exact source→target pairs of the Test Build layout; see No. 82 §4–§5.
+
+- The produced layout has no `etc/logrotate.d/vpnmanager`: section 5.3 lists it as a proposed path and U9-17 keeps the standard `logrotate` as a build dependency, but no rotation file exists while W-15 is open, so the allowlist omits it deliberately. Adding the path means adding the file to the build, not widening the allowlist.
+- Independent audit of 07.12.2026 (Task 83) re-ran every host check and found no code defect; the audit and the pinned ARM64 artifact are recorded in No. 82 section 12.
