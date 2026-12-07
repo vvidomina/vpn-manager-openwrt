@@ -273,3 +273,12 @@ configurations accepted, 7/7 mandatory loopback transfers with matching
 checksums, and a real `ObservatoryService.GetOutboundStatus` response. Stage 2 on
 the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2 network
 path; no router action was taken. Report: `78-xray-build-integration.md`.
+**Current Task 72 (continuation) status.** The parked Task 72 implementation was adapted to `main` at
+`995ceceeeecf9c72be1b6d0e27750aa2bbf16817` on branch `task-72-testbuild-adapt`, without merging, rebasing
+or deleting `task-72-lifecycle-implementation`. The Test Build, install and removal scripts and the strict
+manifest parser were reused; the Task 72 Xray manager and storage were not imported, because `main` already
+carries the Task 79 launcher and a newer storage implementation. The §7 lifecycle harness of No. 80 is
+implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. Everything is host-verified only:
+installation, removal, partial and repeated operations pass in an isolated root (143 checks), the harness
+passes 28 checks with 1 blocked, the ARM64 Test Build is reproducible, and E-05 has not been executed.
+Report: `82-task72-testbuild-adaptation-report.md`. The branch is not merged and no gate is closed.

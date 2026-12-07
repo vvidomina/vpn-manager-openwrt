@@ -1298,3 +1298,24 @@ Any of the following is FAIL, not “partial success”:
 - APK upgrade does not overwrite `settings.json`;
 - `sysupgrade` preserves data and does not preserve runtime/locks;
 - all unapproved decisions marked `[П]`/`[Т]`/`[О]`.
+## Appendix D. Implementation note (Task No. 72 continuation, 07.12.2026)
+
+This appendix is not part of the specification above: §1–§8 and Appendices A–C are normative text and are
+unchanged. The appendix records where the implementation lives after the Task 72 branch was adapted to
+the current `main`, and which corrections the adaptation required.
+
+- Base: `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (`main` after Task 79). Branch: `task-72-testbuild-adapt`.
+- `tools/test-install.sh`, `tools/test-remove.sh`, `tools/test-lifecycle.sh` and `tools/lib/common.sh` are
+  the Task 72 implementations, reused unchanged and re-verified on the host.
+- `files/lib/upgrade/keep.d/vpnmanager` (`/etc/vpnmanager/`) is restored: `main` had lost it while this
+  specification and the Test Build still require it.
+- The lifecycle harness of No. 80 §7 is implemented inside the existing `cmd/vpmtestctl`
+  (`serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5) on the Task 79 `ProcessManager`.
+  There is no second harness, launcher, lock or `/proc` inspection in the test tooling.
+- `tools/build-test.sh` now builds with `-s -w`, injects the version into `vpnmand`, records
+  `GOOS`/`GOARCH`/`CGO_ENABLED`/`LD_FLAGS` in `BUILD`, refuses a layout containing symlinks, requires
+  `install-manifest.txt` to match `root/` exactly, and refuses to record permissions on a filesystem where
+  `chmod` has no effect.
+- Install manifest modes are authoritative only for a Test Build produced on a Linux filesystem.
+- Status: the tooling is `verified in test environment` on the host only. E-05 on the target router has not
+  been executed, and no gate of No. 23 or No. 80 is satisfied by this appendix.
