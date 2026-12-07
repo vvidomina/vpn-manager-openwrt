@@ -199,6 +199,13 @@ stop_test_service
 orphan_state_check
 
 if [ "$ALL" -eq 1 ]; then
+	# Родители payload могли измениться, пока сервис останавливался: до смены
+	# статуса и до первого удаления все цели плана проверяются заново. Это
+	# дополнение к проверке непосредственно перед каждым rm -f ниже.
+	while IFS='|' read -r path _action; do
+		[ -n "$path" ] || continue
+		testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
+	done < "$WORK/payload.txt"
 	"$helper" set-status "$MANIFEST" removing || fail 8 "не записан статус removing"
 	# 1. Данные приложения.
 	remove_tree "$(p /etc/vpnmanager)" || printf '%s\n' /etc/vpnmanager >> "$WORK/orphans.txt"

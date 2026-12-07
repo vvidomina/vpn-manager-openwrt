@@ -185,6 +185,12 @@ stop_test_service() {
 	init="$(p /etc/init.d/vpnmanager)"
 	[ -x "$init" ] || return 0
 	if is_test_root; then
+		# Точка инъекции теста: путь payload может измениться, пока сервис
+		# останавливается. Хук выполняется только на изолированном root и
+		# заменяет реальную остановку.
+		if [ -n "${VPNM_TEST_STOP_HOOK:-}" ]; then
+			"$VPNM_TEST_STOP_HOOK" || fail 5 "тестовый хук остановки сервиса завершился ошибкой"
+		fi
 		return 0
 	fi
 	"$init" stop >/dev/null 2>&1 || true

@@ -342,5 +342,60 @@ else
 	expect "cleanup after unavailable symlink test" 0 run_remove --all --confirm-delete-data
 fi
 
+# 9. Родители payload перепроверяются после остановки сервиса и до первого
+# удаления. VPNM_TEST_STOP_HOOK имитирует изменение пути во время остановки:
+# каталог payload подменяется symlink на внешний каталог. Отказ обязан
+# произойти до смены статуса manifest и до первой очистки.
+run_remove_with_hook() { VPNM_TEST_STOP_HOOK="$T/stop-hook.sh" run_remove "$@"; }
+if [ "$SYMLINK_OK" -eq 1 ]; then
+	install_ok "pre-removal parent revalidation"
+	mkdir -p "$R/etc/vpnmanager" "$R/var/log/vpnmanager" "$R/tmp/vpnmanager" "$R/var/run/vpn-manager"
+	printf 'app-data\n' > "$R/etc/vpnmanager/user.json"
+	printf 'log-sentinel\n' > "$R/var/log/vpnmanager/sentinel.log"
+	printf 'runtime-sentinel\n' > "$R/tmp/vpnmanager/sentinel"
+	printf 'run-sentinel\n' > "$R/var/run/vpn-manager/sentinel"
+	mkdir -p "$T/ext-stop"
+	printf 'ext-sentinel\n' > "$T/ext-stop/sentinel"
+	payload_sha=$(sha256sum "$R/usr/libexec/vpnmanager/vpmtestctl" | awk '{print $1}')
+	# Пути запечены при создании: хук выполняется отдельным процессом.
+	cat > "$T/stop-hook.sh" <<EOF
+#!/bin/sh
+mv "$R/usr/libexec/vpnmanager" "$T/ext-stop/moved"
+ln -s "$T/ext-stop" "$R/usr/libexec/vpnmanager"
+EOF
+	chmod 0755 "$T/stop-hook.sh"
+	manifest_status=$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)
+	snapshot "$T/before-stop-parent"
+	expect "all refuses parent changed during service stop" 4 run_remove_with_hook --all --confirm-delete-data
+	snapshot "$T/after-stop-parent"
+	assert_content "$R/etc/vpnmanager/user.json" app-data "данные приложения целы (отказ после остановки)"
+	assert_content "$R/var/log/vpnmanager/sentinel.log" log-sentinel "лог-sentinel цел (отказ после остановки)"
+	assert_content "$R/tmp/vpnmanager/sentinel" runtime-sentinel "runtime-sentinel цел (отказ после остановки)"
+	assert_content "$R/var/run/vpn-manager/sentinel" run-sentinel "run-sentinel цел (отказ после остановки)"
+	assert_content "$T/ext-stop/sentinel" ext-sentinel "внешний sentinel цел (отказ после остановки)"
+	assert_present /etc/init.d/vpnmanager "другой payload цел (отказ после остановки)"
+	assert_present /usr/sbin/vpnmand "vpnmand цел (отказ после остановки)"
+	assert_present /usr/share/vpnmanager/defaults/settings.json "settings.json цел (отказ после остановки)"
+	[ -L "$R/usr/libexec/vpnmanager" ] && [ "$(readlink "$R/usr/libexec/vpnmanager")" = "$T/ext-stop" ] && ok "symlink-родитель оставлен как есть" || bad "symlink-родитель изменён отказом"
+	if [ -f "$T/ext-stop/moved/vpmtestctl" ] && [ "$(sha256sum "$T/ext-stop/moved/vpmtestctl" | awk '{print $1}')" = "$payload_sha" ]; then
+		ok "перемещённый хук-ом payload не удалён"
+	else
+		bad "перемещённый хук-ом payload пропал или изменён"
+	fi
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = "$manifest_status" ] && ok "статус manifest не изменён" || bad "статус manifest изменён"
+	[ "$manifest_status" = "installed" ] && ok "статус manifest остался installed" || bad "статус manifest был не installed ($manifest_status)"
+	grep -v 'usr/libexec/vpnmanager' "$T/before-stop-parent" > "$T/before-stop-parent.f" || true
+	grep -v 'usr/libexec/vpnmanager' "$T/after-stop-parent" > "$T/after-stop-parent.f" || true
+	cmp -s "$T/before-stop-parent.f" "$T/after-stop-parent.f" && ok "отказ до первой очистки: остальной root побайтно не изменён" || bad "отказ изменил root помимо хук-а"
+	[ "$(grep -c 'usr/libexec/vpnmanager' "$T/before-stop-parent")" -eq 1 ] && [ "$(grep -c 'usr/libexec/vpnmanager' "$T/after-stop-parent")" -eq 1 ] && ok "хук затронул ровно один путь root" || bad "хук затронул не один путь root"
+
+	rm -f "$R/usr/libexec/vpnmanager"
+	mv "$T/ext-stop/moved" "$R/usr/libexec/vpnmanager"
+	expect "all after stop-parent refusal" 0 run_remove --all --confirm-delete-data
+	assert_roots_absent "after stop-parent refusal"
+else
+	blocked "перепроверка родителей payload после остановки сервиса (нет symlink)"
+fi
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

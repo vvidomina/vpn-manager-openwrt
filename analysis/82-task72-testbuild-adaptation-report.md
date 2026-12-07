@@ -230,6 +230,12 @@ Removal additionally refuses a symlink in any existing parent component of a pay
 - **preflight** — `testbuild_parents_safe` runs for every manifest entry while the payload plan is built,
   before the service is stopped and before the first `rm`. A symlinked parent is `fail 4`, so no payload file
   and no application data is touched;
+- **after service stop, before the first deletion** — in `--all` mode, once `stop_test_service` and the
+  following orphan check have run, every target in the prepared payload plan is revalidated again, still
+  before the manifest status becomes `removing` and before any application data, log, runtime, staging or
+  payload file is deleted. A symlinked or unverifiable parent is `fail 4`, so the run aborts with the manifest
+  still `installed` and the filesystem untouched. This closes the window in which stopping the service could
+  change a parent;
 - **immediately before deletion** — the same check is repeated in the `--all` payload loop and in the ordinary
   removal loop, because a parent could have been replaced by a symlink after the preflight. `rm -f` is never
   allowed to resolve a link into a foreign directory.
@@ -255,6 +261,7 @@ byte-for-byte snapshot comparison of the whole root before and after the rejecte
 | symlinked parent (`usr/share/vpnmanager` → outside) | `4` | PASS, nothing written through the link |
 | ordinary removal with a symlinked payload parent (`usr/sbin` → external dir) | `4` | PASS, external sentinel and directory unchanged, other payload and manifest untouched |
 | `--all` with the same symlinked payload parent | `4` | PASS, sentinel, application data and manifest unchanged |
+| `--all` where a payload parent is replaced by a symlink **during** service stop (`VPNM_TEST_STOP_HOOK` test hook) | `4` | PASS, manifest still `installed`, data/log/runtime sentinels, other payload files and external sentinel unchanged; the whole-root snapshot differs only at the hook's own path |
 
 The duplicate case is rejected by the duplicate detection: the allowlist maps each source to exactly one
 target, so two equal targets necessarily also duplicate a source. Both checks remain in place as defence in
@@ -290,16 +297,19 @@ that needs unix semantics. Nothing was executed on the router.
 | Build | `go build ./...` | exit 0 |
 | Vet | `go vet ./...` | exit 0 |
 | Manifest tests | `go test ./internal/testmanifest/` | ok |
-| Install/remove lifecycle | `tools/test-lifecycle.sh` | `RESULT pass=189 fail=0 blocked=0` |
+| Install/remove lifecycle | `tools/test-lifecycle.sh` | `RESULT pass=212 fail=0 blocked=0` |
 | Harness | `tools/test-harness.sh` | `PASS=28 FAIL=0 BLOCKED=1` |
 | `OUT` cleanup guard | `tools/test-build-guard.sh` | `PASS=61 FAIL=0 BLOCKED=0` |
 | Real layout install → repeat → remove | `test-install.sh` ×2, `test-remove.sh`, 9-entry manifest | rc 0 / 0 / 0; modes 0755 for binaries and init, 0644 for data and LuCI files; a foreign `user.json` was preserved |
 | Reproducibility | second ARM64 build, `cmp` | byte-identical for both binaries |
 | Whitespace | `git diff --check` | clean |
 
-**Lifecycle count changed from 143 to 189.** The additions are section 7 (allowlist rejections, snapshots and
-the preserved-content assertions) and section 8 (symlinked payload parent for ordinary removal and for
-`--all`, with sentinel, payload, data and manifest preservation checks); no pre-existing check was removed,
+**Lifecycle count changed from 143 to 212** (143 → 189 for the 71/72 follow-up, 189 → 212 for this one). The
+additions are section 7 (allowlist rejections, snapshots and the preserved-content assertions), section 8
+(symlinked payload parent for ordinary removal and for `--all`, with sentinel, payload, data and manifest
+preservation checks) and section 9 (parent replaced **during** service stop: exit 4, unchanged manifest status,
+state, data and log sentinels, other payload and external sentinel, plus a filtered whole-root snapshot
+comparison whose only permitted difference is the hook's own mutation). No pre-existing check was removed,
 skipped or weakened. **The `OUT` guard changed from 48 to 61** with the five glob values and three
 name-not-created assertions. The harness count is unchanged at 28/0/1: the harness does not use `common.sh`
 and no harness code was touched by this follow-up. No Go code changed in either follow-up; only the manifest
@@ -348,7 +358,7 @@ and no Xray SHA-256. B-7 stays open until a build is made with the Task 78 artif
 | `OUT` guard | The permitted areas are fixed (`<repo>/build`, `$TMPDIR/vpm-testbuild`). A temporary build outside those areas is now refused by design. |
 | Removal of files modified after installation | Reported and preserved, never restored. SHA-256 is an integrity check, not a backup. |
 | Symlinked or unexpected objects in payload roots | Refused/reported by the scripts and covered by the lifecycle test, but not verified on the target filesystem. |
-| Symlinked parent replaced after the removal preflight | The pre-deletion revalidation is defence in depth. It is not deterministically exercised by the tests, which cover the preflight refusal; a race between preflight and deletion is not reproduced. |
+| Symlinked parent replaced after the removal preflight | Section 9 now exercises it deterministically at the stop→removal boundary through `VPNM_TEST_STOP_HOOK`, a test-only hook that exists solely under `VPNM_TEST_ROOT`. A race between that revalidation and the first `rm -f` remains defence in depth and is not reproduced; there is no production hook. |
 
 ## 11. Status vocabulary
 
