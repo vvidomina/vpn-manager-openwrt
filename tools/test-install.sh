@@ -250,13 +250,29 @@ if [ "$DRY" -eq 1 ]; then
 	exit 0
 fi
 
-[ -e "$MANIFEST" ] || mkdir -p "$MANIFEST_DIR" || fail 3 "не создан $MANIFEST_DIR"
+MANIFEST_DIR_CREATED=0
+if [ ! -e "$MANIFEST" ]; then
+	# Remember whether this run is the one that creates the directory: only then
+	# may a failed chmod remove it again, and only while it is still empty.
+	if [ ! -e "$MANIFEST_DIR" ] && [ ! -L "$MANIFEST_DIR" ]; then
+		MANIFEST_DIR_CREATED=1
+	fi
+	mkdir -p "$MANIFEST_DIR" || fail 3 "не создан $MANIFEST_DIR"
+fi
 is_real_dir "$MANIFEST_DIR" || fail 3 "$MANIFEST_DIR не является реальным каталогом"
-chmod 0700 "$MANIFEST_DIR" 2>/dev/null || true
+# A manifest directory readable by others is a silently weakened state: stop
+# before anything is recorded, and do not leave the directory this run created.
+if ! chmod 0700 "$MANIFEST_DIR" 2>/dev/null; then
+	[ "$MANIFEST_DIR_CREATED" -eq 1 ] && rmdir "$MANIFEST_DIR" 2>/dev/null || true
+	fail 8 "cannot set mode 0700 on $MANIFEST_DIR"
+fi
 STAGE="$(staging_dir)"
 remove_tree "$STAGE" || fail 8 "не очищен staging $STAGE"
 mkdir -p "$STAGE" || fail 3 "не создан staging $STAGE"
-chmod 0700 "$STAGE" 2>/dev/null || true
+if ! chmod 0700 "$STAGE" 2>/dev/null; then
+	remove_tree "$STAGE" || true
+	fail 8 "cannot set mode 0700 on $STAGE"
+fi
 
 write_manifest() {
 	status="$1"
@@ -287,7 +303,14 @@ write_manifest() {
 		done < "$WORK/files.txt"
 		printf '\n  ]\n}\n'
 	} > "$tmp" || { rm -f "$tmp"; return 1; }
-	chmod 0600 "$tmp" 2>/dev/null || true
+	# The manifest mode is part of the contract: never publish a manifest whose
+	# mode could not be set, and leave the previous status in place so a rerun
+	# still recognises the installation as recoverable.
+	if ! chmod 0600 "$tmp" 2>/dev/null; then
+		printf 'vpnmanager: cannot set mode 0600 on %s\n' "$tmp" >&2
+		rm -f "$tmp"
+		return 1
+	fi
 	mv "$tmp" "$MANIFEST" || { rm -f "$tmp"; return 1; }
 }
 
