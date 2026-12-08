@@ -16,11 +16,16 @@ records the LF-checkout requirement for the artifact identity (`analysis/82` §1
 No test was executed for any revision.
 **Task:** 80 (E-05 target integration test preparation).
 **Base:** `main` `995ceceeeecf9c72be1b6d0e27750aa2bbf16817`; readiness branch
-`task-81-e05-readiness`.
+`task-81-e05-readiness`, merged into `main` in `77f72d8`.
 **Implementation under test:** `main` `995cece` (Task 79, source
-`92fd90e86df04654df5e45556c5e2b701894f9e8`), merged. The optional Test Build
-tooling and the §7 harness live on `task-72-testbuild-adapt` (`3b16e83`) and are
-**not** merged.
+`92fd90e86df04654df5e45556c5e2b701894f9e8`), merged. The Test Build tooling and
+the §7 harness are `cmd/vpmtestctl` and `tools/*` in `main` (`56f385c`, source
+`3b16e83`).
+**Post-merge status (Task 86, 2026-12-07):** both branches are repository state.
+Task 72 was merged into `main` in `56f385c` (source `3b16e83`); this plan was
+merged in `77f72d8` (source `cb435ce`). Merging the plan neither executes nor
+accepts E-05: no router command has run, B-1 and B-3 are closed by the merge,
+and B-2, B-5, B-6, B-7, B-8 and B-9 keep the state recorded in §5.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6 `r33311-981c978eff`, Linux
 6.12.112, `mediatek/filogic`, `aarch64_cortex-a53_musl`.
 
@@ -81,8 +86,8 @@ supports, and a PASS raises only that claim.
 
 | Claim | What a PASS means | Tests | Status today |
 |---|---|---|---|
-| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 installation — manual, or `tools/test-install.sh` once the tooling branch is merged (§16.2) |
-| **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by test tooling | P-01…P-07, L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Harness-level only** (§7); the harness exists as `cmd/vpmtestctl` on `task-72-testbuild-adapt` and is host-verified, but it is **not merged** and not independently reviewed (B-3) |
+| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 installation — manual, or `tools/test-install.sh` from `main` (§16.2) |
+| **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by test tooling | P-01…P-07, L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Harness-level only** (§7); the harness is `cmd/vpmtestctl` in `main` (`56f385c`, source `3b16e83`), host-verified. Its foreign-Xray case stays `BLOCKED` until target `/proc` verification |
 | **C-3 — product integration** | The complete `procd → vpnmand → Xray` path | O-07 (product variant), L-03, L-11 (product variant) | **BLOCKED (B-2)** — no product code path calls `ProcessManager.Start()` |
 
 A harness-level PASS is *code-path equivalent* evidence and is never reported as
@@ -191,31 +196,32 @@ start; none is closed by this document.
 
 | ID | Blocker | Consequence | Resolution required |
 |---|---|---|---|
-| **B-1** | No supported Test Build installer is **merged into `main`**. `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are implemented, host-verified and independently reviewed on `task-72-testbuild-adapt` (`3b16e83`), but that branch is not merged (`analysis/82` §7, §12) | Until the branch is merged, or the owner approves manual PF-06, `vpnmand`, the init script and Xray can only be installed by an unapproved manual copy | Owner choice (§16.2): accept the Test Build tooling after independent review and merge, or run PF-06 as a manual four-file installation plus the `/tmp` harness |
+| **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner still chooses the PF-06 method (§16.2) and either method needs the `vpmtestctl` harness for C-2 |
 | **B-2** | No product path starts Xray: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Full `procd → vpnmand → Xray` E-05 is impossible today; D-16 cannot be observed through `vpnmand` | Owner decision (§16.1): run E-05 in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan is written for, or defer the combined test to the phase that adds the start path. The split form never claims C-3 |
-| **B-3** | The E-05 harness is **not merged into `main`**. The §7 contract is implemented as `cmd/vpmtestctl` on `task-72-testbuild-adapt` (manifest commands plus `serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5) and is host-verified (`PASS=28 FAIL=0 BLOCKED=1`), but it is not independently reviewed or merged | Protocol and failure tests cannot invoke `ProcessManager` on the device from `main` | Independent review and merge of the existing harness (§16.3); no second harness is needed |
+| **B-3** | *(closed)* The E-05 harness is **merged into `main`** as `cmd/vpmtestctl` (`56f385c`, source `3b16e83`): manifest commands plus `serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5. It is host-verified (`PASS=28 FAIL=0 BLOCKED=1`) and was independently reviewed | Protocol and failure tests can invoke `ProcessManager` on the device from `main` | Closed by the Task 85 merge on 07.12.2026. No second harness is needed (§16.3); the `BLOCKED` row still requires the real `/proc` on the device |
 | **B-4** | *(closed)* The 8 000-character limit named in the original Task 80 statement was confirmed by the owner not to apply to `AGENTS.md` | No longer a blocker | Closed by owner decision in the Task 80 correction round; the file is updated in place and no approved rule is removed (§17). The ID is retained, never reused |
 | **B-5** | The router was not inspected in Task 80 (no SSH permitted) | Current service, package, VPN and network state are unknown | PF-01…PF-05 in the approved window |
-| **B-6** | BusyBox `flock` **applet** availability on OpenWrt 25.12.6 is not recorded; Task 78 confirmed `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`, `timeout`, `setsid`, and recorded that `od` and `stat` are missing | Only a shell convenience is affected. This is **not** evidence about the kernel: the singleton uses the implemented Go `syscall.Flock` path in `internal/xray/lock_unix.go` on `main`, which is host-tested, and no E-05 step invokes the applet. The §7 harness `lockprobe` is separate tooling that exists only on `task-72-testbuild-adapt`, so it is not an existing part of `main` | PF-02 records the applet as present or absent and nothing more. PF-04's `lockprobe` step needs the harness merged (§16.3); otherwise it is recorded as BLOCKED, not as passed |
-| **B-7** | No ARM64 `vpnmand` artifact was pinned for the commit under test; `analysis/82` §13 has now measured it with the complete build | A binary from another commit would invalidate the result | Build `vpnmand` with `tools/build-test.sh` from the exact commit under test (`GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`) and record size and SHA-256. A build from the tooling branch produced 3 473 568 B, `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6`, byte-identical across two builds; PF-03 re-verifies it on the device. That identity holds only in an LF checkout, which the branch's `.gitattributes` now guarantees (`analysis/82` §13). The pin follows the commit actually tested |
+| **B-6** | BusyBox `flock` **applet** availability on OpenWrt 25.12.6 is not recorded; Task 78 confirmed `curl`, `sha256sum`, `jsonfilter`, `hexdump`, `find`, `netstat`, `timeout`, `setsid`, and recorded that `od` and `stat` are missing | Only a shell convenience is affected. This is **not** evidence about the kernel: the singleton uses the implemented Go `syscall.Flock` path in `internal/xray/lock_unix.go` on `main`, which is host-tested, and no E-05 step invokes the applet. The §7 harness `lockprobe` is separate test tooling, now in `main` as `cmd/vpmtestctl` | PF-02 records the applet as present or absent and nothing more. PF-04's `lockprobe` step uses that harness (§16.3) |
+| **B-7** | **Open.** Measured ARM64 artifacts exist, but they were built from a source commit that is not yet the frozen commit under test, and the pin must not be attributed to a later commit. Keep three identities apart: the measured `SOURCE_COMMIT` is `b9b75c3`; `3b16e83` is the Task 72 tooling adaptation branch head; `56f385c` is the merge commit that integrated that adaptation into `main` (`analysis/82` §13.3) | A binary from another commit would invalidate the result, and a digest attributed to the wrong commit is not usable evidence | Freeze the exact test commit, build `vpnmand` with `tools/build-test.sh` from it (`GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`), record size and SHA-256, and have PF-03 re-verify both on the device. `analysis/82` §13 measured 3 473 568 B, `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6`, byte-identical across two builds from `b9b75c3`, in an LF checkout that `.gitattributes` now guarantees; those hashes are evidence for `b9b75c3` only and are not attributed to `3b16e83` or `56f385c`. B-7 closes only when the frozen commit's artifacts are pinned and PF-03 matches them on the target |
 | **B-8** | The owner's current VPN/network configuration may be active | Tests could disrupt user traffic or depend on the path being tested | PF-05; abort if an active third-party VPN or tunnel is present |
 | **B-9** | Reboot and package operations are outside E-05 | Boot-time autostart and flash persistence of a package cannot be claimed | Separate owner-approved window |
-| **B-10** | *(closed)* Task 79 is merged into `main` (`995cece`, source `92fd90e`); the earlier text that the tested branch is not `main` is superseded | The daemon source under test is `main`, but the Test Build **tooling** (`cmd/vpmtestctl`, `tools/*`) still lives on `task-72-testbuild-adapt` | Closed on 07.12.2026. The run report must name two identities: the daemon source (`main` `995cece`, source `92fd90e`) and the tooling commit (`3b16e83`) |
+| **B-10** | *(closed)* Task 79 is merged into `main` (`995cece`, source `92fd90e`), and after the Task 85 merge the Test Build **tooling** (`cmd/vpmtestctl`, `tools/*`) is `main` state too (`56f385c`, source `3b16e83`) | Both the daemon source and the tooling are repository state in `main`; the earlier text that either lives only on a branch is superseded | Closed on 07.12.2026, refined by Task 86. The run report still names three identities: the daemon source (`main` `995cece`, Task 79 source `92fd90e`), the tooling source (`3b16e83`, merge `56f385c`) and the measured artifact (`b9b75c3`) |
 
 ### 5.1. Evidence per blocker (Task 83 audit, 07.12.2026)
 
-Status levels are those of `AGENTS.md` §7; **host-verified never means target-verified**,
-and a branch that is not merged is not repository state.
+Status levels are those of `AGENTS.md` §7; **host-verified never means target-verified**.
+Both branches are now repository state (`56f385c`, `77f72d8`); the rows below keep
+the Task 83 review-time record, and §5 carries the current closure.
 
 | ID | State today | Evidence | Closure condition |
 |---|---|---|---|
-| B-1 | Implemented on `task-72-testbuild-adapt`, **not merged** | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Independent review and merge, or an owner-approved manual PF-06 |
+| B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; the owner still chooses the PF-06 method |
 | B-2 | Open by design | `cmd/vpnmand/main.go` on `main`: `xray.Component.Start` only probes the lock | Product architecture task; not required for the split window and not implemented here |
-| B-3 | Harness implemented on the tooling branch, **not merged** | `cmd/vpmtestctl`; `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1` | Review and merge; the `BLOCKED` row needs the real `/proc` on the device |
+| B-3 | **Closed**: harness merged in `56f385c` (source `3b16e83`) | `cmd/vpmtestctl`; `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1` | Closed 07.12.2026; the `BLOCKED` row still needs the real `/proc` on the device |
 | B-4 | Closed | §17.2 | — |
 | B-5 | Open | No router access in any task so far | PF-01…PF-05 inside the approved window |
-| B-6 | Kernel side implemented and host-tested; BusyBox applet unknown | `internal/xray/lock_unix.go` (`syscall.Flock`), `TestLockDescriptorIsInheritedByTheChild` | PF-02 records the applet; the probe needs B-3 merged, otherwise recorded BLOCKED |
-| B-7 | Evidence exists for `3b16e83` | `analysis/82` §13: complete ten-entry build, 3 473 568 B, `eb5db89…`, Xray `1d2987a9…`, two identical builds | Freeze the tested commit and re-verify by PF-03 on the device |
+| B-6 | Kernel side implemented and host-tested; BusyBox applet unknown | `internal/xray/lock_unix.go` (`syscall.Flock`), `TestLockDescriptorIsInheritedByTheChild` | PF-02 records the applet; the probe uses the harness that is now in `main` |
+| B-7 | **Open**: measured evidence exists for source `b9b75c3`; the tested commit is not frozen | `analysis/82` §13: complete ten-entry build from `SOURCE_COMMIT=b9b75c3` (tooling head `3b16e83`, merge `56f385c`), 3 473 568 B, `eb5db89…`, Xray `1d2987a9…`, two identical builds | Freeze the tested commit and re-verify by PF-03 on the device; the hashes are not attributed to `3b16e83` |
 | B-8 | Open | No owner confirmation yet | §16.5 |
 | B-9 | Out of scope | — | Separate owner-approved window |
 | B-10 | Closed | `main` `995cece` contains Task 79 `92fd90e` | The run report names the daemon and tooling identities |
@@ -344,18 +350,19 @@ Measurable results and evidence are attached to PF-01 (inventory), O-09 (modes)
 and RB-03 (removal). A cleanup step that cannot name the exact file it removes is
 a defect in the run, not a permitted shortcut.
 
-## 7. Test harness contract (implemented, not merged)
+## 7. Test harness contract (implemented and merged)
 
 Task 79 exposes `ProcessManager` only as a Go API. E-05 therefore needs a small
 ARM64 harness, compiled from the same commit, that is **not** part of the product.
 
-The contract below is implemented as `cmd/vpmtestctl` on `task-72-testbuild-adapt`
-(`3b16e83`) on top of the merged `ProcessManager`; the same binary also holds the
-manifest commands used by the installer and the remover. It is host-verified
-(`analysis/82` §7, §12) but **not merged into `main`** and not independently
-reviewed, so this section remains a requirement of the window, not a description
-of `main`. The command names below are the contract; the shipped tool is
-`vpmtestctl`, and there is one harness binary, not two.
+The contract below is implemented as `cmd/vpmtestctl` in `main` (`56f385c`,
+source `3b16e83`) on top of the merged `ProcessManager`; the same binary also
+holds the manifest commands used by the installer and the remover. It is
+host-verified (`analysis/82` §7, §12) and independently reviewed. It is test
+tooling, not a product component: `tools/build-test.sh` places it in a Test
+Build, and it is not part of the APK or of any release path. The command names
+below are the contract; the shipped tool is `vpmtestctl`, and there is one
+harness binary, not two.
 
 Required operations and observable contract:
 
@@ -404,7 +411,7 @@ must be recorded as test tooling, not product.
 |---|---|---|---|---|
 | E05-PF-01 | Read-only baseline and complete pre-test inventory (**M-01, M-04, M-07**) | **Identity and resources:** `cat /proc/sys/kernel/random/boot_id`; `uptime`; `free`; `df -h /tmp /overlay`; `uname -a`; `netstat -ltnup`. **Complete network state:** `nft list ruleset` (full text, not a line count); `ip -details addr show`; `ip rule show`; `ip route show table all`; `cat /etc/resolv.conf`; `ubus call network.interface dump`. **Service state:** `ubus call service list`; `ls -l /etc/init.d /etc/rc.d`. **Runtime inventory:** for each of `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager` — existence, `ls -ld`, complete `find … -exec ls -ld {} +` listing, `sha256sum` of every regular file. **Process inventory:** `ps w`; match `/proc/*/comm` for `xray` and `vpnmand`; `ls -l /proc/<pid>/exe` for every match. **Locks, PID files and temp configs:** `ls -l /var/run/vpn-manager/`; `ls -l /tmp/vpnmanager/.xray-*.json`; `ls -l /tmp/e05* /tmp/xray*`. **Existing VPN state:** `ip route show default`; `pgrep -f 'xray'`; `pgrep -f 'openvpn'` | Every command completes and **all output is stored verbatim**, including empty results. Absent paths are recorded as absent, never as a failure. Concretely: (a) `nft list ruleset` full text archived as `baseline/nft-before.txt` with its SHA-256; (b) `baseline/runtime-inventory.txt` names every pre-existing entry under the four shared paths with per-file SHA-256; (c) `baseline/proc-inventory.txt` lists every `xray`/`vpnmand` PID with `/proc/<pid>/exe` and start time, or states explicitly that there are none; (d) no pre-existing `xray`; no `vpnmand`; no held lock; no listener on 18443–18449 or 10801–10807; (e) PF-01 is captured **twice, a short interval apart** and the two pre-test captures are compared **only to assess baseline stability**: a difference confined to a field listed in §13.1 is the expected dynamic churn and is reported as such; a difference in any **structural** field means the baseline is unstable — repeat the capture once if the difference can reasonably be transient, and if stability still cannot be established, **stop before installation or any change** and report the condition. The double capture never adds, removes or reorders an exception: a field not listed in §13.1 is structural, and observing it vary is **not** a licence to normalize it | `baseline/` files with a SHA-256 manifest, timestamps, per-command exit codes, and the pre-test `diff -u` |
 | E05-PF-02 | Tool inventory | `command -v curl sha256sum jsonfilter hexdump find netstat timeout setsid flock`; `ls -l /bin/sh /bin/sleep`; `uname -m` | `aarch64`; all required tools present except those explicitly recorded as absent; the BusyBox `flock` applet is recorded as present or absent, and its absence is not a failure and says nothing about the `flock(2)` kernel syscall, which the product uses directly | Command output |
-| E05-PF-03 | Artifact identity | `sha256sum` of ARM64 Xray, `vpnmand`, the harness, client configs, payload | Xray matches `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (re-verified, not assumed); `vpnmand` is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` and `vpmtestctl` is 3 211 424 B with SHA-256 `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697`, both measured from `3b16e83` in an LF checkout and byte-identical across two builds (`analysis/82` §13); every other hash, including each of the ten manifest entries, equals the one recorded at build time. A digest taken from a CRLF checkout differs and **stops** the window rather than being accepted | Hash list, manifest and build log |
+| E05-PF-03 | Artifact identity | `sha256sum` of ARM64 Xray, `vpnmand`, the harness, client configs, payload | Xray matches `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (re-verified, not assumed); `vpnmand` is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` and `vpmtestctl` is 3 211 424 B with SHA-256 `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697`, both measured from the source tree of `b9b75c3` at tooling head `3b16e83`, in an LF checkout and byte-identical across two builds (`analysis/82` §13), and reproducible from `main` after `56f385c`; every other hash, including each of the ten manifest entries, equals the one recorded at build time. A digest taken from a CRLF checkout differs and **stops** the window rather than being accepted | Hash list, manifest and build log |
 | E05-PF-04 | Absence of engine and lock | `ps`; `lockprobe /var/run/vpn-manager/xray.lock`; `netstat -ltnup` | No Xray process; lock free; no test port in use | Output |
 | E05-PF-05 | Service, package and VPN inventory (**M-07**) | All read-only: `ubus call service list`; `ubus call service list '{"name":"vpnmanager"}'`; `ls -l /etc/rc.d`; `ls -ld /etc/vpnmanager`; `apk info -W /usr/bin/xray`; `apk info -e xray-core`; `ps w`; `pgrep -f 'xray'`; `ip route show default`; `cat /etc/config/network` | Output recorded verbatim and **explicitly enumerated**: no `vpnmanager` service instance; no `vpnmand` process; no `xray` process; no `/etc/rc.d/` link for this service unless this window created it; `/usr/bin/xray` either unowned or owned by a foreign package. **Any** of the following **aborts before installation or modification**: a pre-existing `vpnmanager` service or `vpnmand` process; a pre-existing `xray` process; a lock file held by a live process; an unexpected entry under a shared runtime path; an active third-party VPN or tunnel in the default path; a foreign owner of `/usr/bin/xray`. The router is never assumed clean or unused | `baseline/service-inventory.txt`, `baseline/proc-inventory.txt`; an explicit `abort`/`proceed` decision line with its reason |
 | E05-PF-06 | Test-build installation (**separate approval**) | **One approved method, chosen by the owner (§16.2).** (a) `tools/build-test.sh` on the tested commit, then `tools/test-install.sh`: it installs only the ten allowlisted targets, records `/etc/vpnmanager-test/manifest.json`, sets 0755/0644, creates no `/etc/rc.d` link, starts nothing and refuses (`exit 4`) if a target already exists without a manifest; LuCI files are installed as well and are harmless for E-05. (b) A manual copy of exactly `/usr/sbin/vpnmand`, `/usr/bin/xray`, `/etc/init.d/vpnmanager` and `/usr/share/vpnmanager/defaults/settings.json`, after recording `ls -l` of each path and aborting if it exists. **Both methods also need the §7 harness**, because C-2 runs through it: `vpmtestctl` is built from the tooling commit and copied **only** to `/tmp/e05-<token>/vpmtestctl`, never installed under `/usr`, and its size and SHA-256 are recorded with the other artifacts. Only method (a) creates `/etc/vpnmanager-test/manifest.json`; method (b) creates no manifest, so `tools/test-remove.sh` cannot be used with it and RB-03 removes the recorded manual list by exact path. Both methods verify every SHA-256 after the copy | Every target was absent before, or is listed in the Test Build manifest with a matching SHA; only allowlisted paths are created; modes as §6.1 and `analysis/71` §5; **nothing is backed up, moved or overwritten** — a pre-existing unmanaged target aborts before the copy and is reported, not repaired. The remover is **never** run with `--all` while `/etc/vpnmanager` pre-existed (RB-03) | Manifest or `/etc/vpnmanager-test/manifest.json` with path, mode, owner, SHA-256 and pre-existing `no` for every line; for method (b) the recorded four-path copy list and the harness digest |
@@ -805,21 +812,19 @@ used.
    **(b)** produces one combined result later, at the cost of keeping E-05
    BLOCKED through the whole product-launch task and of a larger, riskier
    window. **The owner chooses the form; this document does not.**
-2. **Installation (B-1) — recommendation: the Test Build tooling.** Approve
-   `tools/test-install.sh` and `tools/test-remove.sh` from
-   `task-72-testbuild-adapt` after independent review and merge, or approve the
-   manual PF-06 file installation. Trade-off: the tooling records a manifest,
-   refuses unmanaged targets, verifies SHA-256, preserves data on ordinary
-   removal and is host-tested, but it installs ten paths (including LuCI) rather
-   than four and is not merged; the manual copy is minimal and reviewable by
-   hand but leaves no manifest and no tested recovery. Either method still needs
-   the `vpmtestctl` harness for C-2, which is copied to `/tmp` and never
-   installed. **Owner decision.**
-3. **Harness (B-3) — recommendation: review the existing one.** The §7 contract
-   is implemented as `cmd/vpmtestctl` on `task-72-testbuild-adapt`
-   (`PASS=28 FAIL=0 BLOCKED=1`). Review and merge it instead of writing a second
-   harness; a new harness would only be justified by a documented defect in that
-   tool. **Owner decision.**
+2. **Installation (B-1) — recommendation: the Test Build tooling.** Use
+   `tools/test-install.sh` and `tools/test-remove.sh`, now in `main` (`56f385c`,
+   source `3b16e83`), or approve the manual PF-06 file installation.
+   Trade-off: the tooling records a manifest, refuses unmanaged targets, verifies
+   SHA-256, preserves data on ordinary removal and is host-tested, but it installs
+   ten paths (including LuCI) rather than four; the manual copy is minimal and
+   reviewable by hand but leaves no manifest and no tested recovery. Either
+   method still needs the `vpmtestctl` harness for C-2, which is copied to `/tmp`
+   and never installed. **Owner decision.**
+3. **Harness (B-3) — closed.** The §7 contract is `cmd/vpmtestctl` in `main`
+   (`56f385c`, source `3b16e83`; `PASS=28 FAIL=0 BLOCKED=1`). It was independently
+   reviewed and merged in Task 85, so no second harness is needed; a new one would
+   only be justified by a documented defect in this tool.
 4. **`AGENTS.md` size (B-4) — closed.** The 8 000-character limit named in the
    original Task 80 statement does not apply to `AGENTS.md`. The file is updated
    with the code and comment language rule (§17) and no approved rule is
@@ -899,12 +904,12 @@ Nothing below is approved by this document; each row is a proposal.
 
 | Order | Task | Why first | Depends on |
 |---|---|---|---|
-| 1 | Independent review and merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closes B-1 and B-3 and makes the window reproducible from `main` | Owner authorization to merge |
-| 2 | Freeze the E-05 commit and record the artifact pins | B-7 must name the exact tested commit | 1 |
+| 1 | *(done in Task 85)* Merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closed B-1 and B-3 and made the window reproducible from `main` | — |
+| 2 | Freeze the E-05 commit and record the artifact pins | B-7 must name the exact tested commit | — |
 | 3 | Owner decisions §16.1, §16.2, §16.5 and §16.7 | The window cannot be scheduled without the form, the install method and the access path | — |
 | 4 | The E-05 window itself, in the split C-1/C-2 form | Executes this plan; C-3 stays blocked | 1–3 |
 | 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
 
-Still requiring owner approval: the merge of the tooling branch; the E-05 window
+Still requiring owner approval: the E-05 window
 and its date; the installation method; the split/combined choice; confirmation
 that no active VPN or path is disturbed; and the alternative access path.

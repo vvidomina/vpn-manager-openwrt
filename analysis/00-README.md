@@ -5,10 +5,10 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-07 (Task 84, merge-preparation review; plan revision 7) |
+| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 7) |
 | Permanent branch | `main` |
-| Baseline `main` | `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (Task 79 integration) |
-| Working branch | `task-81-e05-readiness` (readiness documents); `task-72-testbuild-adapt` (Test Build tooling, not merged) |
+| Baseline `main` | `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges) |
+| Working branch | `task-86-doc-reconcile` (post-merge documentation; not merged) |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
@@ -47,8 +47,8 @@ the moment any individual report was written.
 ### Not implemented or not verified
 
 - **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
-  exists (`80-e05-target-integration-test-plan.md`, revision 6) and is now part of
-  this branch; no router command has run. The plan keeps the procd service
+  exists (`80-e05-target-integration-test-plan.md`, revision 7) and is merged
+  into `main` (`77f72d8`, source `cb435ce`); no router command has run. The plan keeps the procd service
   lifecycle, harness-level `ProcessManager` and product integration as separate
   claims, never modifies a pre-existing file, and compares network state in a
   structural and a dynamic layer where only the fixed allowlist of §13.1 may
@@ -64,10 +64,10 @@ the moment any individual report was written.
   only; the procd integration check remains E-05).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
-- **Release lifecycle.** The Test Build installer, remover and install manifest
-  exist on `task-72-testbuild-adapt` (`3b16e83`): `Implemented`, host-verified,
-  **not merged** and not `Target-verified`. APK install, remove and upgrade
-  remain unimplemented.
+- **Release lifecycle.** The Test Build installer, remover, install manifest and
+  the E-05 harness (`cmd/vpmtestctl`) are merged into `main` (`56f385c`, source
+  `3b16e83`): `Implemented` and host-verified, but not `Target-verified`. APK
+  install, remove and upgrade remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
   `xray-core`, `sysupgrade` retention: not tested.
 - **Target operation.** Test Build, procd Integration Test, trial operation,
@@ -91,14 +91,12 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. Review and merge `task-72-testbuild-adapt`: it already holds the Test Build
-   (`tools/build-test.sh`, `test-install.sh`, `test-remove.sh`, install
-   manifest) and the §7 harness (`cmd/vpmtestctl`), host-verified and
-   independently reviewed in Task 84, with the complete ten-entry ARM64 Test Build
-   (including the pinned Xray) recorded in
-   `82-task72-testbuild-adaptation-report.md` §13. Until the owner confirms the
-   merge, the E-05 plan can use only tooling from that branch or a manual PF-06
-   installation.
+1. The owner decisions that gate the E-05 window: the split or combined form
+   (`80-e05-target-integration-test-plan.md` §16.1), the installation method
+   (§16.2), confirmation that no active VPN or access path is disturbed (§16.5),
+   and the window with an alternative access path (§16.7). The plan and the
+   Test Build tooling are merged into `main` (`77f72d8`/`cb435ce` and
+   `56f385c`/`3b16e83`), so nothing else is needed to schedule the window.
 2. The product launch path: configuration generation (`Build`), `xray run -test`
    validation (`Validate`) and the apply step that calls
    `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
@@ -139,7 +137,7 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 6); not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 7); merged into `main`; not executed; E-05 remains BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -209,7 +207,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 6; no test executed |
+| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 7; merged into `main`; no test executed |
 
 ## 4. Where the constraints are defined
 
@@ -309,6 +307,12 @@ or deleting `task-72-lifecycle-implementation`. The Test Build, install and remo
 manifest parser were reused; the Task 72 Xray manager and storage were not imported, because `main` already
 carries the Task 79 launcher and a newer storage implementation. The §7 lifecycle harness of No. 80 is
 implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. Everything is host-verified only:
-installation, removal, partial and repeated operations pass in an isolated root (143 checks), the harness
+installation, removal, partial and repeated operations pass in an isolated root (212 checks), the harness
 passes 28 checks with 1 blocked, the ARM64 Test Build is reproducible, and E-05 has not been executed.
-Report: `82-task72-testbuild-adaptation-report.md`. The branch is not merged and no gate is closed.
+Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `main` in
+`56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review. That merge
+closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
+is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. No other gate is
+closed: B-2, B-5, B-6, B-7 and B-8 remain open, and B-9 is out of scope for E-05, not open:
+reboot and package operations are not part of this window (`analysis/80` §5.1). E-05 is still
+unexecuted, and nothing here is `Target-verified`.

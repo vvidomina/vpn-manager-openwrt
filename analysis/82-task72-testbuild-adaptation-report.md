@@ -446,6 +446,11 @@ same commit, produced byte-identical `root/` trees and the same manifest.
 
 `SOURCE_COMMIT=b9b75c337f656bf2aed77b16d806c0d279a78d9e`, `BUILD_ID=20261207T151557Z-b9b75c3`,
 `VERSION=0.2.0-lifecycle`, `GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`, `LD_FLAGS=-s -w`.
+The three commits are distinct identities: the measured source tree is `b9b75c3`, as the
+`BUILD` record states; `3b16e83` is the tooling head that was reviewed; and `56f385c` is the
+merge commit that made the tooling repository state in `main`. The digests below belong to
+the measured tree, not to a rebuild of the merge commit: a build from any other commit is a
+different artifact, and PF-03 re-verifies the digest on the device.
 `XRAY_BIN` was the Task 78 ARM64 binary: 30 015 648 B,
 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (unchanged, re-verified).
 
