@@ -310,4 +310,8 @@ implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. Every
 installation, removal, partial and repeated operations pass in an isolated root (212 checks), the harness
 passes 28 checks with 1 blocked, the ARM64 Test Build is reproducible, and E-05 has not been executed.
 Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `main` in
-`56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review, and no gate is closed.
+`56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review. That merge
+closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
+is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. No other gate is
+closed: B-2, B-5, B-6, B-7, B-8 and B-9 remain open, E-05 is still unexecuted, and nothing here is
+`Target-verified`.

@@ -27,10 +27,17 @@ The current `main` already contains a useful foundation:
 - LuCI ACL/menu files and a minimal Overview page.
 - Go host/cross-build setup and tests. The build contract currently uses Go 1.27.4, `CGO_ENABLED=0`, and stripped binaries.
 
+**Implemented and merged, but not verified on the target router:** the Test Build
+installer, remover and lifecycle harness — `tools/build-test.sh`, `tools/test-install.sh`,
+`tools/test-remove.sh`, the install manifest and the E-05 harness `cmd/vpmtestctl` — are
+implemented, host-verified and part of `main` (Task 72 merge `56f385c`, source `3b16e83`).
+Their evidence is the host test environment only: no install, removal, lifecycle or harness
+check has run on the AX3000T, and E-05 has not been executed. Host results are not target
+verification.
+
 The following are **not implemented** in current `main` and must not be treated as working features:
 
 - Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`); it is `Integration-verified` on the Linux host only and **not** `Target-verified`. **The current product startup path does not call `ProcessManager.Start()`**: `cmd/vpnmand` registers `xray.NewComponent`, whose `Start` only probes the lock and starts nothing, so no product workflow launches Xray. The lifecycle code exists; the product integration that would use it does not.
-- Test Build installation and removal, and the E-05 harness: implemented, host-verified and merged into `main` (`56f385c`, source `3b16e83`); not `Target-verified`.
 - Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.
@@ -237,7 +244,7 @@ Work:
 - Create test-install/test-remove tooling only when it tests this real package and real file manifest.
 
 **Status (2026-12-07, Task 72 continuation, merged into `main` in `56f385c`, source `3b16e83`):** the parked Test Build, install and removal tooling is adapted to `main` after Task 79. Reused unchanged: `tools/test-install.sh`, `tools/test-remove.sh`, `tools/test-lifecycle.sh`, `tools/lib/common.sh`, `internal/testmanifest`, `packaging/vpnmanager`. Restored: `files/lib/upgrade/keep.d/vpnmanager`. The §7 lifecycle harness of No. 80 is implemented in the existing `cmd/vpmtestctl` on the Task 79 `ProcessManager`; no second launcher, lock, manifest tool or harness was added. `tools/build-test.sh` builds `linux/arm64` with `CGO_ENABLED=0`, stripped, injects the version into `vpnmand`, refuses a layout with symlinks or manifest drift, and refuses to record permissions on a filesystem where `chmod` has no effect.
-**Evidence:** `verified in test environment` on the host only — isolated-root install/remove lifecycle 212 checks passed, harness 28 passed with 1 blocked, complete ten-entry ARM64 Test Build reproducible; `vpnmand` is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` and the pinned Task 78 Xray is recorded in `analysis/82` §13 (B-7 evidence exists; the tested commit is still to be frozen). No router action and no E-05 were performed, and the product still has no call of `ProcessManager.Start()` (B-2). **Not** `Target-verified`; this gate is not met. Report: `analysis/82-task72-testbuild-adaptation-report.md`.
+**Evidence:** `verified in test environment` on the host only — isolated-root install/remove lifecycle 212 checks passed, harness 28 passed with 1 blocked, complete ten-entry ARM64 Test Build reproducible; `vpnmand` measured from source `b9b75c3` (tooling head `3b16e83`, merge `56f385c`) is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6`, and the pinned Task 78 Xray is recorded in `analysis/82` §13 (B-7 evidence exists; the tested commit is still to be frozen). No router action and no E-05 were performed, and the product still has no call of `ProcessManager.Start()` (B-2). **Not** `Target-verified`; this gate is not met. Report: `analysis/82-task72-testbuild-adaptation-report.md`.
 **Exit gate:** Reproducible APK; resolver and dependency checks pass; install/upgrade/remove/sysupgrade tests pass on the target; no missing payload files or orphaned system state.
 
 ### Phase 9 — Release candidate and target acceptance
