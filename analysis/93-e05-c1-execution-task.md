@@ -123,6 +123,10 @@ or DNS loss, unexpected process, unexplained file change).
 
 ## 6. Installation (PF-06 method A)
 
+Method A is the selected method (`analysis/80` §16.2); a manual PF-06 copy is not an
+alternative. The selection still does not authorize an installation: PF-06 runs only in
+the approved window, under the owner approval in §11.
+
 1. Confirm the bundle at `/tmp/e05-pf03-3fde361` (or its replacement) matches §2.
 2. On the router, run `tools/test-install.sh` from the `8d9e0ce` checkout, with
    `VPNM_TEST_SRC` pointing at that directory. Expect exit 0, ten payload files at
