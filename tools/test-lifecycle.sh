@@ -607,7 +607,6 @@ chmod 0755 "$U/statnonzero/stat" "$U/lsnonzero/stat" "$U/lsnonzero/ls" "$U/garba
 # nothing about how a produced value is interpreted.
 ln -s "$REAL_AWK" "$U/lsnonzero/awk"
 ln -s "$REAL_AWK" "$U/garbage/awk"
-ln -s "$REAL_AWK" "$U/lsgarbage/awk"
 
 if [ -n "$REAL_STAT" ]; then
 	stat_out=$(uid_probe "$U/statok" "$T/uid-target" 2>/dev/null) && stat_rc=0 || stat_rc=$?
