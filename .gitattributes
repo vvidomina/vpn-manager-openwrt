@@ -1,0 +1,9 @@
+# Every checkout must produce one artifact identity. tools/build-test.sh hashes
+# its payload into install-manifest.txt and the Go build ID covers the source
+# file contents, so a CRLF checkout would give the same commit a different
+# manifest and different binary SHA-256. Shell scripts are executed by sh on the
+# Linux build host, and files/ and luci/ are Test Build payload.
+*.sh text eol=lf
+*.go text eol=lf
+files/** text eol=lf
+luci/** text eol=lf

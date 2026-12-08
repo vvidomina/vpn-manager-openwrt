@@ -1298,3 +1298,29 @@ Any of the following is FAIL, not “partial success”:
 - APK upgrade does not overwrite `settings.json`;
 - `sysupgrade` preserves data and does not preserve runtime/locks;
 - all unapproved decisions marked `[П]`/`[Т]`/`[О]`.
+## Appendix D. Implementation note (Task No. 72 continuation, 07.12.2026)
+
+This appendix is not part of the specification above: §1–§8 and Appendices A–C are normative text and are
+unchanged. The appendix records where the implementation lives after the Task 72 branch was adapted to
+the current `main`, and which corrections the adaptation required.
+
+- Base: `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (`main` after Task 79). Branch: `task-72-testbuild-adapt`.
+- `tools/test-install.sh`, `tools/test-remove.sh`, `tools/test-lifecycle.sh` and `tools/lib/common.sh` are
+  the Task 72 implementations, extended with the source→target allowlist and re-verified on the host.
+- `files/lib/upgrade/keep.d/vpnmanager` (`/etc/vpnmanager/`) is restored: `main` had lost it while this
+  specification and the Test Build still require it.
+- The lifecycle harness of No. 80 §7 is implemented inside the existing `cmd/vpmtestctl`
+  (`serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5) on the Task 79 `ProcessManager`.
+  There is no second harness, launcher, lock or `/proc` inspection in the test tooling.
+- `tools/build-test.sh` now builds with `-s -w`, injects the version into `vpnmand`, records
+  `GOOS`/`GOARCH`/`CGO_ENABLED` in `BUILD`, refuses a layout containing symlinks, requires
+  `install-manifest.txt` to match `root/` exactly, and refuses to record permissions on a filesystem where
+  `chmod` has no effect.
+- Install manifest modes are authoritative only for a Test Build produced on a Linux filesystem.
+- Status: the tooling is `verified in test environment` on the host only. E-05 on the target router has not
+  been executed, and no gate of No. 23 or No. 80 is satisfied by this appendix. Follow-up of 07.12.2026: `OUT`
+  is validated before any cleanup (exit 9, only `<repo>/build/<name>` or `$TMPDIR/vpm-testbuild/<name>`), and
+  install/remove accept only the exact source→target pairs of the Test Build layout; see No. 82 §4–§5.
+
+- The produced layout has no `etc/logrotate.d/vpnmanager`: section 5.3 lists it as a proposed path and U9-17 keeps the standard `logrotate` as a build dependency, but no rotation file exists while W-15 is open, so the allowlist omits it deliberately. Adding the path means adding the file to the build, not widening the allowlist.
+- Independent audit of 07.12.2026 (Task 83) re-ran every host check and found no code defect; the audit and the pinned ARM64 artifact are recorded in No. 82 section 12.

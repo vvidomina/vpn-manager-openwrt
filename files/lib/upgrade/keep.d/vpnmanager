@@ -1,0 +1,2 @@
+# Keep the daemon's runtime and configuration directory across sysupgrade.
+/etc/vpnmanager/
