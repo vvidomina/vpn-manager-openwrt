@@ -908,8 +908,8 @@ Nothing below is approved by this document; each row is a proposal.
 | Order | Task | Why first | Depends on |
 |---|---|---|---|
 | 1 | *(done in Task 85)* Merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closed B-1 and B-3 and made the window reproducible from `main` | — |
-| 2 | Freeze the E-05 commit and record the artifact pins | B-7 must name the exact tested commit | — |
-| 3 | Owner decisions §16.1, §16.2, §16.5 and §16.7 | The window cannot be scheduled without the form, the install method and the access path | — |
+| 2 | *(done in Task 90)* Freeze the E-05 commit and record the artifact pins | B-7 named the exact tested commit `3fde361` and PF-03 matched it on the device (§5) | — |
+| 3 | Owner decisions §16.1 and §16.7 | Still needed: the split/combined form and the access path. §16.2 (installation) and §16.5 (B-8) were decided and confirmed on 08.12.2026 | — |
 | 4 | The E-05 window itself, in the split C-1/C-2 form | Executes this plan; C-3 stays blocked | 1–3 |
 | 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
 
