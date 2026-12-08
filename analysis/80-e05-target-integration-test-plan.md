@@ -17,7 +17,8 @@ Revision 8 is the Task 93 follow-up: the owner selected PF-06 Method A
 (`tools/test-install.sh` with ordinary `tools/test-remove.sh`), the manual copy is
 no longer an open alternative and remains only as the rejected historical option in
 §16.2, and the plan states that an actual installation still needs the separate
-owner approval inside the approved window. §1.5, §8 and §16.2 carry that wording.
+owner approval inside the approved window. §1.5, §5, §5.1, §8 and §16.2 carry that
+wording.
 No test was executed for any revision.
 **Task:** 80 (E-05 target integration test preparation).
 **Base:** `main` `995ceceeeecf9c72be1b6d0e27750aa2bbf16817`; readiness branch
@@ -201,7 +202,7 @@ start; none is closed by this document.
 
 | ID | Blocker | Consequence | Resolution required |
 |---|---|---|---|
-| **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner still chooses the PF-06 method (§16.2) and either method needs the `vpmtestctl` harness for C-2 |
+| **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner selected PF-06 Method A (`tools/test-install.sh`, §16.2) on 08.12.2026; the selection is not an authorization, and the installation itself still needs the separate approval named in §8 PF-06 and the window decision of §16.7. The `vpmtestctl` harness is still needed for C-2 |
 | **B-2** | No product path starts Xray: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Full `procd → vpnmand → Xray` E-05 is impossible today; D-16 cannot be observed through `vpnmand` | Owner decision (§16.1): run E-05 in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan is written for, or defer the combined test to the phase that adds the start path. The split form never claims C-3 |
 | **B-3** | *(closed)* The E-05 harness is **merged into `main`** as `cmd/vpmtestctl` (`56f385c`, source `3b16e83`): manifest commands plus `serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5. It is host-verified (`PASS=28 FAIL=0 BLOCKED=1`) and was independently reviewed | Protocol and failure tests can invoke `ProcessManager` on the device from `main` | Closed by the Task 85 merge on 07.12.2026. No second harness is needed (§16.3); the `BLOCKED` row still requires the real `/proc` on the device |
 | **B-4** | *(closed)* The 8 000-character limit named in the original Task 80 statement was confirmed by the owner not to apply to `AGENTS.md` | No longer a blocker | Closed by owner decision in the Task 80 correction round; the file is updated in place and no approved rule is removed (§17). The ID is retained, never reused |
@@ -220,7 +221,7 @@ the Task 83 review-time record, and §5 carries the current closure.
 
 | ID | State today | Evidence | Closure condition |
 |---|---|---|---|
-| B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; the owner still chooses the PF-06 method |
+| B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; PF-06 Method A is selected (§16.2), while the installation itself is not authorized by that selection |
 | B-2 | Open by design | `cmd/vpnmand/main.go` on `main`: `xray.Component.Start` only probes the lock | Product architecture task; not required for the split window and not implemented here |
 | B-3 | **Closed**: harness merged in `56f385c` (source `3b16e83`) | `cmd/vpmtestctl`; `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1` | Closed 07.12.2026; the `BLOCKED` row still needs the real `/proc` on the device |
 | B-4 | Closed | §17.2 | — |
@@ -832,7 +833,7 @@ used.
    targets, verifies SHA-256, preserves data on ordinary removal and is
    host-tested, but it installs ten paths (including LuCI) rather than four; a
    manual copy would be minimal and reviewable by hand but leaves no manifest and
-   no tested recovery. Either method still needs the `vpmtestctl` harness for C-2,
+   no tested recovery. Both methods would need the `vpmtestctl` harness for C-2,
    which is copied to `/tmp` and never installed.
 3. **Harness (B-3) — closed.** The §7 contract is `cmd/vpmtestctl` in `main`
    (`56f385c`, source `3b16e83`; `PASS=28 FAIL=0 BLOCKED=1`). It was independently
