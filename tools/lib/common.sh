@@ -141,20 +141,41 @@ require_not_apk_owned() {
 }
 
 # Numeric owner uid of an existing path, or a non-zero status when it cannot be
-# read. OpenWrt 25.12.6 on the AX3000T ships no coreutils/BusyBox `stat`
+# established. OpenWrt 25.12.6 on the AX3000T ships no coreutils/BusyBox `stat`
 # (analysis/80 section 5, B-6), so the platform-native BusyBox `ls -n` output is
-# the fallback; both read the same inode metadata. When neither yields a numeric
-# uid the caller must refuse: ownership is never assumed.
+# the fallback; both read the same inode metadata.
+#
+# A value is accepted only from a command that exited successfully and produced a
+# non-empty numeric uid. Output alone never proves ownership: a failing tool can
+# still print something, so its exit status is checked separately, before the
+# value is accepted. `ls` is captured on its own because the exit status of a
+# pipeline belongs to its last command (`awk`), not to `ls`. When neither method
+# yields a valid uid the caller must refuse: ownership is never assumed.
 owner_uid() {
-	local path uid
+	local path uid status
 	path="$1"
 	uid=""
+	status=1
 	if command -v stat >/dev/null 2>&1; then
 		uid=$(stat -c '%u' "$path" 2>/dev/null)
+		status=$?
 	fi
-	case "$uid" in
-		''|*[!0-9]*) uid=$(ls -lnd "$path" 2>/dev/null | awk '{print $3}') ;;
-	esac
+	if [ "$status" -eq 0 ]; then
+		case "$uid" in
+			''|*[!0-9]*) uid="" ;;
+		esac
+	else
+		uid=""
+	fi
+	if [ -z "$uid" ]; then
+		uid=$(ls -lnd "$path" 2>/dev/null)
+		status=$?
+		if [ "$status" -eq 0 ]; then
+			uid=$(printf '%s\n' "$uid" | awk '{print $3}')
+		else
+			uid=""
+		fi
+	fi
 	case "$uid" in
 		''|*[!0-9]*) return 1 ;;
 	esac
