@@ -602,6 +602,12 @@ printf '#!/bin/sh\necho "-rw-r--r-- 1 0 0 0 Jan 1 00:00 target"\nexit 1\n' > "$U
 printf '#!/bin/sh\necho "not-a-number"\nexit 0\n' > "$U/garbage/stat"
 printf '#!/bin/sh\necho "-rw-r--r-- 1 owner group 0 Jan 1 00:00 target"\nexit 0\n' > "$U/garbage/ls"
 chmod 0755 "$U/statnonzero/stat" "$U/lsnonzero/stat" "$U/lsnonzero/ls" "$U/garbage/stat" "$U/garbage/ls"
+# The shims that must produce a value before it is judged need a working awk.
+# Without it the pipeline fails for a missing tool and the case would prove
+# nothing about how a produced value is interpreted.
+ln -s "$REAL_AWK" "$U/lsnonzero/awk"
+ln -s "$REAL_AWK" "$U/garbage/awk"
+ln -s "$REAL_AWK" "$U/lsgarbage/awk"
 
 if [ -n "$REAL_STAT" ]; then
 	stat_out=$(uid_probe "$U/statok" "$T/uid-target" 2>/dev/null) && stat_rc=0 || stat_rc=$?
