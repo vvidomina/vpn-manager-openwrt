@@ -5,10 +5,10 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-03 (Task 78, Xray build integration) |
+| Date of this revision | 2026-12-07 (Task 84, merge-preparation review; plan revision 7) |
 | Permanent branch | `main` |
-| Baseline `main` | `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1` (Task 77 integration) |
-| Working branch | `task-78-xray-build-integration` |
+| Baseline `main` | `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (Task 79 integration) |
+| Working branch | `task-81-e05-readiness` (readiness documents); `task-72-testbuild-adapt` (Test Build tooling, not merged) |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
@@ -46,16 +46,28 @@ the moment any individual report was written.
 
 ### Not implemented or not verified
 
-- **E-05 — procd lifecycle.** BLOCKED: no procd/OpenWrt in the available
-  environment. `term_timeout 20` is configured but not proven under procd.
-- **Xray runtime.** Launcher, Xray Manager and generated configuration are not
-  implemented. `ObservatoryService` answered on the AMD64 test build only; ARM64
+- **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
+  exists (`80-e05-target-integration-test-plan.md`, revision 6) and is now part of
+  this branch; no router command has run. The plan keeps the procd service
+  lifecycle, harness-level `ProcessManager` and product integration as separate
+  claims, never modifies a pre-existing file, and compares network state in a
+  structural and a dynamic layer where only the fixed allowlist of §13.1 may
+  differ. `term_timeout 20` is configured but not proven under procd.
+- **Xray runtime.** The Xray Manager and single launcher are implemented and
+  merged into `main` (Task 79, merge `995cece`, source `92fd90e`): `Implemented`
+  and `Integration-verified` on the Linux host, `Build-verified` for `aarch64` —
+  but **not** `Target-verified`. Configuration generation, the product launch
+  path that would call `ProcessManager.Start`, and the Observatory client are
+  **not** implemented: `xray.Component.Start` only probes the lock. ARM64
   runtime, execution on the router and end-to-end operation over a real network
-  are not verified (Report 78, stage 2 BLOCKED).
+  are not verified (Report 78, stage 2B accepted for its own seven scenarios
+  only; the procd integration check remains E-05).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
-- **Release lifecycle.** `tools/test-install.sh`, `tools/test-remove.sh` and the
-  shared install manifest do not exist.
+- **Release lifecycle.** The Test Build installer, remover and install manifest
+  exist on `task-72-testbuild-adapt` (`3b16e83`): `Implemented`, host-verified,
+  **not merged** and not `Target-verified`. APK install, remove and upgrade
+  remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
   `xray-core`, `sysupgrade` retention: not tested.
 - **Target operation.** Test Build, procd Integration Test, trial operation,
@@ -76,16 +88,30 @@ procd, Xray, gRPC or routing.
 
 ## 2. Next planned work
 
-1. Decide the Task 78 stage 2 network path (mirrored WSL networking or a
-   TCP-only portproxy with explicit rules) and, if approved, run the ARM64
-   client tests on the AX3000T.
-2. R4 — Xray launcher and Xray Manager, single-instance locking, generated
-   configuration and validation.
+Outstanding work only: finished items are removed rather than kept as context.
+The order is the repository's dependency order, not a schedule.
+
+1. Review and merge `task-72-testbuild-adapt`: it already holds the Test Build
+   (`tools/build-test.sh`, `test-install.sh`, `test-remove.sh`, install
+   manifest) and the §7 harness (`cmd/vpmtestctl`), host-verified and
+   independently reviewed in Task 84, with the complete ten-entry ARM64 Test Build
+   (including the pinned Xray) recorded in
+   `82-task72-testbuild-adaptation-report.md` §13. Until the owner confirms the
+   merge, the E-05 plan can use only tooling from that branch or a manual PF-06
+   installation.
+2. The product launch path: configuration generation (`Build`), `xray run -test`
+   validation (`Validate`) and the apply step that calls
+   `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
+   but no product workflow calls them, so `procd → vpnmand → Xray` does not
+   exist yet.
+3. The procd Integration Test (E-05) in an owner-approved router window, which
+   also carries the device-side preflight. Under the split form recommended in
+   `80-e05-target-integration-test-plan.md` §16.1 it can run **before** item 2 as C-1 plus C-2 evidence; the
+   combined `procd → vpnmand → Xray` claim (C-3) stays blocked until item 2
+   exists. The owner chooses the form.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
-6. `test-install.sh`, `test-remove.sh`, install manifest, Test Build and procd
-   Integration Test.
-7. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
    operation, Release Candidate.
 
 ## 3. Document ownership, type and currency
@@ -96,7 +122,7 @@ than restating its values.
 | Subject | Owner | Notes |
 |---|---|---|
 | Project navigation, status, ownership | `00-README.md` | This file |
-| Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only |
+| Agent operating rules, language, Git, safety | `../AGENTS.md` | Rules only; §2 carries the English-only Go comment rule |
 | Architecture, staged apply, resource ownership | `10-stage2-architecture.md` | State axes summarized here, detailed in 20 |
 | Component contracts and responsibilities | `11-stage2-component-contracts.md` | |
 | ubus API, methods, ACL registry | `12-stage2-ubus-api.md` | Single API/ACL registry; 52 §5–§6 applies it |
@@ -112,7 +138,8 @@ than restating its values.
 | Runtime integration, paths, procd, packaging | `52-runtime-integration-plan.md` | API/ACL application: §5–§6; runtime paths and storage: §9 |
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
-| Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2 BLOCKED |
+| Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 6); not executed; E-05 remains BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -152,6 +179,7 @@ document is current.
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
 | Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75 |
 | Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit) |
+| Verification plan | 80 (E-05 target integration; not executed) |
 | Technical study | 29, 37, 73 |
 | Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
 | Navigation and agent instructions | `../README.md`, this file, `../AGENTS.md` |
@@ -181,6 +209,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
+| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 6; no test executed |
 
 ## 4. Where the constraints are defined
 
@@ -205,7 +234,8 @@ owner:
 
 ## 5. Documentation rules
 
-- Repository-authored content is English (see `AGENTS.md` §2).
+- Repository-authored content is English (see `AGENTS.md` §2, including the
+  English-only Go comment rule under "Code and comment language").
 - Reports keep their execution-time state and must not be read as current
   status.
 - Document type and currency are recorded independently (§3).

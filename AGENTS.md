@@ -78,6 +78,20 @@ in the repository is repository content and follows the English rule above.
 Product localization follows the product's explicit model; documentation work
 must not change runtime UI strings.
 
+### Code and comment language
+
+All Go source code comments, including inline comments, doc comments and
+exported API documentation, must be written in English. Russian comments in Go
+files are prohibited.
+
+Keep identifiers, log messages, error messages, test names and other
+repository-authored technical text in English, except for explicitly approved
+localized UI strings or user-facing content.
+
+When modifying existing Go files, do not introduce Russian comments. Convert any
+Russian comments touched by the change to English. Do not perform unrelated mass
+rewrites solely to change comment language.
+
 ## 3. Source of truth and conflict resolution
 
 Resolve contradictions in this order:
@@ -272,8 +286,12 @@ the pushed result.
   automatically after the task ends.
 - Never force push, force delete, rewrite history, bypass branch protection, or
   use a `reset` that loses user changes. Never delete `main`, tags or commits.
-- The `task-72-lifecycle-implementation` branch and its protection rules are
-  untouchable. The preserved Task 76 branch and the Task 77 branch must not be
-  deleted or rewritten without separate owner authorization.
+- `task-72-lifecycle-implementation` is an obsolete historical prototype source
+  branch, not a development base: its protection has been removed, it is pending
+  deletion after separate owner authorization, and nothing may be taken from it.
+  Any remaining work comes from accepted current-`main` code or the reviewed
+  adaptation branch `task-72-testbuild-adapt`. The preserved Task 76 branch and
+  the Task 77 branch must not be deleted or rewritten without separate owner
+  authorization.
 - When the owner confirms a merge, merge with history preserved (`--no-ff`), push
   `main`, and verify that local and remote `main` match.
