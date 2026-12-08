@@ -5,7 +5,7 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 7) |
+| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 8) |
 | Permanent branch | `main` |
 | Baseline `main` | `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges) |
 | Working branch | `task-86-doc-reconcile` (post-merge documentation; not merged) |
@@ -47,7 +47,7 @@ the moment any individual report was written.
 ### Not implemented or not verified
 
 - **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
-  exists (`80-e05-target-integration-test-plan.md`, revision 7) and is merged
+  exists (`80-e05-target-integration-test-plan.md`, revision 8) and is merged
   into `main` (`77f72d8`, source `cb435ce`); no router command has run. The plan keeps the procd service
   lifecycle, harness-level `ProcessManager` and product integration as separate
   claims, never modifies a pre-existing file, and compares network state in a
@@ -91,22 +91,24 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. The owner decisions that gate the E-05 window: the split or combined form
-   (`80-e05-target-integration-test-plan.md` §16.1), the installation method
-   (§16.2), confirmation that no active VPN or access path is disturbed (§16.5),
-   and the window with an alternative access path (§16.7). The plan and the
-   Test Build tooling are merged into `main` (`77f72d8`/`cb435ce` and
-   `56f385c`/`3b16e83`), so nothing else is needed to schedule the window.
+1. The owner decision that gates the E-05 window: the window itself, with an
+   alternative access path (`80-e05-target-integration-test-plan.md` §16.7). The
+   split form (§16.1) was approved on 08.12.2026, the installation method
+   (§16.2) and the confirmation that no active VPN or access path is disturbed
+   (§16.5) were decided earlier, and the plan and the Test Build tooling are
+   merged into `main` (`77f72d8`/`cb435ce` and `56f385c`/`3b16e83`), so nothing
+   else is needed to schedule the window.
 2. The product launch path: configuration generation (`Build`), `xray run -test`
    validation (`Validate`) and the apply step that calls
    `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
    but no product workflow calls them, so `procd → vpnmand → Xray` does not
    exist yet.
 3. The procd Integration Test (E-05) in an owner-approved router window, which
-   also carries the device-side preflight. Under the split form recommended in
-   `80-e05-target-integration-test-plan.md` §16.1 it can run **before** item 2 as C-1 plus C-2 evidence; the
-   combined `procd → vpnmand → Xray` claim (C-3) stays blocked until item 2
-   exists. The owner chooses the form.
+   also carries the device-side preflight. Under the approved split form
+   (`80-e05-target-integration-test-plan.md` §16.1) it runs **before** item 2 as
+   two separate stages, C-1 and C-2; C-1 is prepared in
+   `analysis/93-e05-c1-execution-task.md`. The combined `procd → vpnmand → Xray`
+   claim (C-3) stays blocked until item 2 exists.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
 6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
@@ -137,7 +139,7 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 7); merged into `main`; not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 8); merged into `main`; not executed; E-05 remains BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -207,7 +209,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 7; merged into `main`; no test executed |
+| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 8; merged into `main`; no test executed |
 
 ## 4. Where the constraints are defined
 

@@ -3,16 +3,22 @@
 **Status:** plan only — **not executed**. No router command, installation, service
 action or configuration change was performed while preparing this document.
 **Date:** 2026-12-07.
-**Revision:** 7 — merge preparation. Revision 6 was the readiness audit, revision 5
-the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79 is merged
-into `main`), corrected the stale blocker text for B-1, B-3, B-6 and B-7 against
-the current repository state, recorded the evidence level of every blocker,
+**Revision:** 8 — PF-06 method consistency. Revision 6 was the readiness audit,
+revision 5 the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79
+is merged into `main`), corrected the stale blocker text for B-1, B-3, B-6 and B-7
+against the current repository state, recorded the evidence level of every blocker,
 aligned PF-06 and RB-03 with the Test Build scripts, and stated a recommendation
 for the owner decision in §16 without making that decision.
 Revision 7 is the Task 84 review before merge: it corrects the pinned `vpnmand`
 digest and the tooling commit (`3b16e83`), states that both PF-06 methods need the
 `vpmtestctl` harness and that a manual copy leaves no manifest for removal, and
 records the LF-checkout requirement for the artifact identity (`analysis/82` §13).
+Revision 8 is the Task 93 follow-up: the owner selected PF-06 Method A
+(`tools/test-install.sh` with ordinary `tools/test-remove.sh`), the manual copy is
+no longer an open alternative and remains only as the rejected historical option in
+§16.2, and the plan states that an actual installation still needs the separate
+owner approval inside the approved window. §1.5, §5, §5.1, §8 and §16.2 carry that
+wording.
 No test was executed for any revision.
 **Task:** 80 (E-05 target integration test preparation).
 **Base:** `main` `995ceceeeecf9c72be1b6d0e27750aa2bbf16817`; readiness branch
@@ -86,7 +92,7 @@ supports, and a PASS raises only that claim.
 
 | Claim | What a PASS means | Tests | Status today |
 |---|---|---|---|
-| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 installation — manual, or `tools/test-install.sh` from `main` (§16.2) |
+| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 Method A — `tools/test-install.sh` from `main`, with ordinary `tools/test-remove.sh` for removal (§16.2); the manual copy is a rejected historical option, not an alternative, and the installation itself still needs the separate owner approval |
 | **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by test tooling | P-01…P-07, L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Harness-level only** (§7); the harness is `cmd/vpmtestctl` in `main` (`56f385c`, source `3b16e83`), host-verified. Its foreign-Xray case stays `BLOCKED` until target `/proc` verification |
 | **C-3 — product integration** | The complete `procd → vpnmand → Xray` path | O-07 (product variant), L-03, L-11 (product variant) | **BLOCKED (B-2)** — no product code path calls `ProcessManager.Start()` |
 
@@ -196,8 +202,8 @@ start; none is closed by this document.
 
 | ID | Blocker | Consequence | Resolution required |
 |---|---|---|---|
-| **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner still chooses the PF-06 method (§16.2) and either method needs the `vpmtestctl` harness for C-2 |
-| **B-2** | No product path starts Xray: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Full `procd → vpnmand → Xray` E-05 is impossible today; D-16 cannot be observed through `vpnmand` | Owner decision (§16.1): run E-05 in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan is written for, or defer the combined test to the phase that adds the start path. The split form never claims C-3 |
+| **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner selected PF-06 Method A (`tools/test-install.sh`, §16.2) on 08.12.2026; the selection is not an authorization, and the installation itself still needs the separate approval named in §8 PF-06 and the window decision of §16.7. The `vpmtestctl` harness is still needed for C-2 |
+| **B-2** | No product path starts Xray: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Full `procd → vpnmand → Xray` E-05 is impossible today; D-16 cannot be observed through `vpnmand` | Owner decision (§16.1), approved on 08.12.2026: E-05 runs in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan is written for. The combined test stays deferred to the phase that adds the start path, and the split form never claims C-3 |
 | **B-3** | *(closed)* The E-05 harness is **merged into `main`** as `cmd/vpmtestctl` (`56f385c`, source `3b16e83`): manifest commands plus `serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5. It is host-verified (`PASS=28 FAIL=0 BLOCKED=1`) and was independently reviewed | Protocol and failure tests can invoke `ProcessManager` on the device from `main` | Closed by the Task 85 merge on 07.12.2026. No second harness is needed (§16.3); the `BLOCKED` row still requires the real `/proc` on the device |
 | **B-4** | *(closed)* The 8 000-character limit named in the original Task 80 statement was confirmed by the owner not to apply to `AGENTS.md` | No longer a blocker | Closed by owner decision in the Task 80 correction round; the file is updated in place and no approved rule is removed (§17). The ID is retained, never reused |
 | **B-5** | The router was not inspected in Task 80 (no SSH permitted) | Current service, package, VPN and network state are unknown | PF-01…PF-05 in the approved window |
@@ -215,7 +221,7 @@ the Task 83 review-time record, and §5 carries the current closure.
 
 | ID | State today | Evidence | Closure condition |
 |---|---|---|---|
-| B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; the owner still chooses the PF-06 method |
+| B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; PF-06 Method A is selected (§16.2), while the installation itself is not authorized by that selection |
 | B-2 | Open by design | `cmd/vpnmand/main.go` on `main`: `xray.Component.Start` only probes the lock | Product architecture task; not required for the split window and not implemented here |
 | B-3 | **Closed**: harness merged in `56f385c` (source `3b16e83`) | `cmd/vpmtestctl`; `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1` | Closed 07.12.2026; the `BLOCKED` row still needs the real `/proc` on the device |
 | B-4 | Closed | §17.2 | — |
@@ -414,7 +420,7 @@ must be recorded as test tooling, not product.
 | E05-PF-03 | Artifact identity | `sha256sum` of ARM64 Xray, `vpnmand`, the harness, client configs, payload | Xray matches `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` (re-verified, not assumed); `vpnmand` is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6` and `vpmtestctl` is 3 211 424 B with SHA-256 `192ce0f671fd23705c6bccaa6cc427f505bf6727918d61180b562466ae9a0697`, both measured from the source tree of `b9b75c3` at tooling head `3b16e83`, in an LF checkout and byte-identical across two builds (`analysis/82` §13), and reproducible from `main` after `56f385c`; every other hash, including each of the ten manifest entries, equals the one recorded at build time. A digest taken from a CRLF checkout differs and **stops** the window rather than being accepted | Hash list, manifest and build log |
 | E05-PF-04 | Absence of engine and lock | `ps`; `lockprobe /var/run/vpn-manager/xray.lock`; `netstat -ltnup` | No Xray process; lock free; no test port in use | Output |
 | E05-PF-05 | Service, package and VPN inventory (**M-07**) | All read-only: `ubus call service list`; `ubus call service list '{"name":"vpnmanager"}'`; `ls -l /etc/rc.d`; `ls -ld /etc/vpnmanager`; `apk info -W /usr/bin/xray`; `apk info -e xray-core`; `ps w`; `pgrep -f 'xray'`; `ip route show default`; `cat /etc/config/network` | Output recorded verbatim and **explicitly enumerated**: no `vpnmanager` service instance; no `vpnmand` process; no `xray` process; no `/etc/rc.d/` link for this service unless this window created it; `/usr/bin/xray` either unowned or owned by a foreign package. **Any** of the following **aborts before installation or modification**: a pre-existing `vpnmanager` service or `vpnmand` process; a pre-existing `xray` process; a lock file held by a live process; an unexpected entry under a shared runtime path; an active third-party VPN or tunnel in the default path; a foreign owner of `/usr/bin/xray`. The router is never assumed clean or unused | `baseline/service-inventory.txt`, `baseline/proc-inventory.txt`; an explicit `abort`/`proceed` decision line with its reason |
-| E05-PF-06 | Test-build installation (**separate approval**) | **One approved method, chosen by the owner (§16.2).** (a) `tools/build-test.sh` on the tested commit, then `tools/test-install.sh`: it installs only the ten allowlisted targets, records `/etc/vpnmanager-test/manifest.json`, sets 0755/0644, creates no `/etc/rc.d` link, starts nothing and refuses (`exit 4`) if a target already exists without a manifest; LuCI files are installed as well and are harmless for E-05. (b) A manual copy of exactly `/usr/sbin/vpnmand`, `/usr/bin/xray`, `/etc/init.d/vpnmanager` and `/usr/share/vpnmanager/defaults/settings.json`, after recording `ls -l` of each path and aborting if it exists. **Both methods also need the §7 harness**, because C-2 runs through it: `vpmtestctl` is built from the tooling commit and copied **only** to `/tmp/e05-<token>/vpmtestctl`, never installed under `/usr`, and its size and SHA-256 are recorded with the other artifacts. Only method (a) creates `/etc/vpnmanager-test/manifest.json`; method (b) creates no manifest, so `tools/test-remove.sh` cannot be used with it and RB-03 removes the recorded manual list by exact path. Both methods verify every SHA-256 after the copy | Every target was absent before, or is listed in the Test Build manifest with a matching SHA; only allowlisted paths are created; modes as §6.1 and `analysis/71` §5; **nothing is backed up, moved or overwritten** — a pre-existing unmanaged target aborts before the copy and is reported, not repaired. The remover is **never** run with `--all` while `/etc/vpnmanager` pre-existed (RB-03) | Manifest or `/etc/vpnmanager-test/manifest.json` with path, mode, owner, SHA-256 and pre-existing `no` for every line; for method (b) the recorded four-path copy list and the harness digest |
+| E05-PF-06 | Test-build installation (**separate approval**) | **Method A is selected (§16.2); method (b) is recorded only as the rejected historical option, not an open choice.** (a) `tools/build-test.sh` on the tested commit, then `tools/test-install.sh`: it installs only the ten allowlisted targets, records `/etc/vpnmanager-test/manifest.json`, sets 0755/0644, creates no `/etc/rc.d` link, starts nothing and refuses (`exit 4`) if a target already exists without a manifest; LuCI files are installed as well and are harmless for E-05. (b) A manual copy of exactly `/usr/sbin/vpnmand`, `/usr/bin/xray`, `/etc/init.d/vpnmanager` and `/usr/share/vpnmanager/defaults/settings.json`, after recording `ls -l` of each path and aborting if it exists. **Both methods also need the §7 harness**, because C-2 runs through it: `vpmtestctl` is built from the tooling commit and copied **only** to `/tmp/e05-<token>/vpmtestctl`, never installed under `/usr`, and its size and SHA-256 are recorded with the other artifacts. Only method (a) creates `/etc/vpnmanager-test/manifest.json`; method (b) creates no manifest, so `tools/test-remove.sh` cannot be used with it and RB-03 removes the recorded manual list by exact path. Both methods verify every SHA-256 after the copy | Every target was absent before, or is listed in the Test Build manifest with a matching SHA; only allowlisted paths are created; modes as §6.1 and `analysis/71` §5; **nothing is backed up, moved or overwritten** — a pre-existing unmanaged target aborts before the copy and is reported, not repaired. The remover is **never** run with `--all` while `/etc/vpnmanager` pre-existed (RB-03) | Manifest or `/etc/vpnmanager-test/manifest.json` with path, mode, owner, SHA-256 and pre-existing `no` for every line; for method (b) the recorded four-path copy list and the harness digest |
 | E05-PF-07 | WSL2 helper preflight | `tools/xray/preflight-wsl.sh`; `tools/xray/stage2b/wsl-side.sh preflight`; `wsl-side.sh status` | Address printed and reachable from router; payload 1 048 576 bytes with SHA-256 `12d9e67b4f0b0852b2fb420a26018649ffce47bd4da3712ff882cd93754e0f92`; no scenario unit or port active | Output; address re-checked per scenario |
 | E05-PF-08 | Monitor | `wsl-side.sh monitor-start`; read `monitor.status` | `state=ok`, `reason=none`, fresh control cycle, no reboot sentinel | `monitor.status`, `monitor.log` |
 
@@ -630,12 +636,12 @@ verified. A failed preflight ends the window before any change.
 |---|---|---|
 | E05-RB-01 | Stop the harness-owned Xray first (§9.4), then the service if it was started: `/etc/init.d/vpnmanager stop`; wait up to 25 s; verify no `vpnmand`, no lock holder, and that no Xray remains anywhere | Service stopped; no `vpnmand`; lock free; the runtime configuration of this run gone. **No Xray expectation is attached to the service stop:** the service never started an Xray (§11.1), so its `stop` is not evidence about Xray — a surviving Xray would be a harness or manual process and is handled by the harness/probe steps, not by procd |
 | E05-RB-02 | Stop WSL2 helpers and monitor: `wsl-side.sh stop <token> <scenario> <port>`; `monitor-stop`; verify units, cgroups, listeners and helpers absent | Clean WSL2 side |
-| E05-RB-03 | Remove test-created state exactly and preserve everything pre-existing (**M-01**). Read `baseline/runtime-inventory.txt`. (1) Delete by exact path only the files PF-06 recorded — the Test Build manifest entries, or the manual copy list when method (b) was used — **and** the runtime files created by this run, each matched against the inventory first. (2) Remove `/tmp/e05-<token>/`, created by this window. (3) For `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager`: remove a directory **only** if it was absent in the inventory, was created by this run and is empty; otherwise leave the directory and remove nothing but the named test files. (4) **Restore nothing:** this plan never modifies a pre-existing file, so no backup or restore step exists. If a post-test SHA-256 of a pre-existing file differs from the inventory, record it as an unexplained structural change (§13.3), stop and do not repair it. (5) Do **not** use `rm -rf`, `find -delete`, globs or `rm -f DIR/*` on any shared directory. (6) On any unknown or unexpected entry: stop, preserve, record, report | Every manifest path and every test-created runtime file is gone; every pre-existing entry still exists with its recorded SHA-256; every pre-existing directory not created by this run still exists; **no pre-existing, unknown or active-state file was removed**; any unexpected entry is listed as `preserved` with its reason; the post-cleanup inventory equals the pre-test inventory for every path the test did not own. **Evidence:** pre- and post-`runtime-inventory.txt` diff; a removal log naming each exact path with the inventory entry that justified it; a post-test re-hash of every pre-existing file compared with its inventory value; `recovery.log` |
+| E05-RB-03 | Remove test-created state exactly and preserve everything pre-existing (**M-01**). Read `baseline/runtime-inventory.txt`. (1) Delete by exact path only the files PF-06 recorded — the Test Build manifest entries — **and** the runtime files created by this run, each matched against the inventory first. (2) Remove `/tmp/e05-<token>/`, created by this window. (3) For `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager`: remove a directory **only** if it was absent in the inventory, was created by this run and is empty; otherwise leave the directory and remove nothing but the named test files. (4) **Restore nothing:** this plan never modifies a pre-existing file, so no backup or restore step exists. If a post-test SHA-256 of a pre-existing file differs from the inventory, record it as an unexplained structural change (§13.3), stop and do not repair it. (5) Do **not** use `rm -rf`, `find -delete`, globs or `rm -f DIR/*` on any shared directory. (6) On any unknown or unexpected entry: stop, preserve, record, report | Every manifest path and every test-created runtime file is gone; every pre-existing entry still exists with its recorded SHA-256; every pre-existing directory not created by this run still exists; **no pre-existing, unknown or active-state file was removed**; any unexpected entry is listed as `preserved` with its reason; the post-cleanup inventory equals the pre-test inventory for every path the test did not own. **Evidence:** pre- and post-`runtime-inventory.txt` diff; a removal log naming each exact path with the inventory entry that justified it; a post-test re-hash of every pre-existing file compared with its inventory value; `recovery.log` |
 | E05-RB-04 | Verify network state in **two layers** against the baseline (**M-04**). Repeat the full PF-01 capture verbatim: `nft list ruleset` complete text → `baseline/nft-after.txt`; `ip -details addr show`; `ip rule show`; `ip route show table all`; `cat /etc/resolv.conf`; `ubus call service list`; `ubus call network.interface dump`; `netstat -ltnup`; `free`; `df -h /tmp /overlay`; `boot_id` | **Layer A (structural) passes:** every table, chain, hook, priority, policy, rule, interface, address, link flag, route, `ip rule`, resolver entry and configuration key is identical; **no** layer-A difference remains. **Layer B (dynamic) reported:** only the fields explicitly listed in §13.1 may differ — nftables packet/byte counters, `valid_lft`/`preferred_lft`, route `expires`, ubus `uptime`/`statistics`, service `pid`/`uptime` — and each difference is attributed to its listed field. **Diagnostic-only captures of §13.2** (`netstat -ltnup`, `free`, the `df -h` usage figures) are retained and reviewed separately; they create **no** dynamic exception, are not layer-B fields and cannot authorize a difference. `boot_id` unchanged; no `vpnmand`, no lock holder, no test listener. **A correct run must not fail because a counter or a PID moved, and normalization must not be able to hide a structural change.** Each remaining difference is classified per §13.3. **Evidence:** the full unmodified before/after files, the unmodified raw `diff -u` output, the normalized layer-A files and their diff, and `baseline/README.txt` naming each layer-B field and each structural verdict |
 | E05-RB-05 | Write the recovery report: every step's status, residue found, verdict `ok` or `incomplete:<steps>` | Report exists even if a step failed; unconfirmed items are named, not hidden |
 
-**Tooling note (Task 83).** If PF-06 used `tools/test-install.sh`, rollback uses
-`tools/test-remove.sh` in its ordinary mode: it removes only payload whose
+**Tooling note (Task 83, updated in revision 8).** PF-06 uses
+`tools/test-install.sh`, so rollback uses `tools/test-remove.sh` in its ordinary mode: it removes only payload whose
 SHA-256 still matches and leaves `/etc/vpnmanager`, logs and runtime files in
 place. `tools/test-remove.sh --all` is **not** an RB-03 step, because it deletes
 the six managed roots including `/etc/vpnmanager`; it is permitted only when
@@ -799,28 +805,36 @@ used.
 
 ## 16. Open questions and approval gates
 
-1. **Combined E-05 vs split E-05 (B-2) — recommendation: split (a).** Approve
-   either:
+1. **Combined E-05 vs split E-05 (B-2) — decided: split (a), approved by the
+   owner on 08.12.2026.** C-1 and C-2 are separate verification stages, and C-3
+   stays deferred until the product launch path exists. Options considered:
    - (a) split window: harness-level `ProcessManager` verification plus
      procd-level `vpnmand` verification, with the combined
      `vpnmand → Xray` path deferred to the phase that adds a start entry point;
    - (b) postpone E-05 until that phase exists.
-   The plan is written for (a). Trade-offs: **(a)** opens the window now and
-   gives C-1 and C-2 evidence for the singleton, lock, orphan refusal, startup
-   window, stop escalation and the D-16 code path, but it never observes
+   The plan was written for (a) and now follows the approved decision.
+   Trade-offs, kept as the rationale for the choice: **(a)** opens the window
+   now and gives C-1 and C-2 evidence for the singleton, lock, orphan refusal,
+   startup window, stop escalation and the D-16 code path, but it never observes
    `procd → vpnmand → Xray` and cannot raise the product integration claim;
    **(b)** produces one combined result later, at the cost of keeping E-05
    BLOCKED through the whole product-launch task and of a larger, riskier
-   window. **The owner chooses the form; this document does not.**
-2. **Installation (B-1) — recommendation: the Test Build tooling.** Use
-   `tools/test-install.sh` and `tools/test-remove.sh`, now in `main` (`56f385c`,
-   source `3b16e83`), or approve the manual PF-06 file installation.
-   Trade-off: the tooling records a manifest, refuses unmanaged targets, verifies
-   SHA-256, preserves data on ordinary removal and is host-tested, but it installs
-   ten paths (including LuCI) rather than four; the manual copy is minimal and
-   reviewable by hand but leaves no manifest and no tested recovery. Either
-   method still needs the `vpmtestctl` harness for C-2, which is copied to `/tmp`
-   and never installed. **Owner decision.**
+   window. The split does not widen either stage: C-2 and C-3 keep the scope in
+   §1.5, and `analysis/93-e05-c1-execution-task.md` states the C-1 steps.
+2. **Installation (B-1) — decided: PF-06 Method A, the Test Build tooling.**
+   The selected method is `tools/test-install.sh` for installation and ordinary
+   `tools/test-remove.sh` for removal; both are in `main` (`56f385c`, source
+   `3b16e83`). The manual PF-06 copy is **not** a pending alternative and is not
+   offered as a choice: it remains here only as the rejected historical option
+   described below. The selection is a method decision, not an installation
+   authorization — PF-06 still runs solely inside an owner-approved test window,
+   under the separate installation approval §6.1 names.
+   Trade-off that decided it: the tooling records a manifest, refuses unmanaged
+   targets, verifies SHA-256, preserves data on ordinary removal and is
+   host-tested, but it installs ten paths (including LuCI) rather than four; a
+   manual copy would be minimal and reviewable by hand but leaves no manifest and
+   no tested recovery. Both methods would need the `vpmtestctl` harness for C-2,
+   which is copied to `/tmp` and never installed.
 3. **Harness (B-3) — closed.** The §7 contract is `cmd/vpmtestctl` in `main`
    (`56f385c`, source `3b16e83`; `PASS=28 FAIL=0 BLOCKED=1`). It was independently
    reviewed and merged in Task 85, so no second harness is needed; a new one would
@@ -908,14 +922,15 @@ Nothing below is approved by this document; each row is a proposal.
 | Order | Task | Why first | Depends on |
 |---|---|---|---|
 | 1 | *(done in Task 85)* Merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closed B-1 and B-3 and made the window reproducible from `main` | — |
-| 2 | Freeze the E-05 commit and record the artifact pins | B-7 must name the exact tested commit | — |
-| 3 | Owner decisions §16.1, §16.2, §16.5 and §16.7 | The window cannot be scheduled without the form, the install method and the access path | — |
+| 2 | *(done in Task 90)* Freeze the E-05 commit and record the artifact pins | B-7 named the exact tested commit `3fde361` and PF-03 matched it on the device (§5) | — |
+| 3 | Owner decision §16.7 | Still needed: the access path only. §16.1 (split form) was approved on 08.12.2026; §16.2 (installation) and §16.5 (B-8) were decided and confirmed earlier | — |
 | 4 | The E-05 window itself, in the split C-1/C-2 form | Executes this plan; C-3 stays blocked | 1–3 |
 | 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
 
 Still requiring owner approval: the E-05 window
-and its date; the installation method; the split/combined choice; and the
-alternative access path. **Owner confirmation that no active VPN or affected path
+and its date, and the alternative access path (§16.7). The split form (§16.1) was
+approved on 08.12.2026; the installation method (§16.2) and the B-8 confirmation
+(§16.5) were decided earlier. **Owner confirmation that no active VPN or affected path
 is disturbed was received on 08.12.2026** and is recorded in §§5, 5.1 and 16, so it
 is no longer outstanding. PF-05 still captures the target state at the start of the
 actually approved window, and an unexpected active VPN/tunnel or an SSH path that
