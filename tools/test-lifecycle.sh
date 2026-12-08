@@ -580,5 +580,50 @@ case "$statfail_out" in ''|*[!0-9]*) statfail_rc=1 ;; esac
 expect "owner lookup fails when stat and ls both fail" 1 uid_probe "$U/lsfail" "$T/uid-target"
 expect "owner lookup fails on a non-numeric owner" 1 uid_probe "$U/lsgarbage" "$T/uid-target"
 
+# A value is accepted only from a command that exited successfully. Each shim
+# below prints a plausible value and then chooses its own exit status, so code
+# that accepts output without checking the status is distinguishable from code
+# that checks both: a failing shim prints a uid that differs from the value the
+# fallback returns.
+REAL_STAT=$(command -v stat 2>/dev/null) || REAL_STAT=""
+host_uid=$(cat "$T/host-uid")
+mkdir -p "$U/statok" "$U/statnonzero" "$U/lsnonzero" "$U/garbage"
+[ -z "$REAL_STAT" ] || ln -s "$REAL_STAT" "$U/statok/stat"
+ln -s "$REAL_AWK" "$U/statok/awk"
+ln -s "$REAL_LS" "$U/statnonzero/ls"
+ln -s "$REAL_AWK" "$U/statnonzero/awk"
+# Numeric output, non-zero exit: stat reports uid 0 and fails, so the fallback
+# value (the real owner of the fixture) must win.
+printf '#!/bin/sh\necho 0\nexit 1\n' > "$U/statnonzero/stat"
+# Numeric output, non-zero exit from ls, with no usable stat.
+printf '#!/bin/sh\nexit 1\n' > "$U/lsnonzero/stat"
+printf '#!/bin/sh\necho "-rw-r--r-- 1 0 0 0 Jan 1 00:00 target"\nexit 1\n' > "$U/lsnonzero/ls"
+# Both commands succeed but neither prints a numeric uid.
+printf '#!/bin/sh\necho "not-a-number"\nexit 0\n' > "$U/garbage/stat"
+printf '#!/bin/sh\necho "-rw-r--r-- 1 owner group 0 Jan 1 00:00 target"\nexit 0\n' > "$U/garbage/ls"
+chmod 0755 "$U/statnonzero/stat" "$U/lsnonzero/stat" "$U/lsnonzero/ls" "$U/garbage/stat" "$U/garbage/ls"
+# The shims that must produce a value before it is judged need a working awk.
+# Without it the pipeline fails for a missing tool and the case would prove
+# nothing about how a produced value is interpreted.
+ln -s "$REAL_AWK" "$U/lsnonzero/awk"
+ln -s "$REAL_AWK" "$U/garbage/awk"
+
+if [ -n "$REAL_STAT" ]; then
+	stat_out=$(uid_probe "$U/statok" "$T/uid-target" 2>/dev/null) && stat_rc=0 || stat_rc=$?
+	case "$stat_out" in ''|*[!0-9]*) stat_rc=1 ;; esac
+	[ "$stat_rc" -eq 0 ] && [ "$stat_out" = "$host_uid" ] && ok "owner uid read from a successful stat" || bad "owner uid not read from a successful stat (rc=$stat_rc, value=$stat_out)"
+else
+	blocked "stat-path case: host has no stat"
+fi
+
+rejstat_out=$(uid_probe "$U/statnonzero" "$T/uid-target" 2>/dev/null) && rejstat_rc=0 || rejstat_rc=$?
+case "$rejstat_out" in ''|*[!0-9]*) rejstat_rc=1 ;; esac
+[ "$rejstat_rc" -eq 0 ] && [ "$rejstat_out" = "$host_uid" ] && ok "uid printed by a failing stat is rejected and ls -n is used" || bad "failing stat output was not rejected (rc=$rejstat_rc, value=$rejstat_out)"
+
+rejls_out=$(uid_probe "$U/lsnonzero" "$T/uid-target" 2>/dev/null) && rejls_rc=0 || rejls_rc=$?
+[ "$rejls_rc" -ne 0 ] && ok "uid printed by a failing ls is rejected" || bad "failing ls output was accepted (value=$rejls_out)"
+
+expect "non-numeric uid from successful commands fails" 1 uid_probe "$U/garbage" "$T/uid-target"
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]
