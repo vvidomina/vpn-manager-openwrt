@@ -397,5 +397,44 @@ else
 	blocked "перепроверка родителей payload после остановки сервиса (нет symlink)"
 fi
 
+# 10. Permission steps are part of the contract: a failed chmod on the manifest
+# directory or on the temporary manifest must stop the installation before any
+# payload is written and must not leave a manifest behind. The shim fails only
+# the requested step and delegates every other chmod, so the checks need neither
+# root privileges nor host-specific permission quirks.
+REAL_CHMOD=$(command -v chmod)
+mkdir -p "$T/chmod-shim"
+cat > "$T/chmod-shim/chmod" <<'SHIM'
+#!/bin/sh
+case "${CHMOD_SHIM_FAIL:-}" in
+	dir) [ "$1" = "0700" ] && case "$2" in */etc/vpnmanager-test) exit 1 ;; esac ;;
+	tmp) [ "$1" = "0600" ] && case "$2" in *.tmp.*) exit 1 ;; esac ;;
+esac
+exec "$CHMOD_SHIM_REAL" "$@"
+SHIM
+chmod 0755 "$T/chmod-shim/chmod"
+run_install_shim() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CHMOD_SHIM_FAIL="$1" CHMOD_SHIM_REAL="$REAL_CHMOD" PATH="$T/chmod-shim:$PATH" "$SHELL_BIN" tools/test-install.sh; }
+assert_mode() { if [ -e "$R$1" ] && [ "$(stat -c '%a' "$R$1" 2>/dev/null || stat -f '%Lp' "$R$1")" = "$2" ]; then ok "$3"; else bad "$3"; fi; }
+
+install_ok "chmod baseline"
+assert_mode /etc/vpnmanager-test 700 "manifest directory is 0700"
+assert_mode /etc/vpnmanager-test/manifest.json 600 "manifest is 0600"
+expect "cleanup after chmod baseline" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after chmod baseline"
+
+expect "install stops when the manifest directory mode fails" 8 run_install_shim dir
+assert_absent /etc/vpnmanager-test "created manifest directory removed after 0700 failure"
+assert_roots_absent "no state after 0700 failure"
+
+expect "install stops when the manifest file mode fails" 8 run_install_shim tmp
+assert_present /etc/vpnmanager-test "manifest directory kept after 0600 failure"
+assert_absent /etc/vpnmanager-test/manifest.json "no manifest after 0600 failure"
+find "$R/etc/vpnmanager-test" -name '*.tmp.*' -print | grep -q . && bad "partial manifest file left after 0600 failure" || ok "no partial manifest file after 0600 failure"
+assert_absent /usr/sbin/vpnmand "no payload after 0600 failure"
+
+install_ok "install after permission failures"
+expect "cleanup after permission failures" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after permission failures"
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]
