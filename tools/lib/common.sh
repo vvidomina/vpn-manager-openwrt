@@ -140,6 +140,44 @@ require_not_apk_owned() {
 	[ "$rc" -eq 1 ] || fail 4 "файл принадлежит APK или ownership неизвестен: $1"
 }
 
+# Numeric owner uid of an existing path, or a non-zero status when it cannot be
+# read. OpenWrt 25.12.6 on the AX3000T ships no coreutils/BusyBox `stat`
+# (analysis/80 section 5, B-6), so the platform-native BusyBox `ls -n` output is
+# the fallback; both read the same inode metadata. When neither yields a numeric
+# uid the caller must refuse: ownership is never assumed.
+owner_uid() {
+	local path uid
+	path="$1"
+	uid=""
+	if command -v stat >/dev/null 2>&1; then
+		uid=$(stat -c '%u' "$path" 2>/dev/null)
+	fi
+	case "$uid" in
+		''|*[!0-9]*) uid=$(ls -lnd "$path" 2>/dev/null | awk '{print $3}') ;;
+	esac
+	case "$uid" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	printf '%s\n' "$uid"
+}
+
+# Owner uid of a managed root. An isolated test root has no meaningful real
+# owner, so VPNM_TEST_ROOT_UID injects the expected (0), unexpected (another
+# numeric uid) and unreadable (non-numeric) cases there; a real root always uses
+# the filesystem.
+managed_root_uid() {
+	local injected
+	if is_test_root; then
+		injected="${VPNM_TEST_ROOT_UID:-0}"
+		case "$injected" in
+			''|*[!0-9]*) return 1 ;;
+		esac
+		printf '%s\n' "$injected"
+		return 0
+	fi
+	owner_uid "$(p "$1")"
+}
+
 lock_is_free() {
 	local lock
 	lock="$(p /var/run/vpn-manager/xray.lock)"

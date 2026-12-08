@@ -30,7 +30,7 @@ done
 [ "$CONFIRM" -eq 0 ] || [ "$ALL" -eq 1 ] || fail 2 "--confirm-delete-data допустим только с --all"
 
 require_root
-for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink stat; do
+for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls; do
 	require_cmd "$cmd"
 done
 is_test_root || require_cmd apk
@@ -76,9 +76,12 @@ for root in $ROOTS; do
 	if [ -e "$target" ] || [ -L "$target" ]; then
 		[ -L "$target" ] && fail 4 "корневой путь является symlink: $root"
 		[ -d "$target" ] || fail 4 "корневой путь не каталог: $root"
-		if ! is_test_root; then
-			[ "$(stat -c '%u' "$target")" = "0" ] || fail 4 "корневой путь принадлежит не root: $root"
-		fi
+		# Ownership is verified before any deletion. `stat` is absent on the
+		# target firmware, so the uid comes from the platform-native BusyBox
+		# `ls -n` fallback in common.sh; an unreadable owner is a refusal, never
+		# an implicit pass.
+		root_uid=$(managed_root_uid "$root") || fail 4 "cannot resolve the owner of managed root: $root"
+		[ "$root_uid" = "0" ] || fail 4 "managed root is not owned by uid 0: $root (uid $root_uid)"
 	fi
 done
 
