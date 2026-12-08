@@ -500,7 +500,9 @@ assert_roots_absent "after final manifest failure"
 # platform-native BusyBox `ls -n`. The owner is still checked before deleting a
 # managed root, and an owner that cannot be read is a refusal.
 run_remove_uid() { uid_value=$1; shift; VPNM_TEST_ROOT_UID="$uid_value" run_remove "$@"; }
-uid_probe() { probe_dir=$1; probe_target=$2; PATH="$probe_dir" "$SHELL_BIN" -c '. ./tools/lib/common.sh; owner_uid "$1"' sh "$probe_target"; }
+# The probe replaces PATH, so the shell itself must be addressed absolutely.
+SHELL_PATH=$(command -v "$SHELL_BIN" 2>/dev/null) || SHELL_PATH="$SHELL_BIN"
+uid_probe() { probe_dir=$1; probe_target=$2; PATH="$probe_dir" "$SHELL_PATH" -c '. ./tools/lib/common.sh; owner_uid "$1"' sh "$probe_target"; }
 
 install_ok "owner verification baseline"
 expect "remove with the expected root owner" 0 run_remove
