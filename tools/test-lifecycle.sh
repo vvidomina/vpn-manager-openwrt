@@ -408,12 +408,26 @@ cat > "$T/chmod-shim/chmod" <<'SHIM'
 #!/bin/sh
 case "${CHMOD_SHIM_FAIL:-}" in
 	dir) [ "$1" = "0700" ] && case "$2" in */etc/vpnmanager-test) exit 1 ;; esac ;;
+	stage) [ "$1" = "0700" ] && case "$2" in */tmp/vpnmanager-test) exit 1 ;; esac ;;
 	tmp) [ "$1" = "0600" ] && case "$2" in *.tmp.*) exit 1 ;; esac ;;
+	tmp-final)
+		# Fail only the second 0600 write of a temporary manifest. The first one
+		# (the installing manifest) passes and leaves a marker, so the two writes
+		# are told apart by call order, not by timing or file-system behaviour.
+		if [ "$1" = "0600" ]; then
+			case "$2" in
+				*.tmp.*)
+					if [ -e "$CHMOD_SHIM_STATE" ]; then exit 1; fi
+					: > "$CHMOD_SHIM_STATE"
+					;;
+			esac
+		fi
+		;;
 esac
 exec "$CHMOD_SHIM_REAL" "$@"
 SHIM
 chmod 0755 "$T/chmod-shim/chmod"
-run_install_shim() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CHMOD_SHIM_FAIL="$1" CHMOD_SHIM_REAL="$REAL_CHMOD" PATH="$T/chmod-shim:$PATH" "$SHELL_BIN" tools/test-install.sh; }
+run_install_shim() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CHMOD_SHIM_FAIL="$1" CHMOD_SHIM_REAL="$REAL_CHMOD" CHMOD_SHIM_STATE="$T/chmod-shim-state" PATH="$T/chmod-shim:$PATH" "$SHELL_BIN" tools/test-install.sh; }
 assert_mode() { if [ -e "$R$1" ] && [ "$(stat -c '%a' "$R$1" 2>/dev/null || stat -f '%Lp' "$R$1")" = "$2" ]; then ok "$3"; else bad "$3"; fi; }
 
 install_ok "chmod baseline"
@@ -441,6 +455,45 @@ assert_absent /usr/sbin/vpnmand "no payload after 0600 failure"
 install_ok "install after permission failures"
 expect "cleanup after permission failures" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after permission failures"
+
+# A failed 0700 on the staging directory must stop the run and leave neither the
+# staging directory nor any manifest or payload behind.
+expect "install stops when the staging directory mode fails" 8 run_install_shim stage
+assert_absent /tmp/vpnmanager-test "staging directory removed after 0700 failure"
+assert_absent /etc/vpnmanager-test/manifest.json "no manifest after staging 0700 failure"
+assert_absent /usr/sbin/vpnmand "no payload after staging 0700 failure"
+find "$R/etc/vpnmanager-test" -name '*.tmp.*' -print | grep -q . && bad "partial manifest left after staging failure" || ok "no partial manifest after staging failure"
+
+install_ok "install after staging failure"
+expect "cleanup after staging failure" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after staging failure"
+
+# The final `installed` manifest write must not be allowed to publish a manifest
+# whose 0600 mode failed. The installing manifest and the installed payload have to
+# stay valid, and a later run must recognise and finish the recovery.
+rm -f "$T/chmod-shim-state"
+expect "install stops when the final manifest mode fails" 8 run_install_shim tmp-final
+assert_present /etc/vpnmanager-test/manifest.json "installing manifest kept after final chmod failure"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installing ] && ok "manifest status stays installing" || bad "manifest status is not installing"
+"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "installing manifest is still valid" || bad "installing manifest is invalid"
+find "$R/etc/vpnmanager-test" -name '*.tmp.*' -print | grep -q . && bad "temporary manifest left after final failure" || ok "no temporary manifest after final failure"
+manifest_lines=$("$HELPER" files "$R/etc/vpnmanager-test/manifest.json" | wc -l)
+[ "$manifest_lines" -gt 0 ] && ok "installing manifest lists its entries" || bad "installing manifest lists no entries"
+"$HELPER" files "$R/etc/vpnmanager-test/manifest.json" > "$T/installing-lines.txt"
+while IFS='|' read -r path _mode _uid _gid sha _rel _state; do
+	[ -n "$path" ] || continue
+	if [ -f "$R$path" ] && [ "$(sha256sum "$R$path" | awk '{print $1}')" = "$sha" ]; then
+		ok "payload matches installing manifest: $path"
+	else
+		bad "payload missing or changed: $path"
+	fi
+done < "$T/installing-lines.txt"
+
+install_ok "recovery install after final manifest failure"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "recovery install reaches installed" || bad "recovery install did not reach installed"
+expect "removal after recovery" 0 run_remove
+expect "cleanup after final manifest failure" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after final manifest failure"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]
