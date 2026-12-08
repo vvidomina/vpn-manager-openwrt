@@ -286,8 +286,12 @@ the pushed result.
   automatically after the task ends.
 - Never force push, force delete, rewrite history, bypass branch protection, or
   use a `reset` that loses user changes. Never delete `main`, tags or commits.
-- The `task-72-lifecycle-implementation` branch and its protection rules are
-  untouchable. The preserved Task 76 branch and the Task 77 branch must not be
-  deleted or rewritten without separate owner authorization.
+- `task-72-lifecycle-implementation` is an obsolete historical prototype source
+  branch, not a development base: its protection has been removed, it is pending
+  deletion after separate owner authorization, and nothing may be taken from it.
+  Any remaining work comes from accepted current-`main` code or the reviewed
+  adaptation branch `task-72-testbuild-adapt`. The preserved Task 76 branch and
+  the Task 77 branch must not be deleted or rewritten without separate owner
+  authorization.
 - When the owner confirms a merge, merge with history preserved (`--no-ff`), push
   `main`, and verify that local and remote `main` match.

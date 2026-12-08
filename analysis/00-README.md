@@ -5,7 +5,7 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-07 (Task 83, E-05 readiness audit; plan revision 6) |
+| Date of this revision | 2026-12-07 (Task 84, merge-preparation review; plan revision 7) |
 | Permanent branch | `main` |
 | Baseline `main` | `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` (Task 79 integration) |
 | Working branch | `task-81-e05-readiness` (readiness documents); `task-72-testbuild-adapt` (Test Build tooling, not merged) |
@@ -65,7 +65,7 @@ the moment any individual report was written.
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
 - **Release lifecycle.** The Test Build installer, remover and install manifest
-  exist on `task-72-testbuild-adapt` (`b9b75c3`): `Implemented`, host-verified,
+  exist on `task-72-testbuild-adapt` (`3b16e83`): `Implemented`, host-verified,
   **not merged** and not `Target-verified`. APK install, remove and upgrade
   remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
@@ -93,9 +93,12 @@ The order is the repository's dependency order, not a schedule.
 
 1. Review and merge `task-72-testbuild-adapt`: it already holds the Test Build
    (`tools/build-test.sh`, `test-install.sh`, `test-remove.sh`, install
-   manifest) and the §7 harness (`cmd/vpmtestctl`), host-verified, with an ARM64
-   `vpnmand` pin recorded in `82-task72-testbuild-adaptation-report.md` §12. Until the merge, the E-05 plan can use
-   only tooling from that branch or a manual PF-06 installation.
+   manifest) and the §7 harness (`cmd/vpmtestctl`), host-verified and
+   independently reviewed in Task 84, with the complete ten-entry ARM64 Test Build
+   (including the pinned Xray) recorded in
+   `82-task72-testbuild-adaptation-report.md` §13. Until the owner confirms the
+   merge, the E-05 plan can use only tooling from that branch or a manual PF-06
+   installation.
 2. The product launch path: configuration generation (`Build`), `xray run -test`
    validation (`Validate`) and the apply step that calls
    `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
