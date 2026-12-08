@@ -5,7 +5,7 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 7) |
+| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 8) |
 | Permanent branch | `main` |
 | Baseline `main` | `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges) |
 | Working branch | `task-86-doc-reconcile` (post-merge documentation; not merged) |
@@ -47,7 +47,7 @@ the moment any individual report was written.
 ### Not implemented or not verified
 
 - **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
-  exists (`80-e05-target-integration-test-plan.md`, revision 7) and is merged
+  exists (`80-e05-target-integration-test-plan.md`, revision 8) and is merged
   into `main` (`77f72d8`, source `cb435ce`); no router command has run. The plan keeps the procd service
   lifecycle, harness-level `ProcessManager` and product integration as separate
   claims, never modifies a pre-existing file, and compares network state in a
@@ -139,7 +139,7 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 7); merged into `main`; not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 8); merged into `main`; not executed; E-05 remains BLOCKED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -209,7 +209,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 7; merged into `main`; no test executed |
+| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 8; merged into `main`; no test executed |
 
 ## 4. Where the constraints are defined
 

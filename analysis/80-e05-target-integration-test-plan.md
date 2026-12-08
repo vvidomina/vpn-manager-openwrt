@@ -3,16 +3,21 @@
 **Status:** plan only — **not executed**. No router command, installation, service
 action or configuration change was performed while preparing this document.
 **Date:** 2026-12-07.
-**Revision:** 7 — merge preparation. Revision 6 was the readiness audit, revision 5
-the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79 is merged
-into `main`), corrected the stale blocker text for B-1, B-3, B-6 and B-7 against
-the current repository state, recorded the evidence level of every blocker,
+**Revision:** 8 — PF-06 method consistency. Revision 6 was the readiness audit,
+revision 5 the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79
+is merged into `main`), corrected the stale blocker text for B-1, B-3, B-6 and B-7
+against the current repository state, recorded the evidence level of every blocker,
 aligned PF-06 and RB-03 with the Test Build scripts, and stated a recommendation
 for the owner decision in §16 without making that decision.
 Revision 7 is the Task 84 review before merge: it corrects the pinned `vpnmand`
 digest and the tooling commit (`3b16e83`), states that both PF-06 methods need the
 `vpmtestctl` harness and that a manual copy leaves no manifest for removal, and
 records the LF-checkout requirement for the artifact identity (`analysis/82` §13).
+Revision 8 is the Task 93 follow-up: the owner selected PF-06 Method A
+(`tools/test-install.sh` with ordinary `tools/test-remove.sh`), the manual copy is
+no longer an open alternative and remains only as the rejected historical option in
+§16.2, and the plan states that an actual installation still needs the separate
+owner approval inside the approved window. §1.5, §8 and §16.2 carry that wording.
 No test was executed for any revision.
 **Task:** 80 (E-05 target integration test preparation).
 **Base:** `main` `995ceceeeecf9c72be1b6d0e27750aa2bbf16817`; readiness branch
@@ -86,7 +91,7 @@ supports, and a PASS raises only that claim.
 
 | Claim | What a PASS means | Tests | Status today |
 |---|---|---|---|
-| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 installation — manual, or `tools/test-install.sh` from `main` (§16.2) |
+| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 Method A — `tools/test-install.sh` from `main`, with ordinary `tools/test-remove.sh` for removal (§16.2); the manual copy is a rejected historical option, not an alternative, and the installation itself still needs the separate owner approval |
 | **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by test tooling | P-01…P-07, L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Harness-level only** (§7); the harness is `cmd/vpmtestctl` in `main` (`56f385c`, source `3b16e83`), host-verified. Its foreign-Xray case stays `BLOCKED` until target `/proc` verification |
 | **C-3 — product integration** | The complete `procd → vpnmand → Xray` path | O-07 (product variant), L-03, L-11 (product variant) | **BLOCKED (B-2)** — no product code path calls `ProcessManager.Start()` |
 
@@ -630,12 +635,12 @@ verified. A failed preflight ends the window before any change.
 |---|---|---|
 | E05-RB-01 | Stop the harness-owned Xray first (§9.4), then the service if it was started: `/etc/init.d/vpnmanager stop`; wait up to 25 s; verify no `vpnmand`, no lock holder, and that no Xray remains anywhere | Service stopped; no `vpnmand`; lock free; the runtime configuration of this run gone. **No Xray expectation is attached to the service stop:** the service never started an Xray (§11.1), so its `stop` is not evidence about Xray — a surviving Xray would be a harness or manual process and is handled by the harness/probe steps, not by procd |
 | E05-RB-02 | Stop WSL2 helpers and monitor: `wsl-side.sh stop <token> <scenario> <port>`; `monitor-stop`; verify units, cgroups, listeners and helpers absent | Clean WSL2 side |
-| E05-RB-03 | Remove test-created state exactly and preserve everything pre-existing (**M-01**). Read `baseline/runtime-inventory.txt`. (1) Delete by exact path only the files PF-06 recorded — the Test Build manifest entries, or the manual copy list when method (b) was used — **and** the runtime files created by this run, each matched against the inventory first. (2) Remove `/tmp/e05-<token>/`, created by this window. (3) For `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager`: remove a directory **only** if it was absent in the inventory, was created by this run and is empty; otherwise leave the directory and remove nothing but the named test files. (4) **Restore nothing:** this plan never modifies a pre-existing file, so no backup or restore step exists. If a post-test SHA-256 of a pre-existing file differs from the inventory, record it as an unexplained structural change (§13.3), stop and do not repair it. (5) Do **not** use `rm -rf`, `find -delete`, globs or `rm -f DIR/*` on any shared directory. (6) On any unknown or unexpected entry: stop, preserve, record, report | Every manifest path and every test-created runtime file is gone; every pre-existing entry still exists with its recorded SHA-256; every pre-existing directory not created by this run still exists; **no pre-existing, unknown or active-state file was removed**; any unexpected entry is listed as `preserved` with its reason; the post-cleanup inventory equals the pre-test inventory for every path the test did not own. **Evidence:** pre- and post-`runtime-inventory.txt` diff; a removal log naming each exact path with the inventory entry that justified it; a post-test re-hash of every pre-existing file compared with its inventory value; `recovery.log` |
+| E05-RB-03 | Remove test-created state exactly and preserve everything pre-existing (**M-01**). Read `baseline/runtime-inventory.txt`. (1) Delete by exact path only the files PF-06 recorded — the Test Build manifest entries — **and** the runtime files created by this run, each matched against the inventory first. (2) Remove `/tmp/e05-<token>/`, created by this window. (3) For `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager`: remove a directory **only** if it was absent in the inventory, was created by this run and is empty; otherwise leave the directory and remove nothing but the named test files. (4) **Restore nothing:** this plan never modifies a pre-existing file, so no backup or restore step exists. If a post-test SHA-256 of a pre-existing file differs from the inventory, record it as an unexplained structural change (§13.3), stop and do not repair it. (5) Do **not** use `rm -rf`, `find -delete`, globs or `rm -f DIR/*` on any shared directory. (6) On any unknown or unexpected entry: stop, preserve, record, report | Every manifest path and every test-created runtime file is gone; every pre-existing entry still exists with its recorded SHA-256; every pre-existing directory not created by this run still exists; **no pre-existing, unknown or active-state file was removed**; any unexpected entry is listed as `preserved` with its reason; the post-cleanup inventory equals the pre-test inventory for every path the test did not own. **Evidence:** pre- and post-`runtime-inventory.txt` diff; a removal log naming each exact path with the inventory entry that justified it; a post-test re-hash of every pre-existing file compared with its inventory value; `recovery.log` |
 | E05-RB-04 | Verify network state in **two layers** against the baseline (**M-04**). Repeat the full PF-01 capture verbatim: `nft list ruleset` complete text → `baseline/nft-after.txt`; `ip -details addr show`; `ip rule show`; `ip route show table all`; `cat /etc/resolv.conf`; `ubus call service list`; `ubus call network.interface dump`; `netstat -ltnup`; `free`; `df -h /tmp /overlay`; `boot_id` | **Layer A (structural) passes:** every table, chain, hook, priority, policy, rule, interface, address, link flag, route, `ip rule`, resolver entry and configuration key is identical; **no** layer-A difference remains. **Layer B (dynamic) reported:** only the fields explicitly listed in §13.1 may differ — nftables packet/byte counters, `valid_lft`/`preferred_lft`, route `expires`, ubus `uptime`/`statistics`, service `pid`/`uptime` — and each difference is attributed to its listed field. **Diagnostic-only captures of §13.2** (`netstat -ltnup`, `free`, the `df -h` usage figures) are retained and reviewed separately; they create **no** dynamic exception, are not layer-B fields and cannot authorize a difference. `boot_id` unchanged; no `vpnmand`, no lock holder, no test listener. **A correct run must not fail because a counter or a PID moved, and normalization must not be able to hide a structural change.** Each remaining difference is classified per §13.3. **Evidence:** the full unmodified before/after files, the unmodified raw `diff -u` output, the normalized layer-A files and their diff, and `baseline/README.txt` naming each layer-B field and each structural verdict |
 | E05-RB-05 | Write the recovery report: every step's status, residue found, verdict `ok` or `incomplete:<steps>` | Report exists even if a step failed; unconfirmed items are named, not hidden |
 
-**Tooling note (Task 83).** If PF-06 used `tools/test-install.sh`, rollback uses
-`tools/test-remove.sh` in its ordinary mode: it removes only payload whose
+**Tooling note (Task 83, updated in revision 8).** PF-06 uses
+`tools/test-install.sh`, so rollback uses `tools/test-remove.sh` in its ordinary mode: it removes only payload whose
 SHA-256 still matches and leaves `/etc/vpnmanager`, logs and runtime files in
 place. `tools/test-remove.sh --all` is **not** an RB-03 step, because it deletes
 the six managed roots including `/etc/vpnmanager`; it is permitted only when
