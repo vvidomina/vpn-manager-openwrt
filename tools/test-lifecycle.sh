@@ -495,5 +495,90 @@ expect "removal after recovery" 0 run_remove
 expect "cleanup after final manifest failure" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after final manifest failure"
 
+# 11. Owner verification without `stat`. OpenWrt 25.12.6 has no `stat`
+# (analysis/80 section 5, B-6), so the remover reads the owner through the
+# platform-native BusyBox `ls -n`. The owner is still checked before deleting a
+# managed root, and an owner that cannot be read is a refusal.
+run_remove_uid() { uid_value=$1; shift; VPNM_TEST_ROOT_UID="$uid_value" run_remove "$@"; }
+# The probe replaces PATH, so the shell itself must be addressed absolutely.
+SHELL_PATH=$(command -v "$SHELL_BIN" 2>/dev/null) || SHELL_PATH="$SHELL_BIN"
+uid_probe() { probe_dir=$1; probe_target=$2; PATH="$probe_dir" "$SHELL_PATH" -c '. ./tools/lib/common.sh; owner_uid "$1"' sh "$probe_target"; }
+
+install_ok "owner verification baseline"
+expect "remove with the expected root owner" 0 run_remove
+expect "cleanup after owner baseline" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after owner baseline"
+
+install_ok "owner verification refusal"
+mkdir -p "$R/etc/vpnmanager"
+printf 'app-data\n' > "$R/etc/vpnmanager/user.json"
+snapshot "$T/before-owner-refusal"
+expect "refuses a managed root owned by another uid" 4 run_remove_uid 1000 --all --confirm-delete-data
+expect "refuses an unreadable root owner" 4 run_remove_uid unknown --all --confirm-delete-data
+snapshot "$T/after-owner-refusal"
+cmp -s "$T/before-owner-refusal" "$T/after-owner-refusal" && ok "owner refusal changed nothing" || bad "owner refusal changed the root"
+assert_content "$R/etc/vpnmanager/user.json" app-data "data preserved when the owner check refuses"
+assert_present /usr/sbin/vpnmand "payload preserved when the owner check refuses"
+assert_present /etc/vpnmanager-test/manifest.json "manifest preserved when the owner check refuses"
+
+# A managed root that is missing is not an ownership failure: there is nothing
+# to check and nothing to delete under it.
+rm -rf "$R/var/log/vpnmanager"
+expect "missing managed root does not block removal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after missing-root removal"
+
+# An unexpected file type is still refused before any deletion.
+install_ok "unexpected root type"
+rm -rf "$R/var/log/vpnmanager"
+printf 'not-a-directory\n' > "$R/var/log/vpnmanager"
+snapshot "$T/before-type-refusal"
+expect "refuses a managed root that is a regular file" 4 run_remove --all --confirm-delete-data
+snapshot "$T/after-type-refusal"
+cmp -s "$T/before-type-refusal" "$T/after-type-refusal" && ok "type refusal changed nothing" || bad "type refusal changed the root"
+assert_present /usr/sbin/vpnmand "payload preserved when the root is a regular file"
+rm -f "$R/var/log/vpnmanager"
+expect "cleanup after type refusal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after type refusal"
+
+# Partial-removal recovery: an ordinary removal that preserved a changed payload
+# must be finishable, and the remover must never delete changed payload itself.
+install_ok "partial removal recovery"
+printf 'changed\n' > "$R/usr/sbin/vpnmand"
+expect "ordinary removal preserves a changed payload" 8 run_remove
+assert_present /usr/sbin/vpnmand "changed payload preserved"
+expect "all completes the partial removal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after partial removal recovery"
+
+# Owner lookup itself: the `stat` path, the `ls -n` fallback, and the
+# fail-closed behaviour when neither tool yields a numeric uid.
+REAL_LS=$(command -v ls)
+REAL_AWK=$(command -v awk)
+U="$T/uid-shim"
+mkdir -p "$U/nostat" "$U/statfail" "$U/lsfail" "$U/lsgarbage"
+printf 'probe\n' > "$T/uid-target"
+ln -s "$REAL_LS" "$U/nostat/ls"
+ln -s "$REAL_AWK" "$U/nostat/awk"
+ln -s "$REAL_LS" "$U/statfail/ls"
+ln -s "$REAL_AWK" "$U/statfail/awk"
+ln -s "$REAL_AWK" "$U/lsgarbage/awk"
+printf '#!/bin/sh\nexit 1\n' > "$U/statfail/stat"
+printf '#!/bin/sh\nexit 1\n' > "$U/lsfail/stat"
+printf '#!/bin/sh\nexit 1\n' > "$U/lsfail/ls"
+printf '#!/bin/sh\nexit 1\n' > "$U/lsgarbage/stat"
+printf '#!/bin/sh\necho "-rw-r--r-- 1 owner group 0 Jan 1 00:00 target"\n' > "$U/lsgarbage/ls"
+chmod 0755 "$U/statfail/stat" "$U/lsfail/stat" "$U/lsfail/ls" "$U/lsgarbage/stat" "$U/lsgarbage/ls"
+
+echo "$(id -u)" > "$T/host-uid"
+nostat_out=$(uid_probe "$U/nostat" "$T/uid-target" 2>/dev/null) && nostat_rc=0 || nostat_rc=$?
+case "$nostat_out" in ''|*[!0-9]*) nostat_rc=1 ;; esac
+[ "$nostat_rc" -eq 0 ] && [ "$nostat_out" = "$(cat "$T/host-uid")" ] && ok "owner uid read through ls -n when stat is absent" || bad "owner uid not read through ls -n (rc=$nostat_rc, value=$nostat_out)"
+
+statfail_out=$(uid_probe "$U/statfail" "$T/uid-target" 2>/dev/null) && statfail_rc=0 || statfail_rc=$?
+case "$statfail_out" in ''|*[!0-9]*) statfail_rc=1 ;; esac
+[ "$statfail_rc" -eq 0 ] && [ "$statfail_out" = "$(cat "$T/host-uid")" ] && ok "owner uid falls back to ls -n when stat fails" || bad "owner uid did not fall back to ls -n (rc=$statfail_rc, value=$statfail_out)"
+
+expect "owner lookup fails when stat and ls both fail" 1 uid_probe "$U/lsfail" "$T/uid-target"
+expect "owner lookup fails on a non-numeric owner" 1 uid_probe "$U/lsgarbage" "$T/uid-target"
+
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

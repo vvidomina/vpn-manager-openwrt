@@ -46,13 +46,18 @@ the moment any individual report was written.
 
 ### Not implemented or not verified
 
-- **E-05 — procd lifecycle.** BLOCKED and **not executed**. A target test plan
-  exists (`80-e05-target-integration-test-plan.md`, revision 8) and is merged
-  into `main` (`77f72d8`, source `cb435ce`); no router command has run. The plan keeps the procd service
-  lifecycle, harness-level `ProcessManager` and product integration as separate
-  claims, never modifies a pre-existing file, and compares network state in a
-  structural and a dynamic layer where only the fixed allowlist of §13.1 may
-  differ. `term_timeout 20` is configured but not proven under procd.
+- **E-05 — procd lifecycle.** BLOCKED; **C-1 executed on the target but not
+  accepted; C-2 and C-3 not executed.** A target test plan exists
+  (`80-e05-target-integration-test-plan.md`, revision 8) and is merged into `main`
+  (`77f72d8`, source `cb435ce`). C-1 ran on 2026-12-08 in Task 94 (report on branch
+  `task-94-e05-c1-execution`): one `vpnmand` instance under procd with the approved
+  argv, a stop in 1.08 s under `term_timeout 20`, and one respawn after a forced kill
+  with no Xray. Its respawn criterion is **NOT VERIFIED**, because the plan requires a
+  `logread` record of the procd respawn and none exists
+  (`95-e05-audit-reconciliation.md` §2). The plan keeps the procd service lifecycle,
+  harness-level `ProcessManager` and product integration as separate claims, never
+  modifies a pre-existing file, and compares network state in a structural and a
+  dynamic layer where only the fixed allowlist of §13.1 may differ.
 - **Xray runtime.** The Xray Manager and single launcher are implemented and
   merged into `main` (Task 79, merge `995cece`, source `92fd90e`): `Implemented`
   and `Integration-verified` on the Linux host, `Build-verified` for `aarch64` —
@@ -139,7 +144,8 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan only (revision 8); merged into `main`; not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8, merged into `main`; C-1 executed on the target in Task 94 but not accepted (respawn evidence, `95-e05-audit-reconciliation.md`); C-2/C-3 not executed; E-05 remains BLOCKED |
+| E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -179,7 +185,7 @@ document is current.
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
 | Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75 |
 | Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit) |
-| Verification plan | 80 (E-05 target integration; not executed) |
+| Verification plan | 80 (E-05 target integration; C-1 executed, not accepted; C-2/C-3 not executed), 93 (C-1 task), 95 (C-1 audit reconciliation) |
 | Technical study | 29, 37, 73 |
 | Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
 | Navigation and agent instructions | `../README.md`, this file, `../AGENTS.md` |

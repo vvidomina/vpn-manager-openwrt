@@ -1,7 +1,14 @@
 # Document 80. E-05 Target Integration Test Plan
 
-**Status:** plan only — **not executed**. No router command, installation, service
-action or configuration change was performed while preparing this document.
+**Status:** plan for the full window; **partially executed**. Preparing this document
+ran no router command. One stage has since run: C-1 was executed on 2026-12-08 in
+Task 94 (`analysis/94-e05-c1-execution-report.md`, branch `task-94-e05-c1-execution`)
+and is **not accepted** — its respawn criterion is NOT VERIFIED because the normative
+`logread` record of the procd respawn does not exist
+(`analysis/95-e05-audit-reconciliation.md` §2). PF-07/PF-08, the seven protocol tests,
+the lifecycle tests and O-01…O-05, O-09…O-12 have not run, and C-3 remains BLOCKED
+(B-2). E-05 therefore stays BLOCKED; no status above "C-1 executed, evidence pending"
+is claimed.
 **Date:** 2026-12-07.
 **Revision:** 8 — PF-06 method consistency. Revision 6 was the readiness audit,
 revision 5 the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79
@@ -647,7 +654,10 @@ place. `tools/test-remove.sh --all` is **not** an RB-03 step, because it deletes
 the six managed roots including `/etc/vpnmanager`; it is permitted only when
 PF-01 recorded all six roots as absent and this window created them. Either way
 the RB-03 removal log still names each path, and no script substitutes for
-matching every deletion against the inventory.
+matching every deletion against the inventory. Since Task 95 the remover reads a
+managed root's numeric owner through the platform-native BusyBox `ls -n` instead of
+the `stat` binary this firmware does not provide, and refuses when no numeric uid can
+be read (`analysis/95-e05-audit-reconciliation.md` §3).
 
 ### 13.1. Two comparison layers (M-04)
 
