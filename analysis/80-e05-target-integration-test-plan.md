@@ -914,5 +914,9 @@ Nothing below is approved by this document; each row is a proposal.
 | 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
 
 Still requiring owner approval: the E-05 window
-and its date; the installation method; the split/combined choice; confirmation
-that no active VPN or path is disturbed; and the alternative access path.
+and its date; the installation method; the split/combined choice; and the
+alternative access path. **Owner confirmation that no active VPN or affected path
+is disturbed was received on 08.12.2026** and is recorded in §§5, 5.1 and 16, so it
+is no longer outstanding. PF-05 still captures the target state at the start of the
+actually approved window, and an unexpected active VPN/tunnel or an SSH path that
+depends on the tested engine aborts that window rather than being accepted.
