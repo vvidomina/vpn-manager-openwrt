@@ -13,8 +13,11 @@ normative. Where the two differ, `analysis/80` wins.
 ## 1. Goal and acceptance criteria
 
 C-1 proves one claim only: **procd supervises only `vpnmand`** — it starts, stops,
-restarts and respawns the daemon, and it neither starts nor restarts Xray. The product
-path `procd → vpnmand → Xray` stays **BLOCKED (B-2)** and C-3 is not attempted.
+restarts and respawns the daemon, and it neither starts nor restarts Xray. The owner
+approved the split approach on 08.12.2026 (`analysis/80` §16.1): C-1 and C-2 are
+separate stages, and C-3 is deferred until the product launch path exists. The product
+path `procd → vpnmand → Xray` therefore stays **BLOCKED (B-2)** and C-3 is not
+attempted.
 
 A C-1 PASS requires all of the following, each with recorded output:
 
@@ -80,9 +83,10 @@ PF-03. A digest mismatch stops the window; it is never "repaired" by rebuilding.
 
 Permitted, each only inside the approved window: SSH as above; read-only captures;
 `tools/test-install.sh` from `8d9e0ce` with the verified bundle; `/etc/init.d/vpnmanager
-start|stop|restart|status|running|reload`; `kill -KILL` of the `vpnmand` PID for the
-respawn test; `tools/test-remove.sh` in ordinary mode; removal of exact files this window
-created, matched against the recorded inventory; WSL2 monitor start/stop if PF-08 is used.
+start|stop|restart|status|running|reload`; one `kill -KILL` of the identified `vpnmand`
+PID, shared by O-07 Run 1 and the respawn part of O-08; `tools/test-remove.sh` in ordinary
+mode; removal of exact files this window created, matched against the recorded inventory;
+WSL2 monitor start/stop if PF-08 is used.
 
 Prohibited: any C-2 protocol or harness scenario (no `xray` launched by the harness, no
 SOCKS tests); any C-3 claim; `test-remove.sh --all`; APK install/remove/upgrade; UCI writes;
@@ -140,17 +144,20 @@ command contains `/usr/sbin/vpnmand -config /etc/vpnmanager/settings.json
 -runtime-dir /tmp/vpnmanager -log-level info`; expect the children set to be **empty** —
 Task 79 starts no Xray — and record the emptiness as the expected result, not a failure.
 
-**T2 — E05-O-08, service lifecycle.** `/etc/init.d/vpnmanager status`; `running`; measure
-`stop` duration (must be < 20 s, exit 0, no `vpnmand`, no lock holder); `start`;
-`restart`; after each, confirm exactly one instance and one PID. Then
-`kill -KILL <vpnmand_pid>` and sample every second for 10 s: a new `vpnmand` PID appears
-within 5 s, still one instance, and `logread` shows the procd respawn. Record every
-timestamp.
+**T2 — E05-O-08, service lifecycle without a forced kill.** `/etc/init.d/vpnmanager
+status`; `running`; measure `stop` duration (must be < 20 s, exit 0, no `vpnmand`, no lock
+holder); `start`; `restart`; after each, confirm exactly one instance and one PID. T2
+performs no kill: the respawn half of O-08 is observed once in T3, not a second time here.
 
-**T3 — E05-O-07 (run 1), procd boundary around a forced kill.** With the service running,
-sample `ps`, the children file and the ubus instance; kill `vpnmand`; sample the same for
-60 s. Expect: no `xray` process appears at any sample, procd respawns only `vpnmand`, and
-nothing starts or restarts Xray. Record the samples as one timeline.
+**T3 — E05-O-07 (run 1) and the respawn half of O-08, one forced kill.** With the service
+running after T2, capture a calm sample: `ps`, `/proc/<vpnmand_pid>/task/<tid>/children`
+for every thread, and `ubus call service list '{"name":"vpnmanager"}'`; confirm no `xray`
+process and no `xray` child. Then `kill -KILL` that identified PID **exactly once** and
+sample the same commands every second for 60 s. Expect: a new `vpnmand` PID within 5 s,
+exactly one `vpnmanager` instance at every sample, `logread` showing the procd respawn,
+and no Xray process or Xray child at any sample. This single observation is the evidence
+for O-07 Run 1 and for the respawn part of O-08; no second forced kill is performed
+anywhere in the window, and O-07 Run 2 stays with C-2.
 
 Supporting observations to record without adding scope: modes and existence of
 `/tmp/vpnmanager`, `/tmp/vpnmanager/tx`, `/var/run/vpn-manager`, `/var/log/vpnmanager`;

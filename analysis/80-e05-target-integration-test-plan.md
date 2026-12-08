@@ -799,20 +799,24 @@ used.
 
 ## 16. Open questions and approval gates
 
-1. **Combined E-05 vs split E-05 (B-2) — recommendation: split (a).** Approve
-   either:
+1. **Combined E-05 vs split E-05 (B-2) — decided: split (a), approved by the
+   owner on 08.12.2026.** C-1 and C-2 are separate verification stages, and C-3
+   stays deferred until the product launch path exists. Options considered:
    - (a) split window: harness-level `ProcessManager` verification plus
      procd-level `vpnmand` verification, with the combined
      `vpnmand → Xray` path deferred to the phase that adds a start entry point;
    - (b) postpone E-05 until that phase exists.
-   The plan is written for (a). Trade-offs: **(a)** opens the window now and
-   gives C-1 and C-2 evidence for the singleton, lock, orphan refusal, startup
-   window, stop escalation and the D-16 code path, but it never observes
+   The plan was written for (a) and now follows the approved decision.
+   Trade-offs, kept as the rationale for the choice: **(a)** opens the window
+   now and gives C-1 and C-2 evidence for the singleton, lock, orphan refusal,
+   startup window, stop escalation and the D-16 code path, but it never observes
    `procd → vpnmand → Xray` and cannot raise the product integration claim;
    **(b)** produces one combined result later, at the cost of keeping E-05
    BLOCKED through the whole product-launch task and of a larger, riskier
-   window. **The owner chooses the form; this document does not.**
-2. **Installation (B-1) — recommendation: the Test Build tooling.** Use
+   window. The split does not widen either stage: C-2 and C-3 keep the scope in
+   §1.5, and `analysis/93-e05-c1-execution-task.md` states the C-1 steps.
+2. **Installation (B-1) — decided: the Test Build tooling (`tools/test-install.sh`
+   and `tools/test-remove.sh`), owner decision recorded before Task 93.** Use
    `tools/test-install.sh` and `tools/test-remove.sh`, now in `main` (`56f385c`,
    source `3b16e83`), or approve the manual PF-06 file installation.
    Trade-off: the tooling records a manifest, refuses unmanaged targets, verifies
@@ -820,7 +824,7 @@ used.
    ten paths (including LuCI) rather than four; the manual copy is minimal and
    reviewable by hand but leaves no manifest and no tested recovery. Either
    method still needs the `vpmtestctl` harness for C-2, which is copied to `/tmp`
-   and never installed. **Owner decision.**
+   and never installed.
 3. **Harness (B-3) — closed.** The §7 contract is `cmd/vpmtestctl` in `main`
    (`56f385c`, source `3b16e83`; `PASS=28 FAIL=0 BLOCKED=1`). It was independently
    reviewed and merged in Task 85, so no second harness is needed; a new one would
@@ -909,13 +913,14 @@ Nothing below is approved by this document; each row is a proposal.
 |---|---|---|---|
 | 1 | *(done in Task 85)* Merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closed B-1 and B-3 and made the window reproducible from `main` | — |
 | 2 | *(done in Task 90)* Freeze the E-05 commit and record the artifact pins | B-7 named the exact tested commit `3fde361` and PF-03 matched it on the device (§5) | — |
-| 3 | Owner decisions §16.1 and §16.7 | Still needed: the split/combined form and the access path. §16.2 (installation) and §16.5 (B-8) were decided and confirmed on 08.12.2026 | — |
+| 3 | Owner decision §16.7 | Still needed: the access path only. §16.1 (split form) was approved on 08.12.2026; §16.2 (installation) and §16.5 (B-8) were decided and confirmed earlier | — |
 | 4 | The E-05 window itself, in the split C-1/C-2 form | Executes this plan; C-3 stays blocked | 1–3 |
 | 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
 
 Still requiring owner approval: the E-05 window
-and its date; the installation method; the split/combined choice; and the
-alternative access path. **Owner confirmation that no active VPN or affected path
+and its date, and the alternative access path (§16.7). The split form (§16.1) was
+approved on 08.12.2026; the installation method (§16.2) and the B-8 confirmation
+(§16.5) were decided earlier. **Owner confirmation that no active VPN or affected path
 is disturbed was received on 08.12.2026** and is recorded in §§5, 5.1 and 16, so it
 is no longer outstanding. PF-05 still captures the target state at the start of the
 actually approved window, and an unexpected active VPN/tunnel or an SSH path that

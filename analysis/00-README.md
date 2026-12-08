@@ -91,22 +91,24 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. The owner decisions that gate the E-05 window: the split or combined form
-   (`80-e05-target-integration-test-plan.md` §16.1), the installation method
-   (§16.2), confirmation that no active VPN or access path is disturbed (§16.5),
-   and the window with an alternative access path (§16.7). The plan and the
-   Test Build tooling are merged into `main` (`77f72d8`/`cb435ce` and
-   `56f385c`/`3b16e83`), so nothing else is needed to schedule the window.
+1. The owner decision that gates the E-05 window: the window itself, with an
+   alternative access path (`80-e05-target-integration-test-plan.md` §16.7). The
+   split form (§16.1) was approved on 08.12.2026, the installation method
+   (§16.2) and the confirmation that no active VPN or access path is disturbed
+   (§16.5) were decided earlier, and the plan and the Test Build tooling are
+   merged into `main` (`77f72d8`/`cb435ce` and `56f385c`/`3b16e83`), so nothing
+   else is needed to schedule the window.
 2. The product launch path: configuration generation (`Build`), `xray run -test`
    validation (`Validate`) and the apply step that calls
    `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
    but no product workflow calls them, so `procd → vpnmand → Xray` does not
    exist yet.
 3. The procd Integration Test (E-05) in an owner-approved router window, which
-   also carries the device-side preflight. Under the split form recommended in
-   `80-e05-target-integration-test-plan.md` §16.1 it can run **before** item 2 as C-1 plus C-2 evidence; the
-   combined `procd → vpnmand → Xray` claim (C-3) stays blocked until item 2
-   exists. The owner chooses the form.
+   also carries the device-side preflight. Under the approved split form
+   (`80-e05-target-integration-test-plan.md` §16.1) it runs **before** item 2 as
+   two separate stages, C-1 and C-2; C-1 is prepared in
+   `analysis/93-e05-c1-execution-task.md`. The combined `procd → vpnmand → Xray`
+   claim (C-3) stays blocked until item 2 exists.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
 6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
