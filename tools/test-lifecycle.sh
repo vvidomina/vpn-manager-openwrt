@@ -426,6 +426,12 @@ expect "install stops when the manifest directory mode fails" 8 run_install_shim
 assert_absent /etc/vpnmanager-test "created manifest directory removed after 0700 failure"
 assert_roots_absent "no state after 0700 failure"
 
+# An empty manifest directory that this run did not create must be kept.
+mkdir -p "$R/etc/vpnmanager-test"
+expect "install stops when the manifest directory mode fails on an existing directory" 8 run_install_shim dir
+assert_present /etc/vpnmanager-test "unowned empty manifest directory kept after 0700 failure"
+rmdir "$R/etc/vpnmanager-test"
+
 expect "install stops when the manifest file mode fails" 8 run_install_shim tmp
 assert_present /etc/vpnmanager-test "manifest directory kept after 0600 failure"
 assert_absent /etc/vpnmanager-test/manifest.json "no manifest after 0600 failure"

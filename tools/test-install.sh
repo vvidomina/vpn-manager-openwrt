@@ -252,8 +252,12 @@ fi
 
 MANIFEST_DIR_CREATED=0
 if [ ! -e "$MANIFEST" ]; then
+	# Remember whether this run is the one that creates the directory: only then
+	# may a failed chmod remove it again, and only while it is still empty.
+	if [ ! -e "$MANIFEST_DIR" ] && [ ! -L "$MANIFEST_DIR" ]; then
+		MANIFEST_DIR_CREATED=1
+	fi
 	mkdir -p "$MANIFEST_DIR" || fail 3 "не создан $MANIFEST_DIR"
-	MANIFEST_DIR_CREATED=1
 fi
 is_real_dir "$MANIFEST_DIR" || fail 3 "$MANIFEST_DIR не является реальным каталогом"
 # A manifest directory readable by others is a silently weakened state: stop
