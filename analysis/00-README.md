@@ -47,12 +47,14 @@ statements below describe that state, not the moment any individual report was w
 
 ### Not implemented or not verified
 
-- **E-05 — procd lifecycle.** **Executed through C-1, C-2 and C-3 in Task 103 and
-  ready for owner acceptance of those stages** (`103-e05-completion-report.md`);
-  the seven protocol/transport rows, PF-07/PF-08, reboot and autostart did not
-  run. C-1 is closed with `ubus instance.respawn` evidence and a 4.99–5.01 s
-  `Δ_submit` interval against the approved 7 s limit; C-2 ran with the harness;
-  C-3 added the product start path (B-2 closed) and was verified on the target.
+- **E-05 — procd lifecycle.** **Executed on every mandatory row through C-1, C-2
+  and C-3 in Task 103, Task 103-Final and Task 103-Final-2, and ready for owner
+  acceptance** (`103-e05-completion-report.md`); reboot and autostart did not run.
+  C-1 is closed with `ubus instance.respawn` evidence and a 4.99–5.01 s
+  `Δ_submit` interval against the approved 7 s limit; C-2 ran with the harness,
+  including L-01, L-09 and all 20 L-12 cycles on the target; C-3 added the
+  product start path (B-2 closed) and was verified on the target, including the
+  seven protocol/transport rows.
   The earlier record: C-1 was executed in Task 94 and not accepted, and C-2/C-3
   had not run. A target test plan exists
   (`80-e05-target-integration-test-plan.md`, revision 8) and is merged into `main`
@@ -107,28 +109,18 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. The owner decision that gates the E-05 window: the window itself, with an
-   alternative access path (`80-e05-target-integration-test-plan.md` §16.7). The
-   split form (§16.1) was approved on 08.12.2026, the installation method
-   (§16.2) and the confirmation that no active VPN or access path is disturbed
-   (§16.5) were decided earlier, and the plan and the Test Build tooling are
-   merged into `main` (`77f72d8`/`cb435ce` and `56f385c`/`3b16e83`), so nothing
-   else is needed to schedule the window.
-2. The product launch path: configuration generation (`Build`), `xray run -test`
-   validation (`Validate`) and the apply step that calls
-   `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
-   but no product workflow calls them, so `procd → vpnmand → Xray` does not
-   exist yet.
-3. The procd Integration Test (E-05) in an owner-approved router window, which
-   also carries the device-side preflight. Under the approved split form
-   (`80-e05-target-integration-test-plan.md` §16.1) it runs **before** item 2 as
-   two separate stages, C-1 and C-2; C-1 is prepared in
-   `analysis/93-e05-c1-execution-task.md`, was executed in Task 94 and is **not** accepted
-   (`analysis/95` §2). The combined `procd → vpnmand → Xray`
-   claim (C-3) stays blocked until item 2 exists.
-4. Observatory/gRPC client and honest observability states.
-5. Network policy implementation and its target test windows.
-6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+1. Owner acceptance of E-05. Every mandatory row ran on the target in Task 103,
+   Task 103-Final and Task 103-Final-2 (`analysis/103` §5), with no remaining
+   deviation, and the router is back in its stopped, clean state. Acceptance and
+   the Phase 2 decision are the owner's.
+2. Configuration generation (`Build`), `xray run -test` validation (`Validate`)
+   and the apply step that supplies the configuration. The start path exists:
+   `Component.Start` launches the engine from
+   `/etc/vpnmanager/xray/config.json`, so `procd → vpnmand → Xray` is implemented
+   and target-verified for the executed rows.
+3. Observatory/gRPC client and honest observability states.
+4. Network policy implementation and its target test windows.
+5. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
    operation, Release Candidate.
 
 ## 3. Document ownership, type and currency
@@ -156,7 +148,7 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8 plus the Task 103 update; C-1, C-2 and C-3 executed and verified on the target in Task 103, ready for owner acceptance; protocol rows not run |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 9; C-1, C-2 and C-3 executed and verified on the target, including the protocol rows and L-01/L-09/L-12; ready for owner acceptance; reboot/autostart not run |
 | E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
@@ -233,7 +225,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` for §11 rows that ran | Revision 8 plus the Task 103 update: B-7 and B-2 closed; C-1, C-2 and C-3 executed and verified on the target (`103`); protocol/transport rows and reboot/autostart still unexecuted |
+| 80 | Verification plan (E-05 target integration) | `current` for §11 rows that ran | Revision 9: B-7 and B-2 closed; C-1, C-2 and C-3 executed and verified on the target (`103`), including the protocol/transport rows and L-01/L-09/L-12; reboot/autostart still unexecuted |
 | 88, 89 | Preflight and readiness evidence | `historical` | Record the read-only preflight and the frozen-bundle readiness at execution time |
 | 90 | Verification report (PF-03) | `current` for B-7 | PF-03 PASS on the target; repeats each window |
 | 94 | Verification report (C-1) | `historical`, with `partially current` status | Execution record; acceptance status is `95` |

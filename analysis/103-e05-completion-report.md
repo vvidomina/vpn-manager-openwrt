@@ -28,6 +28,9 @@ Task 103 work commits in `work`:
 | `0d73e081766578a8be54ea9ecd0dcfd13db0b3e0` | C-3: `Component.Start` launches the engine from the persistent configuration; four component tests |
 | `bdf6c99d3824e34a1aa65909944810b479e375af` | gofmt alignment follow-up |
 | `5294f213f37e8ad51aaaf2e8d90e18770b91ac9e` | Harness: one engine start path (`serve` uses the component) |
+| `0704fda` | Test fixture TLS certificate lifetime corrected from 2 to 30 days (`tools/xray/render-configs.py`) |
+| `5371c3b` | Task 103-Final target results, deviations and cleanup recorded |
+| Task 103-Final-2 documentation commit | L-01, L-09 and L-12 target results, C-1/C-2/C-3 reconciliation and final cleanup (head of `work` at delivery) |
 
 ## 2. C-1 — closed
 
@@ -289,22 +292,50 @@ RB-01…RB-05. This window executed PF-01…PF-08, P-01…P-07, O-11 and RB-01�
 O-01…O-10 and O-12 keep the results in the table above; L-02…L-08 and L-10…L-11
 keep theirs in `analysis/79`, `analysis/82` and §3 of this report.
 
-Three rows carry a **recorded deviation** rather than a target result, and the
-owner must accept or reject each one:
+Task 103-Final left three rows with a **recorded deviation** rather than a target
+result. **Task 103-Final-2 executed all three on the target**, so no deviation
+remains:
 
-| Row | Deviation | Where the result is |
+| Row | Task 103-Final deviation | Task 103-Final-2 result |
 | --- | --- | --- |
-| L-01 startup-window exit | covered by the host tests ("a child that exits inside the startup window is reported as a start failure"), not by a target run | §4.2 |
-| L-09 launch failure releases the lock | the `exec format error` case is covered by the host tests, not by a target run | §4.2 |
-| L-12 repeated cycles | the target ran `cycle --count 3` (3 PIDs, residue 0), not the 20 cycles the row specifies | §3 |
+| L-01 startup-window exit | host tests only | **PASS on target** (§5.5) |
+| L-09 launch failure releases the lock | host tests only | **PASS on target** (§5.5) |
+| L-12 repeated cycles | `cycle --count 3` | **PASS on target, 20 cycles** (§5.5) |
 
-These are the only rows without a target-level result. They are harness-lifecycle
+These were the only rows without a target-level result. They are harness-lifecycle
 rows; none of them touches the product start path that C-3 added.
 
-**E-05 is therefore executed on every mandatory row, with those three deviations
-named, and it is ready for owner acceptance.** Phase 2 is not marked complete
-here: that is a programme decision that needs the owner's acceptance of this
-report, and this task does not make it on the owner's behalf.
+**E-05 is therefore executed on every mandatory row with no remaining deviation,
+and it is ready for owner acceptance.** Phase 2 is not marked complete here: that
+is a programme decision that needs the owner's acceptance of this report, and
+this task does not make it on the owner's behalf.
+
+### 5.5. L-01, L-09 and L-12 on the target (Task 103-Final-2)
+
+Executed 2026-12-09 between 07:16:36Z and 07:18:17Z on the same AX3000T
+(`boot_id=31cbfd90-db27-4603-a4d3-a26342d1db37`). No product service was
+installed or started: these are harness-level C-2 rows. The harness was the
+`7504b47` build, `vpmtestctl` 3 211 424 B SHA-256
+`434b5058780180e1a8cdb56a8e5db991ae8ab82a90719963987c86d0c18e203e`; the engine was
+the pinned Xray 30 015 648 B SHA-256
+`1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`; the
+configuration was the P-01 client file, SHA-256 `5863a2c2…` (874 B). Runtime
+directory `/tmp/vpnmanager`, lock `/var/run/vpn-manager/xray.lock`, PID file
+`/var/run/vpn-manager/xray.pid`; all three paths were absent before the run.
+
+| Row | Procedure | Observed result | Verdict |
+| --- | --- | --- | --- |
+| L-01a | `once` with an executable shell script that exits 1, `--startup-wait 2s` | exit 3; `VM_ERR_INTERNAL: xray.start: xray (pid 28768) exited during startup with code 1`; state `{"running":false,"state":"START_FAILED"}`; no PID file; `lockprobe` exit 0; 0 runtime configurations | PASS |
+| L-01b | `once` with the real Xray and an invalid JSON configuration | exit 3; Xray exit code 23; `VM_ERR_INTERNAL: xray.start: xray (pid 28791) exited during startup with code 23`; state `START_FAILED`; no PID file; lock free; 0 runtime configurations | PASS |
+| L-09 | `once` with an executable non-program (`exec format error`); one unrelated `.json` kept in the runtime directory | exit 3; `VM_ERR_INTERNAL: fork/exec /tmp/e05-task103g/badxray: exec format error`; no child; no PID file; lock free; the attempt's `.xray-*.json` gone; `unrelated.json` SHA-256 `a4072c85…` unchanged before and after | PASS |
+| L-12 | `cycle --count 20` with the real configuration, then 12 samples over 60 s | exit 0; 20 PIDs (28853…28994); `residue 0`; lock free; no PID file; no `.xray-*.json`; no listener on 10801; every sample `xray=0`, `vpnmand=0`, `socks10801=0`; available memory 54 932 kB before and 62 776 kB after; process count 102 before and 102 after | PASS |
+
+Evidence: `evidence/L01L09L12/` in the task evidence folder — `preflight.txt`,
+`l01a*.txt`, `l01b*.txt`, `l09*.txt`, `l12.txt`, `l12-samples.txt`,
+`post-state.txt`, `cleanup.txt`, `nft-before.txt`, `nft-after.txt`,
+`net-before.txt`, `net-after.txt`. The raw files are the evidence of record; the
+folder is outside the repository because it holds test-generated secrets in the
+client configuration.
 
 ## 6. Findings
 
@@ -321,6 +352,7 @@ report, and this task does not make it on the owner's behalf.
 | T103-9 | Major (fixed) | The fixture TLS certificate was rendered with `-days 2`, so P-03 and P-04 failed three days later with `curl` exit 56 while the tunnel itself was healthy | `tools/xray/render-configs.py` now uses 30 days (`0704fda`); fixtures re-rendered; all seven scenarios re-run and passing |
 | T103-10 | Minor | ICMP echo from the router to the WSL2 helper address `192.168.1.132` is blocked by the host firewall (100 % loss), although TCP to the scenario port works | PF-07's "reachable" is proven at the transport layer by seven 1 MiB transfers; no firewall, route or DNS change was made to obtain it |
 | T103-11 | Minor | `tools/test-remove.sh` refused with "manifest absent" because `/etc/vpnmanager-test/manifest.json` was already gone, so it removed nothing | The two test directories it would have removed (`/usr/libexec/vpnmanager`, `/usr/share/vpnmanager`) were removed by exact path and the removal is recorded in §7 |
+| T103-12 | Minor (closed) | L-01, L-09 and L-12 had no target result after Task 103-Final | Executed on the target in Task 103-Final-2; all three PASS (§5.5); no product defect found |
 
 ## 7. Cleanup and rollback
 
@@ -331,7 +363,17 @@ manifest was already absent (T103-11), so `/usr/libexec/vpnmanager` and
 `/tmp/e05-task103f` removed; the WSL2 helper and monitor stopped with
 `WSL_CLEANUP=OK` for every token.
 
-Final capture (2026-12-09T06:45:26Z): `boot_id` unchanged
+Task 103-Final-2 cleanup (2026-12-09T07:19:16Z): the harness was not running;
+`/var/run/vpn-manager/xray.lock` was the only test-created file left, and it was
+removed by exact path; `/tmp/vpnmanager` and `/var/run/vpn-manager` were empty and
+were removed with `rmdir`; `/tmp/e05-task103g` was removed. After cleanup:
+`boot_id` unchanged, `xray_pids=0`, `vpnmand_pids=0`, `/tmp/vpnmanager`,
+`/var/run/vpn-manager`, `/etc/vpnmanager` and `/tmp/e05-task103g` all absent,
+`/tmp` 82 544 kB free. `nft list ruleset` with counters normalised is
+byte-identical to the capture taken before the run (157 lines, SHA-256
+`e42adcd1…`), and `ip route`/`ip rule`/`resolv.conf` are identical.
+
+Final capture of Task 103-Final (2026-12-09T06:45:26Z): `boot_id` unchanged
 (`31cbfd90-db27-4603-a4d3-a26342d1db37`), no `vpnmand`, no `xray`, every test path
 absent, `/tmp` 82.5 MB free, `ubus call service list '{"name":"vpnmanager"}'`
 empty. The `nft` ruleset with packet counters normalised is **byte-identical** to
@@ -347,5 +389,7 @@ carried.
   claim is limited to those seven configurations and to the WSL2 helper as the
   peer. No other protocol was added or tested.
 - No ICMP reachability of the WSL2 helper is claimed (T103-10).
-- Phase 2 is not marked complete by this task.
+- Phase 2 is not marked complete by this task. All mandatory E-05 rows now have a
+  target result with no deviation; acceptance and the Phase 2 decision remain the
+  owner's.
 - The changes are in `work` only; nothing was merged into `main` in this task.

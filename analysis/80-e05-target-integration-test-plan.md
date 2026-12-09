@@ -8,14 +8,17 @@ the owner-approved `ubus instance.respawn` evidence and the approved 7 s
 and ran C-2 with the harness. Result: `analysis/103-e05-completion-report.md`.
 **Task 103-Final (2026-12-09)** then ran PF-07, PF-08, the seven protocol and
 transport rows of §9.2 through the product start path, O-11 and the RB cleanup
-rows, so every mandatory row of §11 now has a result; three of them carry a
-recorded deviation (L-01 and L-09 host-only, L-12 at 3 cycles) and the report is
-`analysis/103` §5.4. Reboot and autostart were still not run: the window forbids
-a reboot and an `enable`. B-7 is
+rows. **Task 103-Final-2 (2026-12-09)** executed the three rows that still had a
+recorded deviation — L-01, L-09 and L-12 — on the same target, so every
+mandatory row of §11 now has a target result and no row carries a deviation; the
+report is `analysis/103` §5.4–§5.5. Reboot and autostart were still not run: the
+window forbids a reboot and an `enable`. B-7 is
 closed: the frozen `3fde361` bundle is pinned and PF-03 matched it on the device
 in Task 90 (`analysis/90` §6–§7).
 **Date:** 2026-12-07.
-**Revision:** 8 — PF-06 method consistency. Revision 6 was the readiness audit,
+**Revision:** 9 — Task 103-Final-2 target execution of L-01, L-09 and L-12, and
+the C-1/C-2/C-3 reconciliation. No test definition changed. Revision 8 was the
+PF-06 method consistency revision. Revision 6 was the readiness audit,
 revision 5 the M-04 diagnostic-classification fix. Revision 6 closed B-10 (Task 79
 is merged into `main`), corrected the stale blocker text for B-1, B-3, B-6 and B-7
 against the current repository state, recorded the evidence level of every blocker,
@@ -49,9 +52,10 @@ was closed later by Task 90.
 6.12.112, `mediatek/filogic`, `aarch64_cortex-a53_musl`.
 
 This document defines the test window that `analysis/00-README.md` and
-`analysis/23-test-plan.md` still record as **E-05 BLOCKED**. It does not change
-that status. E-05 becomes *verified on target router* only after the window is
-executed in full and its evidence is accepted by the owner.
+`analysis/23-test-plan.md` recorded as **E-05 BLOCKED** at revision 8. Task 103,
+Task 103-Final and Task 103-Final-2 executed the window; E-05 is *verified on
+target router* for the executed rows and awaits owner acceptance, which is the
+only step that closes it.
 
 ## 1. Purpose, scope and boundaries
 
@@ -105,13 +109,14 @@ supports, and a PASS raises only that claim.
 
 | Claim | What a PASS means | Tests | Status today |
 |---|---|---|---|
-| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | Requires PF-06 Method A — `tools/test-install.sh` from `main`, with ordinary `tools/test-remove.sh` for removal (§16.2); the manual copy is a rejected historical option, not an alternative, and the installation itself still needs the separate owner approval |
-| **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by test tooling | P-01…P-07, L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Harness-level only** (§7); the harness is `cmd/vpmtestctl` in `main` (`56f385c`, source `3b16e83`), host-verified. Its foreign-Xray case stays `BLOCKED` until target `/proc` verification |
-| **C-3 — product integration** | The complete `procd → vpnmand → Xray` path | O-05, O-07 (product variant), L-03, L-11 (product variant) | **Implemented and target-verified in Task 103** (`analysis/103` §4): `Component.Start` launches the engine from `/etc/vpnmanager/xray/config.json`; B-2 is closed |
+| **C-1 — procd service lifecycle** | procd supervises only `vpnmand`: start, stop, restart and respawn of the daemon, and it neither starts nor restarts Xray | O-06, O-07 (run 1), O-08 | **Verified on target in Task 103** (`analysis/103` §2): one `vpnmanager` instance, `ubus instance.respawn` evidence, `Δ_submit` 4.99–5.01 s against the 7 s limit, no Xray service object |
+| **C-2 — `ProcessManager` lifecycle** | The `ProcessManager` API starts, refuses, stops and reports as specified, exercised by the test harness `vpmtestctl` | L-01…L-10, L-12, O-01…O-05, O-09…O-11 | **Verified on target through the harness in Task 103 and Task 103-Final-2** (`analysis/103` §3, §5.5); the harness is `cmd/vpmtestctl` in `main` (`56f385c`, source `3b16e83`) |
+| **C-3 — product integration** | The complete `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` path | P-01…P-07, O-05, O-07 (product variant), L-03, L-11 (product variant) | **Implemented and verified on target in Task 103 and Task 103-Final** (`analysis/103` §4, §5.2): `Component.Start` launches the engine from `/etc/vpnmanager/xray/config.json`; B-2 is closed |
 
 A harness-level PASS is *code-path equivalent* evidence and is never reported as
-`vpnmand` verification. **C-3 is not claimed anywhere in this plan**, and no test
-row may be read as establishing it.
+`vpnmand` verification. C-3 is claimed only by the rows listed for it: P-01…P-07
+ran through the product path in Task 103-Final and are C-3 evidence, not harness
+evidence. A row belongs to exactly one claim.
 
 ## 2. Authority and relationship to existing evidence
 
@@ -137,7 +142,7 @@ engine. The two are complementary and neither substitutes for the other.
 | Orphan/foreign refusal, lock-held refusal | No | Yes | Real `/proc` scan and a real second process |
 | TOCTOU identity re-inspection | No | Yes, deterministic injection | Real `/proc` on the device |
 | Runtime-config cleanup on failure | No | Yes | Real filesystem and permissions |
-| D-16 (`DEGRADED/ENGINE_DOWN`, no restart) | No | Yes (`core` + manager) | Product-level path is **blocked** (B-2); code-path equivalent only |
+| D-16 (`DEGRADED/ENGINE_DOWN`, no restart) | No | Yes (`core` + manager) | Product-level path **verified in Task 103** (`analysis/103` §4.3); the harness row keeps its own claim level |
 | procd owns only `vpnmand`, `respawn`, `term_timeout`, syslog | No | No | Yes — full E-05 procd section |
 | Paths, permissions, no flash writes | No | No | Yes |
 
@@ -216,7 +221,7 @@ start; none is closed by this document.
 | ID | Blocker | Consequence | Resolution required |
 |---|---|---|---|
 | **B-1** | *(closed)* The Test Build tooling is **merged into `main`** (`56f385c`, source `3b16e83`): `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`, the install manifest and `cmd/vpmtestctl` are repository state, host-verified and independently reviewed (`analysis/82` §7, §12) | A supported installer exists in `main`; PF-06 can use it | Closed by the Task 85 merge on 07.12.2026. The owner selected PF-06 Method A (`tools/test-install.sh`, §16.2) on 08.12.2026; the selection is not an authorization, and the installation itself still needs the separate approval named in §8 PF-06 and the window decision of §16.7. The `vpmtestctl` harness is still needed for C-2 |
-| **B-2** | *(closed by Task 103)* `xray.Component.Start` now reads the approved persistent engine configuration and calls `ProcessManager.Start`; configuration generation and `xray run -test` validation remain in the configuration phase | Full `procd → vpnmand → Xray` E-05 is possible, and D-16 was observed through `vpnmand` (`analysis/103` §4.3). The original blocker text: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Owner decision (§16.1), approved on 08.12.2026: E-05 runs in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan is written for. The combined test stays deferred to the phase that adds the start path, and the split form never claims C-3 |
+| **B-2** | *(closed by Task 103)* `xray.Component.Start` now reads the approved persistent engine configuration and calls `ProcessManager.Start`; configuration generation and `xray run -test` validation remain in the configuration phase | Full `procd → vpnmand → Xray` E-05 is possible, and D-16 was observed through `vpnmand` (`analysis/103` §4.3). The original blocker text: `xray.Component.Start` only probes the lock; there is no configuration compiler, transaction or ubus handler that calls `ProcessManager.Start` | Owner decision (§16.1), approved on 08.12.2026: E-05 ran in the split form (C-1 plus C-2, harness-level manager verification and procd-level daemon verification), which this plan was written for. Task 103 then added the product start path, so C-3 is executed and the split is no longer a technical limit; C-1, C-2 and C-3 keep separate evidence and are never merged |
 | **B-3** | *(closed)* The E-05 harness is **merged into `main`** as `cmd/vpmtestctl` (`56f385c`, source `3b16e83`): manifest commands plus `serve`, `once`, `cycle`, `lockprobe`, `--version`; exit codes 0/2/3/4/5. It is host-verified (`PASS=28 FAIL=0 BLOCKED=1`) and was independently reviewed | Protocol and failure tests can invoke `ProcessManager` on the device from `main` | Closed by the Task 85 merge on 07.12.2026. No second harness is needed (§16.3); the `BLOCKED` row still requires the real `/proc` on the device |
 | **B-4** | *(closed)* The 8 000-character limit named in the original Task 80 statement was confirmed by the owner not to apply to `AGENTS.md` | No longer a blocker | Closed by owner decision in the Task 80 correction round; the file is updated in place and no approved rule is removed (§17). The ID is retained, never reused |
 | **B-5** | The router was not inspected in Task 80 (no SSH permitted) | Current service, package, VPN and network state are unknown | PF-01…PF-05 in the approved window |
@@ -437,10 +442,11 @@ must be recorded as test tooling, not product.
 | E05-PF-07 | WSL2 helper preflight | `tools/xray/preflight-wsl.sh`; `tools/xray/stage2b/wsl-side.sh preflight`; `wsl-side.sh status` | Address printed and reachable from router; payload 1 048 576 bytes with SHA-256 `12d9e67b4f0b0852b2fb420a26018649ffce47bd4da3712ff882cd93754e0f92`; no scenario unit or port active | Output; address re-checked per scenario |
 | E05-PF-08 | Monitor | `wsl-side.sh monitor-start`; read `monitor.status` | `state=ok`, `reason=none`, fresh control cycle, no reboot sentinel | `monitor.status`, `monitor.log` |
 
-PF-06 is the only install step and is **not authorized by this plan**. It does
-not run `enable`: no `/etc/rc.d` link is created, and the service is started
-manually as `analysis/52` §16.2 requires. Without PF-06, only E05-L tests that
-use `/tmp` paths and no init script can run.
+PF-06 is the only install step. This plan does not authorize it; the installation
+ran in Task 103 under the separate owner approval and was removed in the same
+window (`analysis/103` §5.1, §7). It does not run `enable`: no `/etc/rc.d` link is
+created, and the service is started manually as `analysis/52` §16.2 requires.
+Without PF-06, only E05-L tests that use `/tmp` paths and no init script can run.
 
 ## 9. Protocol and transport tests (seven Task 78 configurations)
 
@@ -520,7 +526,8 @@ inventory. The repository receives no test configuration.
 
 These concern the shared mechanism and use one representative configuration
 (E05-P-01) unless a scenario depends on transport. They are executed with the
-harness; product-level D-16 through `vpnmand` is blocked by B-2 and is marked so.
+harness. Product-level D-16 through `vpnmand` is a separate C-3 row and was
+verified in Task 103 (`analysis/103` §4.3).
 
 | ID | Scenario | Setup and procedure | Measurable expected result | Evidence |
 |---|---|---|---|---|
@@ -551,9 +558,22 @@ inspection at all. The mechanisms are verified by separate scenarios:
 | L-11 | Lock acquisition while a **child of the dead manager** inherits the descriptor | The lock outlives its acquirer while a holder remains; the refusal is `lock_held`; no adoption and no killing |
 
 L-11 must never be cited as evidence of orphan detection, and L-06 must never be
-cited as evidence of lock persistence after parent death. L-03 and the L-11
-product variant are the only tests whose literal product path is unavailable
-today; they are labelled *code-path equivalent*, never *`vpnmand` verified*.
+cited as evidence of lock persistence after parent death. Before Task 103, L-03
+and the L-11 product variant were the only tests whose literal product path was
+unavailable; since Task 103 the product path exists and the product-level D-16
+row was executed (`analysis/103` §4.3).
+
+**Target results of L-01, L-09 and L-12 (Task 103-Final-2, 2026-12-09).** The
+harness was the `7504b47` build (`vpmtestctl` SHA-256
+`434b5058780180e1a8cdb56a8e5db991ae8ab82a90719963987c86d0c18e203e`), the engine
+the pinned Xray `1d2987a9…`, and the configuration the P-01 client file
+(SHA-256 `5863a2c2…`).
+
+| Row | Result | Evidence |
+|---|---|---|
+| L-01 | **PASS.** Fake engine that exits 1: exit 3, `VM_ERR_INTERNAL: xray (pid N) exited during startup with code 1`, state `START_FAILED` with no `running=true`, no PID file, lock free, no `.xray-*.json`. Real Xray with an invalid configuration: exit 3, `… exited during startup with code 23`, same residue result | `analysis/103` §5.5 |
+| L-09 | **PASS.** Executable non-program: exit 3, `VM_ERR_INTERNAL: fork/exec …: exec format error`, no child, no PID file, lock free, the attempt's runtime configuration gone, the unrelated `.json` unchanged (SHA-256 `a4072c85…` before and after) | `analysis/103` §5.5 |
+| L-12 | **PASS.** `cycle --count 20` exit 0 with 20 PIDs and `residue 0`; lock free, no PID file, no runtime configuration, no listener; 12 samples over 60 s all `xray=0`, `socks10801=0`; available memory 54 932 kB before and 62 776 kB after | `analysis/103` §5.5 |
 
 ### 10.1. Shared cleanup for lifecycle tests
 
@@ -652,7 +672,7 @@ verified. A failed preflight ends the window before any change.
 
 | ID | Step | Expected result |
 |---|---|---|
-| E05-RB-01 | Stop the harness-owned Xray first (§9.4), then the service if it was started: `/etc/init.d/vpnmanager stop`; wait up to 25 s; verify no `vpnmand`, no lock holder, and that no Xray remains anywhere | Service stopped; no `vpnmand`; lock free; the runtime configuration of this run gone. **No Xray expectation is attached to the service stop:** the service never started an Xray (§11.1), so its `stop` is not evidence about Xray — a surviving Xray would be a harness or manual process and is handled by the harness/probe steps, not by procd |
+| E05-RB-01 | Stop the harness-owned Xray first (§9.4), then the service if it was started: `/etc/init.d/vpnmanager stop`; wait up to 25 s; verify no `vpnmand`, no lock holder, and that no Xray remains anywhere | Service stopped; no `vpnmand`; lock free; the runtime configuration of this run gone. **Before Task 103 the service started no Xray** (§11.1); since Task 103 it owns the child, and its `stop` stops that child as a product result (`analysis/103` §4.3). A surviving Xray would be a harness or manual process and is handled by the harness/probe steps, not by procd |
 | E05-RB-02 | Stop WSL2 helpers and monitor: `wsl-side.sh stop <token> <scenario> <port>`; `monitor-stop`; verify units, cgroups, listeners and helpers absent | Clean WSL2 side |
 | E05-RB-03 | Remove test-created state exactly and preserve everything pre-existing (**M-01**). Read `baseline/runtime-inventory.txt`. (1) Delete by exact path only the files PF-06 recorded — the Test Build manifest entries — **and** the runtime files created by this run, each matched against the inventory first. (2) Remove `/tmp/e05-<token>/`, created by this window. (3) For `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager`, `/etc/vpnmanager`: remove a directory **only** if it was absent in the inventory, was created by this run and is empty; otherwise leave the directory and remove nothing but the named test files. (4) **Restore nothing:** this plan never modifies a pre-existing file, so no backup or restore step exists. If a post-test SHA-256 of a pre-existing file differs from the inventory, record it as an unexplained structural change (§13.3), stop and do not repair it. (5) Do **not** use `rm -rf`, `find -delete`, globs or `rm -f DIR/*` on any shared directory. (6) On any unknown or unexpected entry: stop, preserve, record, report | Every manifest path and every test-created runtime file is gone; every pre-existing entry still exists with its recorded SHA-256; every pre-existing directory not created by this run still exists; **no pre-existing, unknown or active-state file was removed**; any unexpected entry is listed as `preserved` with its reason; the post-cleanup inventory equals the pre-test inventory for every path the test did not own. **Evidence:** pre- and post-`runtime-inventory.txt` diff; a removal log naming each exact path with the inventory entry that justified it; a post-test re-hash of every pre-existing file compared with its inventory value; `recovery.log` |
 | E05-RB-04 | Verify network state in **two layers** against the baseline (**M-04**). Repeat the full PF-01 capture verbatim: `nft list ruleset` complete text → `baseline/nft-after.txt`; `ip -details addr show`; `ip rule show`; `ip route show table all`; `cat /etc/resolv.conf`; `ubus call service list`; `ubus call network.interface dump`; `netstat -ltnup`; `free`; `df -h /tmp /overlay`; `boot_id` | **Layer A (structural) passes:** every table, chain, hook, priority, policy, rule, interface, address, link flag, route, `ip rule`, resolver entry and configuration key is identical; **no** layer-A difference remains. **Layer B (dynamic) reported:** only the fields explicitly listed in §13.1 may differ — nftables packet/byte counters, `valid_lft`/`preferred_lft`, route `expires`, ubus `uptime`/`statistics`, service `pid`/`uptime` — and each difference is attributed to its listed field. **Diagnostic-only captures of §13.2** (`netstat -ltnup`, `free`, the `df -h` usage figures) are retained and reviewed separately; they create **no** dynamic exception, are not layer-B fields and cannot authorize a difference. `boot_id` unchanged; no `vpnmand`, no lock holder, no test listener. **A correct run must not fail because a counter or a PID moved, and normalization must not be able to hide a structural change.** Each remaining difference is classified per §13.3. **Evidence:** the full unmodified before/after files, the unmodified raw `diff -u` output, the normalized layer-A files and their diff, and `baseline/README.txt` naming each layer-B field and each structural verdict |
@@ -829,8 +849,8 @@ used.
 1. **Combined E-05 vs split E-05 (B-2) — decided: split (a), approved by the
 owner on 08.12.2026.** Task 103 then added the product start path, so the split
 is no longer a technical necessity; the decision and its scope stand as approved,
-and C-3 now has its own executed rows. C-1 and C-2 are separate verification stages, and C-3
-   stays deferred until the product launch path exists. Options considered:
+   and C-3 now has its own executed rows. C-1 and C-2 are separate verification stages;
+   Task 103 added the product launch path and executed C-3. Options considered:
    - (a) split window: harness-level `ProcessManager` verification plus
      procd-level `vpnmand` verification, with the combined
      `vpnmand → Xray` path deferred to the phase that adds a start entry point;
@@ -929,6 +949,10 @@ compliant today.
 
 ## 18. What this document does not establish
 
+**Superseded for execution status by Task 103 and Task 103-Final-2.** The
+statements below described revision 8, before the window ran; they are kept as
+history. The executed results are in `analysis/103`.
+
 - It is not evidence that any test was executed. No router command was run.
 - It does not raise E-05 above BLOCKED.
 - It does not verify `vpnmand`, Xray, procd, `/proc`, BusyBox, musl or ARM64 on
@@ -947,8 +971,8 @@ Nothing below is approved by this document; each row is a proposal.
 | 1 | *(done in Task 85)* Merge of `task-72-testbuild-adapt` (Test Build installer/remover and `vpmtestctl`) | Closed B-1 and B-3 and made the window reproducible from `main` | — |
 | 2 | *(done in Task 90)* Freeze the E-05 commit and record the artifact pins | B-7 named the exact tested commit `3fde361` and PF-03 matched it on the device (§5) | — |
 | 3 | Owner decision §16.7 | Still needed: the access path only. §16.1 (split form) was approved on 08.12.2026; §16.2 (installation) and §16.5 (B-8) were decided and confirmed earlier | — |
-| 4 | The E-05 window itself, in the split C-1/C-2 form | Executes this plan; C-3 stays blocked | 1–3 |
-| 5 | The product launch path (`Build`, `Validate`, `Start`) | Only then can C-3 and a combined test exist | Separate architecture task |
+| 4 | *(done in Task 103, Task 103-Final and Task 103-Final-2)* The E-05 window itself | Executed C-1, C-2 and C-3, then the remaining mandatory rows (`analysis/103`) | 1–3 |
+| 5 | *(done in Task 103)* The product launch path (`Component.Start`) | C-3 and the combined product test now exist and were executed | Separate architecture task |
 
 Still requiring owner approval: the E-05 window
 and its date, and the alternative access path (§16.7). The split form (§16.1) was
