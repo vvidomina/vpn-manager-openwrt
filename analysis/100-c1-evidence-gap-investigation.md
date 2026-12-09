@@ -120,7 +120,7 @@ the intent (“show that procd did it”) without confirming against the procd s
 
 | Event | Meaning | What Task 94 recorded |
 | --- | --- | --- |
-| Start | the instant the `kill -KILL` was delivered | `T3/kill-at.txt`: wall clock `2026-12-08T04:28:55Z`, resolution 1 s; `T3/timeline.txt` sample 0 `uptime=1198733.48` read **after** the kill |
+| Start | the return of the `kill(2)` call with status 0: the instant the signal was **submitted**, not the instant it was delivered and not the instant the old process exited | `T3/kill-at.txt`: wall clock `2026-12-08T04:28:55Z`, resolution 1 s; `T3/timeline.txt` sample 0 `uptime=1198733.48` read **after** the kill |
 | End | the instant the replacement process started | `T3/starttime.txt`: `/proc/15153/stat` field 22 = `119873848` ticks at `CLK_TCK=100` → `1198738.480` s after boot; the value is quantized to one tick (see section 5.2) |
 
 ### 5.2. Clock properties and what the numbers prove
@@ -141,16 +141,17 @@ on the target.
 Now apply the quantization to the Task 94 record: `u_0 = 1198733.48` (sample 0, read
 after the kill), `q = 119873848`, `H = 100`, so `q/H = 1198738.480` exactly.
 
-- The kill instant is `t_k < u_0 + 0.01 = 1198733.49` because the printed value is the
-  floor of a read taken after the kill.
+- The submission instant is `t_sub < u_0 + 0.01 = 1198733.49` because the printed value
+  is the floor of a read taken after the call.
 - The replacement start is `t_s ≥ q/H = 1198738.480`.
-- Therefore `Δ = t_s − t_k > 1198738.480 − 1198733.49 = 4.99 s`.
+- Therefore `Δ_submit = t_s − t_sub > 1198738.480 − 1198733.49 = 4.99 s`, using the
+  submission-to-start interval defined in §8.2.
 
 The nominal difference of the two printed numbers is 5.00 s, but the defensible statement
-from the record is **Δ > 4.99 s**, and even that is a bound, not a measurement. No upper
-bound follows: `t_k` has no lower bound in the evidence, because the only other stamp is
+from the record is **Δ_submit > 4.99 s**, and even that is a bound, not a measurement. No upper
+bound follows: `t_sub` has no lower bound in the evidence, because the only other stamp is
 wall-clock time with 1 s resolution on a different epoch. The Task 94 evidence therefore
-still cannot show `Δ ≤ 5 s`. The audit conclusion is unchanged, and 5.00 s must not be
+still cannot show `Δ_submit ≤ 5 s`. The audit conclusion is unchanged, and 5.00 s must not be
 presented as an exact bound or as an equal-to-threshold result.
 
 ### 5.3. The structural conflict
@@ -168,7 +169,7 @@ contradict each other.
 | The nominal interval is 5.00 s and sits on the configured bound | **Demonstrated on the target** (Task 94 numbers), but the quantized lower bound is only > 4.99 s (§5.2) |
 | The evidence proves only a lower bound | **Derived from the recorded timestamps** |
 | procd waits `respawn_timeout` before restarting, so the delay cannot be below the configured timeout | **Confirmed from source** (timeout armed with `respawn_timeout * 1000`) |
-| The kill instant can be recovered from the existing captures | **No** — it was never timestamped on the monotonic clock |
+| The submission instant can be recovered from the existing captures | **No** — it was never timestamped on the monotonic clock |
 
 `5.00 s` must not be rounded or reinterpreted as PASS.
 
@@ -224,18 +225,29 @@ H=$(getconf CLK_TCK 2>/dev/null || busybox getconf CLK_TCK 2>/dev/null)
 [ -n "$H" ] || echo "CLK_TCK unavailable: the interval cannot be bounded"
 ```
 
-Then bracket the kill with two reads in one shell, so that no login latency sits between
-them:
+**Metric.** This procedure measures one interval only:
+
+> Δ_submit = (instant the replacement process started) − (instant the `kill(2)` call
+> returned 0)
+
+The start event is **successful signal submission**. It is not signal delivery and not the
+death of the old process: `kill(2)` returns when the signal is queued, the target may keep
+running for a while, and the kernel reaps it at an instant this procedure never observes.
+
+Then, in one shell, bracket that call with two reads so that no login latency sits between
+them, and let a failed submission abort the metric:
 
 ```sh
 read u0 _ < /proc/uptime      # 0.01 s step, truncated
-kill -KILL "$pid"
+kill -KILL "$pid" || { echo "kill failed: no submission instant"; exit 1; }
 read u1 _ < /proc/uptime
 # after the replacement appears:
 ticks=$(sed 's/^.*) //' "/proc/$newpid/stat" | awk '{print $20}')
 ```
 
-With `q_u = 0.01` s (uptime quantum) and `q_s = 1/H` s (tick quantum):
+The two reads bracket the call because the same shell executes them before and after it, and
+a zero exit status is checked before any interval is computed. With `q_u = 0.01` s (uptime
+quantum) and `q_s = 1/H` s (tick quantum):
 
 ```
 lower  = ticks/H − u1 − q_u
@@ -243,15 +255,28 @@ upper  = ticks/H + q_s − u0        (strict upper bound)
 width  = (u1 − u0) + q_u + q_s
 ```
 
+The interval contains `Δ_submit` because the submission instant lies between the two
+printed readings; it does not locate that instant more precisely than the width allows.
+
 `comm` is stripped first because it may contain spaces or parentheses, which would
 shift a fixed field number; after `") "` the start time is field 20 of the remainder
 (field 22 of the whole line). The Task 94 capture used field 22 directly and was safe only
 because that `comm` is `vpnmand`.
 
-The bounds follow only from ordering and truncation: `u0` is printed before the signal can
-be delivered, `u1` after it, each printed value is the floor of the true instant, and the
-stat value is the floor of the start instant in ticks. Slow reads or a slow shell widen
+The bounds follow only from ordering and truncation: `u0` is printed before the call can
+return, `u1` after it, each printed value is the floor of the true instant, and the stat
+value is the floor of the start instant in ticks. Slow reads or a slow shell widen
 `(u1 − u0)`; they cannot make the bounds wrong.
+
+**What this metric does not measure.** It does not observe the signal-delivery instant, the
+instant the old process exited, the instant procd noticed the exit, or the instant procd
+armed its respawn timer. The procd delay starts when the manager processes the exit, which
+is after the old process is reaped, so `Δ_submit` contains signal handling, exit, reaping
+and procd scheduling as one sum. It is a submission-to-start interval, not a pure procd
+respawn delay, and it proves the respawn timing only if the approved acceptance criterion
+is written in exactly these terms. If the criterion keeps the wording "respawn within N
+seconds of the signal", an owner decision is still required and this metric alone does not
+decide it.
 
 Assumptions to record, not to assume silently:
 
@@ -260,11 +285,11 @@ Assumptions to record, not to assume silently:
    in §5.2. If a capture shows another precision, recompute `q_u`.
 3. Both values are `CLOCK_BOOTTIME` in the initial time namespace. A namespace offset
    would shift the stat value.
-4. Only the kill occurs inside the bracket: no `restart`, `stop` or `reload` between the
-   two reads.
+4. Only the `kill` call occurs inside the bracket: no `restart`, `stop` or `reload` between
+   the two reads, and no second signal.
 
 The comparison still needs the owner-approved threshold from Q100-2, for example
-`Δ ≤ respawn_timeout + T`. The interval itself cannot choose `T`: procd's fork, `execve`
+`Δ_submit ≤ respawn_timeout + T`. The interval itself cannot choose `T`: procd's fork, `execve`
 and scheduler latency after the timer expires are not characterized on the target, so `T`
 must exceed the interval width plus that latency. If `width` is already comparable to
 `T`, the run reports the bounds and no PASS — the measurement would not decide the
