@@ -1,6 +1,6 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap. Its historical baseline is `main` commit `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges, 2026-12-07). The latest accepted `main` is `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 are on `work` and await owner acceptance.
+**Status:** Proposed execution roadmap. Its historical baseline is `main` commit `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges, 2026-12-07). The latest accepted `main` before Task 104 was `4f175bb` (Task 101/102 merge, 2026-12-09). The owner accepted Task 103/E-05, Task 104 merged it into `main`, and Phase 3 is the current implementation phase.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -57,8 +57,8 @@ returned exit 3 with the expected error, no child, no PID file, a free lock and
 no runtime configuration; L-12 completed all 20 cycles with `residue 0` and a
 60 s observation with no process or listener. No deviation remains, the router is
 back in its stopped, clean state, and the `nft` ruleset with counters normalised
-is byte-identical to the pre-run capture. E-05 is ready for owner acceptance;
-Phase 2 is still not marked complete (`analysis/103` §5.4–§5.5).
+is byte-identical to the pre-run capture. **The owner accepted E-05 in Task 104;
+the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
@@ -72,7 +72,7 @@ The following are **not implemented** in current `main` and must not be treated 
 - Functional LuCI screens beyond the initial Overview.
 - Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
 
-The historical baseline of this roadmap is `main` `77f72d8`; the latest accepted `main` is `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 are on `work` and await owner acceptance. Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is accepted and merged into `main` (`995cece`, source `92fd90e`): the Xray process lifecycle is `Implemented` and `Integration-verified` on the Linux host and `Build-verified` for `aarch64`, but **not** `Target-verified`, and no product path started Xray at that point. E-05 was pending and unverified then; it was executed later in Task 103. Task72's prototype branch `task-72-lifecycle-implementation` is an obsolete historical source branch, not a development base, and is pending deletion after separate owner authorization; nothing is to be taken from it. Its reviewed successor `task-72-testbuild-adapt` (`3b16e83`) holds the only Test Build installer/remover and the E-05 harness, host-verified and independently reviewed, and is merged into `main` in `56f385c`; the E-05 readiness plan is merged in `77f72d8` (source `cb435ce`).
+The historical baseline of this roadmap is `main` `77f72d8`; the latest accepted `main` before Task 104 was `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 were accepted by the owner and merged into `main` in Task 104 (merge commit recorded in the Task 104 report). Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is accepted and merged into `main` (`995cece`, source `92fd90e`): the Xray process lifecycle is `Implemented` and `Integration-verified` on the Linux host and `Build-verified` for `aarch64`, but **not** `Target-verified`, and no product path started Xray at that point. E-05 was pending and unverified then; it was executed later in Task 103. Task72's prototype branch `task-72-lifecycle-implementation` is an obsolete historical source branch, not a development base, and is pending deletion after separate owner authorization; nothing is to be taken from it. Its reviewed successor `task-72-testbuild-adapt` (`3b16e83`) holds the only Test Build installer/remover and the E-05 harness, host-verified and independently reviewed, and is merged into `main` in `56f385c`; the E-05 readiness plan is merged in `77f72d8` (source `cb435ce`).
 
 ## 3. Execution rules and completion evidence
 
@@ -172,12 +172,17 @@ Work:
 | Singleton and failure semantics pass | Met on the target | `analysis/103` §3, §5.5: lock, orphan refusal, startup-window failure, launch failure, 20 cycles, D-16 |
 | Target procd behavior is verified or explicitly remains a release blocker | Verified for start, stop, restart and respawn; reboot and autostart explicitly remain a release blocker (B-9) | `analysis/103` §2; `analysis/80` §5 B-9 |
 
-The exit gate itself is met apart from owner acceptance of E-05. Two Phase 2 work
-items are not named in that gate and remain open: the Observatory/gRPC client
-(future work) and reboot/autostart recovery (separate owner-approved window,
-B-9). Phase 2 is not marked complete until the owner accepts E-05.
+The owner accepted E-05 in Task 104, so **the Phase 2 exit gate is met**. Two
+Phase 2 follow-up items are not named in that gate and remain open: the
+Observatory/gRPC client (future work) and reboot/autostart recovery (separate
+owner-approved window, B-9). Their lack of verification does not reopen the
+gate, but both must be closed before Release Candidate.
 
 ### Phase 3 — Subscription import and server registry
+
+**Status:** **Current implementation phase (Task 104).** The subscription-import
+and server-registry vertical slice is implemented on `work`; it awaits owner
+review and is not merged into `main`.
 
 **Purpose:** Turn user input into real, validated server records.
 

@@ -41,13 +41,17 @@ delivery, not a built artifact.
 - The R3 persistent storage layer and the procd init script, on host and Linux
   WSL2.
 - The `vpnmand` host and cross build contract.
+- Xray process integration: the single launcher and the Xray Manager exist, and
+  `vpnmand` starts and stops the engine from the approved persistent
+  configuration. The product path `procd → vpnmand → Component.Start() →
+  ProcessManager.Start() → Xray` is `Target-verified` for the executed E-05
+  scenarios (Task 103, `analysis/103`).
 
 ### Planned, not implemented or not verified
 
-- Xray integration: the launcher and Xray Manager exist and `vpnmand` starts the
-  engine from the approved persistent configuration (verified on the target in
-  Task 103); generated configuration and `xray run -test` validation are still
-  missing.
+- Xray configuration generation and `xray run -test` validation. The process
+  path exists, but the product does not yet produce or validate its own Xray
+  configuration.
 - gRPC observability of the Xray observatory.
 - Network policy: nftables/fw4 rules, `ip rule`/`ip route`, fwmark, UDP
   allowlist.
@@ -57,17 +61,15 @@ delivery, not a built artifact.
 - The remaining verification gates: trial operation and Release Candidate. The
   procd Integration Test (E-05) ran on the target in Task 103, Task 103-Final and
   Task 103-Final-2, including the seven protocol and transport scenarios and the
-  L-01/L-09/L-12 lifecycle rows, and awaits owner acceptance; reboot and
-  autostart were not exercised.
+  L-01/L-09/L-12 lifecycle rows. The owner accepted E-05, so the Phase 2 exit
+  gate is met; reboot and autostart were not exercised and remain a separate
+  release blocker.
 
-Xray process integration and the product launch path are implemented and
-verified on the target for the executed E-05 scenarios: `vpnmand` starts and
-stops the engine from the approved persistent configuration. Xray configuration
-generation and `xray run -test` validation are not implemented. The final APK
-has not been built, so packaging and installation readiness remain incomplete.
-The product is not yet ready to install on a router as a finished package. E-05
-awaits owner acceptance; reboot and autostart were not tested. See the internal
-overview for the exact status and open blockers.
+Xray configuration generation and `xray run -test` validation are not
+implemented. The final APK has not been built, so packaging and installation
+readiness remain incomplete. The product is not yet ready to install on a router
+as a finished package. Reboot and autostart remain untested and are a separate
+blocker. See the internal overview for the exact status and open blockers.
 
 ## Documentation
 
