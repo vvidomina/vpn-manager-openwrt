@@ -6,8 +6,12 @@
 the owner-approved `ubus instance.respawn` evidence and the approved 7 s
 `Δ_submit` criterion, added the missing product start path (C-3, closing B-2),
 and ran C-2 with the harness. Result: `analysis/103-e05-completion-report.md`.
-The seven protocol and transport tests, PF-07/PF-08, reboot and autostart were
-still not run, so E-05 is not claimed beyond the rows of §11 that ran. B-7 is
+**Task 103-Final (2026-12-09)** then ran PF-07, PF-08, the seven protocol and
+transport rows of §9.2 through the product start path, O-11 and the RB cleanup
+rows, so every mandatory row of §11 now has a result; three of them carry a
+recorded deviation (L-01 and L-09 host-only, L-12 at 3 cycles) and the report is
+`analysis/103` §5.4. Reboot and autostart were still not run: the window forbids
+a reboot and an `enable`. B-7 is
 closed: the frozen `3fde361` bundle is pinned and PF-03 matched it on the device
 in Task 90 (`analysis/90` §6–§7).
 **Date:** 2026-12-07.

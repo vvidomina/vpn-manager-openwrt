@@ -54,10 +54,10 @@ delivery, not a built artifact.
 - Release lifecycle scripts and the install manifest.
 - OpenWrt SDK/APK packaging, the `xray-core` package conflict and `sysupgrade`
   retention.
-- The remaining verification gates: the protocol and transport rows of the procd
-  Integration Test (E-05), trial operation and Release Candidate. The procd
-  lifecycle, the harness and the product start path were verified on the target
-  in Task 103 and await owner acceptance.
+- The remaining verification gates: trial operation and Release Candidate. The
+  procd Integration Test (E-05) ran on the target in Task 103 and Task 103-Final,
+  including the seven protocol and transport scenarios, and awaits owner
+  acceptance; reboot and autostart were not exercised.
 
 No APK has been built, Xray is not integrated, and the product is not yet ready
 to install on a router as a finished package. See the internal overview for the

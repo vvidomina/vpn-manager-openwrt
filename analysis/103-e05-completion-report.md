@@ -48,7 +48,7 @@ notifications of the `service` object, received with `ubus subscribe service`.
 
 ### 2.2. Observed respawn
 
-One `kill -KILL` of the running `vpnmand` (PID 21240 window), bracketed by two
+One `kill -KILL` of the running `vpnmand` (PID 21106), bracketed by two
 `/proc/uptime` reads, captured with `ubus subscribe service`:
 
 ```
@@ -217,18 +217,94 @@ documented behaviour of the absent-file branch.
 | E05-O-08 procd lifecycle | PASS | stop in 0.05 s (limit 20 s), one instance after start/restart, respawn upper bound 5.01 s (limit 7 s) |
 | E05-O-09 runtime paths and permissions | PASS | `0700` directories, `0600` lock/PID/runtime config, runtime config absent after stop |
 | E05-O-10 persistent Xray configuration | PASS with changed expectation | the only Xray configuration under `/etc` is the approved `/etc/vpnmanager/xray/config.json` `0600`; no `/etc/xray`, no init script; nothing new under `/etc` appeared during a start |
-| E05-O-11 router network availability | PASS | ping 3/3, DNS through `127.0.0.1` resolves, HTTPS reachable (`301` from `www.openwrt.org`, not a 204) |
+| E05-O-11 router network availability | PASS | three samples (before/during/after): ping 3/3, DNS through `127.0.0.1` answers, `https://www.gstatic.com/generate_204` returns **204**; route and resolver unchanged (§5.3) |
 | E05-O-12 no bypass launch path | PASS | no Xray script, rc.d link, cron entry or launcher grep match |
 
-PF-06 used `tools/test-install.sh` with `VPNM_TEST_SRC` and `VPNM_TEST_HELPER`;
-the manifest reached `status: installed` for `e05-task103-r2`. Protocol and
-transport tests (the seven rows of `analysis/80` §3) were **not** run: they need a
-subscription and a working outbound, and they are outside the C-1/C-2/C-3 scope of
-this task.
+### 5.1. Pre-flight rows (PF-01…PF-08)
 
-**E-05 is therefore satisfied on every criterion that this window covers, and it
-is ready for owner acceptance.** It is not "verified on target router" for the
-protocol rows, which remained out of scope.
+| Row | Result | Evidence in this window |
+| --- | --- | --- |
+| E05-PF-01 baseline | PASS | captured 2026-12-09T06:25:07Z: `boot_id=31cbfd90-db27-4603-a4d3-a26342d1db37`, AX3000T / 25.12.6 / kernel 6.12.112, empty process inventory, no `/etc/vpnmanager`, `/usr/sbin/vpnmand`, `/usr/bin/xray`, `/etc/init.d/vpnmanager` or `/var/run/vpn-manager`, full `nft`/`route`/`rule`/`resolv`/`service list` text, `/tmp` 80.7 MB free, `/overlay` 54.4 MB free |
+| E05-PF-02 tool inventory | PASS | every tool this window used worked on the target: `curl`, `sha256sum`, `tar`, `nft`, `netstat`, `ping`, `nslookup`, `time`, `pidof`, `df`; no missing-applet or syntax error appeared in any run |
+| E05-PF-03 artifact identity | PASS | `xray` `1d2987a9…a54ca` (equals the frozen expectation), `vpnmand` `3716e1f1…fc6b51c`, `vpmtestctl` `434b5058…18e203e`, payload `12d9e67b…e0f92` / 1 048 576 B; the installer logged all ten targets with their digests |
+| E05-PF-04 absence of engine and lock | PASS | no `xray` and no `vpnmand` in the pre-install inventory; `lockprobe` free after every one of the seven stops |
+| E05-PF-05 service and package inventory | PASS | no `vpnmanager` service instance, no `vpnmand`, no `xray`, no rc.d link, `/usr/bin/xray` absent before install; the only tunnel interface was `pppoe-wan` |
+| E05-PF-06 installation | PASS | `e05-task103-r3` from `7504b47`, `install_rc=0`, `status: installed`, ten files, no autostart, service not started by the installer |
+| E05-PF-07 WSL2 helper | PASS | `preflight`: `SERVER_ADDR=192.168.1.132`, 23 configs PASS, payload SHA-256 `12d9e67b…e0f92` / 1 048 576 B, ARM64 and AMD64 Xray present, no scenario unit or port active; reachability proven at the transport layer by seven transfers of 1 MiB each (§5.2). ICMP echo to the helper address is blocked by the host firewall and is recorded as T103-10, not as a product result |
+| E05-PF-08 monitor | PASS | `task78-2b-monitor.service` active; `monitor.status` `state=ok`, `reason=none`, `sample=ok`, `boot=31cbfd90-db27-4603-a4d3-a26342d1db37` (no reboot sentinel) |
+
+### 5.2. Protocol and transport rows (P-01…P-07)
+
+Every row ran through the **product** path, not a direct Xray invocation: the
+device wrote the client configuration to `/etc/vpnmanager/xray/config.json`, then
+`/etc/init.d/vpnmanager start` → `vpnmand` → `Component.Start()` →
+`ProcessManager.Start()` → `xray`. The check was
+`curl --socks5-hostname 127.0.0.1:<socks> http://127.0.0.1:19090/payload.bin`
+against the WSL2 helper, followed by `service stop` and a residue check.
+
+| Row | Scenario | SOCKS | HTTP | Bytes | SHA-256 | Xray PPID | Stop | Residue |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P-01 | VLESS + REALITY + XHTTP | 10801 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-02 | VLESS + REALITY + TCP + Vision | 10802 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-03 | VLESS + TLS + XHTTP | 10803 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-04 | VLESS + gRPC + TLS | 10804 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-05 | VMess + WebSocket + TLS | 10805 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-06 | Trojan + TLS | 10806 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+| P-07 | Hysteria2 + QUIC (UDP peer 18449) | 10807 | 200 | 1 048 576 | match | `vpnmand` | rc 0 | none |
+
+"Residue none" means, for each row: `pidof xray` and `pidof vpnmand` empty after
+the stop, `lockprobe` exit 0, and no `/tmp/vpnmanager/.xray-*.json`. The measured
+stop duration on an instrumented run was **0.06 s** (limit 15 s). Each row's
+client-config SHA-256 is recorded in its evidence file; the payload digest equals
+the PF-07 value in all seven.
+
+The fixtures were re-rendered from `0704fda` before these runs (T103-9). The
+earlier attempt in this window failed P-03 and P-04 with `curl` exit 56 while the
+tunnel was healthy; the cause was the fixture certificate, not the product.
+
+### 5.3. O-11 network availability
+
+Three samples, each with the same commands: **before** (service stopped),
+**during** (service running with the P-01 configuration, `vpnmand=1 xray=1`) and
+**after** (stopped, `0/0`).
+
+| Sample | ping 1.1.1.1 | resolver `127.0.0.1` | `generate_204` | `openwrt.org` |
+| --- | --- | --- | --- | --- |
+| before | 3/3, 11.3 ms avg | answers | **204** | 301 |
+| during | 3/3, 11.2 ms avg | answers | **204** | 301 |
+| after | 3/3, 10.5 ms avg | answers | **204** | 301 |
+
+`ip route` and `/etc/resolv.conf` are identical in all three samples. The
+criterion asks for an HTTPS **204** check; `https://www.openwrt.org/` answers
+**301** and is a redirect, so it is recorded as a control and is **not** accepted
+as 204 evidence. `https://www.gstatic.com/generate_204` is the endpoint that
+satisfies the criterion, and it did so at every sample. No owner decision is
+needed: the earlier 301 came from an endpoint that does not return 204, not from
+a criterion that cannot be met.
+
+### 5.4. Audit of the row set
+
+The plan defines 44 row IDs: L-01…L-12, O-01…O-12, P-01…P-07, PF-01…PF-08 and
+RB-01…RB-05. This window executed PF-01…PF-08, P-01…P-07, O-11 and RB-01…RB-05;
+O-01…O-10 and O-12 keep the results in the table above; L-02…L-08 and L-10…L-11
+keep theirs in `analysis/79`, `analysis/82` and §3 of this report.
+
+Three rows carry a **recorded deviation** rather than a target result, and the
+owner must accept or reject each one:
+
+| Row | Deviation | Where the result is |
+| --- | --- | --- |
+| L-01 startup-window exit | covered by the host tests ("a child that exits inside the startup window is reported as a start failure"), not by a target run | §4.2 |
+| L-09 launch failure releases the lock | the `exec format error` case is covered by the host tests, not by a target run | §4.2 |
+| L-12 repeated cycles | the target ran `cycle --count 3` (3 PIDs, residue 0), not the 20 cycles the row specifies | §3 |
+
+These are the only rows without a target-level result. They are harness-lifecycle
+rows; none of them touches the product start path that C-3 added.
+
+**E-05 is therefore executed on every mandatory row, with those three deviations
+named, and it is ready for owner acceptance.** Phase 2 is not marked complete
+here: that is a programme decision that needs the owner's acceptance of this
+report, and this task does not make it on the owner's behalf.
 
 ## 6. Findings
 
@@ -242,22 +318,34 @@ protocol rows, which remained out of scope.
 | T103-6 | Minor | First failed install attempt filled `/tmp` (ENOSPC) while the frozen Task 90 bundle was still cached | Fitted the window to the 116 MB tmpfs; the frozen bundle was left untouched |
 | T103-7 | Minor | The daemon's `runtime.json` snapshot is written at start only, so a later DEGRADED state is visible in the log but not in that file | Recorded; the log line is the evidence; a live state read is out of scope here |
 | T103-8 | Minor | Russian log messages in `cmd/vpnmand` (T95-6) remain | Unchanged, still a separate follow-up |
+| T103-9 | Major (fixed) | The fixture TLS certificate was rendered with `-days 2`, so P-03 and P-04 failed three days later with `curl` exit 56 while the tunnel itself was healthy | `tools/xray/render-configs.py` now uses 30 days (`0704fda`); fixtures re-rendered; all seven scenarios re-run and passing |
+| T103-10 | Minor | ICMP echo from the router to the WSL2 helper address `192.168.1.132` is blocked by the host firewall (100 % loss), although TCP to the scenario port works | PF-07's "reachable" is proven at the transport layer by seven 1 MiB transfers; no firewall, route or DNS change was made to obtain it |
+| T103-11 | Minor | `tools/test-remove.sh` refused with "manifest absent" because `/etc/vpnmanager-test/manifest.json` was already gone, so it removed nothing | The two test directories it would have removed (`/usr/libexec/vpnmanager`, `/usr/share/vpnmanager`) were removed by exact path and the removal is recorded in §7 |
 
 ## 7. Cleanup and rollback
 
-`service stop`; `tools/test-remove.sh` in ordinary mode (exit 0); removal of
-`/etc/vpnmanager/xray/config.json` and exactly the Bootstrap files this window
-created; removal of `/tmp/vpnmanager`, `/var/log/vpnmanager` and
-`/var/run/vpn-manager` (all absent in the baseline and created by this run).
+`service stop` (measured 0.06 s); `tools/test-remove.sh` refused because the
+manifest was already absent (T103-11), so `/usr/libexec/vpnmanager` and
+`/usr/share/vpnmanager` were removed by exact path; `/etc/vpnmanager`,
+`/tmp/vpnmanager`, `/var/log/vpnmanager` and `/var/run/vpn-manager` removed;
+`/tmp/e05-task103f` removed; the WSL2 helper and monitor stopped with
+`WSL_CLEANUP=OK` for every token.
 
-Post-capture differs from the baseline in packet counters of two LAN `accept`
-rules only; the rule structure, `ip route`, `ip rule`, `/etc/resolv.conf`,
-`boot_id` and the `ubus` service list are identical. No `vpnmand`, no `xray`, no
-lock, no rc.d link. The frozen `/tmp/e05-pf03-3fde361` bundle was not modified.
+Final capture (2026-12-09T06:45:26Z): `boot_id` unchanged
+(`31cbfd90-db27-4603-a4d3-a26342d1db37`), no `vpnmand`, no `xray`, every test path
+absent, `/tmp` 82.5 MB free, `ubus call service list '{"name":"vpnmanager"}'`
+empty. The `nft` ruleset with packet counters normalised is **byte-identical** to
+the baseline (`f80a9955…`, 157 lines, empty `diff`), and `ip route` is identical.
+Only the counters themselves differ, as expected from the traffic this window
+carried.
 
 ## 8. Status boundaries
 
 - No APK, no package operation, no UCI write, no firewall, routing or DNS change,
   no reboot, no autostart, no `--all` removal.
-- The protocol and transport rows of E-05 did not run; no traffic claim is made.
+- The seven protocol rows ran with the product path and a real transfer; the
+  claim is limited to those seven configurations and to the WSL2 helper as the
+  peer. No other protocol was added or tested.
+- No ICMP reachability of the WSL2 helper is claimed (T103-10).
+- Phase 2 is not marked complete by this task.
 - The changes are in `work` only; nothing was merged into `main` in this task.

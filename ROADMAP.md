@@ -38,9 +38,17 @@ verification.
 **Status change, 2026-12-09 (Task 103):** E-05 was executed on the target through
 C-1, C-2 and C-3 (`analysis/103-e05-completion-report.md`). Install, removal, the
 procd lifecycle, the respawn and the harness all ran on the AX3000T, and the
-product start path now launches Xray under `vpnmand`. The result is ready for
-owner acceptance; the protocol and transport rows and the reboot/autostart checks
-still did not run.
+product start path now launches Xray under `vpnmand`.
+
+**Status change, 2026-12-09 (Task 103-Final):** the remaining mandatory rows ran
+on the same router: PF-07/PF-08, the seven protocol and transport scenarios
+through `Component.Start()`/`ProcessManager` (each 1 MiB, HTTP 200, SHA-256
+match), O-11 at three samples, and the RB cleanup rows. Every mandatory row of
+`analysis/80` §11 now has a result, three of them with a recorded deviation
+(`analysis/103` §5.4: L-01 and L-09 host-only, L-12 reduced to 3 cycles), and the
+router is back in its stopped, clean state. E-05 is ready for owner acceptance;
+Phase 2 is not marked complete here, and reboot/autostart were not exercised
+because the window forbids them.
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
