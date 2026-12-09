@@ -317,23 +317,27 @@ after that correction passed. The owner accepted the task and it was merged into
 `main` at `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1`; the working branch was then
 deleted. Documentation migration does not authorize implementation.
 
-**Current Task 78 status.** Task 78 (Xray build integration) is in progress on
-`task-78-xray-build-integration`. Stage 1 is complete and was re-run after the
+**Task 78 status at the time of Task 78 (2026-12-04; historical).** Task 78 (Xray
+build integration) was in progress at that time on
+`task-78-xray-build-integration`. Stage 1 was complete and was re-run after the
 stage-1 audit corrections (report revision 2, 2026-12-04): the pinned upstream
 Xray `v26.11.9` (`676eaf6`) is `Build-verified` for `linux/arm64` and `linux/amd64`
 (reproducible rebuild) and `Host-verified` on AMD64 — 23/23 required
 configurations accepted, 7/7 mandatory loopback transfers with matching
-checksums, and a real `ObservatoryService.GetOutboundStatus` response. Stage 2 on
-the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2 network
-path; no router action was taken. Report: `78-xray-build-integration.md`.
-**Current Task 72 (continuation) status.** The parked Task 72 implementation was adapted to `main` at
+checksums, and a real `ObservatoryService.GetOutboundStatus` response. At that
+time stage 2 on the AX3000T was **BLOCKED** on an owner decision about the
+Windows/WSL2 network path; no router action had been taken. Report:
+`78-xray-build-integration.md`.
+**Task 72 continuation status at the time of Task 82 (2026-12-07; historical).**
+The parked Task 72 implementation was adapted to `main` at
 `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` on branch `task-72-testbuild-adapt`, without merging, rebasing
 or deleting `task-72-lifecycle-implementation`. The Test Build, install and removal scripts and the strict
 manifest parser were reused; the Task 72 Xray manager and storage were not imported, because `main` already
 carries the Task 79 launcher and a newer storage implementation. The §7 lifecycle harness of No. 80 is
-implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. Everything is host-verified only:
-installation, removal, partial and repeated operations pass in an isolated root (212 checks), the harness
-passes 28 checks with 1 blocked, the ARM64 Test Build is reproducible, and E-05 has not been executed.
+implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. At that point everything was
+host-verified only: installation, removal, partial and repeated operations passed in an isolated root
+(212 checks), the harness passed 28 checks with 1 blocked, the ARM64 Test Build was reproducible, and
+E-05 had not been executed.
 Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `main` in
 `56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review. That merge
 closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
@@ -341,3 +345,11 @@ is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. N
 closed: B-2, B-5, B-6 and B-8 remain open at that point (B-7 was closed by Task 90), and B-9 is out of scope for E-05, not open:
 reboot and package operations are not part of this window (`analysis/80` §5.1). At that point E-05 was still
 unexecuted and nothing here was `Target-verified`; Task 103 executed it later.
+
+**Current status of those two items (2026-12-09).** Task 78 is accepted and
+merged (`c24f8c7`); its seven scenarios ran on the target, and the final E-05
+transport evidence is in `analysis/103` §5.2. The Test Build from the Task 72
+continuation was installed and removed on the target in Task 103, E-05 ran on
+every mandatory row (`analysis/103` §5), and the product launch path is
+implemented and verified on the target (`analysis/103` §4.3). E-05 still awaits
+owner acceptance.

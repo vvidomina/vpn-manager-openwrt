@@ -60,9 +60,14 @@ delivery, not a built artifact.
   L-01/L-09/L-12 lifecycle rows, and awaits owner acceptance; reboot and
   autostart were not exercised.
 
-No APK has been built, Xray is not integrated, and the product is not yet ready
-to install on a router as a finished package. See the internal overview for the
-exact status and open blockers.
+Xray process integration and the product launch path are implemented and
+verified on the target for the executed E-05 scenarios: `vpnmand` starts and
+stops the engine from the approved persistent configuration. Xray configuration
+generation and `xray run -test` validation are not implemented. The final APK
+has not been built, so packaging and installation readiness remain incomplete.
+The product is not yet ready to install on a router as a finished package. E-05
+awaits owner acceptance; reboot and autostart were not tested. See the internal
+overview for the exact status and open blockers.
 
 ## Documentation
 
