@@ -55,6 +55,7 @@ type fixture struct {
 	lockPath string
 	pidPath  string
 	binary   string
+	config   string
 	counter  string
 	modeFile string
 
@@ -72,10 +73,11 @@ func newFixture(t *testing.T) *fixture {
 		lockPath: filepath.Join(dir, "run", "xray.lock"),
 		pidPath:  filepath.Join(dir, "run", "xray.pid"),
 		binary:   filepath.Join(dir, "xray"),
+		config:   filepath.Join(dir, "etc", "xray", "config.json"),
 		counter:  filepath.Join(dir, "starts"),
 		modeFile: filepath.Join(dir, "mode"),
 	}
-	for _, d := range []string{f.runtime, filepath.Dir(f.lockPath)} {
+	for _, d := range []string{f.runtime, filepath.Dir(f.lockPath), filepath.Dir(f.config)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			t.Fatalf("mkdir %s: %v", d, err)
 		}
@@ -108,11 +110,20 @@ func (f *fixture) setMode(mode string) {
 	}
 }
 
+// writeConfig publishes the engine configuration the component starts from.
+func (f *fixture) writeConfig(body string) {
+	f.t.Helper()
+	if err := os.WriteFile(f.config, []byte(body), 0o600); err != nil {
+		f.t.Fatalf("write engine configuration: %v", err)
+	}
+}
+
 // manager returns a manager over the fixture paths and registers it for cleanup.
 func (f *fixture) manager() *ProcessManager {
 	f.t.Helper()
 	m := NewProcessManager(ProcessOptions{
 		BinaryPath:  f.binary,
+		ConfigPath:  f.config,
 		RuntimeDir:  f.runtime,
 		LockPath:    f.lockPath,
 		PIDPath:     f.pidPath,
@@ -1330,5 +1341,159 @@ func TestNoLaunchPathBypassesTheLauncher(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		t.Fatalf("launch paths outside the single launcher: %v", offenders)
+	}
+}
+
+// newDaemon builds a core with the real component but does not start it, so the
+// tests below observe Component.Start itself: the product path of C-3.
+func newDaemon(t *testing.T, m *ProcessManager) (*core.Core, *state.Store, *Component) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Intent = config.IntentEnabled
+	st := state.NewStore()
+	c := core.New(cfg, logging.New(io.Discard, logging.LevelError), st)
+	m.OnExit = func(info ExitInfo) {
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d)",
+			EngineDownReason, info.PID, info.Code)
+		if err := c.Degrade(reason); err != nil {
+			t.Errorf("Degrade: %v", err)
+		}
+	}
+	comp := NewComponent(m)
+	if err := c.Register(comp); err != nil {
+		t.Fatalf("register xray component: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = c.Stop(ctx)
+	})
+	return c, st, comp
+}
+
+// 19. C-3: the product path starts the engine from the persistent configuration,
+// and daemon shutdown stops that child.
+func TestComponentStartsEngineFromPersistentConfig(t *testing.T) {
+	f := newFixture(t)
+	f.writeConfig(testConfig)
+	m := f.manager()
+	c, _, _ := newDaemon(t, m)
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatalf("core start: %v", err)
+	}
+	st, err := m.Status(ctxT(t))
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if !st.Running || st.PID == 0 {
+		t.Fatalf("the engine is not running after the daemon start: %+v", st)
+	}
+	if !pidAlive(st.PID) {
+		t.Fatalf("the started child %d is not alive", st.PID)
+	}
+	if !lockHeld(t, f.lockPath) {
+		t.Fatal("the launcher does not hold the lock")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("core stop: %v", err)
+	}
+	if pidAlive(st.PID) {
+		t.Fatalf("the child %d survived the daemon shutdown", st.PID)
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the lock was not released by the daemon shutdown")
+	}
+}
+
+// 20. C-3: no configuration means no engine and no failure; the daemon stays
+// ready.
+func TestComponentWithoutConfigStartsNothing(t *testing.T) {
+	f := newFixture(t)
+	m := f.manager()
+	c, _, _ := newDaemon(t, m)
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatalf("core start without a configuration: %v", err)
+	}
+	if !c.Ready() {
+		t.Fatal("the daemon is not ready without an engine configuration")
+	}
+	st, _ := m.Status(ctxT(t))
+	if st.Running {
+		t.Fatalf("an engine was started without a configuration: %+v", st)
+	}
+	if f.startCount() != 0 {
+		t.Fatalf("%d child processes were created, want 0", f.startCount())
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the probe left the lock held")
+	}
+}
+
+// 21. C-3: a child that exits during startup is a start failure, not RUNNING, and
+// it leaves no lock or runtime configuration behind.
+func TestComponentStartFailureIsReported(t *testing.T) {
+	f := newFixture(t)
+	f.setMode("exit1")
+	f.writeConfig(testConfig)
+	m := f.manager()
+	c, _, _ := newDaemon(t, m)
+	if err := c.Start(context.Background()); err == nil {
+		t.Fatal("the daemon start succeeded with a child that exits during startup")
+	}
+	if snap := c.Status(); snap.State != state.StateDegraded {
+		t.Fatalf("state is %s, want DEGRADED", snap.State)
+	}
+	if st, _ := m.Status(ctxT(t)); st.Running {
+		t.Fatalf("the failed child is reported as running: %+v", st)
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the failed start left the lock held")
+	}
+	if left := runtimeConfigs(t, f.runtime); len(left) != 0 {
+		t.Fatalf("the failed start left runtime configurations behind: %v", left)
+	}
+}
+
+// 22. C-3 and D-16: an unexpected child exit publishes DEGRADED/ENGINE_DOWN, is
+// not restarted automatically, and only an explicit start recovers the engine.
+func TestComponentUnexpectedExitNeedsExplicitRecovery(t *testing.T) {
+	f := newFixture(t)
+	f.writeConfig(testConfig)
+	m := f.manager()
+	c, st, comp := newDaemon(t, m)
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatalf("core start: %v", err)
+	}
+	status, err := m.Status(ctxT(t))
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if err := syscall.Kill(status.PID, syscall.SIGKILL); err != nil {
+		t.Fatalf("kill the child: %v", err)
+	}
+	waitFor(t, "DEGRADED/ENGINE_DOWN", func() bool {
+		snap := st.Snapshot()
+		return snap.State == state.StateDegraded && strings.Contains(snap.Reason, EngineDownReason)
+	})
+	if !c.Ready() {
+		t.Fatal("the daemon withdrew readiness after an unexpected engine exit")
+	}
+	time.Sleep(500 * time.Millisecond)
+	if f.startCount() != 1 {
+		t.Fatalf("%d starts, want 1: the engine was restarted automatically", f.startCount())
+	}
+	if lockHeld(t, f.lockPath) {
+		t.Fatal("the lock was not released after the unexpected exit")
+	}
+	if err := comp.Start(context.Background()); err != nil {
+		t.Fatalf("explicit recovery start: %v", err)
+	}
+	if f.startCount() != 2 {
+		t.Fatalf("%d starts after the explicit recovery, want 2", f.startCount())
+	}
+	if got, _ := m.Status(ctxT(t)); !got.Running {
+		t.Fatal("the engine is not running after the explicit recovery")
 	}
 }

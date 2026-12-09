@@ -5,17 +5,18 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-09 (Task 99, Git workflow clarification) |
+| Date of this revision | 2026-12-09 (Task 104, Phase 3 implementation) |
 | Permanent branch | `main` |
-| Task 98 starting baseline | `2ced0ec7b544a2aeea5ec7255121e57159c89c25` (Tasks 95 and 96 merged; the commit Task 98 started from — not the current `main`) |
-| Current `main` | `62e4e1d2582a512cb282c972654146a21d9e068b` (Task 98 merge; the state this revision describes) |
-| Working branch | `work` (the single active task branch, aligned with `main` by fast-forward after each accepted merge) |
-| Product stage | Runtime integration; R1–R3 complete within their scopes |
+| Task 104 starting baseline | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` (accepted Task 101/102 merge; `main` before the Task 104 merge) |
+| Current `main` | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` before the Task 104 merge; the merge commit itself is recorded in `../ROADMAP.md` and in the Task 104 report. |
+| Working branch | `work` (the single active task branch, recreated from the updated `main` at the start of Task 104) |
+| Product stage | Phase 3 — subscription import and server registry; Xray process ownership (Phase 2) is accepted |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
-The starting baseline is the `main` commit that Task 98 began from; it is **not** the
-current `main`. The current `main` row records the Task 98 merge commit, and the status
-statements below describe that state, not the moment any individual report was written.
+The starting baseline is the `main` commit that Task 104 began from; the Task 104
+merge is performed by this same task. The status statements below describe the state
+after the Task 104 documentation corrections, not the moment any individual report was
+written.
 
 ## 1. Current status
 
@@ -43,45 +44,49 @@ statements below describe that state, not the moment any individual report was w
   `linux/arm64` and `linux/amd64` from one tree with the approved flag set;
   pinned archive and SDK checksums, static checks, a 22-configuration matrix and
   real loopback client ↔ server transfers on AMD64. `Build-verified` and
-  `Host-verified` only — see Report 78.
+  `Host-verified`; its stage 2B seven scenarios were later `Target-verified` —
+  see Report 78.
+- **E-05 — procd lifecycle (owner-accepted).** Every mandatory row ran on the
+  target through C-1, C-2 and C-3 in Task 103, Task 103-Final and Task
+  103-Final-2 (`103-e05-completion-report.md`). C-1 is closed with `ubus
+  instance.respawn` evidence and a 4.99–5.01 s `Δ_submit` interval against the
+  approved 7 s limit; C-2 ran with the harness, including L-01, L-09 and all 20
+  L-12 cycles; C-3 added the product start path (B-2 closed) and the seven
+  protocol/transport rows. The owner accepted E-05 in Task 104, which meets the
+  Phase 2 exit gate. Reboot and autostart were not exercised and remain a
+  separate release blocker (B-9).
+  Historical record: C-1 was executed in Task 94 and not accepted at that time
+  because the plan required a `logread` record of the procd respawn
+  (`95-e05-audit-reconciliation.md` §2); Task 103 produced that evidence. PF-03
+  passed on the target in Task 90 (`90-e05-pf03-verification.md`), which closed
+  blocker B-7 against the frozen source `3fde361` — artifact identity only, not
+  a C-claim. The plan is `80-e05-target-integration-test-plan.md`, revision 9,
+  merged into `main` at `77f72d8` (source `cb435ce`).
 
 ### Not implemented or not verified
 
-- **E-05 — procd lifecycle.** BLOCKED; **C-1 executed on the target but not
-  accepted; C-2 and C-3 not executed.** A target test plan exists
-  (`80-e05-target-integration-test-plan.md`, revision 8) and is merged into `main`
-  (`77f72d8`, source `cb435ce`). C-1 ran on 2026-12-08 in Task 94 (report on branch
-  `task-94-e05-c1-execution`): one `vpnmand` instance under procd with the approved
-  argv, a stop in 1.08 s under `term_timeout 20`, and one respawn after a forced kill
-  with no Xray. Its respawn criterion is **NOT VERIFIED**, because the plan requires a
-  `logread` record of the procd respawn and none exists
-  (`95-e05-audit-reconciliation.md` §2). PF-03 passed on the target in Task 90
-  (`90-e05-pf03-verification.md`), which closed blocker B-7 against the frozen source
-  `3fde361`; that is artifact identity only and no C-claim. The Task 88 preflight, the
-  Task 89 readiness report and the Task 94 execution report are now in `main`. The plan
-  keeps the procd service lifecycle,
-  harness-level `ProcessManager` and product integration as separate claims, never
-  modifies a pre-existing file, and compares network state in a structural and a
-  dynamic layer where only the fixed allowlist of §13.1 may differ.
 - **Xray runtime.** The Xray Manager and single launcher are implemented and
-  merged into `main` (Task 79, merge `995cece`, source `92fd90e`): `Implemented`
-  and `Integration-verified` on the Linux host, `Build-verified` for `aarch64` —
-  but **not** `Target-verified`. Configuration generation, the product launch
-  path that would call `ProcessManager.Start`, and the Observatory client are
-  **not** implemented: `xray.Component.Start` only probes the lock. ARM64
-  runtime, execution on the router and end-to-end operation over a real network
-  are not verified (Report 78, stage 2B accepted for its own seven scenarios
-  only; the procd integration check remains E-05).
+  merged into `main` (Task 79, merge `995cece`, source `92fd90e`). Since Task 103
+  the product path `procd → vpnmand → Component.Start() → ProcessManager.Start()
+  → Xray` is implemented: `Component.Start` reads the approved persistent
+  configuration (`/etc/vpnmanager/xray/config.json`) and launches the child. It is
+  `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2):
+  start, stop, singleton, failure semantics, D-16 and the seven protocol and
+  transport rows. **Not implemented:** Xray configuration generation, `xray
+  run -test` validation and the Observatory/gRPC client. Reboot and autostart
+  were not tested; they remain a separate owner-approved window (B-9).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
 - **Release lifecycle.** The Test Build installer, remover, install manifest and
   the E-05 harness (`cmd/vpmtestctl`) are merged into `main` (`56f385c`, source
-  `3b16e83`): `Implemented` and host-verified, but not `Target-verified`. APK
-  install, remove and upgrade remain unimplemented.
+  `3b16e83`): `Implemented` and host-verified. The Test Build was installed and
+  removed on the target in Task 103 (`analysis/103` §5.1, §7). APK install,
+  remove and upgrade remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
   `xray-core`, `sysupgrade` retention: not tested.
-- **Target operation.** Test Build, procd Integration Test, trial operation,
-  Release Candidate: none performed.
+- **Target operation.** The Test Build and the procd Integration Test (E-05) were
+  performed on the target in Task 103, Task 103-Final and Task 103-Final-2; E-05
+  is accepted. Trial operation and Release Candidate were not performed.
 
 ### Known limitations
 
@@ -101,28 +106,19 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. The owner decision that gates the E-05 window: the window itself, with an
-   alternative access path (`80-e05-target-integration-test-plan.md` §16.7). The
-   split form (§16.1) was approved on 08.12.2026, the installation method
-   (§16.2) and the confirmation that no active VPN or access path is disturbed
-   (§16.5) were decided earlier, and the plan and the Test Build tooling are
-   merged into `main` (`77f72d8`/`cb435ce` and `56f385c`/`3b16e83`), so nothing
-   else is needed to schedule the window.
-2. The product launch path: configuration generation (`Build`), `xray run -test`
-   validation (`Validate`) and the apply step that calls
-   `ProcessManager.Start`. The launcher and the Xray Manager are implemented,
-   but no product workflow calls them, so `procd → vpnmand → Xray` does not
-   exist yet.
-3. The procd Integration Test (E-05) in an owner-approved router window, which
-   also carries the device-side preflight. Under the approved split form
-   (`80-e05-target-integration-test-plan.md` §16.1) it runs **before** item 2 as
-   two separate stages, C-1 and C-2; C-1 is prepared in
-   `analysis/93-e05-c1-execution-task.md`, was executed in Task 94 and is **not** accepted
-   (`analysis/95` §2). The combined `procd → vpnmand → Xray`
-   claim (C-3) stays blocked until item 2 exists.
-4. Observatory/gRPC client and honest observability states.
-5. Network policy implementation and its target test windows.
-6. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+1. Phase 3 — subscription import and server registry (current task). URL and
+   local-file import for VLESS, VMess and Trojan; validation and import reports;
+   `subscriptions.json`/`servers.json` persistence; subscription and server ubus
+   handlers; the LuCI import/list/detail flow; standard `crond` auto-update.
+2. Phase 4 — profile model and Xray configuration compiler: configuration
+   generation (`Build`), `xray run -test` validation (`Validate`) and the apply
+   step that supplies the configuration. The start path exists:
+   `Component.Start` launches the engine from
+   `/etc/vpnmanager/xray/config.json`, so `procd → vpnmand → Xray` is implemented
+   and target-verified for the executed rows.
+3. Observatory/gRPC client and honest observability states.
+4. Network policy implementation and its target test windows.
+5. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
    operation, Release Candidate.
 
 ## 3. Document ownership, type and currency
@@ -150,7 +146,8 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8, merged into `main`; C-1 executed on the target in Task 94 but not accepted (respawn evidence, `95-e05-audit-reconciliation.md`); C-2/C-3 not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 9; C-1, C-2 and C-3 executed and verified on the target, including the protocol rows and L-01/L-09/L-12; E-05 is accepted and the Phase 2 exit gate is met; reboot/autostart not run |
+| E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |
@@ -194,8 +191,8 @@ document is current.
 | Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
 | Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75, 98 (Git consolidation) |
-| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted) |
-| Verification plan | 80 (E-05 target integration; C-1 executed, not accepted; C-2/C-3 not executed), 93 (C-1 task), 95 (C-1 audit reconciliation) |
+| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted), 103 (E-05 completion) |
+| Verification plan | 80 (E-05 target integration), 93 (C-1 task), 95 (C-1 audit reconciliation), 103 (E-05 completion) |
 | Preflight and readiness evidence | 88 (read-only target preflight), 89 (frozen artifact readiness) |
 | Technical study | 29, 37, 73 |
 | Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
@@ -226,7 +223,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `partially current` | Revision 8. B-7 closed by Task 90; C-1 executed but not accepted (`94`, `95`); C-2/C-3 not executed; the rest of the plan is unexecuted |
+| 80 | Verification plan (E-05 target integration) | `current` for §11 rows that ran | Revision 9: B-7 and B-2 closed; C-1, C-2 and C-3 executed and verified on the target (`103`), including the protocol/transport rows and L-01/L-09/L-12; E-05 accepted; reboot/autostart still unexecuted |
 | 88, 89 | Preflight and readiness evidence | `historical` | Record the read-only preflight and the frozen-bundle readiness at execution time |
 | 90 | Verification report (PF-03) | `current` for B-7 | PF-03 PASS on the target; repeats each window |
 | 94 | Verification report (C-1) | `historical`, with `partially current` status | Execution record; acceptance status is `95` |
@@ -315,27 +312,39 @@ after that correction passed. The owner accepted the task and it was merged into
 `main` at `c34cea15202f06fa5e46fb43cb10b9ab3aef01a1`; the working branch was then
 deleted. Documentation migration does not authorize implementation.
 
-**Current Task 78 status.** Task 78 (Xray build integration) is in progress on
-`task-78-xray-build-integration`. Stage 1 is complete and was re-run after the
+**Task 78 status at the time of Task 78 (2026-12-04; historical).** Task 78 (Xray
+build integration) was in progress at that time on
+`task-78-xray-build-integration`. Stage 1 was complete and was re-run after the
 stage-1 audit corrections (report revision 2, 2026-12-04): the pinned upstream
 Xray `v26.11.9` (`676eaf6`) is `Build-verified` for `linux/arm64` and `linux/amd64`
 (reproducible rebuild) and `Host-verified` on AMD64 — 23/23 required
 configurations accepted, 7/7 mandatory loopback transfers with matching
-checksums, and a real `ObservatoryService.GetOutboundStatus` response. Stage 2 on
-the AX3000T is **BLOCKED** on an owner decision about the Windows/WSL2 network
-path; no router action was taken. Report: `78-xray-build-integration.md`.
-**Current Task 72 (continuation) status.** The parked Task 72 implementation was adapted to `main` at
+checksums, and a real `ObservatoryService.GetOutboundStatus` response. At that
+time stage 2 on the AX3000T was **BLOCKED** on an owner decision about the
+Windows/WSL2 network path; no router action had been taken. Report:
+`78-xray-build-integration.md`.
+**Task 72 continuation status at the time of Task 82 (2026-12-07; historical).**
+The parked Task 72 implementation was adapted to `main` at
 `995ceceeeecf9c72be1b6d0e27750aa2bbf16817` on branch `task-72-testbuild-adapt`, without merging, rebasing
 or deleting `task-72-lifecycle-implementation`. The Test Build, install and removal scripts and the strict
 manifest parser were reused; the Task 72 Xray manager and storage were not imported, because `main` already
 carries the Task 79 launcher and a newer storage implementation. The §7 lifecycle harness of No. 80 is
-implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. Everything is host-verified only:
-installation, removal, partial and repeated operations pass in an isolated root (212 checks), the harness
-passes 28 checks with 1 blocked, the ARM64 Test Build is reproducible, and E-05 has not been executed.
+implemented in the existing `cmd/vpmtestctl` on the real `ProcessManager`. At that point everything was
+host-verified only: installation, removal, partial and repeated operations passed in an isolated root
+(212 checks), the harness passed 28 checks with 1 blocked, the ARM64 Test Build was reproducible, and
+E-05 had not been executed.
 Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `main` in
 `56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review. That merge
 closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
 is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. No other gate is
 closed: B-2, B-5, B-6 and B-8 remain open at that point (B-7 was closed by Task 90), and B-9 is out of scope for E-05, not open:
-reboot and package operations are not part of this window (`analysis/80` §5.1). E-05 is still
-unexecuted, and nothing here is `Target-verified`.
+reboot and package operations are not part of this window (`analysis/80` §5.1). At that point E-05 was still
+unexecuted and nothing here was `Target-verified`; Task 103 executed it later.
+
+**Current status of those two items (2026-12-09).** Task 78 is accepted and
+merged (`c24f8c7`); its seven scenarios ran on the target, and the final E-05
+transport evidence is in `analysis/103` §5.2. The Test Build from the Task 72
+continuation was installed and removed on the target in Task 103, E-05 ran on
+every mandatory row (`analysis/103` §5), and the product launch path is
+implemented and verified on the target (`analysis/103` §4.3). The owner accepted
+E-05 in Task 104; the Phase 2 exit gate is met.

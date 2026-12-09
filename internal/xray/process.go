@@ -32,6 +32,11 @@ const (
 	// DefaultBinaryPath is the approved Xray path of the package layout.
 	DefaultBinaryPath = "/usr/bin/xray"
 
+	// DefaultConfigPath is the approved persistent engine configuration (Q-3,
+	// document 52 section 9.3). The daemon starts the child from this file only;
+	// it never generates a configuration here.
+	DefaultConfigPath = "/etc/vpnmanager/xray/config.json"
+
 	// DefaultStopTimeout bounds the graceful termination of the owned child.
 	DefaultStopTimeout = 5 * time.Second
 	// DefaultKillTimeout bounds the wait after the single SIGKILL escalation.
@@ -69,7 +74,10 @@ type ExitInfo struct {
 // ProcessOptions configures the process manager. Paths are fixed by the caller:
 // the daemon uses the approved lock directory and the runtime directory.
 type ProcessOptions struct {
-	BinaryPath  string
+	BinaryPath string
+	// ConfigPath is the persistent configuration the component starts the child
+	// from. It is read, never written, by this package.
+	ConfigPath  string
 	RuntimeDir  string
 	LockPath    string
 	PIDPath     string
@@ -89,6 +97,7 @@ type ProcessOptions struct {
 // `xray run -test` validation (Validate) belong to a later task.
 type ProcessManager struct {
 	binary      string
+	configPath  string
 	runtimeDir  string
 	lockPath    string
 	pidPath     string
@@ -120,6 +129,7 @@ type ProcessManager struct {
 func NewProcessManager(opts ProcessOptions) *ProcessManager {
 	m := &ProcessManager{
 		binary:      opts.BinaryPath,
+		configPath:  opts.ConfigPath,
 		runtimeDir:  opts.RuntimeDir,
 		lockPath:    opts.LockPath,
 		pidPath:     opts.PIDPath,
@@ -132,6 +142,9 @@ func NewProcessManager(opts ProcessOptions) *ProcessManager {
 	}
 	if m.binary == "" {
 		m.binary = DefaultBinaryPath
+	}
+	if m.configPath == "" {
+		m.configPath = DefaultConfigPath
 	}
 	if m.stopT <= 0 {
 		m.stopT = DefaultStopTimeout
@@ -605,8 +618,10 @@ func (m *ProcessManager) logError(msg string, kv ...any) {
 }
 
 // Component exposes the manager to the daemon core. The daemon registers it so
-// that shutdown stops the Xray child it owns, and so that a lock held by another
-// process is discovered at startup (Q-8, document 71 section 4.7).
+// that startup launches the engine from the approved persistent configuration
+// and shutdown stops the Xray child it owns (document 52 sections 7, 8.2 and
+// 10.2), and so that a lock held by another process is discovered at startup
+// (Q-8, document 71 section 4.7).
 type Component struct {
 	m *ProcessManager
 }
@@ -617,12 +632,21 @@ func NewComponent(m *ProcessManager) *Component { return &Component{m: m} }
 // Name implements core.Component.
 func (c *Component) Name() string { return "xray" }
 
-// Start verifies that no other process holds the Xray lock and starts nothing:
-// there is no generated configuration in Task 79. A held lock, or a live Xray
-// process that does not hold the lock and that this manager does not own, is
-// reported as a diagnostic degraded state by the core; neither is adopted or
-// killed. The probe releases the lock because the lock belongs to a running
-// Xray, not to an idle daemon.
+// Start launches the engine from the approved persistent configuration, or
+// leaves it stopped when no configuration exists.
+//
+// The ownership probe comes first: a held lock, or a live Xray process that does
+// not hold the lock and that this manager does not own, is reported as a
+// diagnostic degraded state by the core; neither is adopted or killed. The probe
+// releases the lock because the lock belongs to a running Xray, not to an idle
+// daemon.
+//
+// An absent configuration is not an error: an installation without a generated
+// configuration has nothing to run, so the daemon stays ready and the engine
+// stays stopped. A present but unreadable or empty configuration is a start
+// failure, reported to the core (DEGRADED) rather than hidden. Generation and
+// `xray run -test` validation belong to the configuration phase (document 52
+// section 10.2) and are not performed here.
 func (c *Component) Start(ctx context.Context) error {
 	if err := c.m.checkPaths(); err != nil {
 		return err
@@ -635,7 +659,23 @@ func (c *Component) Start(ctx context.Context) error {
 		_ = lock.Close()
 		return err
 	}
-	return lock.Close()
+	if err := lock.Close(); err != nil {
+		return err
+	}
+
+	body, err := os.ReadFile(c.m.configPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			c.m.logInfo("engine configuration is absent: xray is not started",
+				"path", c.m.configPath)
+			return nil
+		}
+		return vmerrors.Wrap(vmerrors.CodeInternal, "xray.start", err)
+	}
+	if _, err := c.m.Start(ctx, body); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Stop stops the owned child within the manager's bounded timeout.
