@@ -74,7 +74,7 @@ type ExitInfo struct {
 // ProcessOptions configures the process manager. Paths are fixed by the caller:
 // the daemon uses the approved lock directory and the runtime directory.
 type ProcessOptions struct {
-	BinaryPath  string
+	BinaryPath string
 	// ConfigPath is the persistent configuration the component starts the child
 	// from. It is read, never written, by this package.
 	ConfigPath  string
