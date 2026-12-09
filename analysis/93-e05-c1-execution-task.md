@@ -6,6 +6,17 @@ owner approvals in §11.
 **Base for this document:** `8d9e0ce2b50b17e6b4874abe6000f17168c2eb3c` (`main` after the
 Task 92 merge).
 
+**Status of this document (2026-12-09, Task 103):** the acceptance criteria of §1
+and the T3 steps of §7 are superseded by the owner-approved evidence rules
+recorded in `analysis/103-e05-completion-report.md` §2: the primary respawn
+evidence is `ubus instance.respawn` (semantics verified for the target procd
+`2026.03.13~58eb263d`), the timing limit is `Δ_submit ≤ 7 s` with the Task 102
+interval, and `logread` is diagnostic only. The
+`/proc/<pid>/task/<tid>/children` step cannot be satisfied on this firmware
+(built without `CONFIG_PROC_CHILDREN`); parentage is proven by field 4 of
+`/proc/<pid>/stat`. The text below is kept unchanged as the history of the
+original C-1 statement.
+
 This document is a task statement for one future run. It does not repeat the full E-05
 plan; §references point at `analysis/80-e05-target-integration-test-plan.md`, which stays
 normative. Where the two differ, `analysis/80` wins.

@@ -8,6 +8,12 @@
 **Normative sources used:** `analysis/80-e05-target-integration-test-plan.md`
 (Revision 8) and `analysis/93-e05-c1-execution-task.md`.
 
+**Task 103 note (2026-12-09):** this report is the Task 94 record and keeps its
+`NOT VERIFIED` classification. C-1 was re-observed in Task 103 with the
+owner-approved `ubus instance.respawn` evidence and the approved 7 s `Δ_submit`
+criterion, and is closed there (`analysis/103-e05-completion-report.md` §2); the
+B-2 limitation recorded below is also closed by Task 103.
+
 **Status:** executed, **not accepted**. Four of the five C-1 acceptance criteria are
 PASS on direct evidence; the respawn criterion is **NOT VERIFIED**
 (`analysis/95-e05-audit-reconciliation.md` §2).

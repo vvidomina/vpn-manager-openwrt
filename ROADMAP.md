@@ -35,9 +35,16 @@ Their evidence is the host test environment only: no install, removal, lifecycle
 check has run on the AX3000T, and E-05 has not been executed. Host results are not target
 verification.
 
+**Status change, 2026-12-09 (Task 103):** E-05 was executed on the target through
+C-1, C-2 and C-3 (`analysis/103-e05-completion-report.md`). Install, removal, the
+procd lifecycle, the respawn and the harness all ran on the AX3000T, and the
+product start path now launches Xray under `vpnmand`. The result is ready for
+owner acceptance; the protocol and transport rows and the reboot/autostart checks
+still did not run.
+
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`); it is `Integration-verified` on the Linux host only and **not** `Target-verified`. **The current product startup path does not call `ProcessManager.Start()`**: `cmd/vpnmand` registers `xray.NewComponent`, whose `Start` only probes the lock and starts nothing, so no product workflow launches Xray. The lifecycle code exists; the product integration that would use it does not.
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`); it is `Integration-verified` on the Linux host only and **not** `Target-verified`. **Task 103 changed this:** `xray.Component.Start` now reads the approved persistent configuration (`/etc/vpnmanager/xray/config.json`) and calls `ProcessManager.Start`, so `vpnmand` owns the Xray child; this is verified on the target (`analysis/103` §4.3). Configuration generation and `xray run -test` validation remain unimplemented.
 - Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.

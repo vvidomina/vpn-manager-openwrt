@@ -47,8 +47,14 @@ statements below describe that state, not the moment any individual report was w
 
 ### Not implemented or not verified
 
-- **E-05 — procd lifecycle.** BLOCKED; **C-1 executed on the target but not
-  accepted; C-2 and C-3 not executed.** A target test plan exists
+- **E-05 — procd lifecycle.** **Executed through C-1, C-2 and C-3 in Task 103 and
+  ready for owner acceptance of those stages** (`103-e05-completion-report.md`);
+  the seven protocol/transport rows, PF-07/PF-08, reboot and autostart did not
+  run. C-1 is closed with `ubus instance.respawn` evidence and a 4.99–5.01 s
+  `Δ_submit` interval against the approved 7 s limit; C-2 ran with the harness;
+  C-3 added the product start path (B-2 closed) and was verified on the target.
+  The earlier record: C-1 was executed in Task 94 and not accepted, and C-2/C-3
+  had not run. A target test plan exists
   (`80-e05-target-integration-test-plan.md`, revision 8) and is merged into `main`
   (`77f72d8`, source `cb435ce`). C-1 ran on 2026-12-08 in Task 94 (report on branch
   `task-94-e05-c1-execution`): one `vpnmand` instance under procd with the approved
@@ -150,7 +156,8 @@ than restating its values.
 | Lifecycle scripts and APK lifecycle contract | `71-lifecycle-scripts-spec.md` | |
 | Build flags and toolchain contract | `76-project-build-flags-audit.md` | Host and cross contracts separately |
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
-| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8, merged into `main`; C-1 executed on the target in Task 94 but not accepted (respawn evidence, `95-e05-audit-reconciliation.md`); C-2/C-3 not executed; E-05 remains BLOCKED |
+| E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8 plus the Task 103 update; C-1, C-2 and C-3 executed and verified on the target in Task 103, ready for owner acceptance; protocol rows not run |
+| E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |
@@ -194,8 +201,8 @@ document is current.
 | Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
 | Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75, 98 (Git consolidation) |
-| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted) |
-| Verification plan | 80 (E-05 target integration; C-1 executed, not accepted; C-2/C-3 not executed), 93 (C-1 task), 95 (C-1 audit reconciliation) |
+| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted), 103 (E-05 completion) |
+| Verification plan | 80 (E-05 target integration), 93 (C-1 task), 95 (C-1 audit reconciliation), 103 (E-05 completion) |
 | Preflight and readiness evidence | 88 (read-only target preflight), 89 (frozen artifact readiness) |
 | Technical study | 29, 37, 73 |
 | Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
@@ -226,7 +233,7 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `partially current` | Revision 8. B-7 closed by Task 90; C-1 executed but not accepted (`94`, `95`); C-2/C-3 not executed; the rest of the plan is unexecuted |
+| 80 | Verification plan (E-05 target integration) | `current` for §11 rows that ran | Revision 8 plus the Task 103 update: B-7 and B-2 closed; C-1, C-2 and C-3 executed and verified on the target (`103`); protocol/transport rows and reboot/autostart still unexecuted |
 | 88, 89 | Preflight and readiness evidence | `historical` | Record the read-only preflight and the frozen-bundle readiness at execution time |
 | 90 | Verification report (PF-03) | `current` for B-7 | PF-03 PASS on the target; repeats each window |
 | 94 | Verification report (C-1) | `historical`, with `partially current` status | Execution record; acceptance status is `95` |

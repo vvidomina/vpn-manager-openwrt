@@ -44,16 +44,20 @@ delivery, not a built artifact.
 
 ### Planned, not implemented or not verified
 
-- Xray integration: launcher, Xray Manager, generated configuration and
-  validation.
+- Xray integration: the launcher and Xray Manager exist and `vpnmand` starts the
+  engine from the approved persistent configuration (verified on the target in
+  Task 103); generated configuration and `xray run -test` validation are still
+  missing.
 - gRPC observability of the Xray observatory.
 - Network policy: nftables/fw4 rules, `ip rule`/`ip route`, fwmark, UDP
   allowlist.
 - Release lifecycle scripts and the install manifest.
 - OpenWrt SDK/APK packaging, the `xray-core` package conflict and `sysupgrade`
   retention.
-- procd lifecycle verification, Test Build, procd Integration Test, trial
-  operation and Release Candidate.
+- The remaining verification gates: the protocol and transport rows of the procd
+  Integration Test (E-05), trial operation and Release Candidate. The procd
+  lifecycle, the harness and the product start path were verified on the target
+  in Task 103 and await owner acceptance.
 
 No APK has been built, Xray is not integrated, and the product is not yet ready
 to install on a router as a finished package. See the internal overview for the
