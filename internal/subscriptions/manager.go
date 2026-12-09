@@ -346,6 +346,11 @@ func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subs
 			break
 		}
 	}
+	// Only the updated subscription can affect its own pinned server. An
+	// override into another subscription's set is left untouched.
+	if pinned != nil && pinned.SubscriptionID != subscriptionID {
+		return nil
+	}
 	if pinned == nil {
 		// The referenced server is gone; return to automatic selection.
 		cfg.SelectionMode = config.SelectionAuto

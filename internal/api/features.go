@@ -258,23 +258,24 @@ func subscriptionMap(s subscriptions.Subscription) map[string]any {
 	return m
 }
 
+// reportMap follows the approved report shape: accepted is a count, rejected
+// is the list of rejected entries, reasons is the flat reason list.
 func reportMap(r subscriptions.Report) map[string]any {
 	reasons := make([]any, 0, len(r.Reasons))
 	for _, reason := range r.Reasons {
 		reasons = append(reasons, reason)
 	}
-	entries := make([]any, 0, len(r.Entries))
+	rejected := make([]any, 0, len(r.Entries))
 	for _, entry := range r.Entries {
-		entries = append(entries, map[string]any{
+		rejected = append(rejected, map[string]any{
 			"index":  int64(entry.Index),
 			"reason": entry.Reason,
 		})
 	}
 	return map[string]any{
 		"accepted": int64(r.Accepted),
-		"rejected": int64(r.Rejected),
+		"rejected": rejected,
 		"reasons":  reasons,
-		"entries":  entries,
 	}
 }
 

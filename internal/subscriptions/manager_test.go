@@ -289,6 +289,34 @@ func TestUpdateResetsOverrideWhenServerIsGone(t *testing.T) {
 	}
 }
 
+func TestUpdateDoesNotRebindOverrideFromAnotherSubscription(t *testing.T) {
+	f := newFixture(t, nil)
+	path := writeFeed(t, feedVLESS)
+	first, _, err := f.mgr.Add(context.Background(), Source{File: path}, "One", false)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	f.nowTime = f.nowTime.Add(time.Second)
+	second, _, err := f.mgr.Add(context.Background(), Source{File: path}, "Two", false)
+	if err != nil {
+		t.Fatalf("Add: %v", err)
+	}
+	servers, _ := f.mgr.Servers(context.Background(), first.ID)
+	pinnedID := servers[0].ID
+	cfg := readSettings(t, f.store)
+	cfg.SelectionMode = config.SelectionManual
+	cfg.ManualServerID = &pinnedID
+	writeSettings(t, f.store, cfg)
+
+	if _, err := f.mgr.Update(context.Background(), second.ID); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	cfg = readSettings(t, f.store)
+	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil || *cfg.ManualServerID != pinnedID {
+		t.Fatalf("an override into another subscription was changed: %+v", cfg)
+	}
+}
+
 func TestUpdateFailurePreservesPreviousSet(t *testing.T) {
 	f := newFixture(t, nil)
 	path := writeFeed(t, feedVLESS+"\n"+feedTrojan)

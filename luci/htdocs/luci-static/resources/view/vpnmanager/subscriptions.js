@@ -72,10 +72,10 @@ function cell(text) {
 }
 
 function reportBox(report) {
+	var entries = report.rejected || [];
 	var rows = [
-		E('p', {}, _('Принято: %d, отклонено: %d').format(report.accepted || 0, report.rejected || 0))
+		E('p', {}, _('Принято: %d, отклонено: %d').format(report.accepted || 0, entries.length))
 	];
-	var entries = report.entries || [];
 	if (entries.length) {
 		rows.push(E('ul', {}, entries.map(function(entry) {
 			return E('li', {}, _('Строка %d: %s').format(entry.index, entry.reason));

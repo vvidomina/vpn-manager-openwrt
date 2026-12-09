@@ -81,8 +81,9 @@ func newFeatureService(f *fakeFeatures) *Service {
 
 func TestSubscriptionsAddAndList(t *testing.T) {
 	f := &fakeFeatures{
-		subs:   []subscriptions.Subscription{{ID: "sub_1", Name: "Main", State: subscriptions.StateOK, Servers: 2}},
-		report: subscriptions.Report{Accepted: 2, Rejected: 1, Reasons: []string{"unsupported scheme: ss"}},
+		subs: []subscriptions.Subscription{{ID: "sub_1", Name: "Main", State: subscriptions.StateOK, Servers: 2}},
+		report: subscriptions.Report{Accepted: 2, Rejected: 1, Reasons: []string{"unsupported scheme: ss"},
+			Entries: []subscriptions.RejectedEntry{{Index: 3, Reason: "unsupported scheme: ss"}}},
 	}
 	svc := newFeatureService(f)
 
@@ -100,8 +101,12 @@ func TestSubscriptionsAddAndList(t *testing.T) {
 		t.Fatalf("add args = %+v %q", f.lastAdd, f.lastName)
 	}
 	report, ok := res["report"].(map[string]any)
-	if !ok || report["accepted"] != int64(2) || report["rejected"] != int64(1) {
+	if !ok || report["accepted"] != int64(2) {
 		t.Fatalf("report = %+v", res["report"])
+	}
+	rejected, ok := report["rejected"].([]any)
+	if !ok || len(rejected) != 1 {
+		t.Fatalf("rejected = %+v", report["rejected"])
 	}
 
 	list, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "list", nil)
