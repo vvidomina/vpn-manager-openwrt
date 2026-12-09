@@ -35,6 +35,7 @@ Task 103 work commits in `work`:
 | `0704fda` | Test fixture TLS certificate lifetime corrected from 2 to 30 days (`tools/xray/render-configs.py`) |
 | `5371c3b` | Task 103-Final target results, deviations and cleanup recorded |
 | `2f59908` | Task 103-Final-2: L-01, L-09 and L-12 target results, C-1/C-2/C-3 reconciliation and final cleanup |
+| `2250d81` | Task 103-Final-3: documentation reconciliation, historical labels and the Phase 2 exit-gate record |
 
 ## 2. C-1 — closed
 
