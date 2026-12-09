@@ -1,0 +1,217 @@
+package subscriptions
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testUUID = "b831381d-6324-4d53-ad4f-8cda48b30811"
+
+func TestParseVLESSRealityVision(t *testing.T) {
+	line := "vless://" + testUUID + "@Example.NET.:443?type=tcp&security=reality&pbk=PUBKEY&fp=chrome&sni=SNI.example&sid=ab12&flow=xtls-rprx-vision#Node%20A"
+	srv, err := ParseLine(line)
+	if err != nil {
+		t.Fatalf("ParseLine: %v", err)
+	}
+	if srv.Protocol != ProtocolVLESS || srv.Host != "example.net" || srv.Port != 443 {
+		t.Fatalf("unexpected server: %+v", srv)
+	}
+	if srv.Security != "reality" || srv.Transport != "tcp" || srv.Flow != "xtls-rprx-vision" {
+		t.Fatalf("unexpected transport/security: %+v", srv)
+	}
+	if srv.SNI != "sni.example" || srv.PublicKey != "PUBKEY" || srv.ShortID != "ab12" {
+		t.Fatalf("unexpected reality fields: %+v", srv)
+	}
+	if srv.Name != "Node A" {
+		t.Fatalf("name = %q", srv.Name)
+	}
+	if srv.UUID != testUUID {
+		t.Fatalf("uuid = %q", srv.UUID)
+	}
+}
+
+func TestParseVLESSTransports(t *testing.T) {
+	cases := []struct {
+		name      string
+		line      string
+		transport string
+		path      string
+		service   string
+	}{
+		{
+			name:      "ws tls",
+			line:      "vless://" + testUUID + "@example.com:443?type=ws&security=tls&path=%2Fws&host=cdn.example.com&sni=example.com#ws",
+			transport: "ws",
+			path:      "/ws",
+		},
+		{
+			name:      "grpc tls",
+			line:      "vless://" + testUUID + "@example.com:443?type=grpc&security=tls&serviceName=grpcsvc&sni=example.com#grpc",
+			transport: "grpc",
+			service:   "grpcsvc",
+		},
+		{
+			name:      "xhttp reality",
+			line:      "vless://" + testUUID + "@example.com:443?type=xhttp&security=reality&pbk=KEY&path=%2Fx&mode=auto&sni=example.com#xhttp",
+			transport: "xhttp",
+			path:      "/x",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, err := ParseLine(tc.line)
+			if err != nil {
+				t.Fatalf("ParseLine: %v", err)
+			}
+			if srv.Transport != tc.transport {
+				t.Fatalf("transport = %q", srv.Transport)
+			}
+			if tc.path != "" && srv.Path != tc.path {
+				t.Fatalf("path = %q", srv.Path)
+			}
+			if tc.service != "" && srv.ServiceName != tc.service {
+				t.Fatalf("service = %q", srv.ServiceName)
+			}
+		})
+	}
+}
+
+func TestParseRejectsUnsupportedEntries(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want string
+	}{
+		{"scheme", "ss://YWVzOnBhc3M@example.com:8388#x", "unsupported scheme"},
+		{"bad uuid", "vless://not-a-uuid@example.com:443?security=tls#x", "not a UUID"},
+		{"unknown parameter", "vless://" + testUUID + "@example.com:443?security=tls&allowInsecure=1#x", "unsupported parameter"},
+		{"reality ws", "vless://" + testUUID + "@example.com:443?type=ws&security=reality&pbk=K#x", "reality supports only"},
+		{"flow ws", "vless://" + testUUID + "@example.com:443?type=ws&security=tls&flow=xtls-rprx-vision#x", "flow requires"},
+		{"h2", "vless://" + testUUID + "@example.com:443?type=h2&security=tls#x", "unsupported transport"},
+		{"trojan reality", "trojan://pass@example.com:443?security=reality#x", "reality is not supported"},
+		{"trojan no password", "trojan://example.com:443?security=tls#x", "missing password"},
+		{"vmess alterId", "vmess://" + b64(`{"v":"2","add":"example.com","port":"443","id":"`+testUUID+`","aid":"1","net":"ws","tls":"tls"}`), "alterId"},
+		{"vmess base64", "vmess://not-base64!!", "not base64"},
+		{"empty", "", "unsupported entry format"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseLine(tc.line)
+			if err == nil {
+				t.Fatalf("expected an error")
+			}
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("reason = %q, want %q", err.Error(), tc.want)
+			}
+		})
+	}
+}
+
+func TestParseVMess(t *testing.T) {
+	body := `{"v":"2","ps":"Node B","add":"example.com","port":443,"id":"` + testUUID + `","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/vm","tls":"tls","sni":"example.com"}`
+	srv, err := ParseLine("vmess://" + b64(body))
+	if err != nil {
+		t.Fatalf("ParseLine: %v", err)
+	}
+	if srv.Protocol != ProtocolVMess || srv.Transport != "ws" || srv.Security != "tls" {
+		t.Fatalf("unexpected server: %+v", srv)
+	}
+	if srv.Path != "/vm" || srv.HostHeader != "cdn.example.com" || srv.Name != "Node B" {
+		t.Fatalf("unexpected fields: %+v", srv)
+	}
+}
+
+func TestParseTrojan(t *testing.T) {
+	srv, err := ParseLine("trojan://secret%20pass@example.com:8443?type=ws&security=tls&path=%2Ft&host=example.com&sni=example.com#T")
+	if err != nil {
+		t.Fatalf("ParseLine: %v", err)
+	}
+	if srv.Protocol != ProtocolTrojan || srv.Password != "secret pass" || srv.Port != 8443 {
+		t.Fatalf("unexpected server: %+v", srv)
+	}
+	if srv.Transport != "ws" || srv.Path != "/t" {
+		t.Fatalf("unexpected transport: %+v", srv)
+	}
+}
+
+func TestParseFeedBase64AndPartialRejection(t *testing.T) {
+	feed := strings.Join([]string{
+		"vless://" + testUUID + "@a.example:443?security=tls#A",
+		"ss://unsupported@b.example:8388#B",
+		"trojan://pass@c.example:443?security=tls#C",
+	}, "\n")
+	accepted, rejected := ParseFeed([]byte(b64(feed)), time.Unix(0, 0))
+	if len(accepted) != 2 {
+		t.Fatalf("accepted = %d", len(accepted))
+	}
+	if len(rejected) != 1 || rejected[0].Index != 2 {
+		t.Fatalf("rejected = %+v", rejected)
+	}
+	if !strings.Contains(rejected[0].Reason, "unsupported scheme") {
+		t.Fatalf("reason = %q", rejected[0].Reason)
+	}
+}
+
+func TestParseFeedEmpty(t *testing.T) {
+	accepted, rejected := ParseFeed([]byte(" \n\n"), time.Now())
+	if len(accepted) != 0 || len(rejected) != 0 {
+		t.Fatalf("accepted=%d rejected=%d", len(accepted), len(rejected))
+	}
+}
+
+func TestAssignIDsAreSetScoped(t *testing.T) {
+	base := []Server{
+		{Protocol: ProtocolVLESS, Host: "a.example", Port: 443, Transport: "tcp", Security: "tls", SNI: "a.example", UUID: testUUID},
+		{Protocol: ProtocolTrojan, Host: "b.example", Port: 443, Transport: "tcp", Security: "tls", SNI: "b.example", Password: "p"},
+	}
+	first := AssignIDs(base, "g1")
+	second := AssignIDs(base, "g1")
+	for i := range first {
+		if first[i].ID != second[i].ID {
+			t.Fatalf("IDs are not deterministic within a set: %q vs %q", first[i].ID, second[i].ID)
+		}
+	}
+	replaced := AssignIDs(base, "g2")
+	if replaced[0].ID == first[0].ID {
+		t.Fatalf("a replacement kept an old ID")
+	}
+	changed := []Server{base[0], base[1]}
+	changed[0].Port = 8443
+	third := AssignIDs(changed, "g1")
+	if third[0].ID == first[0].ID {
+		t.Fatalf("a changed configuration kept its ID")
+	}
+	if third[1].ID != first[1].ID {
+		t.Fatalf("an unchanged configuration changed its ID")
+	}
+}
+
+func TestMatchesConfigIgnoresNameAndCredential(t *testing.T) {
+	a := Server{Protocol: ProtocolVLESS, Host: "a.example", Port: 443, Transport: "tcp", Security: "tls", SNI: "a.example", UUID: testUUID, Name: "one"}
+	b := a
+	b.Name = "two"
+	b.UUID = "11111111-2222-3333-4444-555555555555"
+	if !MatchesConfig(a, b) {
+		t.Fatalf("name and access key must not affect the comparison")
+	}
+	b.Port = 8443
+	if MatchesConfig(a, b) {
+		t.Fatalf("a different port must not match")
+	}
+}
+
+func TestDuplicateEntriesGetDistinctIDs(t *testing.T) {
+	line := "vless://" + testUUID + "@a.example:443?security=tls#A"
+	accepted, _ := ParseFeed([]byte(line+"\n"+line), time.Now())
+	if len(accepted) != 2 {
+		t.Fatalf("accepted = %d", len(accepted))
+	}
+	withIDs := AssignIDs(accepted, "g1")
+	if withIDs[0].ID == withIDs[1].ID {
+		t.Fatalf("duplicate entries share an ID")
+	}
+}
+
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }

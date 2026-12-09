@@ -1,83 +1,89 @@
-// Package subscriptions — подписки на серверы.
-// Контракт — документ №11 §8. Этап 1: интерфейс и заглушка; сеть не
-// используется, подписки не загружаются и не разбираются.
 package subscriptions
 
 import (
 	"context"
-	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-// Subscription — сохранённая подписка. URL/токен не попадают в журналы.
-type Subscription struct {
-	ID        string
-	Name      string
-	URL       string
-	Servers   int
-	UpdatedAt time.Time
-}
-
-// Source — источник подписки: URL или локальный файл.
-type Source struct {
-	URL  string
-	File string
-}
-
-// Report — отчёт импорта: сколько принято, сколько отклонено и почему.
-type Report struct {
-	SubscriptionID string
-	Accepted       int
-	Rejected       int
-	Reasons        []string
-}
-
-// Subscriptions — контракт Subscription Manager (№11 §8).
+// Subscriptions is the Subscription Manager contract (document 11 section 8)
+// extended with the read and auto-update operations of the approved API
+// registry (document 12 section 3.4).
 type Subscriptions interface {
-	Add(ctx context.Context, src Source) (Subscription, error)
+	Add(ctx context.Context, src Source, name string, restricted bool) (Subscription, Report, error)
 	Update(ctx context.Context, id string) (Report, error)
 	Remove(ctx context.Context, id string) error
 	Reorder(ctx context.Context, ids []string) error
 	List(ctx context.Context) ([]Subscription, error)
+	Report(ctx context.Context, id string) (Report, error)
+	Servers(ctx context.Context, subscriptionID string) ([]Server, error)
+	Server(ctx context.Context, id string) (Server, error)
+	GetAutoUpdate(ctx context.Context) (AutoUpdate, error)
+	SetAutoUpdate(ctx context.Context, enabled bool, intervalHours int) error
 }
 
-// Stub — заглушка этапа 1: любая операция возвращает VM_ERR_UNSUPPORTED.
+// Stub is the diagnostic fallback used when persistent storage is not
+// available. Every operation reports VM_ERR_UNSUPPORTED and changes nothing.
 type Stub struct{}
 
-// NewStub создаёт заглушку.
+// NewStub creates the fallback implementation.
 func NewStub() *Stub { return &Stub{} }
 
-// Name реализует core.Component.
+// Name implements core.Component.
 func (*Stub) Name() string { return "subscriptions" }
 
-// Start реализует core.Component; сетевых запросов нет.
+// Start implements core.Component; it performs no work.
 func (*Stub) Start(ctx context.Context) error { return nil }
 
-// Stop реализует core.Component.
+// Stop implements core.Component.
 func (*Stub) Stop(ctx context.Context) error { return nil }
 
-// Add реализует Subscriptions; подписка не создаётся.
-func (*Stub) Add(ctx context.Context, src Source) (Subscription, error) {
-	return Subscription{}, vmerrors.Unsupported("subscriptions.add", "подписки (этап 2/3)")
+// Add implements Subscriptions; no subscription is created.
+func (*Stub) Add(ctx context.Context, src Source, name string, restricted bool) (Subscription, Report, error) {
+	return Subscription{}, Report{}, vmerrors.Unsupported("subscriptions.add", "subscription import")
 }
 
-// Update реализует Subscriptions; загрузки нет.
+// Update implements Subscriptions; nothing is downloaded.
 func (*Stub) Update(ctx context.Context, id string) (Report, error) {
-	return Report{}, vmerrors.Unsupported("subscriptions.update", "обновление подписки (этап 2/3)")
+	return Report{}, vmerrors.Unsupported("subscriptions.update", "subscription update")
 }
 
-// Remove реализует Subscriptions; удаления нет.
+// Remove implements Subscriptions; nothing is deleted.
 func (*Stub) Remove(ctx context.Context, id string) error {
-	return vmerrors.Unsupported("subscriptions.remove", "удаление подписки (этап 2/3)")
+	return vmerrors.Unsupported("subscriptions.remove", "subscription removal")
 }
 
-// Reorder реализует Subscriptions; порядок не сохраняется.
+// Reorder implements Subscriptions; no order is saved.
 func (*Stub) Reorder(ctx context.Context, ids []string) error {
-	return vmerrors.Unsupported("subscriptions.reorder", "порядок подписок (этап 2/3)")
+	return vmerrors.Unsupported("subscriptions.reorder", "subscription order")
 }
 
-// List реализует Subscriptions; список не формируется.
+// List implements Subscriptions; no list is produced.
 func (*Stub) List(ctx context.Context) ([]Subscription, error) {
-	return nil, vmerrors.Unsupported("subscriptions.list", "список подписок (этап 2/3)")
+	return nil, vmerrors.Unsupported("subscriptions.list", "subscription list")
+}
+
+// Report implements Subscriptions; no report exists.
+func (*Stub) Report(ctx context.Context, id string) (Report, error) {
+	return Report{}, vmerrors.Unsupported("subscriptions.report", "import report")
+}
+
+// Servers implements Subscriptions; no server set exists.
+func (*Stub) Servers(ctx context.Context, subscriptionID string) ([]Server, error) {
+	return nil, vmerrors.Unsupported("servers.list", "server registry")
+}
+
+// Server implements Subscriptions; no server exists.
+func (*Stub) Server(ctx context.Context, id string) (Server, error) {
+	return Server{}, vmerrors.Unsupported("servers.get", "server registry")
+}
+
+// GetAutoUpdate implements Subscriptions; no policy is stored.
+func (*Stub) GetAutoUpdate(ctx context.Context) (AutoUpdate, error) {
+	return AutoUpdate{}, vmerrors.Unsupported("subscriptions.get_autoupdate", "subscription auto-update")
+}
+
+// SetAutoUpdate implements Subscriptions; no policy is stored.
+func (*Stub) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours int) error {
+	return vmerrors.Unsupported("subscriptions.set_autoupdate", "subscription auto-update")
 }

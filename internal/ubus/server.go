@@ -125,6 +125,10 @@ func (s *Server) Dispatcher() *Dispatcher { return s.dispatcher }
 // nil возвращает безопасный режим DenyAuthorizer.
 func (s *Server) SetAuthorizer(a Authorizer) { s.dispatcher.SetAuthorizer(a) }
 
+// SetHandler registers the application handler used after a successful
+// authorization. A nil handler keeps the safe unsupported response.
+func (s *Server) SetHandler(h Handler) { s.dispatcher.SetHandler(h) }
+
 // Caller реализует CallerProvider: отдаёт текущее соединение или nil, если
 // соединения с ubusd нет. После переподключения возвращается новое соединение,
 // поэтому закэшированный id объекта не используется.

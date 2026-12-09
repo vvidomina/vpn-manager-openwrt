@@ -50,6 +50,7 @@ func testEnvironment(t *testing.T) environment {
 		defaultsPath: filepath.Join("..", "..", "files", "usr", "share", "vpnmanager", "defaults", "settings.json"),
 		lockDir:      filepath.Join(dir, "vpn-manager"),
 		logDir:       filepath.Join(dir, "log"),
+		crontabPath:  filepath.Join(dir, "crontabs-root"),
 	}
 }
 

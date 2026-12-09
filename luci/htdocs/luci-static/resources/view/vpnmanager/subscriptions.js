@@ -1,0 +1,241 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+
+/*
+ * Subscriptions and the server registry. Every value on this page comes from
+ * the application's own ubus methods; the page has no UCI or filesystem access.
+ * Secrets (URLs, UUIDs, passwords) are never returned by the API.
+ */
+
+var callList = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'list',
+	expect: { items: [] }
+});
+
+var callAdd = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'add',
+	params: [ 'url', 'file', 'name', 'restricted' ]
+});
+
+var callUpdate = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'update',
+	params: [ 'id' ]
+});
+
+var callRemove = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'remove',
+	params: [ 'id', 'confirm' ]
+});
+
+var callReport = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'report',
+	params: [ 'id' ]
+});
+
+var callServers = rpc.declare({
+	object: 'vpnmanager.servers',
+	method: 'list',
+	params: [ 'subscription_id' ],
+	expect: { items: [] }
+});
+
+var callGetAuto = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'get_autoupdate'
+});
+
+var callSetAuto = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'set_autoupdate',
+	params: [ 'enabled', 'interval_hours' ]
+});
+
+function errorText(err) {
+	if (!err)
+		return _('Неизвестная ошибка');
+	return err.message || err.toString();
+}
+
+function notifyError(err) {
+	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+function cell(text) {
+	return E('td', { 'class': 'td left' }, text == null || text === '' ? '—' : text);
+}
+
+function reportBox(report) {
+	var rows = [
+		E('p', {}, _('Принято: %d, отклонено: %d').format(report.accepted || 0, report.rejected || 0))
+	];
+	var entries = report.entries || [];
+	if (entries.length) {
+		rows.push(E('ul', {}, entries.map(function(entry) {
+			return E('li', {}, _('Строка %d: %s').format(entry.index, entry.reason));
+		})));
+	}
+	return E('div', { 'class': 'cbi-section' }, rows);
+}
+
+return view.extend({
+	load: function() {
+		return Promise.all([
+			L.resolveDefault(callList(), { items: [] }),
+			L.resolveDefault(callGetAuto(), {})
+		]);
+	},
+
+	render: function(data) {
+		var subs = data[0].items || [];
+		var auto = data[1] || {};
+		var self = this;
+
+		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': _('Название') });
+		var urlInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'https://…' });
+		var fileInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '/tmp/subscription.txt' });
+		var restrictedInput = E('input', { 'type': 'checkbox' });
+		var reportArea = E('div', {});
+		var serversArea = E('div', {});
+
+		function addSubscription() {
+			var name = nameInput.value.trim();
+			var url = urlInput.value.trim();
+			var file = fileInput.value.trim();
+			if (!name || (!url && !file)) {
+				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL или файл.')), 'warning');
+				return;
+			}
+			callAdd(url, file, name, restrictedInput.checked).then(function(res) {
+				reportArea.replaceChildren(reportBox(res.report || {}));
+				ui.addNotification(null, E('p', {}, _('Подписка добавлена.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 800);
+			}).catch(notifyError);
+		}
+
+		function updateSubscription(id) {
+			callUpdate(id).then(function(res) {
+				reportArea.replaceChildren(reportBox(res || {}));
+				ui.addNotification(null, E('p', {}, _('Подписка обновлена.')), 'info');
+			}).catch(notifyError);
+		}
+
+		function removeSubscription(id, name) {
+			if (!window.confirm(_('Удалить подписку «%s» и её серверы?').format(name)))
+				return;
+			callRemove(id, true).then(function() {
+				ui.addNotification(null, E('p', {}, _('Подписка удалена.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		function showReport(id) {
+			callReport(id).then(function(res) {
+				reportArea.replaceChildren(reportBox(res || {}));
+			}).catch(notifyError);
+		}
+
+		function showServers(id) {
+			callServers(id).then(function(res) {
+				var items = res.items || [];
+				if (!items.length) {
+					serversArea.replaceChildren(E('p', {}, _('Серверы не найдены.')));
+					return;
+				}
+				var rows = items.map(function(srv) {
+					return E('tr', { 'class': 'tr' }, [
+						cell(srv.name),
+						cell(srv.protocol),
+						cell(srv.host + ':' + srv.port),
+						cell(srv.transport + ' / ' + srv.security),
+						E('td', { 'class': 'td' }, E('a', {
+							'href': L.url('admin/services/vpnmanager/server', srv.id)
+						}, _('Подробнее')))
+					]);
+				});
+				serversArea.replaceChildren(E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Название')),
+						E('th', { 'class': 'th' }, _('Протокол')),
+						E('th', { 'class': 'th' }, _('Адрес')),
+						E('th', { 'class': 'th' }, _('Транспорт')),
+						E('th', { 'class': 'th' }, '')
+					])
+				].concat(rows)));
+			}).catch(notifyError);
+		}
+
+		var rows = subs.map(function(sub) {
+			return E('tr', { 'class': 'tr' }, [
+				cell(sub.name),
+				cell(sub.state),
+				cell(String(sub.servers || 0)),
+				cell(sub.updated_at),
+				cell(sub.last_error),
+				E('td', { 'class': 'td' }, [
+					E('button', { 'class': 'btn cbi-button', 'click': function() { updateSubscription(sub.id); } }, _('Обновить')),
+					' ',
+					E('button', { 'class': 'btn cbi-button', 'click': function() { showReport(sub.id); } }, _('Отчёт')),
+					' ',
+					E('button', { 'class': 'btn cbi-button', 'click': function() { showServers(sub.id); } }, _('Серверы')),
+					' ',
+					E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { removeSubscription(sub.id, sub.name); } }, _('Удалить'))
+				])
+			]);
+		});
+
+		var intervalSelect = E('select', { 'class': 'cbi-input-select' }, [ 6, 12, 24 ].map(function(hours) {
+			return E('option', { 'value': String(hours), 'selected': (auto.interval_hours || 24) === hours }, _('%d часов').format(hours));
+		}));
+		var autoCheckbox = E('input', { 'type': 'checkbox', 'checked': !!auto.enabled });
+
+		function saveAuto() {
+			callSetAuto(autoCheckbox.checked, parseInt(intervalSelect.value, 10)).then(function() {
+				ui.addNotification(null, E('p', {}, _('Настройка сохранена.')), 'info');
+			}).catch(notifyError);
+		}
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('VPN Manager: подписки')),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Добавить подписку')),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'URL'), urlInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Локальный файл')), fileInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Ограниченная')), restrictedInput ]),
+				E('div', { 'class': 'cbi-page-actions' }, E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': addSubscription }, _('Добавить')))
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Сохранённые подписки')),
+				subs.length ? E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Название')),
+						E('th', { 'class': 'th' }, _('Состояние')),
+						E('th', { 'class': 'th' }, _('Серверов')),
+						E('th', { 'class': 'th' }, _('Обновлено')),
+						E('th', { 'class': 'th' }, _('Последняя ошибка')),
+						E('th', { 'class': 'th' }, '')
+					])
+				].concat(rows)) : E('p', {}, _('Подписок нет.'))
+			]),
+			reportArea,
+			serversArea,
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Автообновление')),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Включено')), autoCheckbox ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Интервал')), intervalSelect ]),
+				E('div', { 'class': 'cbi-page-actions' }, E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': saveAuto }, _('Сохранить')))
+			])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

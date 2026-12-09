@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
 // sidField — имя поля, из которого берётся SID. Другие поля identity
@@ -37,12 +38,20 @@ func statusReply(code int32) *Reply {
 	return &Reply{IsStatus: true, Status: code}
 }
 
-// Dispatcher — единственная точка, через которую проходят все вызовы методов.
-// Обработчики методов в E2 отсутствуют: после разрешения (которого в E2 не
-// бывает) вызывается заглушка, не выполняющая побочных действий.
+// Handler executes an authorized application method. It receives plain Go
+// values and returns a table-shaped result. A nil handler keeps the safe
+// unsupported response.
+type Handler interface {
+	Invoke(ctx context.Context, object, method string, args map[string]any) (map[string]any, error)
+}
+
+// Dispatcher is the single entry point for every method call. After a
+// successful authorization the registered handler runs; without a handler the
+// call is refused with VM_ERR_UNSUPPORTED and no side effects.
 type Dispatcher struct {
 	mu         sync.RWMutex
 	authorizer Authorizer
+	handler    Handler
 	log        logging.Logger
 	limiter    *denyLimiter
 	timeout    time.Duration
@@ -80,6 +89,20 @@ func (d *Dispatcher) authorizerFor() Authorizer {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.authorizer
+}
+
+// SetHandler registers the application handler. A nil value restores the safe
+// unsupported response.
+func (d *Dispatcher) SetHandler(h Handler) {
+	d.mu.Lock()
+	d.handler = h
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) handlerFor() Handler {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.handler
 }
 
 // Handle выполняет разбор и проверку вызова в фиксированном порядке:
@@ -130,10 +153,20 @@ func (d *Dispatcher) Handle(ctx context.Context, obj Object, inv Invoke) *Reply 
 		return d.denyDecision(obj, method, sid, decision.Kind, reason)
 	}
 
-	// Разрешение в E2 недостижимо: DenyAuthorizer не возвращает Allow.
-	// Заглушка не возвращает успех и не выполняет побочных действий.
-	d.stubCalls.Add(1)
-	return &Reply{Data: errorTable(CodeUnsupported, "метод зарегистрирован, реализация отсутствует (E2)")}
+	handler := d.handlerFor()
+	if handler == nil {
+		d.stubCalls.Add(1)
+		return &Reply{Data: errorTable(CodeUnsupported, "method is registered but has no implementation")}
+	}
+	result, err := handler.Invoke(ctx, obj.Name, method.Name, argsToMap(inv.Data))
+	if err != nil {
+		code := vmerrors.CodeOf(err)
+		if code == "" {
+			code = vmerrors.CodeInternal
+		}
+		return &Reply{Data: errorTable(string(code), err.Error())}
+	}
+	return &Reply{Data: tableFromMap(result)}
 }
 
 // extractSID достаёт SID из DATA. Возвращает причину отказа, если SID нет или

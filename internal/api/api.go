@@ -82,9 +82,11 @@ type OperationResult struct {
 	Active string `json:"active,omitempty"`
 }
 
-// Service — реализация методов API.
+// Service is the implementation of the API methods. The feature surface is
+// optional: without it every feature method stays unsupported.
 type Service struct {
-	core Core
+	core     Core
+	features Features
 }
 
 // New создаёт сервис API.
