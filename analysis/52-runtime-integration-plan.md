@@ -552,6 +552,7 @@ Rules:
 | Daemon log | — | — | `/var/log/vpnmanager/vpnmanager.log` (Q-4) | application log | RAM (`/var`→`/tmp`) | application | §9.6 | lost |
 | Xray logs | — | — | `/var/log/vpnmanager/xray/{access,error}.log` (Q-4) | two Xray logs | RAM (`/var`→`/tmp`) | Xray (writes), application reads | ADR-02, §9.6 | lost |
 | Xray lock | — | — | `/var/run/vpn-manager/xray.lock` | `flock` | RAM | Launcher | directory `0700` created before start | released by kernel |
+| Subscription auto-update schedule | — | — | `/etc/crontabs/root`, one line ending in `# vpnmanager-autoupdate` | standard `crond` entry running `/usr/bin/vpnmand -autoupdate` | Flash (system crontab) | Subscription Manager | add or remove only the marked line; keep every other line; no project scheduler | preserved (system file) |
 | UCI `/etc/config/vpnmanager` | not read | not read | not created or shipped (O-3) | no second settings source | — | — | **done in R3 (No. 75)**: `files/vpnmanager.config` removed, init does not use UCI | — |
 
 ### 9.4. ADR on paths: `[У]` (Q-4, Q-10) and `[П]` preliminary (Q-3)

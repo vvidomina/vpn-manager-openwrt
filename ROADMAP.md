@@ -180,9 +180,16 @@ gate, but both must be closed before Release Candidate.
 
 ### Phase 3 — Subscription import and server registry
 
-**Status:** **Current implementation phase (Task 104).** The subscription-import
-and server-registry vertical slice is implemented on `work`; it awaits owner
-review and is not merged into `main`.
+**Status:** **Implemented on `work` in Task 104; it awaits owner review and is not
+merged into `main`.** VLESS, VMess and Trojan parsing; URL and local-file input;
+validation, normalization and import reports; atomic `subscriptions.json` and
+`servers.json` persistence; U9 server IDs and the exact override comparison; the
+real subscription and server ubus handlers; the LuCI import/list/detail/update/
+remove flow; and the standard `crond` auto-update are implemented.
+`go test ./...` and the race detector pass on Linux, the host tests run on
+Windows with the two documented platform exceptions, and the `aarch64` build is
+`Build-verified`. No target test was run, the LuCI screens were not opened in a
+browser, and `crond` presence on the device is not verified (W-15).
 
 **Purpose:** Turn user input into real, validated server records.
 

@@ -92,6 +92,8 @@ The manual selection is **preserved** while the selected server remains in the n
 
 **Criterion:** an update with a different server order preserves the override; an update without the pinned server resets it to `auto`; no field stores a fingerprint for version comparison.
 
+**Implementation note (Task 104).** The rule is implemented in `internal/subscriptions`. A successful replacement derives every `srv_` identifier from a per-replacement generation value plus the normalized configuration, so the new set always has fresh IDs. The comparison uses exactly the fields of item 1, runs in memory during one update, and writes nothing to `servers.json`. `subscriptions.json` stores the subscription metadata and the last import report; `servers.json` stores the normalized records and their credentials with mode `0600`.
+
 ## 4. Schemas (abridged)
 
 ### 4.1 `settings.json`

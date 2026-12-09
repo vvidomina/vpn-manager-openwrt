@@ -8,9 +8,10 @@ Detailed specifications are not duplicated here; follow the links.
 | Date of this revision | 2026-12-09 (Task 104, Phase 3 implementation) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` (accepted Task 101/102 merge; `main` before the Task 104 merge) |
-| Current `main` | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` before the Task 104 merge; the merge commit itself is recorded in `../ROADMAP.md` and in the Task 104 report. |
+| Current `main` | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/Task 104 merge; E-05 accepted) |
+| Task 104 implementation head | `ef60915a329ffd906840b0aa008d1de8608528b1` (Phase 3 code and tests); this revision adds the documentation and report commits |
 | Working branch | `work` (the single active task branch, recreated from the updated `main` at the start of Task 104) |
-| Product stage | Phase 3 — subscription import and server registry; Xray process ownership (Phase 2) is accepted |
+| Product stage | Phase 3 — subscription import and server registry implemented on `work`, awaiting owner review; Phase 2 is accepted |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
 The starting baseline is the `main` commit that Task 104 began from; the Task 104
@@ -62,6 +63,16 @@ written.
   blocker B-7 against the frozen source `3fde361` — artifact identity only, not
   a C-claim. The plan is `80-e05-target-integration-test-plan.md`, revision 9,
   merged into `main` at `77f72d8` (source `cb435ce`).
+- **Subscription import and server registry (Task 104).** VLESS, VMess and Trojan
+  parsing; URL and local-file input with bounded size and timeouts; validation,
+  normalization and accepted/rejected import reports without secrets; atomic
+  `subscriptions.json` and `servers.json` persistence; U9 server IDs and the
+  exact manual-override comparison; the real `subscriptions.*`, `servers.list`
+  and `servers.get` handlers; the LuCI import/list/detail/update/remove flow; and
+  the standard `crond` auto-update. `go test ./...` and the race detector pass on
+  Linux, and the `aarch64` cross build is `Build-verified`. The target router was
+  not touched, no target test ran, and the LuCI screens were not opened in a
+  browser.
 
 ### Not implemented or not verified
 
@@ -106,10 +117,9 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. Phase 3 — subscription import and server registry (current task). URL and
-   local-file import for VLESS, VMess and Trojan; validation and import reports;
-   `subscriptions.json`/`servers.json` persistence; subscription and server ubus
-   handlers; the LuCI import/list/detail flow; standard `crond` auto-update.
+1. Owner review of Phase 3 (Task 104). The vertical slice is implemented and
+   host-tested on `work`; it is not merged into `main`, and no target test has
+   been run. `crond` presence on the device is still W-15.
 2. Phase 4 — profile model and Xray configuration compiler: configuration
    generation (`Build`), `xray run -test` validation (`Validate`) and the apply
    step that supplies the configuration. The start path exists:
@@ -148,6 +158,7 @@ than restating its values.
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
 | E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 9; C-1, C-2 and C-3 executed and verified on the target, including the protocol rows and L-01/L-09/L-12; E-05 is accepted and the Phase 2 exit gate is met; reboot/autostart not run |
 | E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
+| Phase 3 delivery (Task 104) | `104-phase3-delivery-report.md` | Subscription parsing, persistence, server IDs, API handlers, LuCI flow, `crond` auto-update, Git handover and test evidence |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |

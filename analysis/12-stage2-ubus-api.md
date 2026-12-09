@@ -121,6 +121,8 @@ Error codes:
 
 Auto-update is disabled by default; the scheduler is the standard `crond`. The first run follows the selected interval; an immediate first request is not approved. Manual `update` is always available.
 
+**Implementation note (Task 104).** `subscriptions.update` runs synchronously inside the call. It returns the completed `op_id` together with `accepted`, `rejected`, `reasons` and `entries`; the same report is stored and returned by `subscriptions.report`. The scheduled path does not call this method: the standard `crond` line runs `/usr/bin/vpnmand -autoupdate`, which executes the same download, validation and atomic replacement code once in a separate process. The daemon keeps exactly one marked line in `/etc/crontabs/root`; no second scheduler and no retry loop exist. The one-shot process and the daemon share a `flock` on `/var/run/vpn-manager/subscriptions.lock`.
+
 ### 3.5 `vpnmanager.profiles`
 
 | Method | Request | Response |
@@ -472,6 +474,7 @@ Rules:
 | Subscribing to events from LuCI JS | [Т]; event delivery to the browser is not implemented (polling, Q-9) |
 | Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
+| Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |
 
 ---
