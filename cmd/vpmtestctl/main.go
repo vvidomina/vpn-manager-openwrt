@@ -197,7 +197,10 @@ func (o *procFlags) validate() error {
 func (o *procFlags) manager() *xray.ProcessManager {
 	log := logging.New(os.Stderr, logging.LevelInfo)
 	return xray.NewProcessManager(xray.ProcessOptions{
-		BinaryPath:  o.binary,
+		BinaryPath: o.binary,
+		// The component reads the same file the harness starts from, so the
+		// serve path has one start path and not two.
+		ConfigPath:  o.config,
 		RuntimeDir:  o.runtimeD,
 		LockPath:    o.lock,
 		PIDPath:     o.pid,
@@ -323,8 +326,7 @@ func harnessServe(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
-	body, err := readConfig(o.config)
-	if err != nil {
+	if _, err := readConfig(o.config); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return exitUsage
 	}
@@ -360,17 +362,27 @@ func harnessServe(args []string) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 
+	// The component is the start path, exactly as in cmd/vpnmand: it reads
+	// --config and launches the child through the manager. A second direct
+	// m.Start would only race the first one.
 	if err := c.Start(ctx); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		writeState(o.statePath, harnessState{State: "START_FAILED", Reason: err.Error()})
 		return exitStart
 	}
-	st, err := m.Start(ctx, body)
+	st, err := m.Status(ctx)
 	if err != nil {
 		_ = c.Stop(context.Background())
 		fmt.Fprintln(os.Stderr, err)
 		writeState(o.statePath, harnessState{State: "START_FAILED", Reason: err.Error()})
-		return startExit(err)
+		return exitStart
+	}
+	if !st.Running {
+		_ = c.Stop(context.Background())
+		err := fmt.Errorf("the component did not start the engine from %s", o.config)
+		fmt.Fprintln(os.Stderr, err)
+		writeState(o.statePath, harnessState{State: "START_FAILED", Reason: err.Error()})
+		return exitStart
 	}
 	events.append(map[string]any{"event": "start", "pid": st.PID})
 	writeState(o.statePath, harnessState{
