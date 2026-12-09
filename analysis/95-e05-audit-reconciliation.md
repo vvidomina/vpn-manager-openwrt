@@ -274,7 +274,7 @@ converts the remaining Russian comments under the existing backlog recorded in
 | T95-2 | C-1 not accepted; E-05 stays BLOCKED | **Open** — follows from T95-1 |
 | T95-3 | `tools/test-remove.sh` required an absent tool on the target | **Fixed** in this task; no device re-run was done |
 | T95-4 | BusyBox `ash` not available in the host test environment | **Recorded** — `ls -n` form verified on the device in Task 94 |
-| T95-5 | `analysis/88`, `analysis/89` and `analysis/94` are branch-only, not in `main` | **Open** — documentation currency; reconciliation is stated here instead |
+| T95-5 | `analysis/88`, `analysis/89` and `analysis/94` are branch-only, not in `main` | **Resolved** in Task 98 — all three documents are in `main`, and the Task 94 report carries this document's §5 amendment |
 | T95-6 | Russian log messages in `cmd/vpnmand` | **Open** — separate non-blocking follow-up (§6) |
 | T95-7 | 5.00 s respawn against a "within 5 s" wording | **Open** — boundary; covered by the same evidence decision |
 
