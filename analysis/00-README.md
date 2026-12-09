@@ -5,7 +5,7 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-08 (Task 98, E-05 documentation reconciliation) |
+| Date of this revision | 2026-12-09 (Task 99, Git workflow clarification) |
 | Permanent branch | `main` |
 | Task 98 starting baseline | `2ced0ec7b544a2aeea5ec7255121e57159c89c25` (Tasks 95 and 96 merged; the commit Task 98 started from — not the current `main`) |
 | Current `main` | `62e4e1d2582a512cb282c972654146a21d9e068b` (Task 98 merge; the state this revision describes) |

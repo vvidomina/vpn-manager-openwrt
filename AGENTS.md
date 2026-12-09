@@ -269,12 +269,20 @@ Documentation is part of the task, not a follow-up.
 
 `main` is the only permanent branch and contains accepted changes only. `work` is the
 only active task branch: exactly one task may be active at a time, and no new task
-starts while the previous one is unaccepted or unresolved. Before starting a task,
-synchronize `work` with the latest `origin/main`; do not create a parallel task branch.
-All changes, tests, fixes and the independent audit for that task happen in `work`. The
-agent performs the Git operations the task requires: commits, pushing `work`, opening a
-pull request when one is required, and verifying the pushed result.
+starts while the previous one is unaccepted or unresolved. Before starting a task, run
+the Git preflight below and then synchronize `work` with the latest `origin/main`; do
+not create a parallel task branch. All changes, tests, fixes and the independent audit
+for that task happen in `work`. The agent performs the Git operations the task requires:
+commits, pushing `work`, opening a pull request when one is required, and verifying the
+pushed result.
 
+- Git preflight before a new task: verify that `work` exists, that its working tree is
+  clean apart from known and explicitly preserved unrelated files, that it has no
+  unexpected commits and no divergence, and that it can be synchronized with the latest
+  `origin/main` safely. If `work` is dirty, carries unexpected changes or commits, has
+  diverged, or cannot be fast-forwarded, stop and report the exact state to the owner.
+  Never reset, overwrite, discard, force-update or delete anything to make the branch
+  appear ready.
 - Open a pull request only when the task, the owner or a mandatory repository
   workflow requires it. A pull request is not a completion condition: the pushed
   branch preserves the changes, and independent review can be performed directly
