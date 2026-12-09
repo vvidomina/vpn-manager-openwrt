@@ -1,0 +1,261 @@
+# C-1 evidence gap investigation (Task 100)
+
+**Date:** 2026-12-09.
+**Task:** 100 — static investigation of the two C-1 evidence gaps found by the Task 95
+audit: the missing procd respawn `logread` record and the respawn timing criterion.
+**Branch:** `work` (recreated from `main` after the accepted Task 99 merge).
+**Base:** `24a95bb9f9b650e6aa694e358a43bd6062b3fd9d` (`main`, Task 99 merge).
+
+**Status of C-1: EXECUTED, NOT ACCEPTED. Status of E-05: BLOCKED.** This document
+changes neither status. It records why the two gaps exist, separates what is proven
+from what is assumed, and proposes the smallest verification that would close them.
+
+## 1. Scope and non-actions
+
+| In scope | Out of scope |
+| --- | --- |
+| Reading the normative criteria, the Task 93/94/95 records and the Task 94 captures | Any router connection or command |
+| Reading the procd source for instance exit and respawn handling | Installation, removal, service or package action |
+| Re-deriving the Task 94 timing measurement from the recorded numbers | A C-1 rerun, C-2 or C-3 |
+| Reviewing the Task 95/96 rollback-tooling fix from source and tests | Code changes, acceptance changes, plan revisions |
+
+No router was contacted. No artifact was built, transferred or executed. No repository
+code or test was changed. Only this report was added.
+
+## 2. Versions and source references
+
+### 2.1. Target
+
+| Item | Value | Source of the value |
+| --- | --- | --- |
+| Device | Xiaomi Mi Router AX3000T | `analysis/88` §1, `analysis/90` §3 |
+| Firmware | OpenWrt 25.12.6, `DISTRIB_REVISION=r33311-981c978eff` | `analysis/94` §3, `analysis/88` §1 |
+| Kernel | 6.12.112 | `analysis/80` header |
+| Architecture | `aarch64_cortex-a53`, `mediatek/filogic` | `analysis/80` header |
+| `boot_id` during the window | `31cbfd90-db27-4603-a4d3-a26342d1db37` | `analysis/94` §3 |
+
+**The exact procd package revision on the target is not recorded anywhere in the
+repository.** No task captured `apk info -v procd`, the package control file, or the
+`/sbin/procd` binary hash. This is a real evidence gap and it bounds every claim below:
+the source behaviour is established for named upstream revisions, not proven for the
+target binary.
+
+### 2.2. procd source examined
+
+| Revision | File | Relevant content |
+| --- | --- | --- |
+| `2db836553e8fc318143b38dbc6e12b8625cf5c33` | `service/instance.c` | `instance_exit()` logs with `DEBUG(2, "Instance %s::%s exit with error code %d after %ld seconds\n", …)`; the respawn branch only adjusts `respawn_count` and arms `uloop_timeout_set(&in->timeout, in->respawn_timeout * 1000)`, and the only unconditional `LOG()` line is the crash-loop message |
+| `58eb263d` (short SHA as published) | `service/instance.c` | same structure with `P_DEBUG(2, …)`; respawn scheduling is followed by `service_event_instance_exit("instance.respawn", …)` or `service_event("instance.stop", …)`, an ubus notification |
+| `66d3d15c27e258fe51ef27267a1ddb004137dd65` | `instance.c` | `DEBUG(1, "Started instance %s::%s\n")` and `DEBUG(1, "Instance %s::%s exit with error code %d after %ld seconds\n")`; respawn branch identical in shape |
+| `master` | `service/instance.c` | `instance_respawn_schedule()` sends `service_event_instance_exit("instance.respawn", …)` and, when retries are exhausted, `LOG("Instance %s::%s s in a crash loop %d crashes, %ld seconds since last crash\n")` |
+| `master` | `log.h` | `#define DEBUG(level, fmt, …) do { if (debug >= level) { ulog(LOG_NOTICE, …); } } while (0)`; `P_DEBUG` behaves the same unless udebug is enabled; `#define LOG ULOG_INFO` |
+| `master` | `procd.c` | `unsigned int debug;` is zero unless `DBGLVL` is set or `-d <level>` is given; `ulog_open(ulog_channels, LOG_DAEMON, "procd")` with `ulog_channels = ULOG_KMSG` by default |
+
+## 3. Normative criteria and their locations
+
+| Criterion | Wording | Location |
+| --- | --- | --- |
+| Respawn observation | “a new `vpnmand` PID within 5 s, exactly one `vpnmanager` instance at every sample, **`logread` showing the procd respawn**, and no Xray process or Xray child at any sample” | `analysis/93` §7, T3 |
+| C-1 acceptance | “`kill -KILL <vpnmand_pid>` is followed by a procd respawn within 5 s, still exactly one instance, still no Xray child” | `analysis/93` §1, criterion 4 |
+| O-07/O-08 | “`logread` for 60 s”, “procd respawns `vpnmand` only”, `respawn 3600 5 5`, `term_timeout 20` | `analysis/80` §11 |
+| Service policy | `procd_set_param respawn 3600 5 5`, `procd_set_param term_timeout 20` | `files/init.d/vpnmanager` (in `main`) |
+
+The word `logread` is load-bearing in `analysis/93` §7: the plan uses it to attribute
+the new process to procd rather than inferring attribution from process identity.
+
+## 4. Gap A — why the required `logread` record is absent
+
+### 4.1. What procd does on instance exit (source-derived)
+
+1. `instance_exit()` computes the runtime and emits the exit line through `DEBUG(1)` or
+   `DEBUG(2)`. `DEBUG` prints only when the process-wide `debug` variable is at least the
+   requested level, and `debug` is zero unless `procd` was started with `-d` or with
+   `DBGLVL` in its environment.
+2. The respawn decision changes counters and arms a timeout. There is no `LOG()` call on
+   the normal respawn path; the observable event is the ubus notification
+   `instance.respawn` (newer revisions) or the `instance.stop` event, which carries
+   `service`, `instance`, `pid`, `exit_code`, `respawn_count` and `next_restart`.
+3. The only unconditional `LOG()` line in the respawn area is
+   “Instance … s in a crash loop …”. It requires `respawn_count > respawn_retry`, i.e.
+   the sixth fast failure. One deliberate kill cannot reach it.
+4. procd opens ulog with `ULOG_KMSG`, so even an emitted line goes to the kernel log
+   first; it reaches `logread` only through logd's kernel-log ingestion.
+
+### 4.2. Application to the Task 94 window
+
+- Service definition: `respawn 3600 5 5`, `term_timeout 20`, `USE_PROCD=1`, one instance.
+- One `kill -KILL` was issued (`T3/kill-at.txt`: `kill_rc=0`).
+- Runtime of the killed instance was far below the 3600 s threshold, so
+  `respawn_count` became 1, which is not greater than `retry = 5`.
+- Therefore no `LOG()` line was produced, and the `DEBUG` exit line required a verbosity
+  that the stock procd does not run with.
+- The captures agree exactly: `T3/logread-procd.txt` is 0 bytes, and
+  `T3/logread-window.txt` (07:28:55 – 07:31:17) contains dropbear, `vpnmand[15153]` and
+  hostapd lines only — no procd line at all, not even at start.
+
+### 4.3. Classification
+
+| Statement | Classification |
+| --- | --- |
+| procd logs the instance exit only through a debug-level macro gated by its `debug` variable | **Confirmed from source** for the four revisions in §2.2 |
+| procd emits a ubus notification, not a syslog line, when it schedules a respawn | **Confirmed from source** for the revisions that contain `service_event_instance_exit` / `service_event` |
+| The crash-loop line is the only unconditional log message on the failure path | **Confirmed from source** |
+| Stock OpenWrt runs procd without `-d`, so the exit line is not printed | **Documented and source-indicated**; the exact default command line of `/etc/init.d/procd` on 25.12.6 was not captured |
+| The Task 94 window produced no procd log line | **Demonstrated on the target** by the two captures |
+| No procd log line exists for a *normal* respawn on the exact target build | **Not proven for the target binary** — the package revision is unknown (§2.1) |
+
+### 4.4. Why the evidence was missed
+
+Not timing, not buffer retention, not filtering. The capture method was adequate and
+broad: the full `logread` window for the interval was retained and `logread -e procd`
+was run as a dedicated capture. The record is absent because **the expected message does
+not exist at the default verbosity**: the criterion asked for an artefact that this
+manager does not produce for a single respawn. The Task 93 expectation was written from
+the intent (“show that procd did it”) without confirming against the procd source that a
+`logread` line is the artefact that mechanism produces.
+
+## 5. Gap B — the timing criterion
+
+### 5.1. The two events the criterion needs
+
+| Event | Meaning | What Task 94 recorded |
+| --- | --- | --- |
+| Start | the instant the `kill -KILL` was delivered | `T3/kill-at.txt`: wall clock `2026-12-08T04:28:55Z`, resolution 1 s; `T3/timeline.txt` sample 0 `uptime=1198733.48` read **after** the kill |
+| End | the instant the replacement process started | `T3/starttime.txt`: `/proc/15153/stat` field 22 = `119873848` ticks at `CLK_TCK=100` → `1198738.480` s after boot; resolution 0.01 s |
+
+### 5.2. What the numbers prove
+
+The reported delay is `1198738.480 − 1198733.48 = 5.00 s`. Sample 0 was taken after the
+kill, so the true kill instant `t_k ≤ 1198733.48`, and therefore
+
+```
+true delay = 1198738.480 − t_k ≥ 5.00 s
+```
+
+The evidence proves a **lower bound of 5.00 s**. It does not prove an upper bound: if
+`t_k` were 1198732.5, the delay would be 5.98 s. The 1 s resolution of `kill-at.txt`
+cannot tighten this, because it uses a different clock (wall time) from the start-time
+measurement (monotonic boot time).
+
+### 5.3. The structural conflict
+
+`respawn 3600 5 5` means procd waits `timeout = 5` s after the exit before it forks the
+replacement. Fork, `execve` and scheduler latency add to that. A delay **strictly below
+5 s is therefore unachievable** under the approved policy; 5.00 s is the floor, not a
+suspicious result. The criterion as written (“within 5 s”) and the approved policy
+contradict each other.
+
+### 5.4. Classification
+
+| Statement | Classification |
+| --- | --- |
+| The measured interval is 5.00 s and sits on the configured bound | **Demonstrated on the target** (Task 94 numbers) |
+| The evidence proves only a lower bound | **Derived from the recorded timestamps** |
+| procd waits `respawn_timeout` before restarting, so the delay cannot be below the configured timeout | **Confirmed from source** (timeout armed with `respawn_timeout * 1000`) |
+| The kill instant can be recovered from the existing captures | **No** — it was never timestamped on the monotonic clock |
+
+`5.00 s` must not be rounded or reinterpreted as PASS.
+
+## 6. Root cause
+
+- **Gap A:** the criterion names a `logread` record, but procd emits no such record on a
+  normal respawn at the default verbosity; its exit line is debug-gated and its respawn
+  notification is a ubus event. The expected artefact was specified without checking the
+  mechanism, so no capture method could have produced it.
+- **Gap B:** the measurement brackets the start of the interval loosely (sample taken
+  after the kill, 1 s wall-clock stamp) and the criterion asks for a strict bound that
+  the approved 5 s respawn timeout makes impossible. The measurement is correct; the
+  criterion is not measurable as written.
+
+## 7. Unresolved questions and decisions needed
+
+| ID | Question | Owner decision needed |
+| --- | --- | --- |
+| Q100-1 | Which artefact proves procd attribution: the ubus `instance.respawn` event, procd's `ubus service list` instance state, or a raised-verbosity procd log? | Yes — changes `analysis/93` §7 T3 wording |
+| Q100-2 | Should the timing criterion read “delay ≤ configured `respawn_timeout` + tolerance”, and what tolerance and clock are approved? | Yes — changes `analysis/93` §1 criterion 4 |
+| Q100-3 | Is a raised procd verbosity (`DBGLVL`/`-d`) acceptable on the target for one window, or is the ubus event preferred? | Yes — the first changes PID 1 start options |
+| Q100-4 | Which procd revision does 25.12.6 `r33311-981c978eff` ship? | No owner decision; a read-only capture is enough |
+
+## 8. Proposed minimal verification for a future window
+
+The existing PASS evidence stays valid and is not repeated: one instance with the
+approved argv, `stop` in 1.08 s under `term_timeout 20`, 60/60 samples with one instance,
+no Xray, rollback clean, layer-A identical. Only the two missing observations are added.
+
+### 8.1. Gap A — attribution
+
+1. Record the procd identity read-only: `apk info -v procd` (or the package control file)
+   and `sha256sum /sbin/procd`, so the version claim becomes checkable.
+2. Start `ubus listen` (or `ubus subscribe`) before the kill and keep its output for the
+   whole T3 window; require one `instance.respawn` (or documented equivalent) event with
+   `service: "vpnmanager"`, the killed `pid` and the `respawn_count`.
+3. Record `ubus call service list '{"name":"vpnmanager"}'` immediately after the event and
+   keep the existing `PPID` and start-time capture.
+4. Optionally capture `logread -e procd` and `dmesg | grep -i procd` unchanged, and report
+   them as expected-empty at default verbosity rather than as a failure.
+
+This needs no service change and no verbosity change. If the owner keeps the `logread`
+wording, then Q100-3 must be answered first, because only raised verbosity produces a
+procd log line — and raising verbosity changes PID 1's options.
+
+### 8.2. Gap B — timing
+
+Record the kill instant and the restart instant on the same monotonic clock:
+
+```sh
+read up0 _ < /proc/uptime
+kill -KILL "$pid"
+read up1 _ < /proc/uptime          # up0 <= t_kill <= up1
+# after the new pid appears:
+read ticks rest < /proc/<newpid>/stat   # field 22
+start_s=$((ticks / 100))
+```
+
+Report the delay as the interval `[start_s − up1, start_s − up0]` and compare it with the
+configured `respawn_timeout` plus the approved tolerance. With this bracket the
+measurement no longer depends on the sampling loop and is bounded on both sides.
+
+### 8.3. Controls, safety and rollback
+
+- Read-only captures only; one `kill -KILL`, exactly as before; no second kill.
+- No package, service, UCI, network, firewall or DNS change; no reboot.
+- The window keeps the same abort conditions and the two-layer baseline comparison.
+- Rollback uses the ordinary `tools/test-remove.sh` with exact-path cleanup; `--all` is
+  still not a rollback step.
+- Evidence files are copied off the device unmodified; nothing is normalized in place.
+
+## 9. Rollback tooling readiness (Task 95/96)
+
+Reviewed in `main` at `24a95bb`:
+
+| Check | Result |
+| --- | --- |
+| `tools/test-remove.sh` mandatory-tool list | `cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls` — **no `stat`** |
+| Managed-root owner check | `managed_root_uid`; on failure `fail 4 "cannot resolve the owner of managed root"`, then `[ "$root_uid" = "0" ]` or `fail 4 "managed root is not owned by uid 0"` |
+| `owner_uid()` in `tools/lib/common.sh` | accepts `stat` output only when its exit status is 0 and the value is numeric; falls back to `ls -lnd` captured separately with its own exit status; returns 1 when neither yields a numeric uid — never assumes 0 |
+| Tests | section 11 of `tools/test-lifecycle.sh` covers missing, failing and non-zero-exit `stat`, non-zero-exit `ls`, non-numeric output and a failed lookup; `RESULT pass=331 fail=0 blocked=0` on `dash` |
+
+Limits: this is host evidence. The `ls -lnd` third-field form was exercised on the device
+in Task 94 with a temporary shim only; native BusyBox compatibility is **not** proven, and
+the `ash` path was never run. A future window must treat the remover's first real run on
+the target as a checked step, not an assumption.
+
+## 10. Summary
+
+| Gap | Cause | Provable now | Needs |
+| --- | --- | --- | --- |
+| A — missing procd `logread` record | the manager emits no such line at default verbosity; exit logging is debug-gated and respawn is a ubus event | source behaviour for four revisions; absence of the line on the target | owner decision on the attribution artefact (Q100-1/Q100-3), then a ubus-event capture plus a read-only procd version capture |
+| B — 5.00 s timing | the interval start was not timestamped on the monotonic clock, and the approved 5 s timeout makes “strictly below 5 s” impossible | a lower bound of 5.00 s; the structural conflict | owner decision on the timing definition and tolerance (Q100-2), then a bracketed measurement |
+
+**No acceptance status changed.** C-1 remains EXECUTED, NOT ACCEPTED; E-05 remains
+BLOCKED; C-2 and C-3 were not run; PF-03, PF-05 and PF-06 statuses are unchanged.
+
+## 11. Checks performed
+
+| Check | Result |
+| --- | --- |
+| `git diff --check` | exit 0 |
+| `git diff --name-only` against the base | this report only |
+| `sh tools/test-lifecycle.sh` (WSL2 Ubuntu 24.04, `dash`, `24a95bb`) | `RESULT pass=331 fail=0 blocked=0`, exit 0 |
+| Evidence files read | `T3/kill-at.txt`, `T3/starttime.txt`, `T3/timeline.txt`, `T3/samples.txt`, `T3/logread.txt`, `T3/logread-procd.txt` (0 bytes), `T3/logread-window.txt`, the PF-01 `capture.sh` |
+| Router actions | none |
