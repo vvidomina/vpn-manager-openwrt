@@ -240,7 +240,7 @@ the Task 83 review-time record, and §5 carries the current closure.
 | ID | State today | Evidence | Closure condition |
 |---|---|---|---|
 | B-1 | **Closed**: merged into `main` in `56f385c` (source `3b16e83`) | `analysis/82` §5, §7, §12: 61 output-guard checks, `pass=212 fail=0 blocked=0` lifecycle, allowlist and symlink-parent rejections | Closed 07.12.2026; PF-06 Method A is selected (§16.2), while the installation itself is not authorized by that selection |
-| B-2 | Open by design | `cmd/vpnmand/main.go` on `main`: `xray.Component.Start` only probes the lock | Product architecture task; not required for the split window and not implemented here |
+| B-2 | **Closed by Task 103** (review-time record: open by design) | `cmd/vpnmand/main.go` at review time: `xray.Component.Start` only probed the lock. Since Task 103 it reads the persistent configuration and calls `ProcessManager.Start` (`analysis/103` §4) | Closed by the product start path; see §5 for the current status |
 | B-3 | **Closed**: harness merged in `56f385c` (source `3b16e83`) | `cmd/vpmtestctl`; `tools/test-harness.sh` `PASS=28 FAIL=0 BLOCKED=1` | Closed 07.12.2026; the `BLOCKED` row still needs the real `/proc` on the device |
 | B-4 | Closed | §17.2 | — |
 | B-5 | Open | No router access in any task so far | PF-01…PF-05 inside the approved window |
@@ -840,7 +840,7 @@ used.
 | M-04 — layer-A structural equality with named layer-B dynamic exclusions | PF-01, RB-04, §13.1–§13.3 |
 | M-05 — Task 78 Xray integration configurations are not product scope | §4.2, P-01…P-07 |
 | M-06 — procd service lifecycle, harness lifecycle and product integration separated | §1.5, §11.1, O-06, O-07, O-08, L-03, L-11 |
-| Task 79 source inspected for M-06 (`92fd90e`) | §11.1 — `Component.Start` starts nothing; no product path calls `ProcessManager.Start` |
+| Task 79 source inspected for M-06 (`92fd90e`) | §11.1 — historical: at that source `Component.Start` started nothing and no product path called `ProcessManager.Start`; superseded by Task 103 (`analysis/103` §4) |
 | M-07 — preflight detects existing processes, locks and runtime state | PF-01, PF-05 |
 | D-04 — approved product protocol scope, unchanged by this plan | §4.2 — no test row widens it |
 

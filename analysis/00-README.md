@@ -57,7 +57,7 @@ statements below describe that state, not the moment any individual report was w
   seven protocol/transport rows.
   The earlier record: C-1 was executed in Task 94 and not accepted, and C-2/C-3
   had not run. A target test plan exists
-  (`80-e05-target-integration-test-plan.md`, revision 8) and is merged into `main`
+  (`80-e05-target-integration-test-plan.md`, revision 9) and is merged into `main`
   (`77f72d8`, source `cb435ce`). C-1 ran on 2026-12-08 in Task 94 (report on branch
   `task-94-e05-c1-execution`): one `vpnmand` instance under procd with the approved
   argv, a stop in 1.08 s under `term_timeout 20`, and one respawn after a forced kill
@@ -72,24 +72,27 @@ statements below describe that state, not the moment any individual report was w
   modifies a pre-existing file, and compares network state in a structural and a
   dynamic layer where only the fixed allowlist of §13.1 may differ.
 - **Xray runtime.** The Xray Manager and single launcher are implemented and
-  merged into `main` (Task 79, merge `995cece`, source `92fd90e`): `Implemented`
-  and `Integration-verified` on the Linux host, `Build-verified` for `aarch64` —
-  but **not** `Target-verified`. Configuration generation, the product launch
-  path that would call `ProcessManager.Start`, and the Observatory client are
-  **not** implemented: `xray.Component.Start` only probes the lock. ARM64
-  runtime, execution on the router and end-to-end operation over a real network
-  are not verified (Report 78, stage 2B accepted for its own seven scenarios
-  only; the procd integration check remains E-05).
+  merged into `main` (Task 79, merge `995cece`, source `92fd90e`). Since Task 103
+  the product path `procd → vpnmand → Component.Start() → ProcessManager.Start()
+  → Xray` is implemented: `Component.Start` reads the approved persistent
+  configuration (`/etc/vpnmanager/xray/config.json`) and launches the child. It is
+  `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2):
+  start, stop, singleton, failure semantics, D-16 and the seven protocol and
+  transport rows. **Not implemented:** Xray configuration generation, `xray
+  run -test` validation and the Observatory/gRPC client. Reboot and autostart
+  were not tested; they remain a separate owner-approved window (B-9).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
 - **Release lifecycle.** The Test Build installer, remover, install manifest and
   the E-05 harness (`cmd/vpmtestctl`) are merged into `main` (`56f385c`, source
-  `3b16e83`): `Implemented` and host-verified, but not `Target-verified`. APK
-  install, remove and upgrade remain unimplemented.
+  `3b16e83`): `Implemented` and host-verified. The Test Build was installed and
+  removed on the target in Task 103 (`analysis/103` §5.1, §7). APK install,
+  remove and upgrade remain unimplemented.
 - **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
   `xray-core`, `sysupgrade` retention: not tested.
-- **Target operation.** Test Build, procd Integration Test, trial operation,
-  Release Candidate: none performed.
+- **Target operation.** The Test Build and the procd Integration Test (E-05) were
+  performed on the target in Task 103, Task 103-Final and Task 103-Final-2. Trial
+  operation and Release Candidate were not performed.
 
 ### Known limitations
 
@@ -336,5 +339,5 @@ Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `
 closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
 is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. No other gate is
 closed: B-2, B-5, B-6 and B-8 remain open at that point (B-7 was closed by Task 90), and B-9 is out of scope for E-05, not open:
-reboot and package operations are not part of this window (`analysis/80` §5.1). E-05 is still
-unexecuted, and nothing here is `Target-verified`.
+reboot and package operations are not part of this window (`analysis/80` §5.1). At that point E-05 was still
+unexecuted and nothing here was `Target-verified`; Task 103 executed it later.

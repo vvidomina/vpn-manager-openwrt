@@ -1,6 +1,6 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap based on the repository state at `main` commit `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges, 2026-12-07).
+**Status:** Proposed execution roadmap. Its historical baseline is `main` commit `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges, 2026-12-07). The latest accepted `main` is `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 are on `work` and await owner acceptance.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -62,7 +62,7 @@ Phase 2 is still not marked complete (`analysis/103` §5.4–§5.5).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`); it is `Integration-verified` on the Linux host only and **not** `Target-verified`. **Task 103 changed this:** `xray.Component.Start` now reads the approved persistent configuration (`/etc/vpnmanager/xray/config.json`) and calls `ProcessManager.Start`, so `vpnmand` owns the Xray child; this is verified on the target (`analysis/103` §4.3). Configuration generation and `xray run -test` validation remain unimplemented.
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2). Configuration generation, `xray run -test` validation and the Observatory client remain unimplemented.
 - Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.
@@ -72,7 +72,7 @@ The following are **not implemented** in current `main` and must not be treated 
 - Functional LuCI screens beyond the initial Overview.
 - Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
 
-The repository currently has `main` at the baseline commit above. Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is accepted and merged into `main` (`995cece`, source `92fd90e`): the Xray process lifecycle is `Implemented` and `Integration-verified` on the Linux host and `Build-verified` for `aarch64`, but **not** `Target-verified`, and no product path starts Xray yet. E-05 was pending and unverified at that point; it was executed later in Task 103. Task72's prototype branch `task-72-lifecycle-implementation` is an obsolete historical source branch, not a development base, and is pending deletion after separate owner authorization; nothing is to be taken from it. Its reviewed successor `task-72-testbuild-adapt` (`3b16e83`) holds the only Test Build installer/remover and the E-05 harness, host-verified and independently reviewed, and is merged into `main` in `56f385c`; the E-05 readiness plan is merged in `77f72d8` (source `cb435ce`).
+The historical baseline of this roadmap is `main` `77f72d8`; the latest accepted `main` is `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 are on `work` and await owner acceptance. Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is accepted and merged into `main` (`995cece`, source `92fd90e`): the Xray process lifecycle is `Implemented` and `Integration-verified` on the Linux host and `Build-verified` for `aarch64`, but **not** `Target-verified`, and no product path started Xray at that point. E-05 was pending and unverified then; it was executed later in Task 103. Task72's prototype branch `task-72-lifecycle-implementation` is an obsolete historical source branch, not a development base, and is pending deletion after separate owner authorization; nothing is to be taken from it. Its reviewed successor `task-72-testbuild-adapt` (`3b16e83`) holds the only Test Build installer/remover and the E-05 harness, host-verified and independently reviewed, and is merged into `main` in `56f385c`; the E-05 readiness plan is merged in `77f72d8` (source `cb435ce`).
 
 ## 3. Execution rules and completion evidence
 
@@ -163,6 +163,19 @@ Work:
 **Evidence:** `Implemented` and `Integration-verified` on the Linux host with real processes and the Task 78 AMD64 build (15 focused tests, race detector clean); `Build-verified` for `aarch64` (`CGO_ENABLED=0`, static, stripped, 3 408 032 B). **Not done in this task:** configuration generation and `xray run -test` validation (Phase 4), the Observatory gRPC client (separate task), and E-05 on the target router. **Not** `Target-verified` at that point, and the merge in `995cece` changed the integration state, not the verification level. The exit gate was therefore not met then; E-05 was executed later in Task 103.
 
 **Exit gate:** Real Xray process starts and stops under daemon ownership; singleton and failure semantics pass; target procd behavior is verified or explicitly remains a release blocker.
+
+**Exit-gate status (2026-12-09, evidence in `analysis/103`):**
+
+| Exit criterion | Status | Evidence |
+|---|---|---|
+| Real Xray process starts and stops under daemon ownership | Met on the target | `analysis/103` §4.3: `vpnmand` owns the child; `service stop` leaves no `vpnmand` and no `xray` |
+| Singleton and failure semantics pass | Met on the target | `analysis/103` §3, §5.5: lock, orphan refusal, startup-window failure, launch failure, 20 cycles, D-16 |
+| Target procd behavior is verified or explicitly remains a release blocker | Verified for start, stop, restart and respawn; reboot and autostart explicitly remain a release blocker (B-9) | `analysis/103` §2; `analysis/80` §5 B-9 |
+
+The exit gate itself is met apart from owner acceptance of E-05. Two Phase 2 work
+items are not named in that gate and remain open: the Observatory/gRPC client
+(future work) and reboot/autostart recovery (separate owner-approved window,
+B-9). Phase 2 is not marked complete until the owner accepts E-05.
 
 ### Phase 3 — Subscription import and server registry
 

@@ -3,13 +3,17 @@
 **Date:** 2026-12-09.
 **Task:** 103 — complete the approved E-05 milestone: close C-1, execute C-2 and
 implement, build and verify C-3 on the target.
+**Scope of this report:** Task 103, Task 103-Final and Task 103-Final-2 (target
+execution), with the Task 103-Final-3 documentation reconciliation. It records
+evidence only; the owner accepts E-05.
 **Repository:** `main` after the Task 101/102 merge; work in `work`.
 **Target:** Xiaomi Mi Router AX3000T, OpenWrt 25.12.6 (`r33311-981c978eff`), kernel
 6.12.112, `mediatek/filogic`, `aarch64_cortex-a53`, reached only through the
 approved SSH alias `ax3000t`.
 
-This report describes what one test window did. It is evidence, not a normative
-requirement, and it does not by itself raise any status: the owner accepts E-05.
+This report describes what the E-05 test windows did. It is evidence, not a
+normative requirement, and it does not by itself raise any status: the owner
+accepts E-05.
 
 ## 1. Git consolidation (owner-authorized first step)
 
@@ -137,13 +141,18 @@ product code path is claimed.
 | Case | Command | Result |
 | --- | --- | --- |
 | Start/stop | `vpmtestctl once` | exit 0, child started and stopped, no residue |
-| Repeated cycles | `vpmtestctl cycle --count 3` | 3 PIDs, `residue 0`, exit 0 |
+| Repeated cycles | `vpmtestctl cycle --count 3` | 3 PIDs, `residue 0`, exit 0. **Historical Task 103 result; superseded by §5.5, which ran 20 cycles** |
 | Lock free before/after | `vpmtestctl lockprobe` | exit 0 |
 | L-07 unrelated lock holder | `lockprobe --hold 8s` + `once` | `VM_ERR_CONFLICT … lock_held`, exit 3, no child created |
 | L-06 foreign Xray without the lock | manual `/usr/bin/xray run` + `once` | `orphan_xray` names the PID, exit 3, foreign process untouched |
 | D-16 through the harness | `serve`, then SIGKILL of the child | events `child-exit` with `unexpected:true`, state `DEGRADED`, reason `DEGRADED/ENGINE_DOWN`, no restart, `serve` exits 0 on SIGTERM |
 | Lock held while the engine runs | `lockprobe` | exit 1, `resource temporarily unavailable` |
 | Package-level `/proc` tests (L-08/L-10 fallback) | cross-compiled `xray.test` | 27 PASS, 2 SKIP, 2 non-pass (see §6) |
+
+The three-cycle row is the historical Task 103 result and is kept unchanged. It is
+**not** the final L-12 result: §5.5 is authoritative and records `cycle --count
+20`, exit 0, 20 PIDs, `residue 0`, a free lock, and no PID file, runtime
+configuration or listener.
 
 ## 4. C-3 — implemented and verified on the target
 
