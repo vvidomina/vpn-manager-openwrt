@@ -5,16 +5,17 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-08 (Task 98, E-05 documentation reconciliation) |
+| Date of this revision | 2026-12-09 (Task 99, Git workflow clarification) |
 | Permanent branch | `main` |
-| Baseline `main` | `2ced0ec7b544a2aeea5ec7255121e57159c89c25` (Tasks 95 and 96 merged) |
-| Working branch | `work` (the single active task branch, recreated from `main` per task) |
+| Task 98 starting baseline | `2ced0ec7b544a2aeea5ec7255121e57159c89c25` (Tasks 95 and 96 merged; the commit Task 98 started from — not the current `main`) |
+| Current `main` | `62e4e1d2582a512cb282c972654146a21d9e068b` (Task 98 merge; the state this revision describes) |
+| Working branch | `work` (the single active task branch, aligned with `main` by fast-forward after each accepted merge) |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
-The baseline SHA is the `main` commit from which this documentation revision was
-prepared. Status statements below describe the repository at that baseline, not
-the moment any individual report was written.
+The starting baseline is the `main` commit that Task 98 began from; it is **not** the
+current `main`. The current `main` row records the Task 98 merge commit, and the status
+statements below describe that state, not the moment any individual report was written.
 
 ## 1. Current status
 

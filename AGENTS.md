@@ -267,33 +267,42 @@ Documentation is part of the task, not a follow-up.
 
 ## 8. Git workflow
 
-`main` is the only permanent branch and contains accepted changes only. One task at
-a time is developed in a single temporary branch named `work`: create it from the
-current `main` after fetching `origin`, keep every change for that task in it, and
-never commit task work directly to `main`. Do not mix independent tasks in `work`.
-The agent performs the Git operations a task requires on its own: creating `work`,
-commits, pushing it, opening a pull request when one is required, and verifying the
+`main` is the only permanent branch and contains accepted changes only. `work` is the
+only active task branch: exactly one task may be active at a time, and no new task
+starts while the previous one is unaccepted or unresolved. Before starting a task, run
+the Git preflight below and then synchronize `work` with the latest `origin/main`; do
+not create a parallel task branch. All changes, tests, fixes and the independent audit
+for that task happen in `work`. The agent performs the Git operations the task requires:
+commits, pushing `work`, opening a pull request when one is required, and verifying the
 pushed result.
 
+- Git preflight before a new task: verify that `work` exists, that its working tree is
+  clean apart from known and explicitly preserved unrelated files, that it has no
+  unexpected commits and no divergence, and that it can be synchronized with the latest
+  `origin/main` safely. If `work` is dirty, carries unexpected changes or commits, has
+  diverged, or cannot be fast-forwarded, stop and report the exact state to the owner.
+  Never reset, overwrite, discard, force-update or delete anything to make the branch
+  appear ready.
 - Open a pull request only when the task, the owner or a mandatory repository
   workflow requires it. A pull request is not a completion condition: the pushed
   branch preserves the changes, and independent review can be performed directly
   on that branch.
-- After implementation, audit the result independently and fix the findings in the
-  same `work` branch before the owner is asked to accept the task.
+- After implementation, audit the result independently and fix the findings in
+  `work`. Then report the result and wait for the owner's explicit acceptance.
 - Passing review, with or without a pull request, does **not** authorize a
   merge. Merging into `main` requires a successful audit and the owner's explicit
-  acceptance of that task and that merge.
-- After the accepted merge, `work` is recreated from the updated `main` for the next
-  task. Deleting the previous branch is never automatic: it is allowed only when the
-  task is accepted, its useful work is integrated into `main`, and the owner has
-  authorized that cleanup.
-- If a task is interrupted or rejected, preserve `work` as it is. Do not reset,
-  overwrite, merge or delete it without authorization.
-- Never force push, force delete, rewrite history, bypass branch protection, or
-  use a `reset` that loses user changes. Never delete `main`, tags or commits.
-  Never perform a destructive Git operation automatically.
+  acceptance of that task. Acceptance authorizes merging that reviewed task only; it
+  does not authorize branch or worktree cleanup.
+- Merge with history preserved (`--no-ff`), push `main`, and verify that local `main`
+  equals `origin/main`.
+- After a successful merge, align `work` with the updated `main` by fast-forward
+  only. If `work` cannot be fast-forwarded safely or its state is ambiguous, stop and
+  ask the owner; never reset, force-update, overwrite or delete `work` automatically.
+- Deleting or recreating `work`, removing worktrees and any other destructive cleanup
+  require separate explicit owner authorization.
+- If a task is interrupted or rejected, preserve `work` and its contents.
+- Never force push, force delete, rewrite history, bypass branch protection, or use a
+  `reset` that loses user changes without explicit authorization. Never delete `main`,
+  tags or commits. Never perform a destructive Git operation automatically.
 - Preserve unrelated untracked files, patches and worktrees; a task does not remove
   them.
-- When the owner confirms a merge, merge with history preserved (`--no-ff`), push
-  `main`, and verify that local and remote `main` match.
