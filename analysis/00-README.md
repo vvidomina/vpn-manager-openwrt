@@ -5,10 +5,10 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-07 (Task 86, post-merge reconciliation; plan revision 8) |
+| Date of this revision | 2026-12-08 (Task 98, E-05 documentation reconciliation) |
 | Permanent branch | `main` |
-| Baseline `main` | `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges) |
-| Working branch | `task-86-doc-reconcile` (post-merge documentation; not merged) |
+| Baseline `main` | `2ced0ec7b544a2aeea5ec7255121e57159c89c25` (Tasks 95 and 96 merged) |
+| Working branch | `work` (the single active task branch, recreated from `main` per task) |
 | Product stage | Runtime integration; R1–R3 complete within their scopes |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
@@ -54,7 +54,11 @@ the moment any individual report was written.
   argv, a stop in 1.08 s under `term_timeout 20`, and one respawn after a forced kill
   with no Xray. Its respawn criterion is **NOT VERIFIED**, because the plan requires a
   `logread` record of the procd respawn and none exists
-  (`95-e05-audit-reconciliation.md` §2). The plan keeps the procd service lifecycle,
+  (`95-e05-audit-reconciliation.md` §2). PF-03 passed on the target in Task 90
+  (`90-e05-pf03-verification.md`), which closed blocker B-7 against the frozen source
+  `3fde361`; that is artifact identity only and no C-claim. The Task 88 preflight, the
+  Task 89 readiness report and the Task 94 execution report are now in `main`. The plan
+  keeps the procd service lifecycle,
   harness-level `ProcessManager` and product integration as separate claims, never
   modifies a pre-existing file, and compares network state in a structural and a
   dynamic layer where only the fixed allowlist of §13.1 may differ.
@@ -112,7 +116,8 @@ The order is the repository's dependency order, not a schedule.
    also carries the device-side preflight. Under the approved split form
    (`80-e05-target-integration-test-plan.md` §16.1) it runs **before** item 2 as
    two separate stages, C-1 and C-2; C-1 is prepared in
-   `analysis/93-e05-c1-execution-task.md`. The combined `procd → vpnmand → Xray`
+   `analysis/93-e05-c1-execution-task.md`, was executed in Task 94 and is **not** accepted
+   (`analysis/95` §2). The combined `procd → vpnmand → Xray`
    claim (C-3) stays blocked until item 2 exists.
 4. Observatory/gRPC client and honest observability states.
 5. Network policy implementation and its target test windows.
@@ -146,6 +151,9 @@ than restating its values.
 | Xray source pin, build and its verification status | `78-xray-build-integration.md` | Pinned tag, commit, checksums, stage 1 results, stage 2B results |
 | E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 8, merged into `main`; C-1 executed on the target in Task 94 but not accepted (respawn evidence, `95-e05-audit-reconciliation.md`); C-2/C-3 not executed; E-05 remains BLOCKED |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
+| E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
+| E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |
+| E-05 C-1 execution | `94-e05-c1-execution-report.md` | Executed 2026-12-08, not accepted; respawn NOT VERIFIED |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -184,8 +192,9 @@ document is current.
 | Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
 | Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75 |
-| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit) |
+| Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted) |
 | Verification plan | 80 (E-05 target integration; C-1 executed, not accepted; C-2/C-3 not executed), 93 (C-1 task), 95 (C-1 audit reconciliation) |
+| Preflight and readiness evidence | 88 (read-only target preflight), 89 (frozen artifact readiness) |
 | Technical study | 29, 37, 73 |
 | Historical analysis | 01–06, 09, 15, 19, 24–28, 30–36, 39, 41, 45, 47 |
 | Navigation and agent instructions | `../README.md`, this file, `../AGENTS.md` |
@@ -215,7 +224,11 @@ normative force.
 | 01–06, 09, 15, 19 | Historical analysis | `archived` | Background only |
 | 24–70, 71-report | Implementation and verification reports | `historical` | Record execution-time state |
 | 77 | Governance audit report | `current` for Task 77 | |
-| 80 | Verification plan (E-05 target integration) | `current` | Plan only; revision 8; merged into `main`; no test executed |
+| 80 | Verification plan (E-05 target integration) | `partially current` | Revision 8. B-7 closed by Task 90; C-1 executed but not accepted (`94`, `95`); C-2/C-3 not executed; the rest of the plan is unexecuted |
+| 88, 89 | Preflight and readiness evidence | `historical` | Record the read-only preflight and the frozen-bundle readiness at execution time |
+| 90 | Verification report (PF-03) | `current` for B-7 | PF-03 PASS on the target; repeats each window |
+| 94 | Verification report (C-1) | `historical`, with `partially current` status | Execution record; acceptance status is `95` |
+| 95 | Verification plan (C-1 reconciliation) | `current` | Classification of the C-1 evidence and the rollback fix |
 
 ## 4. Where the constraints are defined
 

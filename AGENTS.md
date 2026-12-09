@@ -267,31 +267,33 @@ Documentation is part of the task, not a follow-up.
 
 ## 8. Git workflow
 
-`main` is the only permanent branch. Create one active task branch
-`task-<number>-<short-name>` from current `origin/main` and do all task work in
-it; never commit task work directly to `main`. The agent performs the Git
-operations a task requires on its own: creating the task branch, commits,
-pushing that branch, opening a pull request when one is required, and verifying
-the pushed result.
+`main` is the only permanent branch and contains accepted changes only. One task at
+a time is developed in a single temporary branch named `work`: create it from the
+current `main` after fetching `origin`, keep every change for that task in it, and
+never commit task work directly to `main`. Do not mix independent tasks in `work`.
+The agent performs the Git operations a task requires on its own: creating `work`,
+commits, pushing it, opening a pull request when one is required, and verifying the
+pushed result.
 
 - Open a pull request only when the task, the owner or a mandatory repository
   workflow requires it. A pull request is not a completion condition: the pushed
   branch preserves the changes, and independent review can be performed directly
   on that branch.
+- After implementation, audit the result independently and fix the findings in the
+  same `work` branch before the owner is asked to accept the task.
 - Passing review, with or without a pull request, does **not** authorize a
-  merge. Merging into `main` requires the owner's explicit confirmation for that
-  task and that merge.
-- Deleting any branch requires a separate explicit owner authorization. It is
-  never part of task completion, and the current task branch is not deleted
-  automatically after the task ends.
+  merge. Merging into `main` requires a successful audit and the owner's explicit
+  acceptance of that task and that merge.
+- After the accepted merge, `work` is recreated from the updated `main` for the next
+  task. Deleting the previous branch is never automatic: it is allowed only when the
+  task is accepted, its useful work is integrated into `main`, and the owner has
+  authorized that cleanup.
+- If a task is interrupted or rejected, preserve `work` as it is. Do not reset,
+  overwrite, merge or delete it without authorization.
 - Never force push, force delete, rewrite history, bypass branch protection, or
   use a `reset` that loses user changes. Never delete `main`, tags or commits.
-- `task-72-lifecycle-implementation` is an obsolete historical prototype source
-  branch, not a development base: its protection has been removed, it is pending
-  deletion after separate owner authorization, and nothing may be taken from it.
-  Any remaining work comes from accepted current-`main` code or the reviewed
-  adaptation branch `task-72-testbuild-adapt`. The preserved Task 76 branch and
-  the Task 77 branch must not be deleted or rewritten without separate owner
-  authorization.
+  Never perform a destructive Git operation automatically.
+- Preserve unrelated untracked files, patches and worktrees; a task does not remove
+  them.
 - When the owner confirms a merge, merge with history preserved (`--no-ff`), push
   `main`, and verify that local and remote `main` match.
