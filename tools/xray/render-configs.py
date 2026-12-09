@@ -147,7 +147,10 @@ def make_cert(secrets_dir):
     if not cert.exists() or not key.exists():
         run([
             "openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes",
-            "-keyout", str(key), "-out", str(cert), "-days", "2",
+            # The certificate must outlive the test programme, not one day of
+            # it: a two-day validity made every TLS scenario fail three days
+            # after the fixtures were rendered (Task 103-Final finding).
+            "-keyout", str(key), "-out", str(cert), "-days", "30",
             "-subj", f"/CN={SERVER_NAME}",
             "-addext", "subjectAltName=DNS:localhost,IP:127.0.0.1",
         ])
