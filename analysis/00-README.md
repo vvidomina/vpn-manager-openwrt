@@ -154,6 +154,7 @@ than restating its values.
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |
 | E-05 C-1 execution | `94-e05-c1-execution-report.md` | Executed 2026-12-08, not accepted; respawn NOT VERIFIED |
+| Git consolidation and E-05 evidence integration | `98-git-consolidation-report.md` | Task 80 five-commit review, integrated reports, B-7 closure, branch cleanup |
 | Historical evidence (Xray build study) | `73-xray-build-comparison.md` | Not current build authority |
 | Historical evidence (R3 implementation) | `75-storage-procd-implementation-report.md` | E-05 remains BLOCKED |
 
@@ -191,7 +192,7 @@ document is current.
 |---|---|
 | Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
-| Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75 |
+| Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75, 98 (Git consolidation) |
 | Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted) |
 | Verification plan | 80 (E-05 target integration; C-1 executed, not accepted; C-2/C-3 not executed), 93 (C-1 task), 95 (C-1 audit reconciliation) |
 | Preflight and readiness evidence | 88 (read-only target preflight), 89 (frozen artifact readiness) |
