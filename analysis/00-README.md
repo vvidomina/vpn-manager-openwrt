@@ -335,6 +335,6 @@ Report: `82-task72-testbuild-adaptation-report.md`. The branch was merged into `
 `56f385cf1554f2159c7ec826cc4b520ca78a5db1` (source `3b16e83`) after the Task 84 review. That merge
 closed **B-1** (a supported Test Build installer is repository state) and **B-3** (the E-05 harness
 is repository state) in `analysis/80-e05-target-integration-test-plan.md` §5. No other gate is
-closed: B-2, B-5, B-6, B-7 and B-8 remain open, and B-9 is out of scope for E-05, not open:
+closed: B-2, B-5, B-6 and B-8 remain open at that point (B-7 was closed by Task 90), and B-9 is out of scope for E-05, not open:
 reboot and package operations are not part of this window (`analysis/80` §5.1). E-05 is still
 unexecuted, and nothing here is `Target-verified`.
