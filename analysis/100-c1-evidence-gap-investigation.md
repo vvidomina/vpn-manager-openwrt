@@ -121,21 +121,37 @@ the intent (“show that procd did it”) without confirming against the procd s
 | Event | Meaning | What Task 94 recorded |
 | --- | --- | --- |
 | Start | the instant the `kill -KILL` was delivered | `T3/kill-at.txt`: wall clock `2026-12-08T04:28:55Z`, resolution 1 s; `T3/timeline.txt` sample 0 `uptime=1198733.48` read **after** the kill |
-| End | the instant the replacement process started | `T3/starttime.txt`: `/proc/15153/stat` field 22 = `119873848` ticks at `CLK_TCK=100` → `1198738.480` s after boot; resolution 0.01 s |
+| End | the instant the replacement process started | `T3/starttime.txt`: `/proc/15153/stat` field 22 = `119873848` ticks at `CLK_TCK=100` → `1198738.480` s after boot; the value is quantized to one tick (see section 5.2) |
 
-### 5.2. What the numbers prove
+### 5.2. Clock properties and what the numbers prove
 
-The reported delay is `1198738.480 − 1198733.48 = 5.00 s`. Sample 0 was taken after the
-kill, so the true kill instant `t_k ≤ 1198733.48`, and therefore
+Both quantities in the interval are quantized by the kernel, and neither is a continuous
+timestamp.
 
-```
-true delay = 1198738.480 − t_k ≥ 5.00 s
-```
+| Quantity | Produced by | Reported form | Where the true instant lies |
+| --- | --- | --- | --- |
+| `u` — uptime | `/proc/uptime`, `fs/proc/uptime.c` in Linux 6.12: `seq_printf("%lu.%02lu", sec, nsec / (NSEC_PER_SEC / 100))` | an integer number of 0.01 s steps, **truncated**; the remainder of `tv_nsec / 10 000 000` is discarded | `[u, u + 0.01)` s |
+| `q` — start time | `/proc/<pid>/stat` field 22: `fs/proc/array.c` computes `nsec_to_clock_t(timens_add_boottime_ns(task->start_boottime))`, and `nsec_to_clock_t(x)` is `div_u64(x, NSEC_PER_SEC / USER_HZ)` | an integer number of ticks, **truncated** | `[q/H, (q+1)/H)` s, with `H = USER_HZ` |
+| `H` — ticks per second | `USER_HZ`; `include/uapi/asm-generic/param.h` defines `__USER_HZ` as 100, and `arch/arm64/include/uapi/asm/param.h` includes that header; `sysconf(_SC_CLK_TCK)` returns `USER_HZ` | `CLK_TCK = 100` for this ABI | must be read on the device, not assumed (§8.2) |
 
-The evidence proves a **lower bound of 5.00 s**. It does not prove an upper bound: if
-`t_k` were 1198732.5, the delay would be 5.98 s. The 1 s resolution of `kill-at.txt`
-cannot tighten this, because it uses a different clock (wall time) from the start-time
-measurement (monotonic boot time).
+Both values come from the same clock: `ktime_get_boottime*`, i.e. `CLOCK_BOOTTIME`, which
+includes suspend time. These are properties of the 6.12 kernel source, not observations
+on the target.
+
+Now apply the quantization to the Task 94 record: `u_0 = 1198733.48` (sample 0, read
+after the kill), `q = 119873848`, `H = 100`, so `q/H = 1198738.480` exactly.
+
+- The kill instant is `t_k < u_0 + 0.01 = 1198733.49` because the printed value is the
+  floor of a read taken after the kill.
+- The replacement start is `t_s ≥ q/H = 1198738.480`.
+- Therefore `Δ = t_s − t_k > 1198738.480 − 1198733.49 = 4.99 s`.
+
+The nominal difference of the two printed numbers is 5.00 s, but the defensible statement
+from the record is **Δ > 4.99 s**, and even that is a bound, not a measurement. No upper
+bound follows: `t_k` has no lower bound in the evidence, because the only other stamp is
+wall-clock time with 1 s resolution on a different epoch. The Task 94 evidence therefore
+still cannot show `Δ ≤ 5 s`. The audit conclusion is unchanged, and 5.00 s must not be
+presented as an exact bound or as an equal-to-threshold result.
 
 ### 5.3. The structural conflict
 
@@ -149,7 +165,7 @@ contradict each other.
 
 | Statement | Classification |
 | --- | --- |
-| The measured interval is 5.00 s and sits on the configured bound | **Demonstrated on the target** (Task 94 numbers) |
+| The nominal interval is 5.00 s and sits on the configured bound | **Demonstrated on the target** (Task 94 numbers), but the quantized lower bound is only > 4.99 s (§5.2) |
 | The evidence proves only a lower bound | **Derived from the recorded timestamps** |
 | procd waits `respawn_timeout` before restarting, so the delay cannot be below the configured timeout | **Confirmed from source** (timeout armed with `respawn_timeout * 1000`) |
 | The kill instant can be recovered from the existing captures | **No** — it was never timestamped on the monotonic clock |
@@ -200,20 +216,59 @@ procd log line — and raising verbosity changes PID 1's options.
 
 ### 8.2. Gap B — timing
 
-Record the kill instant and the restart instant on the same monotonic clock:
+The interval must be bounded on both sides and must carry the quantization of both files.
+First obtain the tick rate on the device; do not assume it:
 
 ```sh
-read up0 _ < /proc/uptime
-kill -KILL "$pid"
-read up1 _ < /proc/uptime          # up0 <= t_kill <= up1
-# after the new pid appears:
-read ticks rest < /proc/<newpid>/stat   # field 22
-start_s=$((ticks / 100))
+H=$(getconf CLK_TCK 2>/dev/null || busybox getconf CLK_TCK 2>/dev/null)
+[ -n "$H" ] || echo "CLK_TCK unavailable: the interval cannot be bounded"
 ```
 
-Report the delay as the interval `[start_s − up1, start_s − up0]` and compare it with the
-configured `respawn_timeout` plus the approved tolerance. With this bracket the
-measurement no longer depends on the sampling loop and is bounded on both sides.
+Then bracket the kill with two reads in one shell, so that no login latency sits between
+them:
+
+```sh
+read u0 _ < /proc/uptime      # 0.01 s step, truncated
+kill -KILL "$pid"
+read u1 _ < /proc/uptime
+# after the replacement appears:
+ticks=$(sed 's/^.*) //' "/proc/$newpid/stat" | awk '{print $20}')
+```
+
+With `q_u = 0.01` s (uptime quantum) and `q_s = 1/H` s (tick quantum):
+
+```
+lower  = ticks/H − u1 − q_u
+upper  = ticks/H + q_s − u0        (strict upper bound)
+width  = (u1 − u0) + q_u + q_s
+```
+
+`comm` is stripped first because it may contain spaces or parentheses, which would
+shift a fixed field number; after `") "` the start time is field 20 of the remainder
+(field 22 of the whole line). The Task 94 capture used field 22 directly and was safe only
+because that `comm` is `vpnmand`.
+
+The bounds follow only from ordering and truncation: `u0` is printed before the signal can
+be delivered, `u1` after it, each printed value is the floor of the true instant, and the
+stat value is the floor of the start instant in ticks. Slow reads or a slow shell widen
+`(u1 − u0)`; they cannot make the bounds wrong.
+
+Assumptions to record, not to assume silently:
+
+1. `H` comes from `getconf CLK_TCK` on the device. If it is not 100, `q_s` changes.
+2. `/proc/uptime` prints two decimals by truncation on this kernel; the source is quoted
+   in §5.2. If a capture shows another precision, recompute `q_u`.
+3. Both values are `CLOCK_BOOTTIME` in the initial time namespace. A namespace offset
+   would shift the stat value.
+4. Only the kill occurs inside the bracket: no `restart`, `stop` or `reload` between the
+   two reads.
+
+The comparison still needs the owner-approved threshold from Q100-2, for example
+`Δ ≤ respawn_timeout + T`. The interval itself cannot choose `T`: procd's fork, `execve`
+and scheduler latency after the timer expires are not characterized on the target, so `T`
+must exceed the interval width plus that latency. If `width` is already comparable to
+`T`, the run reports the bounds and no PASS — the measurement would not decide the
+criterion.
 
 ### 8.3. Controls, safety and rollback
 
@@ -245,7 +300,7 @@ the target as a checked step, not an assumption.
 | Gap | Cause | Provable now | Needs |
 | --- | --- | --- | --- |
 | A — missing procd `logread` record | the manager emits no such line at default verbosity; exit logging is debug-gated and respawn is a ubus event | source behaviour for four revisions; absence of the line on the target | owner decision on the attribution artefact (Q100-1/Q100-3), then a ubus-event capture plus a read-only procd version capture |
-| B — 5.00 s timing | the interval start was not timestamped on the monotonic clock, and the approved 5 s timeout makes “strictly below 5 s” impossible | a lower bound of 5.00 s; the structural conflict | owner decision on the timing definition and tolerance (Q100-2), then a bracketed measurement |
+| B — 5.00 s timing | the interval start was not timestamped on the monotonic clock, and the approved 5 s timeout makes “strictly below 5 s” impossible | a lower bound of > 4.99 s after quantization; the structural conflict | owner decision on the timing definition and tolerance (Q100-2), then a bracketed measurement |
 
 **No acceptance status changed.** C-1 remains EXECUTED, NOT ACCEPTED; E-05 remains
 BLOCKED; C-2 and C-3 were not run; PF-03, PF-05 and PF-06 statuses are unchanged.
@@ -258,4 +313,5 @@ BLOCKED; C-2 and C-3 were not run; PF-03, PF-05 and PF-06 statuses are unchanged
 | `git diff --name-only` against the base | this report only |
 | `sh tools/test-lifecycle.sh` (WSL2 Ubuntu 24.04, `dash`, `24a95bb`) | `RESULT pass=331 fail=0 blocked=0`, exit 0 |
 | Evidence files read | `T3/kill-at.txt`, `T3/starttime.txt`, `T3/timeline.txt`, `T3/samples.txt`, `T3/logread.txt`, `T3/logread-procd.txt` (0 bytes), `T3/logread-window.txt`, the PF-01 `capture.sh` |
+| Interval formula re-derived | `lower = ticks/H − u1 − q_u`, `upper = ticks/H + q_s − u0`; applied to the Task 94 numbers it gives 4.99 s, not 5.00 s |
 | Router actions | none |
