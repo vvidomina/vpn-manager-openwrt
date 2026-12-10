@@ -40,6 +40,15 @@ done
 mkdir -p "$CONFIG_DIR" "$LOG_DIR" "$PAYLOAD_DIR"
 : >"$OUT"
 
+# The Task 78 fixture certificate has expired. The harness creates a fresh
+# short-lived local certificate and uses it on both sides; nothing leaves
+# 127.0.0.1.
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=localhost" \
+	-addext "subjectAltName=DNS:localhost" \
+	-keyout "$WORK_DIR/tls-key.pem" -out "$WORK_DIR/tls-cert.pem" \
+	>"$LOG_DIR/openssl.log" 2>&1 || fail "cannot create the local test certificate"
+SECRETS="$WORK_DIR"
+
 say "== build compiler-generated configurations =="
 ( cd "$REPO_DIR" && go run ./tools/xray/testdata/compiler-gen "$CONFIG_DIR" ) | tee -a "$OUT" || fail "compiler generator failed"
 
@@ -102,9 +111,12 @@ for scenario in $SCENARIOS; do
 	python3 "$SCRIPT_DIR/testdata/phase4-client.py" "$CONFIG_DIR/$scenario.json" \
 		"$client_cfg" "$socks_port" "$SECRETS/tls-cert.pem"
 
-	"$XRAY" run -c "$SERVER_DIR/$scenario.json" >"$LOG_DIR/$scenario-server.log" 2>&1 &
+	server_cfg="$WORK_DIR/$scenario-server.json"
+	python3 "$SCRIPT_DIR/testdata/phase4-server.py" "$SERVER_DIR/$scenario.json" \
+		"$server_cfg" "$WORK_DIR/tls-cert.pem" "$WORK_DIR/tls-key.pem"
+	"$XRAY" run -c "$server_cfg" >"$LOG_DIR/$scenario-server.log" 2>&1 &
 	SERVER_PID=$!
-	wait_port 127.0.0.1 "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["inbounds"][0]["port"])' "$SERVER_DIR/$scenario.json")" \
+	wait_port 127.0.0.1 "$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["inbounds"][0]["port"])' "$server_cfg")" \
 		|| { say "FAIL  $scenario: server did not listen"; nfail=$((nfail+1)); SERVER_PID=""; continue; }
 
 	"$XRAY" run -c "$client_cfg" >"$LOG_DIR/$scenario-client.log" 2>&1 &
