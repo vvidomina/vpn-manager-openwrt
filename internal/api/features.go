@@ -97,9 +97,13 @@ func (s *Service) startUpdate(id, token string) (string, error) {
 	if s.core == nil {
 		return "", vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.subscriptions.update", "core is not available")
 	}
-	opID, err := s.core.SubmitOperation("subscriptions.update", token)
+	opID, started, err := s.core.SubmitOperation("subscriptions.update", token)
 	if err != nil {
 		return "", err
+	}
+	if !started {
+		// The same client token repeated a running request.
+		return opID, nil
 	}
 	ctx := s.baseCtx
 	if ctx == nil {

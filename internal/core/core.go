@@ -348,37 +348,39 @@ func (c *Core) Status() state.Snapshot { return c.state.Snapshot() }
 // Submit registers one operation without a client token. A parallel operation
 // is refused; the accepted operation is completed with Complete.
 func (c *Core) Submit(op string) (string, error) {
-	return c.SubmitOperation(op, "")
+	id, _, err := c.SubmitOperation(op, "")
+	return id, err
 }
 
 // SubmitOperation registers one long operation. A parallel operation is
 // refused. A repeat with the same non-empty client token while the operation
-// runs returns the running operation instead of creating a second one.
-func (c *Core) SubmitOperation(op, token string) (string, error) {
+// runs returns the running operation instead of creating a second one;
+// started is false in that case, so the caller does not start the work twice.
+func (c *Core) SubmitOperation(op, token string) (id string, started bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.running {
-		return "", vmerrors.New(vmerrors.CodeInvalidState, "core.submit", "ядро не запущено")
+		return "", false, vmerrors.New(vmerrors.CodeInvalidState, "core.submit", "ядро не запущено")
 	}
 	if !c.ready {
 		reason := "ядро не готово"
 		if c.cfgState == state.ConfigInvalid {
 			reason = "конфигурация невалидна: операции изменения недоступны"
 		}
-		return "", vmerrors.New(vmerrors.CodeInvalidState, "core.submit", reason)
+		return "", false, vmerrors.New(vmerrors.CodeInvalidState, "core.submit", reason)
 	}
 	if c.op.State == OpRunning {
 		if token != "" && token == c.opToken && c.op.Type == op {
-			return c.op.ID, nil
+			return c.op.ID, false, nil
 		}
-		return "", vmerrors.New(vmerrors.CodeBusy, "core.submit", "уже выполняется операция "+c.op.ID)
+		return "", false, vmerrors.New(vmerrors.CodeBusy, "core.submit", "уже выполняется операция "+c.op.ID)
 	}
 	c.opSeq++
-	id := "op-" + itoa(c.opSeq)
+	id = "op-" + itoa(c.opSeq)
 	c.op = OperationStatus{ID: id, Type: op, Phase: "queued", State: OpRunning}
 	c.opToken = token
 	c.log.Info("операция принята", "op_id", id, "operation", op)
-	return id, nil
+	return id, true, nil
 }
 
 // SetOperationProgress publishes the current phase and percentage of a running

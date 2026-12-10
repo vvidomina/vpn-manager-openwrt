@@ -23,7 +23,7 @@ func (f *fakeCore) ActiveOperation() string          { return f.active }
 func (f *fakeCore) Submit(op string) (string, error) { return "op-1", nil }
 func (f *fakeCore) Complete(id string) error         { return nil }
 
-func (f *fakeCore) SubmitOperation(string, string) (string, error) { return "op-1", nil }
+func (f *fakeCore) SubmitOperation(string, string) (string, bool, error) { return "op-1", true, nil }
 func (f *fakeCore) SetOperationProgress(string, string, int) error { return nil }
 func (f *fakeCore) FinishOperation(string, error) error            { return nil }
 

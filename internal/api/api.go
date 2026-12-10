@@ -31,7 +31,7 @@ type Core interface {
 	ActiveOperation() string
 	Submit(op string) (string, error)
 	Complete(opID string) error
-	SubmitOperation(opType, token string) (string, error)
+	SubmitOperation(opType, token string) (string, bool, error)
 	SetOperationProgress(opID, phase string, progress int) error
 	FinishOperation(opID string, opErr error) error
 	Operation(opID string) (core.OperationStatus, error)

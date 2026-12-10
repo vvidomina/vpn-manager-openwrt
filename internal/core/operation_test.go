@@ -11,7 +11,7 @@ import (
 
 func TestOperationLifecycle(t *testing.T) {
 	c, _, _ := newTestCore(t, config.IntentDisabled)
-	if _, err := c.SubmitOperation("subscriptions.update", ""); !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+	if _, _, err := c.SubmitOperation("subscriptions.update", ""); !vmerrors.Is(err, vmerrors.CodeInvalidState) {
 		t.Fatalf("before Start: %v", err)
 	}
 	if err := c.Start(context.Background()); err != nil {
@@ -24,9 +24,9 @@ func TestOperationLifecycle(t *testing.T) {
 		t.Fatalf("idle status: %+v %v", idle, err)
 	}
 
-	id, err := c.SubmitOperation("subscriptions.update", "token-1")
-	if err != nil {
-		t.Fatalf("submit: %v", err)
+	id, started, err := c.SubmitOperation("subscriptions.update", "token-1")
+	if err != nil || !started {
+		t.Fatalf("submit: %q %v %v", id, started, err)
 	}
 	st, err := c.Operation(id)
 	if err != nil {
@@ -40,12 +40,12 @@ func TestOperationLifecycle(t *testing.T) {
 	}
 
 	// A repeat with the same client token returns the running operation.
-	same, err := c.SubmitOperation("subscriptions.update", "token-1")
-	if err != nil || same != id {
-		t.Fatalf("idempotent repeat = %q %v", same, err)
+	same, again, err := c.SubmitOperation("subscriptions.update", "token-1")
+	if err != nil || same != id || again {
+		t.Fatalf("idempotent repeat = %q %v %v", same, again, err)
 	}
 	// A different request is refused instead of starting a second operation.
-	if _, err := c.SubmitOperation("subscriptions.update", "token-2"); !vmerrors.Is(err, vmerrors.CodeBusy) {
+	if _, _, err := c.SubmitOperation("subscriptions.update", "token-2"); !vmerrors.Is(err, vmerrors.CodeBusy) {
 		t.Fatalf("parallel operation: %v", err)
 	}
 
@@ -79,9 +79,9 @@ func TestOperationLifecycle(t *testing.T) {
 	}
 
 	// A completed operation releases the slot for the next request.
-	next, err := c.SubmitOperation("subscriptions.update", "")
-	if err != nil {
-		t.Fatalf("second operation: %v", err)
+	next, startedNext, err := c.SubmitOperation("subscriptions.update", "")
+	if err != nil || !startedNext {
+		t.Fatalf("second operation: %q %v %v", next, startedNext, err)
 	}
 	if next == id {
 		t.Fatal("the operation identifier was reused")

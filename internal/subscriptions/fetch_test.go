@@ -3,6 +3,7 @@ package subscriptions
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -149,8 +150,17 @@ func TestTimeoutErrorHasNoSecret(t *testing.T) {
 }
 
 func TestTransportErrorHasNoSecret(t *testing.T) {
+	// A listener that is closed at once gives a refused connection without a
+	// twenty-second wait.
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen: %v", err)
+	}
+	addr := l.Addr().String()
+	_ = l.Close()
+
 	f := newFixture(t, nil)
-	_, _, err := f.mgr.Add(context.Background(), Source{URL: "http://127.0.0.1:1/sub?token=" + secretToken}, "T", false)
+	_, _, err = f.mgr.Add(context.Background(), Source{URL: "http://" + addr + "/sub?token=" + secretToken}, "T", false)
 	assertNoSecret(t, err)
 	if !strings.Contains(err.Error(), "download failed") {
 		t.Fatalf("error = %q", err)
