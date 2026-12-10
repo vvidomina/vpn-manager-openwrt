@@ -112,6 +112,7 @@ type Routing struct {
 // Rule is one Xray routing rule.
 type Rule struct {
 	Type        string   `json:"type,omitempty"`
+	Network     string   `json:"network,omitempty"`
 	Domain      []string `json:"domain,omitempty"`
 	IP          []string `json:"ip,omitempty"`
 	Port        string   `json:"port,omitempty"`

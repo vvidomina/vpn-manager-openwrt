@@ -153,9 +153,9 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 	// not intended for the tunnel, so the catch-all is DIRECT by the approved
 	// profile behavior.
 	if in.Ruleset.GlobalProxy {
-		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{BalancerTag: BalancerTag})
+		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{Network: "tcp,udp", BalancerTag: BalancerTag})
 	} else {
-		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{OutboundTag: DirectTag})
+		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{Network: "tcp,udp", OutboundTag: DirectTag})
 	}
 
 	if err := CheckInvariants(cfg, in); err != nil {
