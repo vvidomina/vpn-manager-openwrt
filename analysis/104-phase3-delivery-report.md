@@ -106,15 +106,19 @@ transaction. Every multi-file mutation is now explicit about the failure path:
   second write fails;
 - a failed restore is not ignored: the operation returns `VM_ERR_STORAGE` with
   the names of the inconsistent managed files, so the state is diagnosable;
-- the manual selection in `settings.json` follows the server set that is
-  actually published. `publish` reports whether `servers.json` holds the new
-  set, and `Update`/`Remove` reconcile the selection even when publication
-  returns a storage error. When the new set is **not** published and the
-  previous set is restored, the existing selection stays valid and is not
-  written. A pre-publication settings failure reverts the replaced files and
-  returns its own error. A settings failure after the new set is published is
-  not hidden: the error reports both the publication and the settings problem,
-  and the operation is not reported as success;
+- the manual selection in `settings.json` is reconciled against the server set
+  actually published in `servers.json`. `Update` rebinds or clears it when a
+  new set is published, including when publication returns a storage error;
+  `Remove` clears it when the selected server was among the removed records.
+  If publication leaves the previous server set in place, the existing
+  selection is not rewritten. If writing `settings.json` fails before
+  publication, the manager attempts to restore the previously changed data
+  files. It reports the original settings-write error as a clean rollback only
+  if both restores are confirmed durable; otherwise it returns
+  `VM_ERR_STORAGE` describing the uncertain or mixed state. If the settings
+  rename succeeds but directory sync fails, the new settings are visible but
+  durability is unconfirmed; the operation returns `VM_ERR_STORAGE` and does
+  not roll back the data files.
 - `Remove` reads settings before it changes any file;
 - `SetAutoUpdate` writes settings, the anchor and the crontab entry and reverts
   both documents when a later step fails;
@@ -178,14 +182,26 @@ The Subscription Manager inspects the outcome of every managed write:
   replaced files and their reference stays valid; a published-but-unsynced
   selection is reported without a revert, because all files then describe the
   new set;
-- the selection follows the published server set, not the returned error:
-  `publish` returns a `publication` value whose `serverSetNew` says whether
-  `servers.json` holds the new set. `Update` rebinds or clears the selection and
-  `Remove` clears it when the selected record is gone, in the durability and
-  mixed-state cases too, and the storage error is still returned. No settings
-  write happens when the selection is still valid. If that settings write
-  fails, one `VM_ERR_STORAGE` reports the publication problem and the
-  reconciliation problem, and no success is returned;
+- the manual selection follows the server set actually present in
+  `servers.json`, not the returned error: `publish` reports `serverSetNew`;
+  `Update` rebinds or clears the selection when that set is new, and `Remove`
+  clears it when the selected record was removed. This reconciliation is
+  attempted for durable, published-but-unconfirmed and failed-compensation
+  outcomes. If the previous server set is restored, the selection is not
+  written.
+
+  If settings reconciliation fails while publication already has an error, a
+  combined `VM_ERR_STORAGE` reports both problems. If publication was otherwise
+  durable and the settings write fails before publication, the manager attempts
+  to compensate the data files; the settings error is returned alone only when
+  both restores are confirmed durable. Otherwise a `VM_ERR_STORAGE` reports
+  the incomplete compensation. A settings write that was published but not
+  durably synced is not rolled back; `VM_ERR_STORAGE` is returned. No path
+  reports success after a failed settings write;
+
+  This reconciliation does not always succeed. A failed settings write can
+  leave a stale `manual_server_id` on disk; this remains a documented residual
+  failure mode.
 - `SetAutoUpdate` inspects the same outcomes for `settings.json`, the anchor in
   `subscriptions.json` and the crontab, and reports an unconfirmed or
   unrestorable state with the affected file names.
@@ -229,20 +245,19 @@ Documentation: `analysis/12-stage2-ubus-api.md` (update contract, schedule),
 
 ## 4. Checks actually run
 
-Windows host (this workspace), final code head `c159f33`:
+Windows host (final Phase 3 code head `33edbc8`):
 
-- `gofmt` for every tracked and new Go file, compared with line endings
-  normalised (the Makefile `fmt-check` rule) — pass.
+- `gofmt` for the changed Go files, with line endings normalised as required by
+  the project `fmt-check` rule — pass.
 - `go build ./...` — pass.
 - `go vet ./...` — pass.
-- `go test ./...` — every package passes except the two known Windows-only
-  failures in `cmd/vpnmand` (`TestRuntimeSnapshotDoesNotTouchSettings`,
-  `TestRestartRecomputesState`). They fail identically at the unmodified base
-  `bd3e234` because `flock` is unavailable on Windows; the target is Linux.
 - `git diff --check` — pass.
-- JSON parsing of `luci/acl.d/luci-app-vpnmanager.json` and
-  `luci/menu.d/luci-app-vpnmanager.json` — pass.
-- `node --check` of both LuCI views, wrapped in a function body — pass.
+- `go test ./internal/storage ./internal/subscriptions ./internal/api
+  ./internal/core` — pass.
+- The full Windows `go test ./...` suite was not repeated for this final
+  revision. The previously observed `cmd/vpnmand` failures involving `flock`
+  are a known Windows platform limitation reproduced on the unchanged baseline;
+  they are not reported as new regressions.
 
 Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `33edbc8`:
 
@@ -301,11 +316,12 @@ New focused tests:
 - manual selection under every outcome: `subscriptions.json` unconfirmed,
   `servers.json` unconfirmed, removal of the selected server with an
   unconfirmed write, a mixed state after a failed compensation, a failure
-  before publication, and a failed reconciliation. Each test decodes the actual
-  `servers.json`, `subscriptions.json` and `settings.json`, checks whether
-  `manual_server_id` is present in the published set, and checks the returned
-  code and diagnostic. The selection tests fail on `663792b`; the
-  pre-publication control passes on both trees.
+  before publication, and a failed reconciliation. The tests decode the
+  persisted files needed for each scenario; collectively they inspect the
+  actual `servers.json`, `subscriptions.json` and `settings.json`, verify
+  whether `manual_server_id` is present in the published server set, and assert
+  the returned error code and diagnostic. The selection tests fail on `663792b`;
+  the pre-publication control passes on both trees.
 
 Reused Task 104 evidence, not re-executed for unchanged behaviour: protocol and
 parameter parsing, normalization, report shape, U9 ID assignment and override
@@ -366,7 +382,7 @@ parallel subsystems. No Critical or Major finding remains.
 | 2. Valid, normalized server records | Implemented, host-tested |
 | 3. Useful rejection reasons without secrets | Implemented, host-tested |
 | 4. U9 server IDs and override handling | Implemented, host-tested |
-| 5. Successful non-empty updates replace data atomically | Implemented, host-tested |
+| 5. A valid non-empty update publishes a complete new `servers.json` through atomic single-file replacement; subscription metadata is published separately with compensating handling and explicit errors for mixed or uncertain outcomes | Implemented, failure-injection tested |
 | 6. Every failure path preserves the previous set or reports the uncertain state | Implemented, failure-injection tested before and after publication |
 | 7. Real handlers match the registry | Implemented, handler-tested |
 | 8. LuCI flows use real API data | Implemented, not run in a browser |
@@ -377,4 +393,8 @@ parallel subsystems. No Critical or Major finding remains.
 | 13. Documentation and traceability match | Updated in this task |
 | 14. No excluded functionality or router change | Confirmed |
 
-Phase 3 is not marked accepted. Owner review is required before any merge.
+Phase 3 final verification is complete and the work is ready for the
+owner-authorized acceptance and merge gate. Acceptance is conditional on
+successful completion of the mandatory checks and merge procedure in Task 104.
+No router installation or target-side Phase 3 tests are authorized by this
+task.

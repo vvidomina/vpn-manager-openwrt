@@ -65,8 +65,10 @@ written.
   merged into `main` at `77f72d8` (source `cb435ce`).
 - **Subscription import and server registry (Task 104).** VLESS, VMess and Trojan
   parsing; URL and local-file input with bounded size and timeouts; validation,
-  normalization and accepted/rejected import reports without secrets; atomic
-  `subscriptions.json` and `servers.json` persistence; U9 server IDs and the
+  normalization and accepted/rejected import reports without secrets; per-file
+  atomic persistence for `servers.json` and `subscriptions.json`, with
+  compensating handling and explicit storage errors for mixed or uncertain
+  outcomes; U9 server IDs and the
   exact manual-override comparison; the real `subscriptions.*`, `servers.list`
   and `servers.get` handlers; the LuCI import/list/detail/update/remove flow; and
   the standard `crond` auto-update with an anchored first run. `subscriptions.update`

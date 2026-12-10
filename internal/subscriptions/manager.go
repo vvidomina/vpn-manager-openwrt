@@ -292,8 +292,12 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	return toView(stored, len(servers)), report, nil
 }
 
-// Update re-reads one subscription. The previous server set is preserved on
-// every failure path.
+// Update re-reads one subscription. Failures before publication preserve the
+// previous server set. Once the new set is published, Update attempts to
+// reconcile the manual selection with the server set actually present in
+// servers.json, even when publication reports a storage error. If writing
+// settings.json fails, the storage error is returned; the previous
+// manual_server_id may remain on disk.
 func (m *Manager) Update(ctx context.Context, id string) (Report, error) {
 	release, err := m.acquire()
 	if err != nil {
@@ -454,8 +458,11 @@ func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subs
 	return m.fs.saveSettings(cfg)
 }
 
-// Remove deletes one subscription and its servers. A manual override that
-// pointed into the removed set returns to automatic selection.
+// Remove clears the manual selection when the selected server is no longer
+// present in the published server set. The settings update is attempted even
+// when publication reports a storage error. If writing settings.json fails,
+// the storage error is returned and the previous manual_server_id may remain
+// on disk.
 func (m *Manager) Remove(ctx context.Context, id string) error {
 	release, lockErr := m.acquire()
 	if lockErr != nil {

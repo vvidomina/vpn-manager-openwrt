@@ -48,8 +48,10 @@ delivery, not a built artifact.
   scenarios (Task 103, `analysis/103`).
 - Subscription import and the server registry: VLESS, VMess and Trojan parsing,
   URL and local-file input, normalization, accepted/rejected import reports,
-  atomic `subscriptions.json` and `servers.json` persistence, the subscription
-  and server ubus handlers, and the LuCI import/list/detail/update/remove flow.
+  per-file atomic persistence for `servers.json` and `subscriptions.json`, with
+  compensating handling and explicit storage errors for mixed or uncertain
+  outcomes, the subscription and server ubus handlers, and the LuCI
+  import/list/detail/update/remove flow.
   Host and API tests pass; no target test was run.
 
 ### Planned, not implemented or not verified
