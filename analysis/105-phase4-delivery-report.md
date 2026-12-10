@@ -213,6 +213,7 @@ short-lived local certificate for both sides.
 | Minor | `enable` while Xray already runs returns `VM_ERR_CONFLICT` instead of restarting | Accepted: no implicit restart; documented limitation |
 | Minor | Assignment reconciliation failure is reported after the server set is published | Documented residual mode |
 | Minor | Compiler TLS settings rely on a trusted chain; the harness adds its test certificate | Test-only transformation, documented |
+| Minor | The gRPC dependency raises the daemon binary to 12.3 MB | Documented; target flash impact is a Stage 3 check |
 
 No unresolved Critical or Major finding remains for the host scope.
 
@@ -241,6 +242,18 @@ Nothing was merged into `main`; no other branch was created; the protected
 `task77-documentation-corrections.patch` (SHA-256
 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`) is
 untouched.
+
+ARM64 static stripped build of `cmd/vpnmand`: 12 320 928 bytes, SHA-256
+`31b23d5121fc831f5b9e524befb8265f8a3abe3b14b02cdfd505294816d7a52e`.
+
+`google.golang.org/grpc` is the only new module dependency. The existing
+project has no gRPC transport, and the native Observatory is a gRPC service; the
+approved local client cannot be built without it. No Xray module is linked: the
+service and message definitions were taken from the pinned source and decoded by
+a small local reader. The dependency roughly triples the daemon binary size
+(Phase 3 daemon was about 3.4 MB). Flash impact on the target is a Stage 3
+measurement, not a proven figure, and must be checked against the package size
+before release.
 
 ## 7. Stage status
 
