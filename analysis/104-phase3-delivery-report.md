@@ -6,8 +6,8 @@ merge), the baseline of this Phase 3 task. The earlier revision of this report
 named `4f175bb`, which was the `main` head *before* the Task 103 merge; that value
 was wrong for the Phase 3 baseline and is corrected here.
 Branch: `work`, created from `bd3e234`.
-Status: implemented, audit-corrected and host-verified; awaiting owner review.
-Not merged into `main`. No target-router test was performed.
+Status: accepted and merged (Task 104, 2026-12-10).
+No target-router test was performed.
 
 ## 1. Git handover
 
@@ -23,10 +23,15 @@ Not merged into `main`. No target-router test was performed.
 | Audit follow-up (reused operation, deterministic test) | `c159f33f0b5da70f3b02df8c43ee3345623bf773` |
 | Storage publication correction | `a923a25a65c38e324bdebe29c6122d28e451bed8` |
 | Manual-selection reconciliation | `33edbc8ab473dae8b3118f737e45dd74963d2219` |
+| Final Phase 3 code/test head | `33edbc8ab473dae8b3118f737e45dd74963d2219` |
+| Final pre-merge documentation commit | `c6da67521b15c85653d72368332a7cbcc9b41dff` |
+| Merge into `main` (`--no-ff`) | `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c` |
+| Post-merge metadata commit | the documentation-only commit on `main` that carries this revision (see `git log --oneline -1 main`) |
 | Protected patch | `task77-documentation-corrections.patch`, SHA-256 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`, unchanged and untracked |
 
 No force operation, reset, rebase, amend, squash or branch deletion was used.
-`main` is untouched by these corrections.
+`main` now contains the merged Phase 3 history; `work` was fast-forwarded to the
+post-merge `main` and kept.
 
 ## 2. Audit findings and disposition
 
@@ -393,8 +398,7 @@ parallel subsystems. No Critical or Major finding remains.
 | 13. Documentation and traceability match | Updated in this task |
 | 14. No excluded functionality or router change | Confirmed |
 
-Phase 3 final verification is complete and the work is ready for the
-owner-authorized acceptance and merge gate. Acceptance is conditional on
-successful completion of the mandatory checks and merge procedure in Task 104.
-No router installation or target-side Phase 3 tests are authorized by this
-task.
+Phase 3 was accepted by the owner and merged into `main` as part of Task 104 on
+2026-12-10. The merge commit and final branch state are recorded in the Git
+history and this completion report. This acceptance applies to Phase 3 Task 104
+only; it does not authorize router installation or target-side tests.

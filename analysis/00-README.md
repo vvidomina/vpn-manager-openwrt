@@ -5,19 +5,19 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-10 (Task 104, Phase 3 audit corrections) |
+| Date of this revision | 2026-12-10 (Task 104, Phase 3 accepted and merged) |
 | Permanent branch | `main` |
-| Task 104 starting baseline | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` (accepted Task 101/102 merge; `main` before the Task 104 merge) |
-| Current `main` | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/Task 104 merge; E-05 accepted) |
-| Task 104 implementation head | `a923a25a65c38e324bdebe29c6122d28e451bed8` (storage publication outcome; `c159f33` and `3631297` are the Phase 3 audit corrections and `ef60915` the earlier Phase 3 commit); this revision adds the documentation and report commit |
-| Working branch | `work` (the single active task branch, recreated from the updated `main` at the start of Task 104) |
-| Product stage | Phase 3 — subscription import and server registry implemented and audit-corrected on `work`, awaiting owner review; Phase 2 is accepted |
+| Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
+| Current `main` | `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c` (Phase 3 merge `--no-ff` from `work`), plus the post-merge metadata commit on top |
+| Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
+| Working branch | `work` was fast-forwarded to the updated `main` after the merge; it was not deleted |
+| Product stage | Phase 3 accepted and merged; Phase 4 is the next implementation phase. Phase 2 is accepted. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
-The starting baseline is the `main` commit that Task 104 began from; the Task 104
-merge is performed by this same task. The status statements below describe the state
-after the Task 104 documentation corrections, not the moment any individual report was
-written.
+Task 104 Phase 3 started from `main` at
+`bd3e234fab3ff1f13c769715701a758dac280164` and was accepted and merged into
+`main` on 2026-12-10. The status statements below describe the post-merge
+state.
 
 ## 1. Current status
 
@@ -77,7 +77,9 @@ written.
   redirect downgrade refusal with secret-free errors, and fail-closed two-file
   persistence with the manual-override write. `a923a25` adds the explicit
   storage write outcome, so a directory-sync failure after publication is
-  reported as unconfirmed durability instead of an unchanged file. `go test ./...` and the race detector
+  reported as unconfirmed durability instead of an unchanged file. `33edbc8`
+  reconciles the manual selection with the server set actually published, so a
+  durability or mixed-state error no longer leaves a stale reference. `go test ./...` and the race detector
   pass on Linux, and the `aarch64` cross build is `Build-verified`. The target
   router was not touched, no target test ran, and the LuCI screens were not opened
   in a browser.
@@ -125,19 +127,17 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. Owner review of Phase 3 (Task 104). The vertical slice is implemented and
-   host-tested on `work`; it is not merged into `main`, and no target test has
-   been run. `crond` presence on the device is still W-15.
-2. Phase 4 — profile model and Xray configuration compiler: configuration
+1. Phase 4 — profile model and Xray configuration compiler: configuration
    generation (`Build`), `xray run -test` validation (`Validate`) and the apply
    step that supplies the configuration. The start path exists:
    `Component.Start` launches the engine from
    `/etc/vpnmanager/xray/config.json`, so `procd → vpnmand → Xray` is implemented
    and target-verified for the executed rows.
-3. Observatory/gRPC client and honest observability states.
-4. Network policy implementation and its target test windows.
-5. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
-   operation, Release Candidate.
+2. Observatory/gRPC client and honest observability states.
+3. Network policy implementation and its target test windows.
+4. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
+   operation, Release Candidate. Real OpenWrt `crond` behaviour for the Phase 3
+   auto-update remains unverified (W-15).
 
 ## 3. Document ownership, type and currency
 

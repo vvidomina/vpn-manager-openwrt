@@ -1,6 +1,10 @@
 # VPN Manager Development Roadmap
 
-**Status:** Proposed execution roadmap. Its historical baseline is `main` commit `77f72d82aee7e9fd6b4afab1f46ed81d7f116737` (Task 72 and Task 81 merges, 2026-12-07). The latest accepted `main` before Task 104 was `4f175bb` (Task 101/102 merge, 2026-12-09). The owner accepted Task 103/E-05, Task 104 merged it into `main`, and Phase 3 is the current implementation phase.
+**Status:** Execution roadmap. The historical baseline is `main` commit
+`77f72d82aee7e9fd6b4afab1f46ed81d7f116737`. Phase 2 (Xray runtime and process
+ownership) and Phase 3 (subscription import and server registry) are accepted.
+Phase 3, Task 104, is merged into `main`; Phase 4 (profile model and Xray
+configuration compiler) is the next implementation phase.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -63,13 +67,17 @@ the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 The following are **not implemented** in current `main` and must not be treated as working features:
 
 - Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2). Configuration generation, `xray run -test` validation and the Observatory client remain unimplemented.
-- Subscription download/import and VLESS/VMess/Trojan parsing; server registry.
 - Profile persistence/compilation and real server/profile selection.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
 - Transaction execution, trial, commit, rollback, and crash recovery.
-- Business ubus handlers. The registry exists, but dispatch still returns an unsupported response instead of invoking real feature handlers.
-- Functional LuCI screens beyond the initial Overview.
+- Later-phase business ubus handlers for profiles, devices, policy and other
+  not-yet-implemented components. Phase 3 subscription and server methods are
+  implemented and dispatched through their real handlers.
+- Later-phase functional LuCI screens for profiles, devices, policy and other
+  not-yet-implemented components. The Phase 3 subscription and server screens
+  are implemented but have not been opened in a real browser or verified
+  through uhttpd/rpcd on the target router.
 - Product APK recipe, install/remove/upgrade scripts, and verified sysupgrade integration.
 
 The historical baseline of this roadmap is `main` `77f72d8`; the latest accepted `main` before Task 104 was `4f175bb` (Task 101/102 merge, 2026-12-09). Task 103, Task 103-Final, Task 103-Final-2 and Task 103-Final-3 were accepted by the owner and merged into `main` in Task 104 (merge commit recorded in the Task 104 report). Task76, Task77 and Task78 have been integrated into `main`; Task77's documentation-governance rules and English documentation set are part of it. Task78 (Xray build integration) is accepted and merged (`c24f8c7`, source `3d1c97a`): stage 1 is `Build-verified` and `Host-verified`, and stage 2B executed the seven mandatory scenarios on the target router, with the limits recorded in Phase 1 below and in `analysis/78-xray-build-integration.md` §19–§20. Task79 is accepted and merged into `main` (`995cece`, source `92fd90e`): the Xray process lifecycle is `Implemented` and `Integration-verified` on the Linux host and `Build-verified` for `aarch64`, but **not** `Target-verified`, and no product path started Xray at that point. E-05 was pending and unverified then; it was executed later in Task 103. Task72's prototype branch `task-72-lifecycle-implementation` is an obsolete historical source branch, not a development base, and is pending deletion after separate owner authorization; nothing is to be taken from it. Its reviewed successor `task-72-testbuild-adapt` (`3b16e83`) holds the only Test Build installer/remover and the E-05 harness, host-verified and independently reviewed, and is merged into `main` in `56f385c`; the E-05 readiness plan is merged in `77f72d8` (source `cb435ce`).
@@ -180,20 +188,18 @@ gate, but both must be closed before Release Candidate.
 
 ### Phase 3 — Subscription import and server registry
 
-**Status:** **Implemented and audit-corrected on `work` in Task 104; it awaits
-owner review and is not merged into `main`.** VLESS, VMess and Trojan parsing;
-URL and local-file input; validation, normalization and import reports; atomic
-`subscriptions.json` and `servers.json` persistence with compensating writes; U9
-server IDs and the exact override comparison; the real subscription and server
-ubus handlers; the LuCI import/list/detail/update/remove flow; and the standard
-`crond` auto-update are implemented. `subscriptions.update` is a long operation
-reported through `vpnmanager.operation.status`, and the managed cron entry is
-anchored to the enable minute plus one interval, so the first run is never
-immediate (REQ-134). The audit corrections are in `3631297` and `c159f33`.
-`go test ./...` and the race detector pass on Linux, the host tests run on
-Windows with the two documented platform exceptions, and the `aarch64` build is
-`Build-verified`. No target test was run, the LuCI screens were not opened in a
-browser, and `crond` presence on the device is not verified (W-15).
+**Status:** **Accepted and merged into `main` (Task 104, 2026-12-10).**
+VLESS, VMess and Trojan parsing; URL and local-file input; validation,
+normalization and import reports; per-file atomic persistence with explicit
+compensation and storage-error reporting; U9 server IDs and exact manual
+override comparison; real subscription and server ubus handlers; the LuCI
+import/list/detail/update/remove flow; and standard `crond` auto-update are
+implemented and host-tested. `subscriptions.update` is a long operation
+reported through `vpnmanager.operation.status`. The anchored cron schedule
+implements REQ-134. Linux/WSL2 full tests and race tests pass; the ARM64 static
+build is Build-verified. No Phase 3 target-router test was run, the LuCI pages
+were not browser-tested, and real OpenWrt `crond` behaviour remains unverified
+(W-15). These limitations do not reopen the accepted Phase 3 host/build scope.
 
 **Purpose:** Turn user input into real, validated server records.
 
