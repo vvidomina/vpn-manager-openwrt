@@ -1306,8 +1306,12 @@ func TestNoLaunchPathBypassesTheLauncher(t *testing.T) {
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 	// process.go is the single launch path: it builds the one exec.Command of
 	// the Xray binary and the lock descriptor travels with it.
+	// process.go is the only launch path. validate.go runs the same binary in
+	// check-only mode (`run -test`) and never starts a listening process, so it
+	// is allowed only with exactly that argument shape.
 	allowed := map[string]bool{
-		filepath.Join("internal", "xray", "process.go"): true,
+		filepath.Join("internal", "xray", "process.go"):  true,
+		filepath.Join("internal", "xray", "validate.go"): true,
 	}
 	var offenders []string
 	for _, sub := range []string{"internal", "cmd"} {
@@ -1332,6 +1336,10 @@ func TestNoLaunchPathBypassesTheLauncher(t *testing.T) {
 			}
 			if !allowed[rel] {
 				offenders = append(offenders, rel)
+			}
+			if rel == filepath.Join("internal", "xray", "validate.go") &&
+				!strings.Contains(src, `"run", "-test", "-config"`) {
+				offenders = append(offenders, rel+" (not check-only)")
 			}
 			return nil
 		})
