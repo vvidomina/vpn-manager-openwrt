@@ -22,6 +22,7 @@ Not merged into `main`. No target-router test was performed.
 | Audit corrections (code and tests) | `36312978ba54ff097f6c66f7ae0316902d713d14` |
 | Audit follow-up (reused operation, deterministic test) | `c159f33f0b5da70f3b02df8c43ee3345623bf773` |
 | Storage publication correction | `a923a25a65c38e324bdebe29c6122d28e451bed8` |
+| Manual-selection reconciliation | `33edbc8ab473dae8b3118f737e45dd74963d2219` |
 | Protected patch | `task77-documentation-corrections.patch`, SHA-256 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`, unchanged and untracked |
 
 No force operation, reset, rebase, amend, squash or branch deletion was used.
@@ -105,10 +106,15 @@ transaction. Every multi-file mutation is now explicit about the failure path:
   second write fails;
 - a failed restore is not ignored: the operation returns `VM_ERR_STORAGE` with
   the names of the inconsistent managed files, so the state is diagnosable;
-- the manual-override write in `settings.json` is part of the operation: if it
-  cannot be persisted, the replacement or the removal is reverted and the
-  operation fails, so settings never keep a `manual_server_id` that is missing
-  from the current set;
+- the manual selection in `settings.json` follows the server set that is
+  actually published. `publish` reports whether `servers.json` holds the new
+  set, and `Update`/`Remove` reconcile the selection even when publication
+  returns a storage error. When the new set is **not** published and the
+  previous set is restored, the existing selection stays valid and is not
+  written. A pre-publication settings failure reverts the replaced files and
+  returns its own error. A settings failure after the new set is published is
+  not hidden: the error reports both the publication and the settings problem,
+  and the operation is not reported as success;
 - `Remove` reads settings before it changes any file;
 - `SetAutoUpdate` writes settings, the anchor and the crontab entry and reverts
   both documents when a later step fails;
@@ -119,6 +125,19 @@ Per-file atomicity means one file is always old or new, never partial. A crash
 between the two writes can still leave the earlier file published; this is the
 documented limit of the per-file contract and the reason the compensation is
 reported instead of hidden.
+
+Limits that remain, stated as limitations and not as implemented recovery:
+
+- an unconfirmed write is not retried. The change is stored, and a later power
+  loss can still lose it. Nothing repairs it on the next start;
+- a mixed state (new `servers.json`, old `subscriptions.json` with a failed
+  restore) is reported but not repaired. The manual selection is reconciled to
+  the published server set, so it does not reference a missing server, while
+  the subscription document keeps the previous update time and report;
+- when the settings write itself fails during that reconciliation, the error
+  names both problems and the previous selection stays in the file. The
+  operation fails, but the stored reference can remain invalid until the next
+  successful settings write.
 
 ### 2.5 API and UI — verified within the available environment
 
@@ -159,14 +178,24 @@ The Subscription Manager inspects the outcome of every managed write:
   replaced files and their reference stays valid; a published-but-unsynced
   selection is reported without a revert, because all files then describe the
   new set;
+- the selection follows the published server set, not the returned error:
+  `publish` returns a `publication` value whose `serverSetNew` says whether
+  `servers.json` holds the new set. `Update` rebinds or clears the selection and
+  `Remove` clears it when the selected record is gone, in the durability and
+  mixed-state cases too, and the storage error is still returned. No settings
+  write happens when the selection is still valid. If that settings write
+  fails, one `VM_ERR_STORAGE` reports the publication problem and the
+  reconciliation problem, and no success is returned;
 - `SetAutoUpdate` inspects the same outcomes for `settings.json`, the anchor in
   `subscriptions.json` and the crontab, and reports an unconfirmed or
   unrestorable state with the affected file names.
 
-The regression test `TestUpdateSubscriptionsSyncFailureIsNotRolledBack` fails
-against the previous implementation (`93a284b`), which restored
-`servers.json` while `subscriptions.json` already held the new document and
-returned an ordinary error.
+The regression tests `TestUpdateSubscriptionsSyncFailureIsNotRolledBack` and
+`TestUpdateSubscriptionsSyncFailureReconcilesSelection` fail against the
+previous implementations: `93a284b` restored `servers.json` while
+`subscriptions.json` already held the new document, and `663792b` returned
+before the selection was reconciled, so `manual_server_id` remained absent from
+the published `servers.json`.
 
 ## 3. Changed files in the audit corrections
 
@@ -189,7 +218,8 @@ Storage correction: `internal/storage/storage.go` (write outcomes,
 (post-publication and pre-publication outcome tests),
 `internal/subscriptions/{store,manager}.go` (outcome-aware writes),
 `internal/subscriptions/{persist,persist_sync}_test.go` (fault injection before
-and after publication).
+and after publication), `internal/subscriptions/selection_test.go`
+(manual-selection reconciliation for every publication outcome).
 
 Documentation: `analysis/12-stage2-ubus-api.md` (update contract, schedule),
 `analysis/13-stage2-data-models.md` (write outcomes, multi-file recovery,
@@ -214,7 +244,7 @@ Windows host (this workspace), final code head `c159f33`:
   `luci/menu.d/luci-app-vpnmanager.json` — pass.
 - `node --check` of both LuCI views, wrapped in a function body — pass.
 
-Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `a923a25`:
+Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `33edbc8`:
 
 - `go vet ./...` — pass.
 - `go test ./...` — every package passes.
@@ -224,9 +254,10 @@ Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `a923a25`:
   -buildvcs=false -ldflags "-s -w" ./cmd/vpnmand` — pass;
   `ELF 64-bit LSB executable, ARM aarch64, statically linked, stripped`,
   6 815 904 bytes, SHA-256
-  `9e1556c45b3f3ad78ac2e9a4fe2a071c39539d676e93b028ea20ef4792c5a8f9`.
-  The earlier revision of this report recorded the `c159f33` build
-  (`14080f0f…`, 6 750 368 bytes); that artifact is superseded by this one.
+  `368c99e354691aee875b737d3d4ecf029812021dded99bcc6e553d77234ded71`.
+  The earlier revisions of this report recorded the `c159f33` build
+  (`14080f0f…`, 6 750 368 bytes) and the `a923a25` build (`9e1556c4…`, same
+  size); both are superseded by this one.
 
 Regression evidence: the same post-publication failure, injected into the
 tree of `93a284b`, leaves `subscriptions.json` with the new document and
@@ -266,7 +297,15 @@ New focused tests:
   `settings.json` during a manual-selection update, and in `settings.json`
   during `set_autoupdate`, plus a compensation that fails after publication.
   Each test asserts the returned code, the affected file names in the
-  diagnostic, and the actual contents of both managed files afterwards.
+  diagnostic, and the actual contents of both managed files afterwards;
+- manual selection under every outcome: `subscriptions.json` unconfirmed,
+  `servers.json` unconfirmed, removal of the selected server with an
+  unconfirmed write, a mixed state after a failed compensation, a failure
+  before publication, and a failed reconciliation. Each test decodes the actual
+  `servers.json`, `subscriptions.json` and `settings.json`, checks whether
+  `manual_server_id` is present in the published set, and checks the returned
+  code and diagnostic. The selection tests fail on `663792b`; the
+  pre-publication control passes on both trees.
 
 Reused Task 104 evidence, not re-executed for unchanged behaviour: protocol and
 parameter parsing, normalization, report shape, U9 ID assignment and override
@@ -309,6 +348,7 @@ Performed on the final diff of `work`. Findings and disposition:
 | A-2 | Major | The schedule anchor was stored and read back in UTC, so `next_run` was derived from different wall-clock hours than the crontab entry. | Fixed in `3631297`: the anchor is read in the daemon's local time, which is what `crond` matches. |
 | A-3 | Major | The transport-error test used a fixed port and waited for the 20 s client timeout on Linux. | Fixed in `c159f33`: a closed loopback listener gives a refused connection. |
 | A-4 | Minor | A fixed rotation cannot express the first-run rule exactly; the first run is at most one minute early. | Accepted and documented in §2.1 and document 12 §3.4; no project scheduler introduced. |
+| A-6 | Major | `Update` and `Remove` returned from `publish` before reconciling `settings.json`, so `manual_server_id` could keep an identifier that the published `servers.json` did not contain after an unconfirmed or mixed publication. | Fixed: `publish` returns the published server set, `Update`/`Remove` reconcile on that result and still return the storage error, and the settings failure is reported together with the publication problem. See §2.6 and `selection_test.go`. |
 | A-5 | Major | `WriteAtomic` returned an error after `rename` had already published the file, and the manager treated it as an unchanged file: `publish` could return a clean failure while the two files were mixed, and a later compensation could restore one file over an already published pair. | Fixed: explicit `WriteOutcome` and `PublishError`, outcome-aware `publish`, settings, update and remove paths, with before/after-publication fault tests. See §2.6. |
 
 Audit checks: REQ-134 timing against the produced entry; the long-operation
