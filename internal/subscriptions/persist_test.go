@@ -9,31 +9,52 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
 // faultStore wraps the real store and fails a selected write. It is a test
-// double for the storage seam; production code has no failure switch.
+// double for the storage seam; production code has no failure switch. A
+// post-publish fault writes the file for real and only reports that the
+// directory sync failed, which is exactly what WritePublishedUnconfirmed means.
 type faultStore struct {
-	inner  dataStore
-	writes map[string]int
-	fail   func(name string, attempt int) error
+	inner      dataStore
+	writes     map[string]int
+	failBefore func(name string, attempt int) error
+	failAfter  func(name string, attempt int) error
 }
 
 func (s *faultStore) Read(name string) ([]byte, error) { return s.inner.Read(name) }
 
-func (s *faultStore) WriteAtomic(name string, data []byte, perm os.FileMode) error {
+func (s *faultStore) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error) {
 	s.writes[name]++
-	if s.fail != nil {
-		if err := s.fail(name, s.writes[name]); err != nil {
-			return err
+	if s.failBefore != nil {
+		if err := s.failBefore(name, s.writes[name]); err != nil {
+			return storage.WriteNotPublished, err
 		}
 	}
-	return s.inner.WriteAtomic(name, data, perm)
+	outcome, err := s.inner.WriteAtomicOutcome(name, data, perm)
+	if err == nil && s.failAfter != nil {
+		if afterErr := s.failAfter(name, s.writes[name]); afterErr != nil {
+			return storage.WritePublishedUnconfirmed, afterErr
+		}
+	}
+	return outcome, err
+}
+
+func installFaultsWith(f *fixture, before, after func(name string, attempt int) error) *faultStore {
+	fs := &faultStore{inner: f.store, writes: make(map[string]int), failBefore: before, failAfter: after}
+	f.mgr.fs.store = fs
+	return fs
 }
 
 func installFaults(f *fixture, fail func(name string, attempt int) error) {
-	f.mgr.fs.store = &faultStore{inner: f.store, writes: make(map[string]int), fail: fail}
+	installFaultsWith(f, fail, nil)
+}
+
+// installPostPublishFaults fails the write after the file has been replaced.
+func installPostPublishFaults(f *fixture, fail func(name string, attempt int) error) {
+	installFaultsWith(f, nil, fail)
 }
 
 func failWrite(name string, attempt int, err error) func(string, int) error {
@@ -82,7 +103,10 @@ func TestAddRollbackFailureIsExplicit(t *testing.T) {
 	if !vmerrors.Is(err, vmerrors.CodeStorage) {
 		t.Fatalf("error code: %v", err)
 	}
-	if !strings.Contains(err.Error(), "inconsistent") || !strings.Contains(err.Error(), "servers rollback failed") {
+	msg := err.Error()
+	if !strings.Contains(msg, "still contains the new server set") ||
+		!strings.Contains(msg, ServersFile) || !strings.Contains(msg, SubscriptionsFile) ||
+		!strings.Contains(msg, "servers rollback failed") {
 		t.Fatalf("the rollback failure is not diagnosable: %v", err)
 	}
 }

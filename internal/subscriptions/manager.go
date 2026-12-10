@@ -187,8 +187,8 @@ func (m *Manager) ensureAnchor(policy config.Autoupdate) (time.Time, error) {
 	}
 	anchor = firstRun(m.now(), policy.IntervalHours)
 	doc.ScheduleAnchor = unixMilli(anchor)
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		return time.Time{}, err
+	if w := m.fs.saveSubscriptions(doc); w.err != nil {
+		return time.Time{}, w.err
 	}
 	return anchor, nil
 }
@@ -361,19 +361,29 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 	}
 
 	// A successful replacement is reported only when the manual override was
-	// also persisted. A settings failure reverts both files, so the previous
-	// set and the previous reference remain usable.
-	if err := m.reconcileOverride(previousServers, servers, id); err != nil {
-		rbServers := m.fs.saveServers(previousServers)
-		rbSubs := m.fs.saveSubscriptions(previousDoc)
-		if rbServers != nil || rbSubs != nil {
-			return Report{}, inconsistent("subscriptions.update",
-				"servers.json and subscriptions.json", err, firstNonNil(rbServers, rbSubs))
-		}
-		return Report{}, err
+	// also persisted and durable. A settings failure reverts both files, so the
+	// previous set and the previous reference remain usable.
+	override := m.reconcileOverride(previousServers, servers, id)
+	if override.skipped() || override.err == nil {
+		m.logInfo("subscription updated", "id", id, "accepted", report.Accepted, "rejected", report.Rejected)
+		return report, nil
 	}
-	m.logInfo("subscription updated", "id", id, "accepted", report.Accepted, "rejected", report.Rejected)
-	return report, nil
+	if override.reachedTarget {
+		// settings.json holds the new selection but its durability is unknown.
+		// All three files describe the new set, so a revert would leave the
+		// selection pointing at a server that no longer exists.
+		return Report{}, storageError("subscriptions.update",
+			"the replacement and the manual selection are published but their durability is not confirmed",
+			override)
+	}
+	rbServers := m.fs.saveServers(previousServers)
+	rbSubs := m.fs.saveSubscriptions(previousDoc)
+	if rbServers.durable && rbSubs.durable {
+		return Report{}, override.err
+	}
+	return Report{}, storageError("subscriptions.update",
+		"settings.json was not updated and the replacement could not be restored",
+		override, rbServers, rbSubs)
 }
 
 // failUpdate records the failure on the subscription and preserves the server
@@ -382,8 +392,8 @@ func (m *Manager) failUpdate(doc storedSubscriptions, idx int, report Report, ca
 	doc.Subscriptions[idx].State = StateFailed
 	doc.Subscriptions[idx].LastError = reason
 	doc.Subscriptions[idx].Report = toStoredReport(report)
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		return report, err
+	if w := m.fs.saveSubscriptions(doc); w.err != nil {
+		return report, w.err
 	}
 	m.logInfo("subscription update failed; previous server set preserved", "id", doc.Subscriptions[idx].ID)
 	if vmerrors.CodeOf(cause) == "" {
@@ -394,13 +404,13 @@ func (m *Manager) failUpdate(doc storedSubscriptions, idx int, report Report, ca
 
 // reconcileOverride applies the exact-comparison rule of document 13 section
 // 3.1. The comparison lives only in this update; nothing is stored as history.
-func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subscriptionID string) error {
+func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subscriptionID string) fileWrite {
 	cfg, err := m.fs.loadSettings()
 	if err != nil {
-		return err
+		return fileWrite{name: SettingsFile, err: err}
 	}
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
-		return nil
+		return fileWrite{}
 	}
 	var pinned *Server
 	for i := range previous {
@@ -413,7 +423,7 @@ func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subs
 	// Only the updated subscription can affect its own pinned server. An
 	// override into another subscription's set is left untouched.
 	if pinned != nil && pinned.SubscriptionID != subscriptionID {
-		return nil
+		return fileWrite{}
 	}
 	if pinned == nil {
 		// The referenced server is gone; return to automatic selection.
@@ -483,14 +493,21 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	if cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
 		cfg.SelectionMode = config.SelectionAuto
 		cfg.ManualServerID = nil
-		if err := m.fs.saveSettings(cfg); err != nil {
+		override := m.fs.saveSettings(cfg)
+		if override.err != nil {
+			if override.reachedTarget {
+				return storageError("subscriptions.remove",
+					"the removal and the cleared manual selection are published but their durability is not confirmed",
+					override)
+			}
 			rbServers := m.fs.saveServers(servers)
 			rbSubs := m.fs.saveSubscriptions(docBefore)
-			if rbServers != nil || rbSubs != nil {
-				return inconsistent("subscriptions.remove",
-					"servers.json and subscriptions.json", err, firstNonNil(rbServers, rbSubs))
+			if rbServers.durable && rbSubs.durable {
+				return override.err
 			}
-			return err
+			return storageError("subscriptions.remove",
+				"settings.json was not updated and the removal could not be restored",
+				override, rbServers, rbSubs)
 		}
 	}
 	return nil
@@ -532,7 +549,7 @@ func (m *Manager) Reorder(ctx context.Context, ids []string) error {
 	for i := range doc.Subscriptions {
 		doc.Subscriptions[i].Order = i + 1
 	}
-	return m.fs.saveSubscriptions(doc)
+	return m.fs.saveSubscriptions(doc).err
 }
 
 // List returns the saved subscriptions in order.
@@ -681,26 +698,32 @@ func (m *Manager) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours
 	previousAnchor := doc.ScheduleAnchor
 	doc.ScheduleAnchor = unixMilli(anchor)
 
-	if err := m.fs.saveSettings(cfg); err != nil {
-		return err
+	settings := m.fs.saveSettings(cfg)
+	if !settings.reachedTarget {
+		return settings.err
 	}
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		if rbErr := m.fs.saveSettings(previousCfg); rbErr != nil {
-			return inconsistent("subscriptions.set_autoupdate", "settings.json and subscriptions.json", err, rbErr)
+	docWrite := m.fs.saveSubscriptions(doc)
+	if !docWrite.reachedTarget {
+		restoreSettings := m.fs.saveSettings(previousCfg)
+		if restoreSettings.durable {
+			return docWrite.err
 		}
-		return err
+		return storageError("subscriptions.set_autoupdate",
+			"subscriptions.json was not changed and settings.json could not be restored",
+			restoreSettings, docWrite)
 	}
 	if err := m.syncCron(cfg.Subscription.Autoupdate, anchor); err != nil {
-		rbSettings := m.fs.saveSettings(previousCfg)
+		restoreSettings := m.fs.saveSettings(previousCfg)
 		doc.ScheduleAnchor = previousAnchor
-		rbDoc := m.fs.saveSubscriptions(doc)
-		if rbSettings != nil || rbDoc != nil {
-			return inconsistent("subscriptions.set_autoupdate",
-				"settings.json, subscriptions.json and the crontab", err, firstNonNil(rbSettings, rbDoc))
+		restoreDoc := m.fs.saveSubscriptions(doc)
+		if restoreSettings.durable && restoreDoc.durable {
+			return err
 		}
-		return err
+		return storageError("subscriptions.set_autoupdate",
+			"the crontab was not updated and the stored policy could not be restored",
+			fileWrite{name: "the crontab", err: err}, restoreSettings, restoreDoc)
 	}
-	return nil
+	return durabilityError("subscriptions.set_autoupdate", settings, docWrite)
 }
 
 // AutoupdateAll is the single scheduled entry point used by crond. It runs the
@@ -736,8 +759,8 @@ func (m *Manager) AutoupdateAll(ctx context.Context) error {
 	doc, loadErr := m.fs.loadSubscriptions()
 	if loadErr == nil {
 		doc.LastScheduledRun = unixMilli(m.now())
-		if saveErr := m.fs.saveSubscriptions(doc); saveErr != nil && firstErr == nil {
-			firstErr = saveErr
+		if w := m.fs.saveSubscriptions(doc); w.err != nil && firstErr == nil {
+			firstErr = w.err
 		}
 	}
 	return firstErr
@@ -850,38 +873,54 @@ func (m *Manager) logInfo(msg string, kv ...any) {
 }
 
 // publish writes servers.json and then subscriptions.json. Storage replaces one
-// file atomically; it provides no multi-file transaction. The second failure
-// therefore restores the first file, and a failed restore is reported as an
-// explicit inconsistency instead of being ignored.
+// file atomically; it provides no multi-file transaction, and a directory-sync
+// failure happens after the file is already replaced. Every outcome is
+// therefore inspected: the pair is reported as a clean failure only when
+// servers.json was restored and that restore was confirmed.
 func (m *Manager) publish(op string, prevServers, nextServers []storedServer, nextDoc storedSubscriptions) error {
-	if err := m.fs.saveServers(nextServers); err != nil {
-		return err
+	servers := m.fs.saveServers(nextServers)
+	if !servers.reachedTarget {
+		// servers.json still holds the previous set: nothing was published.
+		return servers.err
 	}
-	if err := m.fs.saveSubscriptions(nextDoc); err != nil {
-		if rbErr := m.fs.saveServers(prevServers); rbErr != nil {
-			return inconsistent(op, "servers.json and subscriptions.json", err, rbErr)
-		}
-		return err
+	subs := m.fs.saveSubscriptions(nextDoc)
+	if subs.reachedTarget {
+		// Both files describe the new set; only durability can be unknown.
+		return durabilityError(op, servers, subs)
 	}
-	return nil
+	restore := m.fs.saveServers(prevServers)
+	if restore.durable {
+		return subs.err
+	}
+	return storageError(op,
+		"subscriptions.json was not changed and servers.json still contains the new server set",
+		servers, subs, restore)
 }
 
-// inconsistent reports a storage state that the compensating write could not
-// repair. It names the managed files so the state is diagnosable; no secret is
-// included.
-func inconsistent(op, files string, cause, rollback error) error {
-	return vmerrors.New(vmerrors.CodeStorage, op, fmt.Sprintf(
-		"%s are inconsistent after a failed write: %v; restoring the previous content failed: %v",
-		files, cause, rollback))
-}
-
-func firstNonNil(errs ...error) error {
-	for _, err := range errs {
-		if err != nil {
-			return err
+// durabilityError returns VM_ERR_STORAGE when a published write could not
+// confirm its directory sync, so the caller never reports a clean result. It
+// returns nil when every file is durable.
+func durabilityError(op string, files ...fileWrite) error {
+	uncertain := make([]fileWrite, 0, len(files))
+	for _, f := range files {
+		if f.err != nil {
+			uncertain = append(uncertain, f)
 		}
 	}
-	return nil
+	if len(uncertain) == 0 {
+		return nil
+	}
+	return storageError(op, "the change is published but its durability is not confirmed", uncertain...)
+}
+
+// storageError names every affected managed file so the persisted state is
+// diagnosable. It never contains a subscription URL or a credential.
+func storageError(op, summary string, files ...fileWrite) error {
+	parts := make([]string, 0, len(files))
+	for _, f := range files {
+		parts = append(parts, f.name+": "+f.state())
+	}
+	return vmerrors.New(vmerrors.CodeStorage, op, summary+" ("+strings.Join(parts, "; ")+")")
 }
 
 // cloneSubscriptions copies the document and its records so a rollback can

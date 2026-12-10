@@ -4,8 +4,15 @@
 //
 // Write order is: temporary file in the same directory -> write -> set
 // permissions -> fsync(file) -> close -> atomic publish -> fsync(directory).
-// A failed operation never leaves a partially written working file and never
-// replaces the previous content. System files of OpenWrt are not touched.
+// A failed operation never leaves a partially written working file. A failure
+// before the rename keeps the previous content. A failure of the directory sync
+// happens after rename: the new content is already published, but its durability
+// is not confirmed. That case is reported separately (WriteOutcome and
+// PublishError); it is never described as an unchanged file.
+//
+// WriteAtomic replaces one file at a time. It is not a multi-file transaction:
+// a caller that writes several files must handle each outcome.
+// System files of OpenWrt are not touched.
 package storage
 
 import (
@@ -294,56 +301,112 @@ func (s *Store) Read(name string) ([]byte, error) {
 	return data, nil
 }
 
-// WriteAtomic replaces name atomically with data and perm. The previous file is
-// preserved when any step fails; temporary files are always removed.
+// WriteOutcome reports what one atomic write actually did.
+type WriteOutcome int
+
+const (
+	// WriteNotPublished means the target file was not replaced. Every failure
+	// before the rename, including the rename itself, has this outcome.
+	WriteNotPublished WriteOutcome = iota
+	// WritePublishedUnconfirmed means rename() replaced the target file, but the
+	// directory sync that makes the replacement durable failed. The new content
+	// is readable; a crash can still lose the replacement.
+	WritePublishedUnconfirmed
+	// WritePublished means the target file was replaced and the directory sync
+	// succeeded.
+	WritePublished
+)
+
+// Published reports whether the target file was replaced.
+func (o WriteOutcome) Published() bool { return o != WriteNotPublished }
+
+// PublishError reports a write whose target file was replaced but whose
+// durability was not confirmed. The previous content is gone, so the error must
+// not be handled as an unchanged file.
+type PublishError struct{ Err error }
+
+func (e *PublishError) Error() string { return e.Err.Error() }
+
+func (e *PublishError) Unwrap() error { return e.Err }
+
+// IsPublished reports whether err came from a write that replaced the target
+// file. It is false for every failure before publication.
+func IsPublished(err error) bool {
+	var published *PublishError
+	return errors.As(err, &published)
+}
+
+// WriteAtomic replaces name atomically with data and perm. A failure before the
+// rename keeps the previous file and leaves no temporary file. A directory-sync
+// failure after a successful rename returns an error wrapped in PublishError:
+// the new content is already published. Use WriteAtomicOutcome to tell the two
+// cases apart in code.
 func (s *Store) WriteAtomic(name string, data []byte, perm os.FileMode) error {
-	_, err := s.writeAtomic(name, data, perm, false)
+	outcome, _, err := s.writeAtomic(name, data, perm, false)
+	if err != nil && outcome.Published() {
+		return &PublishError{Err: err}
+	}
 	return err
+}
+
+// WriteAtomicOutcome replaces name atomically with data and perm and reports
+// whether the target file was replaced. err is set in every not-published and
+// unconfirmed case, so a caller can decide how to compensate.
+func (s *Store) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (WriteOutcome, error) {
+	outcome, _, err := s.writeAtomic(name, data, perm, false)
+	return outcome, err
 }
 
 // WriteAtomicIfAbsent creates name with data and perm only when it does not
 // exist yet. The publish step is an exclusive hard-link, so concurrent creators
 // cannot overwrite an existing file. created is false when the file already
-// existed.
+// existed. A directory-sync failure after the link is a PublishError.
 func (s *Store) WriteAtomicIfAbsent(name string, data []byte, perm os.FileMode) (created bool, err error) {
-	return s.writeAtomic(name, data, perm, true)
+	outcome, created, err := s.writeAtomic(name, data, perm, true)
+	if err != nil && outcome.Published() {
+		return created, &PublishError{Err: err}
+	}
+	return created, err
 }
 
-func (s *Store) writeAtomic(name string, data []byte, perm os.FileMode, exclusive bool) (bool, error) {
+// writeAtomic returns the outcome, whether an exclusive write created the file,
+// and the error. The outcome and the error always agree: an error after the
+// rename is reported with WritePublishedUnconfirmed.
+func (s *Store) writeAtomic(name string, data []byte, perm os.FileMode, exclusive bool) (WriteOutcome, bool, error) {
 	path, err := s.Path(name)
 	if err != nil {
-		return false, err
+		return WriteNotPublished, false, err
 	}
 	if perm&os.ModePerm == 0 {
 		perm = FileMode
 	}
 	if err := s.ensureRoot(DirMode); err != nil {
-		return false, err
+		return WriteNotPublished, false, err
 	}
 	dir := filepath.Dir(path)
 	if err := s.ensureParent(dir); err != nil {
-		return false, err
+		return WriteNotPublished, false, err
 	}
 
 	if info, statErr := s.ops.lstat(path); statErr == nil {
 		if info.Mode()&os.ModeSymlink != 0 {
-			return false, vmerrors.New(vmerrors.CodeInvalidArgument, "storage.write",
+			return WriteNotPublished, false, vmerrors.New(vmerrors.CodeInvalidArgument, "storage.write",
 				"symbolic link is not allowed: "+name)
 		}
 		if info.IsDir() {
-			return false, vmerrors.New(vmerrors.CodeStorage, "storage.write",
+			return WriteNotPublished, false, vmerrors.New(vmerrors.CodeStorage, "storage.write",
 				"target is a directory: "+name)
 		}
 		if exclusive {
-			return false, nil
+			return WriteNotPublished, false, nil
 		}
 	} else if !os.IsNotExist(statErr) {
-		return false, mapError("storage.write.stat", statErr)
+		return WriteNotPublished, false, mapError("storage.write.stat", statErr)
 	}
 
 	tmp, err := s.ops.createTemp(dir, ".tmp-*")
 	if err != nil {
-		return false, mapError("storage.write.temp", err)
+		return WriteNotPublished, false, mapError("storage.write.temp", err)
 	}
 	tmpName := tmp.Name()
 	discard := func() {
@@ -353,43 +416,43 @@ func (s *Store) writeAtomic(name string, data []byte, perm os.FileMode, exclusiv
 
 	if _, err := s.ops.writeFile(tmp, data); err != nil {
 		discard()
-		return false, mapError("storage.write.data", err)
+		return WriteNotPublished, false, mapError("storage.write.data", err)
 	}
 	if err := s.ops.chmod(tmpName, perm); err != nil {
 		discard()
-		return false, mapError("storage.write.chmod", err)
+		return WriteNotPublished, false, mapError("storage.write.chmod", err)
 	}
 	if err := s.ops.syncFile(tmp); err != nil {
 		discard()
-		return false, mapError("storage.write.sync", err)
+		return WriteNotPublished, false, mapError("storage.write.sync", err)
 	}
 	if err := s.ops.closeFile(tmp); err != nil {
 		_ = s.ops.remove(tmpName)
-		return false, mapError("storage.write.close", err)
+		return WriteNotPublished, false, mapError("storage.write.close", err)
 	}
 
 	if exclusive {
 		if linkErr := s.ops.link(tmpName, path); linkErr != nil {
 			_ = s.ops.remove(tmpName)
 			if os.IsExist(linkErr) {
-				return false, nil
+				return WriteNotPublished, false, nil
 			}
-			return false, mapError("storage.write.link", linkErr)
+			return WriteNotPublished, false, mapError("storage.write.link", linkErr)
 		}
 		_ = s.ops.remove(tmpName)
 	} else {
 		if err := s.ops.rename(tmpName, path); err != nil {
 			_ = s.ops.remove(tmpName)
-			return false, mapError("storage.write.rename", err)
+			return WriteNotPublished, false, mapError("storage.write.rename", err)
 		}
 	}
 
 	if err := s.ops.syncDir(dir); err != nil {
-		// The new content is already published; only its durability is in
-		// doubt. The failure is reported instead of being silently ignored.
-		return exclusive, mapError("storage.write.sync_dir", err)
+		// The rename already replaced the target file. Only its durability is
+		// in doubt, so this is published-but-unconfirmed, not an unchanged file.
+		return WritePublishedUnconfirmed, exclusive, mapError("storage.write.sync_dir", err)
 	}
-	return exclusive, nil
+	return WritePublished, exclusive, nil
 }
 
 // String implements fmt.Stringer for diagnostics.

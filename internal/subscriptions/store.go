@@ -81,10 +81,38 @@ type storedServer struct {
 // dataStore is the storage surface the manager requires. Production uses
 // *storage.Store, the only physical writer; tests wrap it to inject a failing
 // write and verify the compensating writes. The manager never writes a file
-// itself.
+// itself. The outcome is read on every write, because a directory-sync failure
+// happens after the file is already replaced (storage.WriteOutcome).
 type dataStore interface {
 	Read(name string) ([]byte, error)
-	WriteAtomic(name string, data []byte, perm os.FileMode) error
+	WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error)
+}
+
+// fileWrite is the known effect of one write to one managed file.
+type fileWrite struct {
+	name string
+	// reachedTarget is true when the target file now holds the attempted
+	// content, including a replacement whose directory sync failed.
+	reachedTarget bool
+	// durable is true when the replacement and its directory sync succeeded.
+	durable bool
+	err     error
+}
+
+// skipped reports that no write was attempted.
+func (w fileWrite) skipped() bool { return w.name == "" }
+
+// state describes the file for a storage diagnostic. It never contains a
+// subscription URL or a credential.
+func (w fileWrite) state() string {
+	switch {
+	case w.err == nil:
+		return "published and directory synced"
+	case w.reachedTarget:
+		return "published, directory sync failed: " + w.err.Error()
+	default:
+		return "not changed: " + w.err.Error()
+	}
 }
 
 // fileStore is the persistent storage adapter. It holds no state of its own.
@@ -111,7 +139,7 @@ func (f *fileStore) loadSubscriptions() (storedSubscriptions, error) {
 	return doc, nil
 }
 
-func (f *fileStore) saveSubscriptions(doc storedSubscriptions) error {
+func (f *fileStore) saveSubscriptions(doc storedSubscriptions) fileWrite {
 	doc.SchemaVersion = SchemaVersion
 	if doc.Subscriptions == nil {
 		doc.Subscriptions = []storedSubscription{}
@@ -138,7 +166,7 @@ func (f *fileStore) loadServers() ([]storedServer, error) {
 	return doc.Servers, nil
 }
 
-func (f *fileStore) saveServers(servers []storedServer) error {
+func (f *fileStore) saveServers(servers []storedServer) fileWrite {
 	if servers == nil {
 		servers = []storedServer{}
 	}
@@ -159,12 +187,23 @@ func (f *fileStore) load(name string, out any) (bool, error) {
 	return true, nil
 }
 
-func (f *fileStore) save(name string, doc any) error {
+func (f *fileStore) save(name string, doc any) fileWrite {
 	body, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return vmerrors.Wrap(vmerrors.CodeInternal, "storage.marshal", err)
+		return fileWrite{name: name, err: vmerrors.Wrap(vmerrors.CodeInternal, "storage.marshal", err)}
 	}
-	return f.store.WriteAtomic(name, append(body, '\n'), storage.FileMode)
+	return f.write(name, append(body, '\n'))
+}
+
+// write publishes one file and records what the storage actually did.
+func (f *fileStore) write(name string, body []byte) fileWrite {
+	outcome, err := f.store.WriteAtomicOutcome(name, body, storage.FileMode)
+	return fileWrite{
+		name:          name,
+		reachedTarget: outcome.Published(),
+		durable:       err == nil,
+		err:           err,
+	}
 }
 
 // loadSettings reads the working settings document. A missing file is an
@@ -181,10 +220,10 @@ func (f *fileStore) loadSettings() (config.Config, error) {
 	return cfg, nil
 }
 
-func (f *fileStore) saveSettings(cfg config.Config) error {
+func (f *fileStore) saveSettings(cfg config.Config) fileWrite {
 	body, err := config.Marshal(cfg)
 	if err != nil {
-		return err
+		return fileWrite{name: SettingsFile, err: err}
 	}
-	return f.store.WriteAtomic(SettingsFile, body, storage.FileMode)
+	return f.write(SettingsFile, body)
 }
