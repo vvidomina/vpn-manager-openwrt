@@ -39,6 +39,12 @@ var callReport = rpc.declare({
 	params: [ 'id' ]
 });
 
+var callOpStatus = rpc.declare({
+	object: 'vpnmanager.operation',
+	method: 'status',
+	params: [ 'op_id' ]
+});
+
 var callServers = rpc.declare({
 	object: 'vpnmanager.servers',
 	method: 'list',
@@ -65,6 +71,39 @@ function errorText(err) {
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+/*
+ * The update is a long operation: the call returns op_id, the state is polled
+ * through vpnmanager.operation.status, and the final import report is read
+ * through vpnmanager.subscriptions.report. The wait is bounded.
+ */
+function pollOperation(opId, done) {
+	var tries = 0;
+	var MAX_TRIES = 120;
+
+	function step() {
+		callOpStatus(opId).then(function(st) {
+			if (st && st.state === 'running') {
+				tries++;
+				if (tries > MAX_TRIES) {
+					done(new Error(_('Превышено время ожидания обновления.')));
+					return;
+				}
+				window.setTimeout(step, 500);
+				return;
+			}
+			if (st && st.state === 'failed') {
+				done(new Error(st.error || _('Обновление не выполнено.')));
+				return;
+			}
+			done(null);
+		}).catch(function(err) {
+			done(err || new Error(_('Не удалось получить состояние операции.')));
+		});
+	}
+
+	step();
 }
 
 function cell(text) {
@@ -103,6 +142,7 @@ return view.extend({
 		var restrictedInput = E('input', { 'type': 'checkbox' });
 		var reportArea = E('div', {});
 		var serversArea = E('div', {});
+		var updating = false;
 
 		function addSubscription() {
 			var name = nameInput.value.trim();
@@ -120,10 +160,37 @@ return view.extend({
 		}
 
 		function updateSubscription(id) {
+			if (updating)
+				return;
+			updating = true;
+			reportArea.replaceChildren(E('p', {}, _('Обновление подписки…')));
 			callUpdate(id).then(function(res) {
-				reportArea.replaceChildren(reportBox(res || {}));
-				ui.addNotification(null, E('p', {}, _('Подписка обновлена.')), 'info');
-			}).catch(notifyError);
+				if (!res || !res.op_id) {
+					updating = false;
+					notifyError(new Error(_('Операция обновления не создана.')));
+					return;
+				}
+				pollOperation(res.op_id, function(err) {
+					if (err) {
+						updating = false;
+						reportArea.replaceChildren(E('p', {}, errorText(err)));
+						notifyError(err);
+						return;
+					}
+					callReport(id).then(function(report) {
+						updating = false;
+						reportArea.replaceChildren(reportBox(report || {}));
+						ui.addNotification(null, E('p', {}, _('Подписка обновлена.')), 'info');
+						window.setTimeout(function() { window.location.reload(); }, 800);
+					}).catch(function(fetchErr) {
+						updating = false;
+						notifyError(fetchErr);
+					});
+				});
+			}).catch(function(err) {
+				updating = false;
+				notifyError(err);
+			});
 		}
 
 		function removeSubscription(id, name) {

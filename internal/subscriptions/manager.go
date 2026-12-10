@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -100,18 +101,35 @@ func New(opts Options) (*Manager, error) {
 	}, nil
 }
 
+// Redirect failures. The values carry no URL: a subscription URL may contain a
+// provider token in its path or query string.
+var (
+	errTooManyRedirects    = errors.New("too many redirects")
+	errUnsupportedRedirect = errors.New("unsupported redirect scheme")
+	errInsecureRedirect    = errors.New("insecure redirect refused")
+)
+
 func newHTTPClient(timeout time.Duration) *http.Client {
-	return &http.Client{
-		Timeout: timeout,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRedirects {
-				return fmt.Errorf("too many redirects")
-			}
-			if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
-				return fmt.Errorf("unsupported redirect scheme")
-			}
-			return nil
-		},
+	return &http.Client{Timeout: timeout, CheckRedirect: checkRedirect}
+}
+
+// checkRedirect applies the approved source policy to every redirect: only
+// http and https are followed, a chain is bounded, and an HTTPS source is never
+// downgraded to HTTP.
+func checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return errTooManyRedirects
+	}
+	switch req.URL.Scheme {
+	case "https":
+		return nil
+	case "http":
+		if len(via) > 0 && via[0].URL.Scheme == "https" {
+			return errInsecureRedirect
+		}
+		return nil
+	default:
+		return errUnsupportedRedirect
 	}
 }
 
@@ -119,16 +137,60 @@ func newHTTPClient(timeout time.Duration) *http.Client {
 func (*Manager) Name() string { return "subscriptions" }
 
 // Start keeps the cron entry consistent with the saved auto-update setting.
-// A cron error is reported and does not stop the daemon.
+// The persisted first-run anchor is reused, so a restart or a reboot neither
+// moves the schedule nor triggers an immediate update. A cron error is
+// reported and does not stop the daemon.
 func (m *Manager) Start(ctx context.Context) error {
 	cfg, err := m.fs.loadSettings()
 	if err != nil {
 		return nil
 	}
-	if err := m.syncCron(cfg.Subscription.Autoupdate); err != nil {
+	policy := cfg.Subscription.Autoupdate
+	if !policy.Enabled {
+		if err := m.syncCron(policy, time.Time{}); err != nil {
+			m.warn("subscription auto-update cron entry not synchronized", err)
+		}
+		return nil
+	}
+	anchor, err := m.ensureAnchor(policy)
+	if err != nil {
+		m.warn("subscription auto-update schedule not restored", err)
+		return nil
+	}
+	if err := m.syncCron(policy, anchor); err != nil {
 		m.warn("subscription auto-update cron entry not synchronized", err)
 	}
 	return nil
+}
+
+// anchorFrom reads the stored schedule anchor in the daemon's local time. crond
+// matches wall-clock fields, so the schedule must be derived in that zone; the
+// stored value itself is transport-neutral Unix milliseconds.
+func (m *Manager) anchorFrom(ms int64) time.Time {
+	if ms == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, ms*int64(time.Millisecond)).In(m.now().Location())
+}
+
+// ensureAnchor returns the persisted first-run anchor. An enabled policy without
+// an anchor (state written by an earlier build) is anchored one full interval
+// from now, so neither a restart nor a reboot can cause an earlier run.
+func (m *Manager) ensureAnchor(policy config.Autoupdate) (time.Time, error) {
+	doc, err := m.fs.loadSubscriptions()
+	if err != nil {
+		return time.Time{}, err
+	}
+	anchor := m.anchorFrom(doc.ScheduleAnchor)
+	if !anchor.IsZero() {
+		return anchor, nil
+	}
+	anchor = firstRun(m.now(), policy.IntervalHours)
+	doc.ScheduleAnchor = unixMilli(anchor)
+	if err := m.fs.saveSubscriptions(doc); err != nil {
+		return time.Time{}, err
+	}
+	return anchor, nil
 }
 
 // Stop implements core.Component. The manager owns no background work.
@@ -206,10 +268,9 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	if err != nil {
 		return Subscription{}, Report{}, err
 	}
-	next := append(existing, toStored(servers)...)
-	if err := m.fs.saveServers(next); err != nil {
-		return Subscription{}, Report{}, err
-	}
+	next := make([]storedServer, 0, len(existing)+len(servers))
+	next = append(next, existing...)
+	next = append(next, toStored(servers)...)
 
 	stored := storedSubscription{
 		ID:         subID,
@@ -224,9 +285,7 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 		Report:     toStoredReport(report),
 	}
 	doc.Subscriptions = append(doc.Subscriptions, stored)
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		// The server set must not exist without its subscription record.
-		_ = m.fs.saveServers(existing)
+	if err := m.publish("subscriptions.add", existing, next, doc); err != nil {
 		return Subscription{}, Report{}, err
 	}
 	m.logInfo("subscription imported", "id", subID, "accepted", report.Accepted, "rejected", report.Rejected)
@@ -255,6 +314,7 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 	if idx < 0 {
 		return Report{}, vmerrors.New(vmerrors.CodeNotFound, "subscriptions.update", "unknown subscription")
 	}
+	previousDoc := cloneSubscriptions(doc)
 	stored := doc.Subscriptions[idx]
 	previousServers, err := m.fs.loadServers()
 	if err != nil {
@@ -291,22 +351,26 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 		}
 	}
 	next := append(kept, toStored(servers)...)
-	if err := m.fs.saveServers(next); err != nil {
-		return Report{}, err
-	}
 
 	doc.Subscriptions[idx].State = StateOK
 	doc.Subscriptions[idx].LastError = ""
 	doc.Subscriptions[idx].UpdatedAt = unixMilli(now)
 	doc.Subscriptions[idx].Report = toStoredReport(report)
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		// Restore the previous server set so the two files stay consistent.
-		_ = m.fs.saveServers(previousServers)
+	if err := m.publish("subscriptions.update", previousServers, next, doc); err != nil {
 		return Report{}, err
 	}
 
+	// A successful replacement is reported only when the manual override was
+	// also persisted. A settings failure reverts both files, so the previous
+	// set and the previous reference remain usable.
 	if err := m.reconcileOverride(previousServers, servers, id); err != nil {
-		m.warn("manual override not reconciled after subscription update", err)
+		rbServers := m.fs.saveServers(previousServers)
+		rbSubs := m.fs.saveSubscriptions(previousDoc)
+		if rbServers != nil || rbSubs != nil {
+			return Report{}, inconsistent("subscriptions.update",
+				"servers.json and subscriptions.json", err, firstNonNil(rbServers, rbSubs))
+		}
+		return Report{}, err
 	}
 	m.logInfo("subscription updated", "id", id, "accepted", report.Accepted, "rejected", report.Rejected)
 	return report, nil
@@ -392,6 +456,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	docBefore := cloneSubscriptions(doc)
 	keptServers := make([]storedServer, 0, len(servers))
 	removedIDs := make(map[string]bool)
 	for _, s := range servers {
@@ -401,7 +466,8 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		}
 		keptServers = append(keptServers, s)
 	}
-	if err := m.fs.saveServers(keptServers); err != nil {
+	cfg, err := m.fs.loadSettings()
+	if err != nil {
 		return err
 	}
 	kept := append([]storedSubscription(nil), doc.Subscriptions[:idx]...)
@@ -410,17 +476,21 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		kept[i].Order = i + 1
 	}
 	doc.Subscriptions = kept
-	if err := m.fs.saveSubscriptions(doc); err != nil {
-		_ = m.fs.saveServers(servers)
+	if err := m.publish("subscriptions.remove", servers, keptServers, doc); err != nil {
 		return err
 	}
 
-	cfg, cfgErr := m.fs.loadSettings()
-	if cfgErr == nil && cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
+	if cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
 		cfg.SelectionMode = config.SelectionAuto
 		cfg.ManualServerID = nil
 		if err := m.fs.saveSettings(cfg); err != nil {
-			m.warn("manual override not reset after subscription removal", err)
+			rbServers := m.fs.saveServers(servers)
+			rbSubs := m.fs.saveSubscriptions(docBefore)
+			if rbServers != nil || rbSubs != nil {
+				return inconsistent("subscriptions.remove",
+					"servers.json and subscriptions.json", err, firstNonNil(rbServers, rbSubs))
+			}
+			return err
 		}
 	}
 	return nil
@@ -552,9 +622,16 @@ func (m *Manager) GetAutoUpdate(ctx context.Context) (AutoUpdate, error) {
 	}
 	interval := cfg.Subscription.Autoupdate.IntervalHours
 	last := timeFromMilli(doc.LastScheduledRun)
-	next := m.now().Add(time.Duration(interval) * time.Hour)
-	if !last.IsZero() {
-		next = last.Add(time.Duration(interval) * time.Hour)
+	// next_run is the next execution of the actual crontab entry, not an
+	// independent estimate.
+	var next time.Time
+	if cfg.Subscription.Autoupdate.Enabled {
+		anchor := m.anchorFrom(doc.ScheduleAnchor)
+		if anchor.IsZero() {
+			next = firstRun(m.now(), interval)
+		} else {
+			next = scheduleFor(anchor, interval).next(m.now())
+		}
 	}
 	return AutoUpdate{
 		Enabled:       cfg.Subscription.Autoupdate.Enabled,
@@ -586,17 +663,41 @@ func (m *Manager) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours
 				"interval_hours must be 6, 12 or 24")
 		}
 	}
-	previous := cfg.Subscription.Autoupdate
+	previousCfg := cfg
 	cfg.Subscription.Autoupdate.Enabled = enabled
 	if enabled {
 		cfg.Subscription.Autoupdate.IntervalHours = intervalHours
 	}
+	// The first scheduled run is one interval after the change and is anchored
+	// to the enable minute, so no run happens immediately (REQ-134).
+	var anchor time.Time
+	if enabled {
+		anchor = firstRun(m.now(), intervalHours)
+	}
+	doc, err := m.fs.loadSubscriptions()
+	if err != nil {
+		return err
+	}
+	previousAnchor := doc.ScheduleAnchor
+	doc.ScheduleAnchor = unixMilli(anchor)
+
 	if err := m.fs.saveSettings(cfg); err != nil {
 		return err
 	}
-	if err := m.syncCron(cfg.Subscription.Autoupdate); err != nil {
-		cfg.Subscription.Autoupdate = previous
-		_ = m.fs.saveSettings(cfg)
+	if err := m.fs.saveSubscriptions(doc); err != nil {
+		if rbErr := m.fs.saveSettings(previousCfg); rbErr != nil {
+			return inconsistent("subscriptions.set_autoupdate", "settings.json and subscriptions.json", err, rbErr)
+		}
+		return err
+	}
+	if err := m.syncCron(cfg.Subscription.Autoupdate, anchor); err != nil {
+		rbSettings := m.fs.saveSettings(previousCfg)
+		doc.ScheduleAnchor = previousAnchor
+		rbDoc := m.fs.saveSubscriptions(doc)
+		if rbSettings != nil || rbDoc != nil {
+			return inconsistent("subscriptions.set_autoupdate",
+				"settings.json, subscriptions.json and the crontab", err, firstNonNil(rbSettings, rbDoc))
+		}
 		return err
 	}
 	return nil
@@ -660,9 +761,20 @@ func (m *Manager) fetch(ctx context.Context, src Source) ([]byte, error) {
 	resp, err := m.client.Do(req)
 	if err != nil {
 		if ctx.Err() != nil || isTimeout(err) {
-			return nil, vmerrors.Wrap(vmerrors.CodeTimeout, "subscriptions.fetch", err)
+			return nil, vmerrors.New(vmerrors.CodeTimeout, "subscriptions.fetch", "download timed out")
 		}
-		return nil, vmerrors.Wrap(vmerrors.CodeValidation, "subscriptions.fetch", fmt.Errorf("download failed"))
+		switch {
+		case errors.Is(err, errInsecureRedirect):
+			return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch",
+				"an https subscription may not redirect to http")
+		case errors.Is(err, errTooManyRedirects):
+			return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "too many redirects")
+		case errors.Is(err, errUnsupportedRedirect):
+			return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "unsupported redirect scheme")
+		}
+		// The client error contains the complete URL, including any provider
+		// token, so it is never returned, wrapped or logged.
+		return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "download failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
@@ -671,7 +783,7 @@ func (m *Manager) fetch(ctx context.Context, src Source) ([]byte, error) {
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxFeedBytes+1))
 	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeValidation, "subscriptions.fetch", fmt.Errorf("response not readable"))
+		return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "response not readable")
 	}
 	if len(body) > maxFeedBytes {
 		return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "response is too large")
@@ -735,6 +847,49 @@ func (m *Manager) logInfo(msg string, kv ...any) {
 	if m.log != nil {
 		m.log.Info(msg, kv...)
 	}
+}
+
+// publish writes servers.json and then subscriptions.json. Storage replaces one
+// file atomically; it provides no multi-file transaction. The second failure
+// therefore restores the first file, and a failed restore is reported as an
+// explicit inconsistency instead of being ignored.
+func (m *Manager) publish(op string, prevServers, nextServers []storedServer, nextDoc storedSubscriptions) error {
+	if err := m.fs.saveServers(nextServers); err != nil {
+		return err
+	}
+	if err := m.fs.saveSubscriptions(nextDoc); err != nil {
+		if rbErr := m.fs.saveServers(prevServers); rbErr != nil {
+			return inconsistent(op, "servers.json and subscriptions.json", err, rbErr)
+		}
+		return err
+	}
+	return nil
+}
+
+// inconsistent reports a storage state that the compensating write could not
+// repair. It names the managed files so the state is diagnosable; no secret is
+// included.
+func inconsistent(op, files string, cause, rollback error) error {
+	return vmerrors.New(vmerrors.CodeStorage, op, fmt.Sprintf(
+		"%s are inconsistent after a failed write: %v; restoring the previous content failed: %v",
+		files, cause, rollback))
+}
+
+func firstNonNil(errs ...error) error {
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// cloneSubscriptions copies the document and its records so a rollback can
+// restore the exact previous content.
+func cloneSubscriptions(doc storedSubscriptions) storedSubscriptions {
+	out := doc
+	out.Subscriptions = append([]storedSubscription(nil), doc.Subscriptions...)
+	return out
 }
 
 func indexOf(list []storedSubscription, id string) int {

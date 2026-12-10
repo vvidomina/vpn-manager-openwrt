@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"encoding/json"
+	"os"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
@@ -12,9 +13,15 @@ import (
 // which is the only physical writer. Files with secrets use mode 0600.
 
 type storedSubscriptions struct {
-	SchemaVersion    int                  `json:"schema_version"`
-	Subscriptions    []storedSubscription `json:"subscriptions"`
-	LastScheduledRun int64                `json:"last_scheduled_run,omitempty"`
+	SchemaVersion int                  `json:"schema_version"`
+	Subscriptions []storedSubscription `json:"subscriptions"`
+	// LastScheduledRun records the last one-shot run of the cron entry.
+	LastScheduledRun int64 `json:"last_scheduled_run,omitempty"`
+	// ScheduleAnchor is the first scheduled run of the managed crontab entry.
+	// The entry repeats every interval from this instant, so the first run is
+	// never earlier than one full interval after auto-update was enabled or its
+	// interval changed (REQ-134). It is router local time, like crond.
+	ScheduleAnchor int64 `json:"schedule_anchor,omitempty"`
 }
 
 type storedSubscription struct {
@@ -71,9 +78,18 @@ type storedServer struct {
 	Encryption     string `json:"encryption,omitempty"`
 }
 
+// dataStore is the storage surface the manager requires. Production uses
+// *storage.Store, the only physical writer; tests wrap it to inject a failing
+// write and verify the compensating writes. The manager never writes a file
+// itself.
+type dataStore interface {
+	Read(name string) ([]byte, error)
+	WriteAtomic(name string, data []byte, perm os.FileMode) error
+}
+
 // fileStore is the persistent storage adapter. It holds no state of its own.
 type fileStore struct {
-	store *storage.Store
+	store dataStore
 }
 
 func (f *fileStore) loadSubscriptions() (storedSubscriptions, error) {

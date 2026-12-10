@@ -390,37 +390,73 @@ func TestReorder(t *testing.T) {
 	}
 }
 
+func readManagedSchedule(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read crontab: %v", err)
+	}
+	text := string(data)
+	if strings.Count(text, cronMarker) != 1 {
+		t.Fatalf("crontab must hold exactly one managed line: %q", text)
+	}
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, cronMarker) {
+			fields := strings.Fields(line)
+			if len(fields) < 5 {
+				t.Fatalf("managed line = %q", line)
+			}
+			return strings.Join(fields[:5], " ")
+		}
+	}
+	t.Fatalf("no managed line in %q", text)
+	return ""
+}
+
 func TestAutoUpdateCronLifecycle(t *testing.T) {
 	f := newFixture(t, nil)
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
-	data, err := os.ReadFile(f.cron)
+	anchor := firstRun(f.nowTime, 6)
+	if got, want := readManagedSchedule(t, f.cron), scheduleFor(anchor, 6).String(); got != want {
+		t.Fatalf("schedule = %q, want %q", got, want)
+	}
+	policy, err := f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {
-		t.Fatalf("read crontab: %v", err)
+		t.Fatalf("GetAutoUpdate: %v", err)
 	}
-	text := string(data)
-	if !strings.Contains(text, "15 */6 * * *") || !strings.Contains(text, cronMarker) || !strings.Contains(text, "-autoupdate") {
-		t.Fatalf("crontab = %q", text)
-	}
-	if strings.Count(text, cronMarker) != 1 {
-		t.Fatalf("crontab has duplicate managed lines: %q", text)
+	if !policy.NextRun.Equal(anchor) || !policy.NextRun.After(f.nowTime) {
+		t.Fatalf("next_run = %s, anchor = %s", policy.NextRun, anchor)
 	}
 
+	// Changing the interval re-anchors the first run from the change instant.
+	f.nowTime = f.nowTime.Add(17 * time.Minute)
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 12); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
-	data, _ = os.ReadFile(f.cron)
-	if strings.Count(string(data), cronMarker) != 1 || !strings.Contains(string(data), "15 */12 * * *") {
-		t.Fatalf("crontab after change = %q", string(data))
+	anchor12 := firstRun(f.nowTime, 12)
+	if got, want := readManagedSchedule(t, f.cron), scheduleFor(anchor12, 12).String(); got != want {
+		t.Fatalf("schedule after the change = %q, want %q", got, want)
+	}
+	policy, err = f.mgr.GetAutoUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("GetAutoUpdate: %v", err)
+	}
+	if !policy.NextRun.Equal(anchor12) {
+		t.Fatalf("next_run after the change = %s, want %s", policy.NextRun, anchor12)
 	}
 
 	if err := f.mgr.SetAutoUpdate(context.Background(), false, 12); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
-	data, _ = os.ReadFile(f.cron)
+	data, _ := os.ReadFile(f.cron)
 	if strings.Contains(string(data), cronMarker) {
 		t.Fatalf("disabled auto-update left a cron line: %q", string(data))
+	}
+	policy, _ = f.mgr.GetAutoUpdate(context.Background())
+	if !policy.NextRun.IsZero() {
+		t.Fatalf("a disabled policy reports next_run %s", policy.NextRun)
 	}
 
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 5); err == nil {
@@ -440,8 +476,8 @@ func TestAutoUpdateKeepsOtherCronLines(t *testing.T) {
 	if !strings.Contains(string(data), "/usr/bin/other") {
 		t.Fatalf("an unrelated cron line was removed: %q", string(data))
 	}
-	if !strings.Contains(string(data), "15 4 * * *") {
-		t.Fatalf("the 24-hour schedule is missing: %q", string(data))
+	if got, want := readManagedSchedule(t, f.cron), scheduleFor(firstRun(f.nowTime, 24), 24).String(); got != want {
+		t.Fatalf("the 24-hour schedule is missing: %q, want %q", got, want)
 	}
 }
 
@@ -454,8 +490,21 @@ func TestAutoUpdatePolicyAndFirstRun(t *testing.T) {
 	if policy.Enabled || policy.IntervalHours != 24 {
 		t.Fatalf("default policy = %+v", policy)
 	}
+	if !policy.NextRun.IsZero() {
+		t.Fatalf("a disabled policy must not publish a next run: %+v", policy)
+	}
+	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
+		t.Fatalf("SetAutoUpdate: %v", err)
+	}
+	policy, err = f.mgr.GetAutoUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("GetAutoUpdate: %v", err)
+	}
 	if !policy.NextRun.After(f.nowTime) {
 		t.Fatalf("the first run must be in the future: %+v", policy)
+	}
+	if got, want := policy.NextRun, firstRun(f.nowTime, 6); !got.Equal(want) {
+		t.Fatalf("first run = %s, want %s", got, want)
 	}
 }
 

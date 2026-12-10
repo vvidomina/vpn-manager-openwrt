@@ -69,22 +69,60 @@ func (s *Service) statusResult() map[string]any {
 }
 
 func (s *Service) operationResult(args map[string]any) (map[string]any, error) {
-	active := s.core.ActiveOperation()
 	id := strArg(args, "op_id")
 	if id == "" {
-		return map[string]any{"op_id": active, "state": operationState(active)}, nil
+		id = s.core.ActiveOperation()
 	}
-	if active != id {
-		return nil, vmerrors.New(vmerrors.CodeNotFound, "vpnmanager.operation.status", "unknown operation")
+	st, err := s.core.Operation(id)
+	if err != nil {
+		return nil, err
 	}
-	return map[string]any{"op_id": id, "state": "running"}, nil
+	out := map[string]any{
+		"op_id":    st.ID,
+		"type":     st.Type,
+		"phase":    st.Phase,
+		"state":    st.State,
+		"progress": int64(st.Progress),
+	}
+	if st.Error != "" {
+		out["error"] = st.Error
+	}
+	return out, nil
 }
 
-func operationState(active string) string {
-	if active == "" {
-		return "idle"
+// startUpdate runs one subscription update as the Core's single long
+// operation. The call returns at once; the work uses the daemon context, not
+// the request context, and the slot is always closed.
+func (s *Service) startUpdate(id, token string) (string, error) {
+	if s.core == nil {
+		return "", vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.subscriptions.update", "core is not available")
 	}
-	return "running"
+	opID, err := s.core.SubmitOperation("subscriptions.update", token)
+	if err != nil {
+		return "", err
+	}
+	ctx := s.baseCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_ = s.core.SetOperationProgress(opID, "download", 5)
+	go func() {
+		var opErr error
+		defer func() {
+			if r := recover(); r != nil {
+				opErr = vmerrors.New(vmerrors.CodeInternal, "vpnmanager.subscriptions.update",
+					"subscription update aborted by an internal error")
+			}
+			_ = s.core.FinishOperation(opID, opErr)
+		}()
+		_ = s.core.SetOperationProgress(opID, "parse", 50)
+		if _, updateErr := s.features.UpdateSubscription(ctx, id); updateErr != nil {
+			opErr = updateErr
+			return
+		}
+		_ = s.core.SetOperationProgress(opID, "persist", 90)
+	}()
+	return opID, nil
 }
 
 func (s *Service) subscriptionCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
@@ -117,15 +155,14 @@ func (s *Service) subscriptionCall(ctx context.Context, method string, args map[
 		if id == "" {
 			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.update", "id is required")
 		}
-		report, err := s.features.UpdateSubscription(ctx, id)
+		opID, err := s.startUpdate(id, strArg(args, "client_token"))
 		if err != nil {
 			return nil, err
 		}
-		// The update runs synchronously inside the call; the report is also
-		// available through subscriptions.report.
-		res := reportMap(report)
-		res["op_id"] = "update-" + id
-		return res, nil
+		// Long operation (document 12 section 1): the call returns op_id and
+		// the state is published by vpnmanager.operation.status. The final
+		// import report is read through vpnmanager.subscriptions.report.
+		return map[string]any{"op_id": opID}, nil
 
 	case "remove":
 		id := strArg(args, "id")

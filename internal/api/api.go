@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -21,13 +22,19 @@ const (
 	MethodOperation = "vpnmanager.operation"
 )
 
-// Core — минимальная зависимость API от ядра.
+// Core — минимальная зависимость API от ядра. Long operations use the single
+// operation slot of the Core; status is published through
+// vpnmanager.operation.status (document 12 sections 1 and 3.13).
 type Core interface {
 	Status() state.Snapshot
 	Ready() bool
 	ActiveOperation() string
 	Submit(op string) (string, error)
 	Complete(opID string) error
+	SubmitOperation(opType, token string) (string, error)
+	SetOperationProgress(opID, phase string, progress int) error
+	FinishOperation(opID string, opErr error) error
+	Operation(opID string) (core.OperationStatus, error)
 }
 
 // Request — запрос LuCI → демон.
@@ -87,7 +94,12 @@ type OperationResult struct {
 type Service struct {
 	core     Core
 	features Features
+	baseCtx  context.Context
 }
+
+// SetBaseContext sets the daemon-scoped context of background work. A long
+// operation must not inherit the request context, which ends with the reply.
+func (s *Service) SetBaseContext(ctx context.Context) { s.baseCtx = ctx }
 
 // New создаёт сервис API.
 func New(core Core) *Service {

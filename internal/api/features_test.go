@@ -149,15 +149,16 @@ func TestSubscriptionsReorder(t *testing.T) {
 	}
 }
 
-func TestSubscriptionsUpdateReturnsReport(t *testing.T) {
+func TestSubscriptionsUpdateWithoutCore(t *testing.T) {
 	f := &fakeFeatures{report: subscriptions.Report{Accepted: 3, Rejected: 0}}
 	svc := newFeatureService(f)
-	res, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "update", map[string]any{"id": "sub_1"})
-	if err != nil {
-		t.Fatalf("update: %v", err)
+	// A long operation needs the core operation slot; without a core the call
+	// must fail instead of pretending to start work.
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "update", map[string]any{"id": "sub_1"}); !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+		t.Fatalf("update without a core: %v", err)
 	}
-	if res["op_id"] != "update-sub_1" || res["accepted"] != int64(3) {
-		t.Fatalf("res = %+v", res)
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "update", map[string]any{}); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
+		t.Fatalf("update without an id: %v", err)
 	}
 }
 

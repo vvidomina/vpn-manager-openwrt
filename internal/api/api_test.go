@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -21,6 +22,14 @@ func (f *fakeCore) Ready() bool                      { return f.ready }
 func (f *fakeCore) ActiveOperation() string          { return f.active }
 func (f *fakeCore) Submit(op string) (string, error) { return "op-1", nil }
 func (f *fakeCore) Complete(id string) error         { return nil }
+
+func (f *fakeCore) SubmitOperation(string, string) (string, error) { return "op-1", nil }
+func (f *fakeCore) SetOperationProgress(string, string, int) error { return nil }
+func (f *fakeCore) FinishOperation(string, error) error            { return nil }
+
+func (f *fakeCore) Operation(string) (core.OperationStatus, error) {
+	return core.OperationStatus{ID: "op-1", Type: "subscriptions.update", State: core.OpCompleted}, nil
+}
 
 func fixedTime() time.Time { return time.Date(2026, 11, 28, 12, 0, 0, 0, time.UTC) }
 

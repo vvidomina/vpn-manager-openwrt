@@ -248,6 +248,9 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
+	// A long operation runs on the daemon context, not on the request context
+	// of the ubus call that started it.
+	svc.SetBaseContext(ctx)
 	if health, hErr := svc.Health(ctx); hErr == nil {
 		log.Debug("internal health ping", "ok", health.OK, "state", health.State, "ready", health.Ready)
 	}
