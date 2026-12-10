@@ -180,9 +180,20 @@ gate, but both must be closed before Release Candidate.
 
 ### Phase 3 — Subscription import and server registry
 
-**Status:** **Current implementation phase (Task 104).** The subscription-import
-and server-registry vertical slice is implemented on `work`; it awaits owner
-review and is not merged into `main`.
+**Status:** **Implemented and audit-corrected on `work` in Task 104; it awaits
+owner review and is not merged into `main`.** VLESS, VMess and Trojan parsing;
+URL and local-file input; validation, normalization and import reports; atomic
+`subscriptions.json` and `servers.json` persistence with compensating writes; U9
+server IDs and the exact override comparison; the real subscription and server
+ubus handlers; the LuCI import/list/detail/update/remove flow; and the standard
+`crond` auto-update are implemented. `subscriptions.update` is a long operation
+reported through `vpnmanager.operation.status`, and the managed cron entry is
+anchored to the enable minute plus one interval, so the first run is never
+immediate (REQ-134). The audit corrections are in `3631297` and `c159f33`.
+`go test ./...` and the race detector pass on Linux, the host tests run on
+Windows with the two documented platform exceptions, and the `aarch64` build is
+`Build-verified`. No target test was run, the LuCI screens were not opened in a
+browser, and `crond` presence on the device is not verified (W-15).
 
 **Purpose:** Turn user input into real, validated server records.
 

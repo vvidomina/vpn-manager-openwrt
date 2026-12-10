@@ -46,6 +46,13 @@ delivery, not a built artifact.
   configuration. The product path `procd → vpnmand → Component.Start() →
   ProcessManager.Start() → Xray` is `Target-verified` for the executed E-05
   scenarios (Task 103, `analysis/103`).
+- Subscription import and the server registry: VLESS, VMess and Trojan parsing,
+  URL and local-file input, normalization, accepted/rejected import reports,
+  per-file atomic persistence for `servers.json` and `subscriptions.json`, with
+  compensating handling and explicit storage errors for mixed or uncertain
+  outcomes, the subscription and server ubus handlers, and the LuCI
+  import/list/detail/update/remove flow.
+  Host and API tests pass; no target test was run.
 
 ### Planned, not implemented or not verified
 

@@ -67,6 +67,24 @@ No coding was performed.
 **Single writer:** Storage; modules do not write files directly.
 **Forbidden:** keeping the truth about state only in `/tmp`; treating `state.json` as proof that the VPN works.
 
+**Write outcomes (Task 104 storage correction).** A write has exactly three outcomes and Storage reports which one happened:
+
+| Outcome | Meaning |
+|---|---|
+| not published | the target file was not replaced; its previous content is intact |
+| published, durability unconfirmed | `rename` replaced the target file, but the directory `fsync` failed; the new content is readable and a crash can still lose the replacement |
+| published and directory synced | the target file was replaced and its durability is confirmed |
+
+A directory-sync failure after a successful `rename` is therefore never reported as an unchanged file. `WriteAtomic` returns it wrapped in a publication error that keeps `VM_ERR_STORAGE`; `WriteAtomicOutcome` returns the outcome directly. The per-file guarantee covers one file only: the new content is either fully visible or absent, never partial.
+
+**Multi-file updates (Task 104 correction).** Storage replaces one file atomically; it provides no multi-file transaction and is not described as one. A subscription change writes `servers.json` and then `subscriptions.json`, and inspects every outcome. `servers.json` is restored only when `subscriptions.json` did not reach its new document; a clean failure is reported only when that restore is confirmed durable. When both files reached their new content but a directory sync failed, the change remains visible and the operation returns `VM_ERR_STORAGE` naming the file whose durability is unconfirmed. When the files end up mixed or compensation cannot be confirmed, the operation returns `VM_ERR_STORAGE` and names the affected managed files.
+
+The manual-selection write in `settings.json` is reconciled against the server set actually present in `servers.json`: `Update` rebinds or clears the selection when a new set is published, and `Remove` clears it when the selected server was removed. This reconciliation is attempted even when publication reports a storage error.
+
+If writing `settings.json` fails before publication, the previous settings remain on disk. The operation attempts to compensate the changed data files and reports a clean rollback only when both restores are confirmed durable. If the new settings were published but directory sync failed, the operation reports `VM_ERR_STORAGE` without reverting the data files.
+
+If the settings write fails before publication and compensation succeeds, the previous settings remain intact and the previous server set is restored. If compensation cannot be confirmed, the operation reports the uncertain or mixed state. If the new server set remains published but the settings write failed before publication, the previous `manual_server_id` can temporarily refer to a server absent from the published set. The error is surfaced, but automatic repair on restart is not implemented. This is a documented residual failure mode, not a guarantee of cross-file consistency.
+
 ---
 
 ## 3. Internal server ID and manual override preservation
@@ -91,6 +109,8 @@ The manual selection is **preserved** while the selected server remains in the n
 7. Settings referring to a removed `srv_id` are rejected by validation.
 
 **Criterion:** an update with a different server order preserves the override; an update without the pinned server resets it to `auto`; no field stores a fingerprint for version comparison.
+
+**Implementation note (Task 104).** The rule is implemented in `internal/subscriptions`. A successful replacement derives every `srv_` identifier from a per-replacement generation value plus the normalized configuration, so the new set always has fresh IDs. The comparison uses exactly the fields of item 1, runs in memory during one update, and writes nothing to `servers.json`. `subscriptions.json` stores the subscription metadata, the last import report, `last_scheduled_run` and `schedule_anchor`; `servers.json` stores the normalized records and their credentials with mode `0600`. `schedule_anchor` is the first scheduled execution of the managed `crond` entry in Unix milliseconds and is read back in router local time (document 12 §3.4). It is scheduling state, not server identity: it stores no fingerprint and no history.
 
 ## 4. Schemas (abridged)
 

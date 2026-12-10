@@ -29,6 +29,26 @@ type Component interface {
 	Stop(ctx context.Context) error
 }
 
+// Operation states of a long operation (document 12 section 3.13). One
+// operation slot exists: the Core refuses a parallel operation and keeps the
+// last finished record for status queries.
+const (
+	OpRunning   = "running"
+	OpCompleted = "completed"
+	OpFailed    = "failed"
+)
+
+// OperationStatus is the published view of one long operation. Progress is a
+// percentage; Error is a secret-free message.
+type OperationStatus struct {
+	ID       string
+	Type     string
+	Phase    string
+	State    string
+	Progress int
+	Error    string
+}
+
 // Core — координатор жизненного цикла.
 type Core struct {
 	cfg        config.Config
@@ -45,7 +65,8 @@ type Core struct {
 	started    []Component
 	running    bool
 	ready      bool
-	activeOp   string
+	op         OperationStatus
+	opToken    string
 	opSeq      int
 }
 
@@ -324,49 +345,119 @@ func (c *Core) closeStarted(ctx context.Context) error {
 // Status возвращает копию текущего снимка состояния.
 func (c *Core) Status() state.Snapshot { return c.state.Snapshot() }
 
-// Submit ставит операцию в очередь. Параллельная операция запрещена.
-// При невалидной конфигурации и до готовности операции изменения отклоняются:
-// нормальные действия требуют корректной конфигурации.
-// На этапе 1 операция только регистрируется: сетевых действий нет.
+// Submit registers one operation without a client token. A parallel operation
+// is refused; the accepted operation is completed with Complete.
 func (c *Core) Submit(op string) (string, error) {
+	id, _, err := c.SubmitOperation(op, "")
+	return id, err
+}
+
+// SubmitOperation registers one long operation. A parallel operation is
+// refused. A repeat with the same non-empty client token while the operation
+// runs returns the running operation instead of creating a second one;
+// started is false in that case, so the caller does not start the work twice.
+func (c *Core) SubmitOperation(op, token string) (id string, started bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.running {
-		return "", vmerrors.New(vmerrors.CodeInvalidState, "core.submit", "ядро не запущено")
+		return "", false, vmerrors.New(vmerrors.CodeInvalidState, "core.submit", "ядро не запущено")
 	}
 	if !c.ready {
 		reason := "ядро не готово"
 		if c.cfgState == state.ConfigInvalid {
 			reason = "конфигурация невалидна: операции изменения недоступны"
 		}
-		return "", vmerrors.New(vmerrors.CodeInvalidState, "core.submit", reason)
+		return "", false, vmerrors.New(vmerrors.CodeInvalidState, "core.submit", reason)
 	}
-	if c.activeOp != "" {
-		return "", vmerrors.New(vmerrors.CodeBusy, "core.submit", "уже выполняется операция "+c.activeOp)
+	if c.op.State == OpRunning {
+		if token != "" && token == c.opToken && c.op.Type == op {
+			return c.op.ID, false, nil
+		}
+		return "", false, vmerrors.New(vmerrors.CodeBusy, "core.submit", "уже выполняется операция "+c.op.ID)
 	}
 	c.opSeq++
-	id := "op-" + itoa(c.opSeq)
-	c.activeOp = id
+	id = "op-" + itoa(c.opSeq)
+	c.op = OperationStatus{ID: id, Type: op, Phase: "queued", State: OpRunning}
+	c.opToken = token
 	c.log.Info("операция принята", "op_id", id, "operation", op)
-	return id, nil
+	return id, true, nil
 }
 
-// Complete снимает признак активной операции.
-func (c *Core) Complete(opID string) error {
+// SetOperationProgress publishes the current phase and percentage of a running
+// operation.
+func (c *Core) SetOperationProgress(opID, phase string, progress int) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.activeOp == "" || c.activeOp != opID {
-		return vmerrors.New(vmerrors.CodeNotFound, "core.complete", "неизвестная операция: "+opID)
+	if c.op.ID != opID || c.op.State != OpRunning {
+		return vmerrors.New(vmerrors.CodeNotFound, "core.progress", "неизвестная операция: "+opID)
 	}
-	c.activeOp = ""
+	if progress < 0 {
+		progress = 0
+	}
+	if progress > 100 {
+		progress = 100
+	}
+	if phase != "" {
+		c.op.Phase = phase
+	}
+	c.op.Progress = progress
 	return nil
 }
 
-// ActiveOperation возвращает идентификатор активной операции ("" — нет).
+// FinishOperation closes the operation slot. A failure keeps its secret-free
+// message in the published status. The record stays queryable; a new operation
+// replaces it.
+func (c *Core) FinishOperation(opID string, opErr error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.op.ID != opID || c.op.State != OpRunning {
+		return vmerrors.New(vmerrors.CodeNotFound, "core.complete", "неизвестная операция: "+opID)
+	}
+	c.opToken = ""
+	if opErr != nil {
+		c.op.State = OpFailed
+		c.op.Phase = "failed"
+		c.op.Error = opErr.Error()
+		c.log.Warn("операция завершилась с ошибкой", "op_id", opID, "error", opErr)
+		return nil
+	}
+	c.op.State = OpCompleted
+	c.op.Phase = "done"
+	c.op.Progress = 100
+	return nil
+}
+
+// Complete finishes a successful operation.
+func (c *Core) Complete(opID string) error {
+	return c.FinishOperation(opID, nil)
+}
+
+// ActiveOperation returns the running operation identifier ("" when idle).
 func (c *Core) ActiveOperation() string {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.activeOp
+	if c.op.State != OpRunning {
+		return ""
+	}
+	return c.op.ID
+}
+
+// Operation returns the status of the running or last finished operation. An
+// unknown identifier is VM_ERR_NOT_FOUND; without any operation the state is
+// "idle".
+func (c *Core) Operation(opID string) (OperationStatus, error) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if opID == "" {
+		if c.op.ID == "" {
+			return OperationStatus{State: "idle"}, nil
+		}
+		opID = c.op.ID
+	}
+	if c.op.ID != opID {
+		return OperationStatus{}, vmerrors.New(vmerrors.CodeNotFound, "core.operation", "неизвестная операция: "+opID)
+	}
+	return c.op, nil
 }
 
 func itoa(n int) string {

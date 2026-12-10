@@ -143,14 +143,53 @@ func TestWriteFailurePreservesPreviousFile(t *testing.T) {
 	}
 }
 
-// A failing directory fsync happens after the new content is published; the
-// error must still be reported instead of being ignored.
-func TestDirectorySyncErrorIsReported(t *testing.T) {
+// A failing directory fsync happens after the new content is published. The
+// outcome must say so, the new content must be readable, and the error must be
+// distinguishable from a failure before publication.
+func TestDirectorySyncErrorPublishesNewContent(t *testing.T) {
 	st := newStore(t)
+	if err := st.WriteAtomic("settings.json", []byte(`{"old":true}`), 0o600); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
 	st.ops.syncDir = func(string) error { return errors.New("directory fsync failed") }
-	err := st.WriteAtomic("settings.json", []byte(`{"ok":true}`), 0o600)
+
+	outcome, err := st.WriteAtomicOutcome("settings.json", []byte(`{"new":true}`), 0o600)
+	if outcome != WritePublishedUnconfirmed {
+		t.Fatalf("outcome = %d, expected WritePublishedUnconfirmed", outcome)
+	}
 	if !vmerrors.Is(err, vmerrors.CodeStorage) {
 		t.Fatalf("expected VM_ERR_STORAGE, got %v", err)
+	}
+	got, readErr := st.Read("settings.json")
+	if readErr != nil {
+		t.Fatalf("read: %v", readErr)
+	}
+	if string(got) != `{"new":true}` {
+		t.Fatalf("the published content is not readable: %q", got)
+	}
+	if left := tempFiles(t, st.Root()); len(left) != 0 {
+		t.Fatalf("temporary files left: %v", left)
+	}
+
+	wrapErr := st.WriteAtomic("settings.json", []byte(`{"third":true}`), 0o600)
+	if !IsPublished(wrapErr) {
+		t.Fatalf("WriteAtomic must report publication: %v", wrapErr)
+	}
+	if !vmerrors.Is(wrapErr, vmerrors.CodeStorage) {
+		t.Fatalf("the wrapped error must keep VM_ERR_STORAGE: %v", wrapErr)
+	}
+}
+
+// A failure before publication must not be reported as published.
+func TestFailureBeforePublicationIsNotPublished(t *testing.T) {
+	st := newStore(t)
+	st.ops.rename = func(string, string) error { return errors.New("rename failed") }
+	outcome, err := st.WriteAtomicOutcome("settings.json", []byte(`{"new":true}`), 0o600)
+	if outcome != WriteNotPublished {
+		t.Fatalf("outcome = %d, expected WriteNotPublished", outcome)
+	}
+	if err == nil || IsPublished(err) {
+		t.Fatalf("a pre-publication failure must not be reported as published: %v", err)
 	}
 }
 

@@ -52,6 +52,7 @@ type environment struct {
 	defaultsPath string
 	lockDir      string
 	logDir       string
+	crontabPath  string
 }
 
 func packageEnvironment() environment {
@@ -59,6 +60,7 @@ func packageEnvironment() environment {
 		defaultsPath: defaultDefaultsPath,
 		lockDir:      defaultLockDir,
 		logDir:       defaultLogDir,
+		crontabPath:  subscriptions.DefaultCrontabPath,
 	}
 }
 
@@ -82,6 +84,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	logLevel := fs.String("log-level", "info", "log level: debug|info|warn|error")
 	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "ubusd socket path; an empty value disables object registration")
 	xrayBinary := fs.String("xray-binary", xray.DefaultBinaryPath, "path to the Xray binary owned by the daemon")
+	autoupdate := fs.Bool("autoupdate", false, "run one scheduled subscription update and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -128,6 +131,45 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 	}
 
+	// Subscription import and the server registry use the persistent store as
+	// the only writer. Without persistent storage the diagnostic stub keeps
+	// every feature method unsupported.
+	var subComponent core.Component = subscriptions.NewStub()
+	var subFeatures api.Features
+	var subMgr *subscriptions.Manager
+	if persistent != nil {
+		mgr, mErr := subscriptions.New(subscriptions.Options{
+			Store:       persistent.Store,
+			Logger:      log,
+			CrontabPath: env.crontabPath,
+			LockPath:    filepath.Join(env.lockDir, "subscriptions.lock"),
+		})
+		if mErr != nil {
+			log.Error("subscription manager not created", "error", mErr)
+		} else {
+			subMgr = mgr
+			subComponent = mgr
+			subFeatures = mgr
+		}
+	}
+
+	// The scheduled entry point runs the same download code once and exits. It
+	// is started by the standard crond line, not by a project scheduler.
+	if *autoupdate {
+		if subMgr == nil {
+			fmt.Fprintln(stderr, "vpnmand: subscription storage is not available")
+			return 1
+		}
+		autoCtx, cancelAuto := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancelAuto()
+		if err := subMgr.AutoupdateAll(autoCtx); err != nil {
+			log.Error("scheduled subscription update failed", "error", err)
+			return 1
+		}
+		log.Info("scheduled subscription update finished")
+		return 0
+	}
+
 	// Runtime storage is separate and disposable. An unavailable runtime
 	// directory is never replaced by /var/lib or by the persistent root.
 	runtimeStore, runtimeErr := bootstrap.InitRuntime(*runtimeDir, env.lockDir, env.logDir)
@@ -171,7 +213,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	for _, comp := range []core.Component{
 		policy.NewStub(),
 		devices.NewStub(),
-		subscriptions.NewStub(),
+		subComponent,
 		profiles.NewStub(),
 		txn.NewStub(),
 		xray.NewComponent(xrayMgr),
@@ -205,6 +247,10 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		"state", string(c.Status().State), "ready", c.Ready())
 
 	svc := api.New(c)
+	svc.SetFeatures(subFeatures)
+	// A long operation runs on the daemon context, not on the request context
+	// of the ubus call that started it.
+	svc.SetBaseContext(ctx)
 	if health, hErr := svc.Health(ctx); hErr == nil {
 		log.Debug("internal health ping", "ok", health.OK, "state", health.State, "ready", health.Ready)
 	}
@@ -222,6 +268,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			return 1
 		}
 		srv.SetAuthorizer(ubus.NewSessionAuthorizer(srv))
+		srv.SetHandler(svc)
 		go func() {
 			defer close(ubusDone)
 			if runErr := srv.Run(ubusCtx); runErr != nil {

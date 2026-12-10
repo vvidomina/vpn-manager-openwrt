@@ -1,0 +1,396 @@
+package api
+
+import (
+	"context"
+	"time"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+)
+
+// Features is the subscription and server registry surface used by the ubus
+// handler. A nil value keeps every feature method unsupported.
+type Features interface {
+	ListSubscriptions(ctx context.Context) ([]subscriptions.Subscription, error)
+	AddSubscription(ctx context.Context, src subscriptions.Source, name string, restricted bool) (subscriptions.Subscription, subscriptions.Report, error)
+	UpdateSubscription(ctx context.Context, id string) (subscriptions.Report, error)
+	RemoveSubscription(ctx context.Context, id string) error
+	ReorderSubscriptions(ctx context.Context, ids []string) error
+	SubscriptionReport(ctx context.Context, id string) (subscriptions.Report, error)
+	Servers(ctx context.Context, subscriptionID string) ([]subscriptions.Server, error)
+	Server(ctx context.Context, id string) (subscriptions.Server, error)
+	GetAutoUpdate(ctx context.Context) (subscriptions.AutoUpdate, error)
+	SetAutoUpdate(ctx context.Context, enabled bool, intervalHours int) error
+}
+
+// SetFeatures registers the subscription and server implementation.
+func (s *Service) SetFeatures(f Features) { s.features = f }
+
+// Invoke executes one authorized ubus method. It is the single application
+// handler behind the transport dispatcher.
+func (s *Service) Invoke(ctx context.Context, object, method string, args map[string]any) (map[string]any, error) {
+	switch object {
+	case "vpnmanager":
+		switch method {
+		case "status":
+			if s.core == nil {
+				return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.status", "core is not available")
+			}
+			return s.statusResult(), nil
+		}
+	case "vpnmanager.operation":
+		switch method {
+		case "status":
+			if s.core == nil {
+				return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.operation.status", "core is not available")
+			}
+			return s.operationResult(args)
+		}
+	case "vpnmanager.subscriptions":
+		return s.subscriptionCall(ctx, method, args)
+	case "vpnmanager.servers":
+		return s.serverCall(ctx, method, args)
+	}
+	return nil, vmerrors.New(vmerrors.CodeUnsupported, object+"."+method,
+		"method is not implemented in this phase")
+}
+
+func (s *Service) statusResult() map[string]any {
+	snap := s.core.Status()
+	return map[string]any{
+		"api_version":  int64(1),
+		"state":        string(snap.State),
+		"reason":       snap.Reason,
+		"config":       string(snap.Config),
+		"config_error": snap.ConfigError,
+		"ready":        s.core.Ready(),
+		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
+	}
+}
+
+func (s *Service) operationResult(args map[string]any) (map[string]any, error) {
+	id := strArg(args, "op_id")
+	if id == "" {
+		id = s.core.ActiveOperation()
+	}
+	st, err := s.core.Operation(id)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"op_id":    st.ID,
+		"type":     st.Type,
+		"phase":    st.Phase,
+		"state":    st.State,
+		"progress": int64(st.Progress),
+	}
+	if st.Error != "" {
+		out["error"] = st.Error
+	}
+	return out, nil
+}
+
+// startUpdate runs one subscription update as the Core's single long
+// operation. The call returns at once; the work uses the daemon context, not
+// the request context, and the slot is always closed.
+func (s *Service) startUpdate(id, token string) (string, error) {
+	if s.core == nil {
+		return "", vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.subscriptions.update", "core is not available")
+	}
+	opID, started, err := s.core.SubmitOperation("subscriptions.update", token)
+	if err != nil {
+		return "", err
+	}
+	if !started {
+		// The same client token repeated a running request.
+		return opID, nil
+	}
+	ctx := s.baseCtx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	_ = s.core.SetOperationProgress(opID, "download", 5)
+	go func() {
+		var opErr error
+		defer func() {
+			if r := recover(); r != nil {
+				opErr = vmerrors.New(vmerrors.CodeInternal, "vpnmanager.subscriptions.update",
+					"subscription update aborted by an internal error")
+			}
+			_ = s.core.FinishOperation(opID, opErr)
+		}()
+		_ = s.core.SetOperationProgress(opID, "parse", 50)
+		if _, updateErr := s.features.UpdateSubscription(ctx, id); updateErr != nil {
+			opErr = updateErr
+			return
+		}
+		_ = s.core.SetOperationProgress(opID, "persist", 90)
+	}()
+	return opID, nil
+}
+
+func (s *Service) subscriptionCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	if s.features == nil {
+		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.subscriptions."+method,
+			"subscription storage is not available")
+	}
+	switch method {
+	case "list":
+		items, err := s.features.ListSubscriptions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]any, 0, len(items))
+		for _, item := range items {
+			out = append(out, subscriptionMap(item))
+		}
+		return map[string]any{"items": out}, nil
+
+	case "add":
+		src := subscriptions.Source{URL: strArg(args, "url"), File: strArg(args, "file")}
+		sub, report, err := s.features.AddSubscription(ctx, src, strArg(args, "name"), boolArg(args, "restricted"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": sub.ID, "report": reportMap(report)}, nil
+
+	case "update":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.update", "id is required")
+		}
+		opID, err := s.startUpdate(id, strArg(args, "client_token"))
+		if err != nil {
+			return nil, err
+		}
+		// Long operation (document 12 section 1): the call returns op_id and
+		// the state is published by vpnmanager.operation.status. The final
+		// import report is read through vpnmanager.subscriptions.report.
+		return map[string]any{"op_id": opID}, nil
+
+	case "remove":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.remove", "id is required")
+		}
+		if !boolArg(args, "confirm") {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.remove", "confirm is required")
+		}
+		if err := s.features.RemoveSubscription(ctx, id); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "reorder":
+		ids, err := stringList(args, "ids")
+		if err != nil {
+			return nil, err
+		}
+		if err := s.features.ReorderSubscriptions(ctx, ids); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "report":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.report", "id is required")
+		}
+		report, err := s.features.SubscriptionReport(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return reportMap(report), nil
+
+	case "get_autoupdate":
+		policy, err := s.features.GetAutoUpdate(ctx)
+		if err != nil {
+			return nil, err
+		}
+		res := map[string]any{
+			"enabled":        policy.Enabled,
+			"interval_hours": int64(policy.IntervalHours),
+		}
+		if !policy.LastRun.IsZero() {
+			res["last_run"] = policy.LastRun.UTC().Format(time.RFC3339)
+		}
+		if !policy.NextRun.IsZero() {
+			res["next_run"] = policy.NextRun.UTC().Format(time.RFC3339)
+		}
+		return res, nil
+
+	case "set_autoupdate":
+		enabled := boolArg(args, "enabled")
+		interval := int(intArg(args, "interval_hours"))
+		if enabled && interval == 0 {
+			interval = 24
+		}
+		if err := s.features.SetAutoUpdate(ctx, enabled, interval); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	}
+	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.subscriptions."+method,
+		"method is not implemented in this phase")
+}
+
+func (s *Service) serverCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	if s.features == nil {
+		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers."+method,
+			"subscription storage is not available")
+	}
+	switch method {
+	case "list":
+		all, err := s.features.Servers(ctx, strArg(args, "subscription_id"))
+		if err != nil {
+			return nil, err
+		}
+		offset := int(intArg(args, "offset"))
+		if offset < 0 {
+			offset = 0
+		}
+		limit := int(intArg(args, "limit"))
+		if limit <= 0 || limit > 1000 {
+			limit = 1000
+		}
+		if offset > len(all) {
+			offset = len(all)
+		}
+		end := offset + limit
+		if end > len(all) {
+			end = len(all)
+		}
+		items := make([]any, 0, end-offset)
+		for _, srv := range all[offset:end] {
+			items = append(items, serverMap(srv.View()))
+		}
+		return map[string]any{"total": int64(len(all)), "items": items}, nil
+
+	case "get":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.servers.get", "id is required")
+		}
+		srv, err := s.features.Server(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"server": serverMap(srv.View())}, nil
+	}
+	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers."+method,
+		"method is not implemented in this phase")
+}
+
+func subscriptionMap(s subscriptions.Subscription) map[string]any {
+	m := map[string]any{
+		"id":         s.ID,
+		"name":       s.Name,
+		"restricted": s.Restricted,
+		"state":      s.State,
+		"order":      int64(s.Order),
+		"servers":    int64(s.Servers),
+	}
+	if !s.UpdatedAt.IsZero() {
+		m["updated_at"] = s.UpdatedAt.UTC().Format(time.RFC3339)
+	}
+	if s.LastError != "" {
+		m["last_error"] = s.LastError
+	}
+	return m
+}
+
+// reportMap follows the approved report shape: accepted is a count, rejected
+// is the list of rejected entries, reasons is the flat reason list.
+func reportMap(r subscriptions.Report) map[string]any {
+	reasons := make([]any, 0, len(r.Reasons))
+	for _, reason := range r.Reasons {
+		reasons = append(reasons, reason)
+	}
+	rejected := make([]any, 0, len(r.Entries))
+	for _, entry := range r.Entries {
+		rejected = append(rejected, map[string]any{
+			"index":  int64(entry.Index),
+			"reason": entry.Reason,
+		})
+	}
+	return map[string]any{
+		"accepted": int64(r.Accepted),
+		"rejected": rejected,
+		"reasons":  reasons,
+	}
+}
+
+func serverMap(v subscriptions.ServerView) map[string]any {
+	m := map[string]any{
+		"id":              v.ID,
+		"subscription_id": v.SubscriptionID,
+		"protocol":        v.Protocol,
+		"host":            v.Host,
+		"port":            int64(v.Port),
+		"transport":       v.Transport,
+		"security":        v.Security,
+		"name":            v.Name,
+		"order":           int64(v.Order),
+		"enabled":         v.Enabled,
+		"restricted":      v.Restricted,
+		"has_credentials": v.HasCredentials,
+		"first_seen":      v.FirstSeen,
+		"last_seen":       v.LastSeen,
+	}
+	for key, value := range map[string]string{
+		"sni":          v.SNI,
+		"fingerprint":  v.Fingerprint,
+		"flow":         v.Flow,
+		"path":         v.Path,
+		"host_header":  v.HostHeader,
+		"service_name": v.ServiceName,
+		"alpn":         v.Alpn,
+	} {
+		if value != "" {
+			m[key] = value
+		}
+	}
+	return m
+}
+
+func strArg(args map[string]any, name string) string {
+	if v, ok := args[name].(string); ok {
+		return v
+	}
+	return ""
+}
+
+func boolArg(args map[string]any, name string) bool {
+	if v, ok := args[name].(bool); ok {
+		return v
+	}
+	return false
+}
+
+func intArg(args map[string]any, name string) int64 {
+	switch v := args[name].(type) {
+	case int64:
+		return v
+	case int:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
+}
+
+func stringList(args map[string]any, name string) ([]string, error) {
+	raw, ok := args[name].([]any)
+	if !ok {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.reorder", "ids must be an array")
+	}
+	out := make([]string, 0, len(raw))
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.reorder", "ids must contain strings")
+		}
+		out = append(out, s)
+	}
+	return out, nil
+}
