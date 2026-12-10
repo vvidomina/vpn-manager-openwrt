@@ -9,7 +9,7 @@ Detailed specifications are not duplicated here; follow the links.
 | Permanent branch | `main` |
 | Task 104 starting baseline | `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` (accepted Task 101/102 merge; `main` before the Task 104 merge) |
 | Current `main` | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/Task 104 merge; E-05 accepted) |
-| Task 104 implementation head | `c159f33f0b5da70f3b02df8c43ee3345623bf773` (Phase 3 audit corrections; `3631297` is the main correction commit and `ef60915` the earlier Phase 3 commit); this revision adds the documentation and report commit |
+| Task 104 implementation head | `a923a25a65c38e324bdebe29c6122d28e451bed8` (storage publication outcome; `c159f33` and `3631297` are the Phase 3 audit corrections and `ef60915` the earlier Phase 3 commit); this revision adds the documentation and report commit |
 | Working branch | `work` (the single active task branch, recreated from the updated `main` at the start of Task 104) |
 | Product stage | Phase 3 — subscription import and server registry implemented and audit-corrected on `work`, awaiting owner review; Phase 2 is accepted |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
@@ -71,9 +71,11 @@ written.
   and `servers.get` handlers; the LuCI import/list/detail/update/remove flow; and
   the standard `crond` auto-update with an anchored first run. `subscriptions.update`
   is a long operation reported through `operation.status`. The independent audit
-  corrections are in `3631297` and `c159f33`: anchored scheduling, the long-operation contract,
+  corrections are in `3631297`, `c159f33` and `a923a25`: anchored scheduling, the long-operation contract,
   redirect downgrade refusal with secret-free errors, and fail-closed two-file
-  persistence with the manual-override write. `go test ./...` and the race detector
+  persistence with the manual-override write. `a923a25` adds the explicit
+  storage write outcome, so a directory-sync failure after publication is
+  reported as unconfirmed durability instead of an unchanged file. `go test ./...` and the race detector
   pass on Linux, and the `aarch64` cross build is `Build-verified`. The target
   router was not touched, no target test ran, and the LuCI screens were not opened
   in a browser.

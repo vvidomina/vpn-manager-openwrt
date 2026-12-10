@@ -24,8 +24,8 @@ func (f *fakeCore) Submit(op string) (string, error) { return "op-1", nil }
 func (f *fakeCore) Complete(id string) error         { return nil }
 
 func (f *fakeCore) SubmitOperation(string, string) (string, bool, error) { return "op-1", true, nil }
-func (f *fakeCore) SetOperationProgress(string, string, int) error { return nil }
-func (f *fakeCore) FinishOperation(string, error) error            { return nil }
+func (f *fakeCore) SetOperationProgress(string, string, int) error       { return nil }
+func (f *fakeCore) FinishOperation(string, error) error                  { return nil }
 
 func (f *fakeCore) Operation(string) (core.OperationStatus, error) {
 	return core.OperationStatus{ID: "op-1", Type: "subscriptions.update", State: core.OpCompleted}, nil

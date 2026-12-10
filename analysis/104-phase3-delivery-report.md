@@ -21,6 +21,7 @@ Not merged into `main`. No target-router test was performed.
 | Phase 3 documentation commit | `dd0ff59`, corrections `4bd97be` |
 | Audit corrections (code and tests) | `36312978ba54ff097f6c66f7ae0316902d713d14` |
 | Audit follow-up (reused operation, deterministic test) | `c159f33f0b5da70f3b02df8c43ee3345623bf773` |
+| Storage publication correction | `a923a25a65c38e324bdebe29c6122d28e451bed8` |
 | Protected patch | `task77-documentation-corrections.patch`, SHA-256 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`, unchanged and untracked |
 
 No force operation, reset, rebase, amend, squash or branch deletion was used.
@@ -133,6 +134,40 @@ reported instead of hidden.
   exercised through a real `ubusd`/rpcd session. JavaScript syntax, JSON parsing
   and the handler/dispatcher tests are the only evidence.
 
+### 2.6 Storage publication ambiguity — resolved
+
+`Storage.writeAtomic` replaces the file with `rename` and only then syncs the
+directory. A failing directory sync therefore returned an error although the
+new content was already published, and the Subscription Manager treated that
+as an unchanged file. Storage now publishes the actual outcome:
+`WriteNotPublished`, `WritePublishedUnconfirmed` or `WritePublished`
+(`WriteAtomicOutcome`); `WriteAtomic` wraps the unconfirmed case in
+`PublishError`, which keeps `VM_ERR_STORAGE` and is detected by
+`storage.IsPublished`.
+
+The Subscription Manager inspects the outcome of every managed write:
+
+- `servers.json` not published: nothing changed and the original error is
+  returned;
+- both files published: the change stays and an unconfirmed directory sync is
+  reported as `VM_ERR_STORAGE` naming the file, never as a clean success;
+- `subscriptions.json` not published after `servers.json` was published: the
+  server set is restored, and a clean failure is reported only when that
+  restore is durable; otherwise the error names both files and states that
+  `servers.json` still holds the new set;
+- the manual selection in `settings.json`: a pre-publication failure reverts the
+  replaced files and their reference stays valid; a published-but-unsynced
+  selection is reported without a revert, because all files then describe the
+  new set;
+- `SetAutoUpdate` inspects the same outcomes for `settings.json`, the anchor in
+  `subscriptions.json` and the crontab, and reports an unconfirmed or
+  unrestorable state with the affected file names.
+
+The regression test `TestUpdateSubscriptionsSyncFailureIsNotRolledBack` fails
+against the previous implementation (`93a284b`), which restored
+`servers.json` while `subscriptions.json` already held the new document and
+returned an ordinary error.
+
 ## 3. Changed files in the audit corrections
 
 Code: `internal/core/core.go` (operation record and lifecycle),
@@ -149,9 +184,16 @@ Tests: `internal/core/operation_test.go`, `internal/api/operation_test.go`,
 UI: `luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js`
 (operation polling, loading and error state).
 
+Storage correction: `internal/storage/storage.go` (write outcomes,
+`PublishError`, corrected comments), `internal/storage/storage_test.go`
+(post-publication and pre-publication outcome tests),
+`internal/subscriptions/{store,manager}.go` (outcome-aware writes),
+`internal/subscriptions/{persist,persist_sync}_test.go` (fault injection before
+and after publication).
+
 Documentation: `analysis/12-stage2-ubus-api.md` (update contract, schedule),
-`analysis/13-stage2-data-models.md` (multi-file recovery, `schedule_anchor`),
-`analysis/17-requirements-matrix.md` (REQ-134 evidence),
+`analysis/13-stage2-data-models.md` (write outcomes, multi-file recovery,
+`schedule_anchor`), `analysis/17-requirements-matrix.md` (REQ-134 evidence),
 `analysis/23-test-plan.md` (T-13), `analysis/52-runtime-integration-plan.md`
 (§9.3 row), `analysis/00-README.md`, `ROADMAP.md`, this report.
 
@@ -172,16 +214,27 @@ Windows host (this workspace), final code head `c159f33`:
   `luci/menu.d/luci-app-vpnmanager.json` — pass.
 - `node --check` of both LuCI views, wrapped in a function body — pass.
 
-Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `c159f33`:
+Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `a923a25`:
 
 - `go vet ./...` — pass.
 - `go test ./...` — every package passes.
-- `go test -race ./internal/subscriptions ./internal/api ./internal/ubus
-  ./internal/core ./cmd/vpnmand` — pass.
+- `go test -race ./internal/storage ./internal/subscriptions ./internal/api
+  ./internal/core ./internal/ubus` — pass.
 - `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath
   -buildvcs=false -ldflags "-s -w" ./cmd/vpnmand` — pass;
   `ELF 64-bit LSB executable, ARM aarch64, statically linked, stripped`,
-  SHA-256 `14080f0f901afa423c798e14eaac368a79f724e1fda31676fd8297638ce92b31`.
+  6 815 904 bytes, SHA-256
+  `9e1556c45b3f3ad78ac2e9a4fe2a071c39539d676e93b028ea20ef4792c5a8f9`.
+  The earlier revision of this report recorded the `c159f33` build
+  (`14080f0f…`, 6 750 368 bytes); that artifact is superseded by this one.
+
+Regression evidence: the same post-publication failure, injected into the
+tree of `93a284b`, leaves `subscriptions.json` with the new document and
+restores `servers.json` to the previous two records; the assertion
+`len(after) == 1` fails with
+`REGRESSION: the server set was rolled back to 2 records although
+subscriptions.json holds the new document`. The current tree keeps the
+published pair and reports the unconfirmed durability.
 
 New focused tests:
 
@@ -204,7 +257,16 @@ New focused tests:
 - persistence: first-write failure, second-write failure with restore, restore
   failure reported as inconsistent, override write failure reverting update and
   removal, servers write failure during removal, crontab failure, and the
-  resulting files and settings after each failure.
+  resulting files and settings after each failure;
+- storage publication outcomes: a directory-sync failure after `rename` reports
+  `WritePublishedUnconfirmed`, keeps the new content readable, wraps in
+  `PublishError` with `VM_ERR_STORAGE`, and a pre-publication failure is not
+  reported as published;
+- post-publication sync failure in `servers.json`, in `subscriptions.json`, in
+  `settings.json` during a manual-selection update, and in `settings.json`
+  during `set_autoupdate`, plus a compensation that fails after publication.
+  Each test asserts the returned code, the affected file names in the
+  diagnostic, and the actual contents of both managed files afterwards.
 
 Reused Task 104 evidence, not re-executed for unchanged behaviour: protocol and
 parameter parsing, normalization, report shape, U9 ID assignment and override
@@ -226,7 +288,11 @@ tests. They were re-run as part of `go test ./...` but are not new tests.
    setting is saved again; this is not compensated automatically.
 5. A crash between the two file writes can leave the earlier file published.
    The per-file contract cannot prevent that; normal failures are compensated
-   and reported.
+   and a state that cannot be repaired is reported with the affected files.
+   A directory sync that fails after publication cannot be retried by the
+   manager without a new write; the change is reported as stored but not
+   durable, and a later power loss can still lose it. `crond`/reboot recovery
+   of that condition is not implemented.
 6. The update operation runs in the daemon process and is cancelled by daemon
    shutdown; `operation.cancel` is not implemented for it.
 7. Concurrency between the daemon and the one-shot `crond` process is covered by
@@ -243,13 +309,14 @@ Performed on the final diff of `work`. Findings and disposition:
 | A-2 | Major | The schedule anchor was stored and read back in UTC, so `next_run` was derived from different wall-clock hours than the crontab entry. | Fixed in `3631297`: the anchor is read in the daemon's local time, which is what `crond` matches. |
 | A-3 | Major | The transport-error test used a fixed port and waited for the 20 s client timeout on Linux. | Fixed in `c159f33`: a closed loopback listener gives a refused connection. |
 | A-4 | Minor | A fixed rotation cannot express the first-run rule exactly; the first run is at most one minute early. | Accepted and documented in §2.1 and document 12 §3.4; no project scheduler introduced. |
+| A-5 | Major | `WriteAtomic` returned an error after `rename` had already published the file, and the manager treated it as an unchanged file: `publish` could return a clean failure while the two files were mixed, and a later compensation could restore one file over an already published pair. | Fixed: explicit `WriteOutcome` and `PublishError`, outcome-aware `publish`, settings, update and remove paths, with before/after-publication fault tests. See §2.6. |
 
 Audit checks: REQ-134 timing against the produced entry; the long-operation
 contract and `operation.status`; redirect downgrade and secret-free errors;
-persistence under injected write and rollback failures; manual override validity
-after update and removal; LuCI behaviour against the actual API fields; and the
-absence of U9-excluded features or new parallel subsystems. No Critical or Major
-finding remains.
+persistence under injected write and rollback failures, before and after
+publication; manual override validity after update and removal; LuCI behaviour
+against the actual API fields; and the absence of U9-excluded features or new
+parallel subsystems. No Critical or Major finding remains.
 
 ## 7. Acceptance criteria
 
@@ -260,7 +327,7 @@ finding remains.
 | 3. Useful rejection reasons without secrets | Implemented, host-tested |
 | 4. U9 server IDs and override handling | Implemented, host-tested |
 | 5. Successful non-empty updates replace data atomically | Implemented, host-tested |
-| 6. Every failure path preserves the previous set or reports inconsistency | Implemented, failure-injection tested |
+| 6. Every failure path preserves the previous set or reports the uncertain state | Implemented, failure-injection tested before and after publication |
 | 7. Real handlers match the registry | Implemented, handler-tested |
 | 8. LuCI flows use real API data | Implemented, not run in a browser |
 | 9. Auto-update follows REQ-134 with standard `crond` | Implemented, schedule tested; device check open (W-15) |

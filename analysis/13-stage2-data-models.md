@@ -67,7 +67,17 @@ No coding was performed.
 **Single writer:** Storage; modules do not write files directly.
 **Forbidden:** keeping the truth about state only in `/tmp`; treating `state.json` as proof that the VPN works.
 
-**Multi-file updates (Task 104 audit correction).** Storage replaces one file atomically; it provides no multi-file transaction and is not described as one. A subscription change writes `servers.json` and then `subscriptions.json`, and restores `servers.json` when the second write fails. A failed compensation is never ignored: the operation returns `VM_ERR_STORAGE` and names the inconsistent managed files, so the state is diagnosable. The manual-override write in `settings.json` is part of the same operation: if it cannot be persisted, the replacement or the removal is reverted, and settings never keep a `manual_server_id` that is absent from the current set. On any error the previous server set stays usable and the previous subscription metadata is restored.
+**Write outcomes (Task 104 storage correction).** A write has exactly three outcomes and Storage reports which one happened:
+
+| Outcome | Meaning |
+|---|---|
+| not published | the target file was not replaced; its previous content is intact |
+| published, durability unconfirmed | `rename` replaced the target file, but the directory `fsync` failed; the new content is readable and a crash can still lose the replacement |
+| published and directory synced | the target file was replaced and its durability is confirmed |
+
+A directory-sync failure after a successful `rename` is therefore never reported as an unchanged file. `WriteAtomic` returns it wrapped in a publication error that keeps `VM_ERR_STORAGE`; `WriteAtomicOutcome` returns the outcome directly. The per-file guarantee covers one file only: the new content is either fully visible or absent, never partial.
+
+**Multi-file updates (Task 104 correction).** Storage replaces one file atomically; it provides no multi-file transaction and is not described as one. A subscription change writes `servers.json` and then `subscriptions.json`, and inspects every outcome. `servers.json` is restored only when `subscriptions.json` did not reach its new document, and the operation reports a clean failure only when that restore is confirmed durable. When both files reached their new content but a directory sync failed, the change stays in place and the operation returns `VM_ERR_STORAGE` naming the file whose durability is unconfirmed; it does not claim a clean result. When the files end up mixed or a compensation cannot be confirmed, the operation returns `VM_ERR_STORAGE` and names every affected managed file. The manual-override write in `settings.json` is part of the same operation: a pre-publication failure reverts the replaced files, a published-but-unsynced override is reported without a revert because all files then describe the new set, and settings never keep a `manual_server_id` that is absent from the current set.
 
 ---
 
