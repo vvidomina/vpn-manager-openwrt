@@ -1,7 +1,6 @@
 package xray
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
