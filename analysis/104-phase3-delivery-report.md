@@ -26,7 +26,7 @@ No target-router test was performed.
 | Final Phase 3 code/test head | `33edbc8ab473dae8b3118f737e45dd74963d2219` |
 | Final pre-merge documentation commit | `c6da67521b15c85653d72368332a7cbcc9b41dff` |
 | Merge into `main` (`--no-ff`) | `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c` |
-| Post-merge metadata commit | the documentation-only commit on `main` that carries this revision (see `git log --oneline -1 main`) |
+| Post-merge metadata commit | `b0af12e06539d38d0e60086fd912902e1cb1464b`; this value is filled in by the following one-line documentation commit, because a commit cannot contain its own SHA |
 | Protected patch | `task77-documentation-corrections.patch`, SHA-256 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`, unchanged and untracked |
 
 No force operation, reset, rebase, amend, squash or branch deletion was used.

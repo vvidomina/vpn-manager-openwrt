@@ -8,7 +8,7 @@ Detailed specifications are not duplicated here; follow the links.
 | Date of this revision | 2026-12-10 (Task 104, Phase 3 accepted and merged) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
-| Current `main` | `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c` (Phase 3 merge `--no-ff` from `work`), plus the post-merge metadata commit on top |
+| Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
 | Working branch | `work` was fast-forwarded to the updated `main` after the merge; it was not deleted |
 | Product stage | Phase 3 accepted and merged; Phase 4 is the next implementation phase. Phase 2 is accepted. |
