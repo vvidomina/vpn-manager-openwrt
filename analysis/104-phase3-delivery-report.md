@@ -1,10 +1,13 @@
 # Task 104 — Phase 3 delivery: subscription import and server registry
 
-Date: 2026-12-09.
-Base: `main` `4f175bb8150b3b9d32d8c7e2c9586394e42cc98d` before the task.
-Branch: `work`, recreated from the accepted merge.
-Status: implemented and host-verified; awaiting owner review. Not merged into
-`main`. No target-router test was performed.
+Date: 2026-12-10.
+Base: `main` `bd3e234fab3ff1f13c769715701a758dac280164` (accepted Task 103/E-05
+merge), the baseline of this Phase 3 task. The earlier revision of this report
+named `4f175bb`, which was the `main` head *before* the Task 103 merge; that value
+was wrong for the Phase 3 baseline and is corrected here.
+Branch: `work`, created from `bd3e234`.
+Status: implemented, audit-corrected and host-verified; awaiting owner review.
+Not merged into `main`. No target-router test was performed.
 
 ## 1. Git handover
 
@@ -15,195 +18,240 @@ Status: implemented and host-verified; awaiting owner review. Not merged into
 | Old `work` moved and deleted | local `git branch -d`, remote `git push origin --delete` |
 | New `work` created from `main` | `bd3e234` |
 | Phase 3 implementation commit | `ef60915a329ffd906840b0aa008d1de8608528b1` |
+| Phase 3 documentation commit | `dd0ff59`, corrections `4bd97be` |
+| Audit corrections (code and tests) | `36312978ba54ff097f6c66f7ae0316902d713d14` |
+| Audit follow-up (reused operation, deterministic test) | `c159f33f0b5da70f3b02df8c43ee3345623bf773` |
 | Protected patch | `task77-documentation-corrections.patch`, SHA-256 `a8ca9457a3ec6ceb9c20d86f85c203bdc49a4af34dc7c1babddd290b20feed6d`, unchanged and untracked |
 
-No force operation, reset, rebase, amend or squash was used. `main` was not
-modified after the accepted merge.
+No force operation, reset, rebase, amend, squash or branch deletion was used.
+`main` is untouched by these corrections.
 
-## 2. What was implemented
+## 2. Audit findings and disposition
 
-### 2.1 Parsing and validation
+The findings of the independent review of the Phase 3 implementation are resolved
+in `work` as described below.
 
-`internal/subscriptions/parse.go` parses the approved v1 protocols only:
+### 2.1 Auto-update schedule (REQ-134) — resolved
 
-- `vless://` with `tcp|ws|grpc|xhttp` and `none|tls|reality`;
-- `vmess://` (base64 JSON) with `tcp|ws|grpc` and `none|tls`;
-- `trojan://` with `tcp|ws|grpc` and `tls`; `none` is refused for `ws`/`grpc`.
+The fixed calendar expressions were removed. The single marked line in
+`/etc/crontabs/root` is now anchored:
 
-Every share link is validated before it becomes a record:
+- the first scheduled execution is the enable minute plus one interval;
+- the minute field is that minute and the hour field is the anchor hour plus
+  each interval step, taken modulo 24;
+- after that, `crond` repeats the selected interval with no guard process, no
+  retry loop and no second scheduler;
+- the anchor is stored in `subscriptions.json` (`schedule_anchor`), so a daemon
+  restart or a reboot reuses it: the entry is not rewritten to a new phase and
+  no immediate run appears;
+- `get_autoupdate.next_run` is the next execution of that same schedule, read in
+  router local time; a disabled policy publishes no `next_run`;
+- changing the interval re-anchors the first run from the change instant;
+- disabling removes the marked line and clears the anchor; every other crontab
+  line is preserved.
 
-- a VLESS/VMess `id` must be a UUID; a Trojan password is required;
-- the port must be 1–65535, with 443 substituted when absent;
-- the host is lower-cased, a trailing dot is removed and labels are validated;
-- unknown query parameters and unknown schemes are rejected instead of ignored;
-- the approved combinations are enforced: REALITY only for VLESS and only with
-  `tcp` or `xhttp`; `xtls-rprx-vision` only with `tcp` plus `tls`/`reality`;
-  `grpc` requires `serviceName`; `xhttp` accepts only the `auto` mode;
-  VMess `alterId` must be 0 and its cipher must be in the approved set;
-- `ws`/`xhttp` paths must start with `/` and are length-bounded; ALPN and the
-  fingerprint are sanitized.
+The previous schedule could run almost immediately after enabling, because a
+fixed rotation always has an occurrence inside the waiting window. Anchoring the
+rotation to the enable minute removes that occurrence. `crond` matches whole
+minutes only, so the first run can be up to 59 seconds earlier than the exact
+interval; it cannot be earlier than the anchor minute. This is a platform
+limitation of `crond`, not a project scheduler.
 
-A whole-body base64 feed is decoded first (standard, URL-safe, padded and
-unpadded). Plain text feeds and comments are supported. The feed is bounded to
-1 MiB and 512 server records (document 13 §6).
+### 2.2 `subscriptions.update` as a long operation — resolved
 
-### 2.2 Import report
+`update` now follows document 12 §1: it returns `{op_id}` and publishes
+`type`, `phase`, `state`, `progress` and `error` through
+`vpnmanager.operation.status`. The work runs on the daemon context, not on the
+request context. The existing Core operation slot is reused; no parallel
+operation manager or worker framework was added.
 
-`Report` carries the accepted and rejected counts, one reason per rejected entry
-with its 1-based feed position, and no secrets. Reasons are short tokens such as
-`unsupported scheme: ss`, `vless: id is not a UUID` or
-`vless: reality supports only tcp or xhttp`. A feed with zero usable entries
-creates nothing and returns `VM_ERR_VALIDATION`.
+- duplicates: a second `update` while one runs is refused with `VM_ERR_BUSY`;
+- idempotency: a repeat with the same `client_token` returns the running
+  `op_id` and does not start a second run;
+- the slot is closed on success, on a subscription error, and on a panic, so no
+  operation stays active permanently;
+- the subscription lock, the failure semantics and the atomic replacement are
+  unchanged, and the final report is read through `subscriptions.report`;
+- the LuCI page polls `operation.status` with a bounded wait and reads the
+  report after completion.
 
-### 2.3 Persistence and failure safety
+`operation.cancel` remains unimplemented for this operation (it returns
+`VM_ERR_UNSUPPORTED`, as for the other unregistered handlers). Cancellation of a
+running subscription update is therefore not offered; the operation always
+finishes or fails and releases the lock and the slot.
 
-- `subscriptions.json` and `servers.json` are written only through
-  `internal/storage` (temporary file, `fsync`, rename, directory `fsync`), mode
-  `0600`, inside `/etc/vpnmanager`.
-- A successful, non-empty update replaces that subscription's server set in one
-  atomic write of `servers.json`; the subscription metadata and report follow.
-  If the second write fails, the previous server set is restored.
-- On download error, HTTP error, timeout, oversized body, parse failure or zero
-  usable servers, `servers.json` is not touched; only the subscription state
-  becomes `failed` with a short reason. The state model of document 13 §5.1 is
-  used, and `failed` never removes servers.
-- The subscription URL, file path, UUIDs, passwords and keys never leave the
-  protected files. The API returns `has_credentials` only.
+### 2.3 Redirects and secret exposure — resolved
 
-### 2.4 Server IDs and manual override
+- an HTTPS subscription is never downgraded to HTTP by a redirect;
+- only `http` and `https` are followed, the chain is bounded to three redirects,
+  and the source policy is not broadened;
+- client errors are no longer wrapped into returned errors: `url.Error` contains
+  the complete URL, including a provider token in the path or query string;
+- returned errors are built from static texts (`download failed`,
+  `download timed out`, `http status N`, `too many redirects`,
+  `an https subscription may not redirect to http`), so a URL, query token or
+  credential cannot reach the API, the import report, the stored `last_error` or
+  the UI;
+- no log statement records the source URL or the provider credentials.
 
-- `srv_id` is scoped to the current saved set. `AssignIDs` derives fresh IDs on
-  every successful replacement from a per-replacement generation value plus the
-  normalized connection configuration; no state is kept between versions.
-- The manual override is preserved only by an exact comparison of the fields of
-  document 13 §3.1, in memory, during the current update. A match rebinds
-  `manual_server_id` to the new `srv_id`; no match sets `selection_mode=auto` and
-  clears the reference. Removing a subscription also resets an override that
-  pointed into the removed set.
-- No `identity_fields`, `credential_fingerprint`, health state, failure counter or
-  `last_working_server` exists.
+### 2.4 Persistence and rollback — resolved
 
-### 2.5 API and ACL
+Storage still replaces one file atomically; the files are not described as a
+transaction. Every multi-file mutation is now explicit about the failure path:
 
-`internal/api/features.go` implements the real methods of the registry:
+- `Add`, `Update` and `Remove` write `servers.json` and then
+  `subscriptions.json` through one helper that restores `servers.json` when the
+  second write fails;
+- a failed restore is not ignored: the operation returns `VM_ERR_STORAGE` with
+  the names of the inconsistent managed files, so the state is diagnosable;
+- the manual-override write in `settings.json` is part of the operation: if it
+  cannot be persisted, the replacement or the removal is reverted and the
+  operation fails, so settings never keep a `manual_server_id` that is missing
+  from the current set;
+- `Remove` reads settings before it changes any file;
+- `SetAutoUpdate` writes settings, the anchor and the crontab entry and reverts
+  both documents when a later step fails;
+- U9 identity is unchanged: fresh IDs per successful replacement, exact
+  in-memory comparison only, no fingerprint or identity history.
 
-| Object | Methods |
-|---|---|
-| `vpnmanager` | `status` |
-| `vpnmanager.operation` | `status` |
-| `vpnmanager.subscriptions` | `list`, `add`, `update`, `remove`, `reorder`, `report`, `get_autoupdate`, `set_autoupdate` |
-| `vpnmanager.servers` | `list`, `get` |
+Per-file atomicity means one file is always old or new, never partial. A crash
+between the two writes can still leave the earlier file published; this is the
+documented limit of the per-file contract and the reason the compensation is
+reported instead of hidden.
 
-Other registered methods still answer `VM_ERR_UNSUPPORTED`; the registry, the
-request/response field names and the ACL groups are unchanged. Errors use the
-`VM_ERR_*` codes from document 12 §1. The ubus dispatcher now calls the
-application handler after authorization; without a handler it keeps the
-unsupported response. The rpcd ACL and SID-only identity are unchanged.
+### 2.5 API and UI — verified within the available environment
 
-`subscriptions.update` runs synchronously and returns the completed `op_id` plus
-the report. This implementation note is recorded in document 12 §3.4.
+- the registered methods of the Phase 3 scope are exactly the implemented ones;
+  methods of later phases still answer `VM_ERR_UNSUPPORTED` explicitly;
+- request and response fields match document 12 §3.3, §3.4 and §3.13;
+- the ACL and the SID-only authorization are unchanged, and no UCI permission
+  was added;
+- the subscription page uses only `vpnmanager.subscriptions.*`,
+  `vpnmanager.servers.*` and `vpnmanager.operation.*`; it shows loading and
+  error states and renders no secret (URL, UUID, password);
+- the pages were **not** opened in a browser, not served by uhttpd and not
+  exercised through a real `ubusd`/rpcd session. JavaScript syntax, JSON parsing
+  and the handler/dispatcher tests are the only evidence.
 
-`servers.list` returns the public server view without secrets and without any
-availability field; availability belongs to the Xray Observatory.
+## 3. Changed files in the audit corrections
 
-### 2.6 LuCI
+Code: `internal/core/core.go` (operation record and lifecycle),
+`internal/api/{api,features}.go` (core surface, long operation, status mapping),
+`internal/api/api_test.go`, `internal/subscriptions/{manager,cron,store}.go`
+(anchored schedule, redirect policy, secret-free errors, publish/compensation),
+`cmd/vpnmand/main.go` (daemon context for background work),
+`internal/subscriptions/manager_test.go` (schedule assertions).
 
-- `view/vpnmanager/subscriptions.js`: add by URL or local file, list state and
-  last error, per-subscription update, report, server list, confirmed remove, and
-  the auto-update toggle with 6/12/24 hours. The schedule itself is not shown.
-- `view/vpnmanager/server.js`: server detail with approved display fields only;
-  credentials are shown as `сохранены` or `нет`.
-- `menu.d/luci-app-vpnmanager.json`: a Subscriptions entry. The ACL file already
-  contained the required read and control methods.
+Tests: `internal/core/operation_test.go`, `internal/api/operation_test.go`,
+`internal/subscriptions/{schedule,fetch,persist}_test.go`,
+`internal/subscriptions/manager_test.go`.
 
-The pages use only `vpnmanager.subscriptions.*` and `vpnmanager.servers.*`; they
-have no UCI and no filesystem access.
+UI: `luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js`
+(operation polling, loading and error state).
 
-### 2.7 Auto-update
-
-- The policy is stored in `settings.json` (`subscription.autoupdate`), disabled by
-  default, intervals 6/12/24, default 24. The first run is after the selected
-  interval; `next_run` is `last_scheduled_run + interval` or `now + interval`.
-- The daemon keeps exactly one marked line in `/etc/crontabs/root`:
-  `15 */6 * * * /usr/bin/vpnmand -autoupdate >/dev/null 2>&1 # vpnmanager-autoupdate`
-  (12 and 24 hours use their own schedules). Every other line is preserved.
-- `vpnmand -autoupdate` runs the same download, validation and replacement code
-  once and exits. It does not use ubus and needs no SID, which keeps the
-  SID-only identity rule intact. The daemon and the one-shot process share a
-  `flock` on `/var/run/vpn-manager/subscriptions.lock`.
-- No custom scheduler, retry loop or timer exists. A failure records the state
-  and waits for the next scheduled run or a manual update.
-
-## 3. Changed files
-
-Code: `internal/subscriptions/{model,parse,store,manager,cron,features,lock_unix,lock_other,subscriptions}.go`,
-`internal/api/{api,features}.go`, `internal/ubus/{dispatch,server,values}.go`,
-`cmd/vpnmand/main.go`.
-
-Tests: `internal/subscriptions/{parse,manager,subscriptions}_test.go`,
-`internal/api/features_test.go`, `internal/ubus/handler_test.go`,
-`cmd/vpnmand/main_test.go` (test environment only).
-
-UI: `luci/htdocs/luci-static/resources/view/vpnmanager/{subscriptions,server}.js`,
-`luci/menu.d/luci-app-vpnmanager.json`.
-
-Documentation: `README.md`, `ROADMAP.md`, `analysis/00-README.md`,
-`analysis/12-stage2-ubus-api.md`, `analysis/13-stage2-data-models.md`,
-`analysis/23-test-plan.md`, `analysis/52-runtime-integration-plan.md`, this report.
+Documentation: `analysis/12-stage2-ubus-api.md` (update contract, schedule),
+`analysis/13-stage2-data-models.md` (multi-file recovery, `schedule_anchor`),
+`analysis/17-requirements-matrix.md` (REQ-134 evidence),
+`analysis/23-test-plan.md` (T-13), `analysis/52-runtime-integration-plan.md`
+(§9.3 row), `analysis/00-README.md`, `ROADMAP.md`, this report.
 
 ## 4. Checks actually run
 
-Windows host (this workspace), at `ef60915`:
+Windows host (this workspace), final code head `c159f33`:
 
+- `gofmt` for every tracked and new Go file, compared with line endings
+  normalised (the Makefile `fmt-check` rule) — pass.
 - `go build ./...` — pass.
 - `go vet ./...` — pass.
-- `go test ./...` — all packages pass except two pre-existing failures in
-  `cmd/vpnmand` (`TestRuntimeSnapshotDoesNotTouchSettings`,
-  `TestRestartRecomputesState`). The same two tests fail at the unmodified base
-  `bd3e234` on Windows because `flock` is unavailable there; the target is Linux.
-  They are not caused by this change.
-- `gofmt` and the Makefile formatting rule — pass for every tracked Go file.
+- `go test ./...` — every package passes except the two known Windows-only
+  failures in `cmd/vpnmand` (`TestRuntimeSnapshotDoesNotTouchSettings`,
+  `TestRestartRecomputesState`). They fail identically at the unmodified base
+  `bd3e234` because `flock` is unavailable on Windows; the target is Linux.
+- `git diff --check` — pass.
+- JSON parsing of `luci/acl.d/luci-app-vpnmanager.json` and
+  `luci/menu.d/luci-app-vpnmanager.json` — pass.
+- `node --check` of both LuCI views, wrapped in a function body — pass.
 
-Linux (WSL2 Ubuntu 24.04), clean export of `ef60915`:
+Linux (WSL2 Ubuntu 24.04, Go 1.27.4), clean `git archive` of `c159f33`:
 
 - `go vet ./...` — pass.
-- `go test ./...` — every package passes, including `cmd/vpnmand` (the two
-  Windows-only failures do not occur).
-- `go test -race ./internal/subscriptions ./internal/api ./internal/ubus ./cmd/vpnmand`
-  — pass.
+- `go test ./...` — every package passes.
+- `go test -race ./internal/subscriptions ./internal/api ./internal/ubus
+  ./internal/core ./cmd/vpnmand` — pass.
 - `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath
   -buildvcs=false -ldflags "-s -w" ./cmd/vpnmand` — pass;
   `ELF 64-bit LSB executable, ARM aarch64, statically linked, stripped`,
-  6 750 368 bytes.
+  SHA-256 `14080f0f901afa423c798e14eaac368a79f724e1fda31676fd8297638ce92b31`.
 
-Test coverage includes: the three protocols, the supported and unsupported
-transport/security combinations, malformed URI/JSON and encoding, unknown
-parameters, empty/partial/all-rejected feeds, duplicate entries, URL success,
-HTTP error, timeout, oversized response, local-file import and symlink refusal,
-set-scoped IDs and fresh IDs after replacement, override preserve/reset, atomic
-replacement and every failure path preserving the previous set, file mode,
-secret-free reports, API field/pagination/authorization-code behaviour, the
-confirmation rule, real handler dispatch and error-code mapping, auto-update
-defaults, interval validation, first-run timing, the marked cron line, other
-cron lines preserved, and no retry.
+New focused tests:
+
+- schedule: first run for 6/12/24 hours at several enable moments, no execution
+  inside the waiting window, interval kept over many steps and across midnight,
+  minute/hour fields, unsupported interval fallback;
+- auto-update: enable, interval change with re-anchoring, disable, unrelated
+  lines preserved, exactly one marked line, restart and reboot keep the anchor
+  and the entry, crontab failure reverts the policy, disabled policy has no
+  `next_run`;
+- long operation: creation, running state and progress, completion, failure with
+  its message, duplicate refusal, same-token idempotency, unknown identifier,
+  idle state, slot released after completion and failure, panic safety by
+  construction;
+- redirects and secrets: HTTPS to HTTP refused with the plain target never
+  requested, HTTP to HTTP allowed, HTTP to HTTPS allowed, unsupported scheme,
+  redirect limit, redirect loop, HTTP status error, timeout and refused
+  connection — each asserting that the token, the URL and the query string do
+  not appear in the error;
+- persistence: first-write failure, second-write failure with restore, restore
+  failure reported as inconsistent, override write failure reverting update and
+  removal, servers write failure during removal, crontab failure, and the
+  resulting files and settings after each failure.
+
+Reused Task 104 evidence, not re-executed for unchanged behaviour: protocol and
+parameter parsing, normalization, report shape, U9 ID assignment and override
+preservation, removal, reorder, pagination, ACL and dispatcher authorization
+tests. They were re-run as part of `go test ./...` but are not new tests.
 
 ## 5. Not verified and remaining risks
 
-1. The LuCI pages were written but not opened in a browser and not served by
-   uhttpd. Their JavaScript is not executed by any test.
-2. No target-router test ran. `crond` presence, the `/etc/crontabs/root` write and
-   the actual schedule are unverified (W-15).
-3. The methods were tested at the handler and dispatcher level, not through a
-   real `ubusd`/rpcd session.
-4. The one-shot process and the daemon share a host `flock`; a full concurrent
-   cross-process test was not run.
-5. Auto-update `last_run`/`next_run` are derived from the stored scheduled run
-   time, not from a separate scheduler record.
-6. `subscriptions.update` is synchronous; `operation.status` reports only the
-   core's active operation, not this completed update. This is documented in
-   document 12 §3.4.
+1. The LuCI pages were not opened in a browser, not served by uhttpd and not
+   exercised through a real `ubusd`/rpcd session. No mock environment is
+   presented as proof of rpcd integration.
+2. No target-router test ran. `crond` presence, the `/etc/crontabs/root` write
+   and the real firing of the anchored entry are unverified (W-15).
+3. `crond` has one-minute resolution, so the first run can be up to 59 seconds
+   earlier than the exact interval. No run can occur in the waiting window
+   before that minute.
+4. The schedule is expressed in router local time. A timezone or clock change
+   larger than a few minutes can move the next wall-clock execution until the
+   setting is saved again; this is not compensated automatically.
+5. A crash between the two file writes can leave the earlier file published.
+   The per-file contract cannot prevent that; normal failures are compensated
+   and reported.
+6. The update operation runs in the daemon process and is cancelled by daemon
+   shutdown; `operation.cancel` is not implemented for it.
+7. Concurrency between the daemon and the one-shot `crond` process is covered by
+   the shared `flock` and unit tests; a full concurrent cross-process run was
+   not executed.
 
-## 6. Acceptance criteria
+## 6. Independent audit
+
+Performed on the final diff of `work`. Findings and disposition:
+
+| # | Class | Finding | Disposition |
+|---|---|---|---|
+| A-1 | Major | A repeated `client_token` returned the running `op_id` but the handler still spawned a second worker, which aborted with a recovered panic. | Fixed in `c159f33`: `SubmitOperation` reports whether it created the operation; a reused request starts no work. Test `TestUpdateClientTokenIsIdempotent`. |
+| A-2 | Major | The schedule anchor was stored and read back in UTC, so `next_run` was derived from different wall-clock hours than the crontab entry. | Fixed in `3631297`: the anchor is read in the daemon's local time, which is what `crond` matches. |
+| A-3 | Major | The transport-error test used a fixed port and waited for the 20 s client timeout on Linux. | Fixed in `c159f33`: a closed loopback listener gives a refused connection. |
+| A-4 | Minor | A fixed rotation cannot express the first-run rule exactly; the first run is at most one minute early. | Accepted and documented in §2.1 and document 12 §3.4; no project scheduler introduced. |
+
+Audit checks: REQ-134 timing against the produced entry; the long-operation
+contract and `operation.status`; redirect downgrade and secret-free errors;
+persistence under injected write and rollback failures; manual override validity
+after update and removal; LuCI behaviour against the actual API fields; and the
+absence of U9-excluded features or new parallel subsystems. No Critical or Major
+finding remains.
+
+## 7. Acceptance criteria
 
 | Criterion | Status |
 |---|---|
@@ -212,12 +260,14 @@ cron lines preserved, and no retry.
 | 3. Useful rejection reasons without secrets | Implemented, host-tested |
 | 4. U9 server IDs and override handling | Implemented, host-tested |
 | 5. Successful non-empty updates replace data atomically | Implemented, host-tested |
-| 6. Every failure path preserves the previous set | Implemented, host-tested |
+| 6. Every failure path preserves the previous set or reports inconsistency | Implemented, failure-injection tested |
 | 7. Real handlers match the registry | Implemented, handler-tested |
 | 8. LuCI flows use real API data | Implemented, not run in a browser |
-| 9. Auto-update follows REQ-134 with standard `crond` | Implemented, host-tested; device check open |
-| 10. Tests and build checks pass | Linux: pass; Windows: two pre-existing platform failures |
-| 11. Documentation and traceability match | Updated in this task |
-| 12. No excluded functionality or router change | Confirmed |
+| 9. Auto-update follows REQ-134 with standard `crond` | Implemented, schedule tested; device check open (W-15) |
+| 10. `subscriptions.update` follows the long-operation contract | Implemented, operation lifecycle tested |
+| 11. No secret leaves through redirects, errors, reports or UI | Implemented, tested |
+| 12. Tests and build checks pass | Linux: pass; Windows: two pre-existing platform failures |
+| 13. Documentation and traceability match | Updated in this task |
+| 14. No excluded functionality or router change | Confirmed |
 
 Phase 3 is not marked accepted. Owner review is required before any merge.

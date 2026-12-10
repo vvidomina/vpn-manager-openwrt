@@ -112,7 +112,7 @@ Error codes:
 |---|---|---|
 | `list` | `{}` | `{items[]}` (URL masked) |
 | `add` | `{url?, file?, name, restricted?, client_token?}` | `{id, report}` |
-| `update` | `{id, client_token?}` | `{op_id}` |
+| `update` | `{id, client_token?}` | `{op_id}` — long operation, see below |
 | `remove` | `{id, confirm:true}` | `{ok}` |
 | `reorder` | `{ids[]}` | `{ok}` |
 | `report` | `{id}` | `{accepted, rejected[], reasons[]}` |
@@ -121,7 +121,9 @@ Error codes:
 
 Auto-update is disabled by default; the scheduler is the standard `crond`. The first run follows the selected interval; an immediate first request is not approved. Manual `update` is always available.
 
-**Implementation note (Task 104).** `subscriptions.update` runs synchronously inside the call. It returns the completed `op_id` together with `accepted`, `rejected`, `reasons` and `entries`; the same report is stored and returned by `subscriptions.report`. The scheduled path does not call this method: the standard `crond` line runs `/usr/bin/vpnmand -autoupdate`, which executes the same download, validation and atomic replacement code once in a separate process. The daemon keeps exactly one marked line in `/etc/crontabs/root`; no second scheduler and no retry loop exist. The one-shot process and the daemon share a `flock` on `/var/run/vpn-manager/subscriptions.lock`.
+**Long operation (Task 104 audit correction).** `update` follows the general rule of §1: it returns `{op_id}` and does not wait for the download. The state, phase and percentage are published by `vpnmanager.operation.status` with `type = "subscriptions.update"`; the import report of a finished update is read through `subscriptions.report`. A second `update` while one runs is refused with `VM_ERR_BUSY`, and a repeat with the same `client_token` returns the running `op_id` instead of creating a second operation. The scheduled path is separate from this method: the standard `crond` line runs `/usr/bin/vpnmand -autoupdate`, which executes the same download, validation and replacement code once in a separate process. No second scheduler and no retry loop exist. The one-shot process and the daemon share a `flock` on `/var/run/vpn-manager/subscriptions.lock`.
+
+**Auto-update schedule (REQ-134, Task 104 audit correction).** The daemon keeps exactly one marked line in `/etc/crontabs/root` and preserves every other line. When auto-update is enabled or its interval changes, the entry is anchored to the enable minute plus one interval: the minute field is that minute and the hour field is the anchor hour plus each interval step, taken modulo 24. The first scheduled execution is therefore one interval after enabling, and the following executions repeat that interval; no run occurs when auto-update is enabled or its interval changed. A daemon restart or a reboot reuses the persisted anchor, so the schedule does not move and no immediate run appears. The anchor is stored in `subscriptions.json` (document 13 §3) and `get_autoupdate.next_run` is computed from the same schedule as the crontab entry. `crond` matches whole minutes only, so the first run can be up to 59 seconds earlier than the exact interval; it can never be earlier than that minute.
 
 ### 3.5 `vpnmanager.profiles`
 

@@ -287,7 +287,7 @@ There is no approved behaviour; TCP rules are not transferred to UDP. In U9 the 
 | T-10 | Backup/restore | W-08 | not executed |
 | T-11 | Conntrack — **superseded U9** | not executed | not executed |
 | T-12 | Flowtable | W-02 | not executed |
-| T-13 | Subscriptions and auto-update | W-06 / stage 3 | not executed on the target; host unit and API tests implemented in Task 104 |
+| T-13 | Subscriptions and auto-update | W-06 / stage 3 | not executed on the target; host tests implemented in Task 104: parsing, import, update, remove, IDs and override, long-operation lifecycle, scheduling, redirect and secret handling, persistence failure injection |
 | T-14 | VPN states (including `FALLBACK_*`) | stage 3 + W-04/W-05 | not executed |
 | — | `logrotate` of two Xray logs | W-15 | not executed |
 | — | Router traffic exclusion | read-only audit (§4.2) | not executed |
