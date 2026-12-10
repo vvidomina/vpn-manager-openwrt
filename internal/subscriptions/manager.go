@@ -285,8 +285,8 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 		Report:     toStoredReport(report),
 	}
 	doc.Subscriptions = append(doc.Subscriptions, stored)
-	if err := m.publish("subscriptions.add", existing, next, doc); err != nil {
-		return Subscription{}, Report{}, err
+	if pub := m.publish("subscriptions.add", existing, next, doc); pub.err != nil {
+		return Subscription{}, Report{}, pub.err
 	}
 	m.logInfo("subscription imported", "id", subID, "accepted", report.Accepted, "rejected", report.Rejected)
 	return toView(stored, len(servers)), report, nil
@@ -356,17 +356,28 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 	doc.Subscriptions[idx].LastError = ""
 	doc.Subscriptions[idx].UpdatedAt = unixMilli(now)
 	doc.Subscriptions[idx].Report = toStoredReport(report)
-	if err := m.publish("subscriptions.update", previousServers, next, doc); err != nil {
-		return Report{}, err
+	pub := m.publish("subscriptions.update", previousServers, next, doc)
+	if !pub.serverSetNew && pub.err != nil {
+		// servers.json still holds the previous set: the existing selection
+		// still references a server of the published set, so it is not touched.
+		return Report{}, pub.err
 	}
 
-	// A successful replacement is reported only when the manual override was
-	// also persisted and durable. A settings failure reverts both files, so the
-	// previous set and the previous reference remain usable.
+	// The manual selection follows the server set that is actually published.
+	// This runs also when publication reported a storage problem, so the
+	// selection never keeps an identifier that the published set does not
+	// contain; the storage problem is still returned below.
 	override := m.reconcileOverride(previousServers, servers, id)
 	if override.skipped() || override.err == nil {
+		if pub.err != nil {
+			return Report{}, pub.err
+		}
 		m.logInfo("subscription updated", "id", id, "accepted", report.Accepted, "rejected", report.Rejected)
 		return report, nil
+	}
+	if pub.err != nil {
+		// Both problems are reported; neither is presented as success.
+		return Report{}, reconcileStorageError("subscriptions.update", pub.err, override)
 	}
 	if override.reachedTarget {
 		// settings.json holds the new selection but its durability is unknown.
@@ -486,15 +497,18 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		kept[i].Order = i + 1
 	}
 	doc.Subscriptions = kept
-	if err := m.publish("subscriptions.remove", servers, keptServers, doc); err != nil {
-		return err
-	}
+	pub := m.publish("subscriptions.remove", servers, keptServers, doc)
 
-	if cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
+	if pub.serverSetNew && cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
+		// The selected server is absent from the published set: clear the
+		// selection even when the removal reported a storage problem.
 		cfg.SelectionMode = config.SelectionAuto
 		cfg.ManualServerID = nil
 		override := m.fs.saveSettings(cfg)
 		if override.err != nil {
+			if pub.err != nil {
+				return reconcileStorageError("subscriptions.remove", pub.err, override)
+			}
 			if override.reachedTarget {
 				return storageError("subscriptions.remove",
 					"the removal and the cleared manual selection are published but their durability is not confirmed",
@@ -510,7 +524,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 				override, rbServers, rbSubs)
 		}
 	}
-	return nil
+	return pub.err
 }
 
 // Reorder saves a new subscription order. The list must be a permutation of
@@ -872,29 +886,52 @@ func (m *Manager) logInfo(msg string, kv ...any) {
 	}
 }
 
+// publication is the effect of writing the two-file pair.
+type publication struct {
+	// serverSetNew is true when servers.json holds the attempted set.
+	serverSetNew bool
+	// err is the storage problem; nil when both writes are durable.
+	err error
+}
+
 // publish writes servers.json and then subscriptions.json. Storage replaces one
 // file atomically; it provides no multi-file transaction, and a directory-sync
 // failure happens after the file is already replaced. Every outcome is
 // therefore inspected: the pair is reported as a clean failure only when
-// servers.json was restored and that restore was confirmed.
-func (m *Manager) publish(op string, prevServers, nextServers []storedServer, nextDoc storedSubscriptions) error {
+// servers.json was restored and that restore was confirmed. The returned
+// publication says which server set is actually published, so the caller does
+// not have to infer it from the error.
+func (m *Manager) publish(op string, prevServers, nextServers []storedServer, nextDoc storedSubscriptions) publication {
 	servers := m.fs.saveServers(nextServers)
 	if !servers.reachedTarget {
 		// servers.json still holds the previous set: nothing was published.
-		return servers.err
+		return publication{err: servers.err}
 	}
 	subs := m.fs.saveSubscriptions(nextDoc)
 	if subs.reachedTarget {
 		// Both files describe the new set; only durability can be unknown.
-		return durabilityError(op, servers, subs)
+		return publication{serverSetNew: true, err: durabilityError(op, servers, subs)}
 	}
 	restore := m.fs.saveServers(prevServers)
 	if restore.durable {
-		return subs.err
+		return publication{err: subs.err}
 	}
-	return storageError(op,
+	if restore.reachedTarget {
+		// The previous set is back, but its durability is not confirmed.
+		return publication{err: storageError(op,
+			"subscriptions.json was not changed and the restore of servers.json is not confirmed",
+			subs, restore)}
+	}
+	return publication{serverSetNew: true, err: storageError(op,
 		"subscriptions.json was not changed and servers.json still contains the new server set",
-		servers, subs, restore)
+		servers, subs, restore)}
+}
+
+// reconcileStorageError reports a publication problem and a failed manual
+// selection write in one VM_ERR_STORAGE, keeping both causes visible.
+func reconcileStorageError(op string, publicationErr error, write fileWrite) error {
+	return vmerrors.New(vmerrors.CodeStorage, op,
+		publicationErr.Error()+"; the manual selection could not be reconciled: "+write.state())
 }
 
 // durabilityError returns VM_ERR_STORAGE when a published write could not
