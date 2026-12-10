@@ -1,0 +1,135 @@
+package xray
+
+// Xray configuration document of the approved Phase 4 shape (document 18
+// sections 3, 5 and 7). The types are ordered structs so identical inputs
+// always marshal to identical JSON. Maps inside server settings are rendered by
+// encoding/json, which sorts keys.
+//
+// The generated document has no production inbound: system traffic capture is
+// Phase 6. A loopback-only inbound exists only in the isolated host test
+// harness and is never produced by the compiler.
+
+// Config is one complete Xray configuration.
+type Config struct {
+	Log         *LogConfig         `json:"log,omitempty"`
+	API         *APIConfig         `json:"api,omitempty"`
+	Observatory *ObservatoryConfig `json:"observatory,omitempty"`
+	Inbounds    []Inbound          `json:"inbounds"`
+	Outbounds   []Outbound         `json:"outbounds"`
+	Routing     *Routing           `json:"routing,omitempty"`
+	Balancers   []Balancer         `json:"balancers,omitempty"`
+}
+
+// LogConfig follows the approved two Xray log files.
+type LogConfig struct {
+	Access   string `json:"access,omitempty"`
+	Error    string `json:"error,omitempty"`
+	LogLevel string `json:"loglevel,omitempty"`
+}
+
+// APIConfig is the local gRPC API. Only ObservatoryService is enabled.
+type APIConfig struct {
+	Tag      string   `json:"tag"`
+	Listen   string   `json:"listen"`
+	Services []string `json:"services"`
+}
+
+// ObservatoryConfig is the standard Xray observatory.
+type ObservatoryConfig struct {
+	SubjectSelector   []string `json:"subjectSelector"`
+	ProbeURL          string   `json:"probeURL"`
+	ProbeInterval     string   `json:"probeInterval"`
+	EnableConcurrency bool     `json:"enableConcurrency"`
+}
+
+// Inbound is one Xray inbound.
+type Inbound struct {
+	Tag      string         `json:"tag"`
+	Listen   string         `json:"listen"`
+	Port     int            `json:"port"`
+	Protocol string         `json:"protocol"`
+	Settings map[string]any `json:"settings,omitempty"`
+}
+
+// Outbound is one Xray outbound. Settings depend on Protocol.
+type Outbound struct {
+	Tag            string          `json:"tag"`
+	Protocol       string          `json:"protocol"`
+	Settings       map[string]any  `json:"settings,omitempty"`
+	StreamSettings *StreamSettings `json:"streamSettings,omitempty"`
+}
+
+// StreamSettings is the transport and security layer of a server outbound.
+type StreamSettings struct {
+	Network         string           `json:"network,omitempty"`
+	Security        string           `json:"security,omitempty"`
+	TLSSettings     *TLSSettings     `json:"tlsSettings,omitempty"`
+	RealitySettings *RealitySettings `json:"realitySettings,omitempty"`
+	WSSettings      *WSSettings      `json:"wsSettings,omitempty"`
+	GRPCSettings    *GRPCSettings    `json:"grpcSettings,omitempty"`
+	XHTTPSettings   *XHTTPSettings   `json:"xhttpSettings,omitempty"`
+}
+
+// TLSSettings is the TLS layer.
+type TLSSettings struct {
+	ServerName  string   `json:"serverName,omitempty"`
+	Fingerprint string   `json:"fingerprint,omitempty"`
+	ALPN        []string `json:"alpn,omitempty"`
+}
+
+// RealitySettings is the REALITY layer.
+type RealitySettings struct {
+	ServerName  string `json:"serverName,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
+	PublicKey   string `json:"publicKey,omitempty"`
+	ShortID     string `json:"shortId,omitempty"`
+	SpiderX     string `json:"spiderX,omitempty"`
+}
+
+// WSSettings is the WebSocket transport.
+type WSSettings struct {
+	Path    string            `json:"path,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// GRPCSettings is the gRPC transport.
+type GRPCSettings struct {
+	ServiceName string `json:"serviceName,omitempty"`
+}
+
+// XHTTPSettings is the XHTTP transport.
+type XHTTPSettings struct {
+	Path string `json:"path,omitempty"`
+	Host string `json:"host,omitempty"`
+}
+
+// Routing is the routing block.
+type Routing struct {
+	DomainStrategy string   `json:"domainStrategy,omitempty"`
+	Rules          []Rule   `json:"rules"`
+	Balancers      []string `json:"balancers,omitempty"`
+}
+
+// Rule is one Xray routing rule.
+type Rule struct {
+	Type        string   `json:"type,omitempty"`
+	Domain      []string `json:"domain,omitempty"`
+	IP          []string `json:"ip,omitempty"`
+	Port        string   `json:"port,omitempty"`
+	InboundTag  []string `json:"inboundTag,omitempty"`
+	OutboundTag string   `json:"outboundTag,omitempty"`
+	BalancerTag string   `json:"balancerTag,omitempty"`
+}
+
+// Balancer is one Xray balancer.
+type Balancer struct {
+	Tag         string            `json:"tag"`
+	Selector    []string          `json:"selector"`
+	Strategy    *BalancerStrategy `json:"strategy,omitempty"`
+	FallbackTag string            `json:"fallbackTag,omitempty"`
+}
+
+// BalancerStrategy selects the standard Xray strategy.
+type BalancerStrategy struct {
+	Type string `json:"type"`
+}

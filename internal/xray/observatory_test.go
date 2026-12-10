@@ -1,0 +1,81 @@
+package xray
+
+import (
+	"testing"
+	"time"
+)
+
+func appendVarint(dst []byte, v uint64) []byte {
+	for v >= 0x80 {
+		dst = append(dst, byte(v)|0x80)
+		v >>= 7
+	}
+	return append(dst, byte(v))
+}
+
+func appendBytesField(dst []byte, field int, body []byte) []byte {
+	dst = appendVarint(dst, uint64(field<<3|2))
+	dst = appendVarint(dst, uint64(len(body)))
+	return append(dst, body...)
+}
+
+func appendVarintField(dst []byte, field int, v uint64) []byte {
+	dst = appendVarint(dst, uint64(field<<3))
+	return appendVarint(dst, v)
+}
+
+func observationResponse(t *testing.T) []byte {
+	t.Helper()
+	status := appendVarintField(nil, 1, 1) // alive
+	status = appendVarintField(status, 2, 120)
+	status = appendBytesField(status, 4, []byte("srv-a"))
+	status = appendVarintField(status, 5, 1000)
+	status = appendVarintField(status, 6, 2000)
+	result := appendBytesField(nil, 1, status)
+	return appendBytesField(nil, 1, result)
+}
+
+func TestParseObservationResult(t *testing.T) {
+	statuses, err := parseObservationResult(observationResponse(t))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if len(statuses) != 1 {
+		t.Fatalf("expected one status, got %d", len(statuses))
+	}
+	st := statuses[0]
+	if !st.Alive || st.DelayMS != 120 || st.Tag != "srv-a" || st.LastSeen != 1000 || st.LastTry != 2000 {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+}
+
+func TestParseMalformedResponse(t *testing.T) {
+	if _, err := parseObservationResult([]byte{0x0a, 0x05, 0x08}); err == nil {
+		t.Fatal("truncated message accepted")
+	}
+	if _, err := parseObservationResult([]byte{0x00}); err == nil {
+		t.Fatal("invalid field number accepted")
+	}
+}
+
+func TestFreshnessTTL(t *testing.T) {
+	now := time.Now()
+	fresh := OutboundStatus{LastTry: now.Add(-time.Minute).UnixNano() / int64(time.Millisecond)}
+	if !fresh.Fresh(now) {
+		t.Fatal("a one-minute-old record must be fresh")
+	}
+	stale := OutboundStatus{LastTry: now.Add(-10*time.Minute).UnixNano() / int64(time.Millisecond)}
+	if stale.Fresh(now) {
+		t.Fatal("a ten-minute-old record must be stale")
+	}
+	if (OutboundStatus{}).Fresh(now) {
+		t.Fatal("a record without a try time is not fresh")
+	}
+}
+
+func TestObservatoryDefaults(t *testing.T) {
+	o := NewObservatory("")
+	if o.Addr != DefaultAPIListen || o.Timeout != DefaultObservatoryTimeout {
+		t.Fatalf("unexpected defaults: %+v", o)
+	}
+}

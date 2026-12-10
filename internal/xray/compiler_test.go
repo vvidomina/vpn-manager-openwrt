@@ -1,0 +1,208 @@
+package xray
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
+)
+
+func baseInput() BuildInput {
+	return BuildInput{
+		Servers: []ServerSpec{
+			{ID: "srv_a", Protocol: "vless", Host: "a.example", Port: 443, Transport: "tcp",
+				Security: "reality", SNI: "a.example", Fingerprint: "chrome",
+				PublicKey: "pub", ShortID: "ab", Flow: "xtls-rprx-vision", UUID: "11111111-1111-1111-1111-111111111111", Enabled: true},
+			{ID: "srv_b", Protocol: "vmess", Host: "b.example", Port: 443, Transport: "ws",
+				Security: "tls", SNI: "b.example", Path: "/ws", HostHeader: "b.example",
+				UUID: "22222222-2222-2222-2222-222222222222", Enabled: true},
+			{ID: "srv_c", Protocol: "trojan", Host: "c.example", Port: 8443, Transport: "tcp",
+				Security: "tls", SNI: "c.example", Password: "secret", Enabled: true},
+		},
+		Strategy:        "random",
+		APIListen:       DefaultAPIListen,
+		DirectOnFailure: true,
+		Ruleset: profiles.Ruleset{
+			ProfileID:      "prf_default",
+			RouteOrder:     []string{"direct", "proxy"},
+			DomainStrategy: profiles.StrategyIPIfNonMac,
+			GlobalProxy:    true,
+			Rules: []profiles.CompiledRule{
+				{Outbound: "direct", Type: "domain", Value: "direct.example"},
+				{Outbound: "proxy", Type: "geosite", Value: "netflix"},
+			},
+		},
+	}
+}
+
+func TestBuildCompleteConfigForAllProtocols(t *testing.T) {
+	cfg, err := NewCompiler().BuildConfig(baseInput())
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if len(cfg.Outbounds) != 5 {
+		t.Fatalf("expected 3 server outbounds plus direct and blackhole, got %d", len(cfg.Outbounds))
+	}
+	protocols := map[string]string{}
+	for _, o := range cfg.Outbounds {
+		protocols[o.Tag] = o.Protocol
+	}
+	if protocols[ServerTag("srv_a")] != "vless" || protocols[ServerTag("srv_b")] != "vmess" ||
+		protocols[ServerTag("srv_c")] != "trojan" {
+		t.Fatalf("unexpected protocols: %+v", protocols)
+	}
+	if protocols[DirectTag] != "freedom" || protocols[BlackholeTag] != "blackhole" {
+		t.Fatal("technical outbounds missing")
+	}
+	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
+	if last.BalancerTag != BalancerTag {
+		t.Fatal("catch-all does not lead to the balancer")
+	}
+	if cfg.Balancers[0].FallbackTag != DirectTag {
+		t.Fatal("direct_on_failure=true must fall back to DIRECT")
+	}
+	if cfg.API == nil || cfg.API.Listen != DefaultAPIListen || cfg.Observatory == nil {
+		t.Fatal("api or observatory block missing")
+	}
+}
+
+func TestBuildIsDeterministic(t *testing.T) {
+	a, err := NewCompiler().BuildConfig(baseInput())
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	b, err := NewCompiler().BuildConfig(baseInput())
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	ab, _ := a.Marshal()
+	bb, _ := b.Marshal()
+	if !bytes.Equal(ab, bb) {
+		t.Fatal("identical inputs produced different JSON")
+	}
+}
+
+func TestDirectOnFailureFalseUsesBlackhole(t *testing.T) {
+	in := baseInput()
+	in.DirectOnFailure = false
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if cfg.Balancers[0].FallbackTag != BlackholeTag {
+		t.Fatalf("expected blackhole fallback, got %q", cfg.Balancers[0].FallbackTag)
+	}
+}
+
+func TestManualOverrideNarrowsSelector(t *testing.T) {
+	in := baseInput()
+	in.ManualServerID = "srv_b"
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	sel := cfg.Balancers[0].Selector
+	if len(sel) != 1 || sel[0] != ServerTag("srv_b") {
+		t.Fatalf("selector not narrowed: %+v", sel)
+	}
+}
+
+func TestManualOverridePrefixCollisionRejected(t *testing.T) {
+	in := baseInput()
+	in.Servers = append(in.Servers, ServerSpec{ID: "srv_a-2", Protocol: "trojan", Host: "d.example",
+		Port: 443, Transport: "tcp", Security: "tls", SNI: "d.example", Password: "x", Enabled: true})
+	in.ManualServerID = "srv_a"
+	if _, err := NewCompiler().BuildConfig(in); err == nil {
+		t.Fatal("expected a prefix-collision invariant failure")
+	}
+}
+
+func TestGlobalProxyFalseMakesCatchAllDirect(t *testing.T) {
+	in := baseInput()
+	in.Ruleset.GlobalProxy = false
+	in.Ruleset.Rules = nil
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
+	if last.OutboundTag != DirectTag {
+		t.Fatal("catch-all must be DIRECT when global_proxy is false")
+	}
+}
+
+func TestNoEnabledServerRejected(t *testing.T) {
+	in := baseInput()
+	for i := range in.Servers {
+		in.Servers[i].Enabled = false
+	}
+	if _, err := NewCompiler().BuildConfig(in); err == nil {
+		t.Fatal("expected an error for an empty enabled server set")
+	}
+}
+
+func TestAPIListenConstraints(t *testing.T) {
+	bad := []string{"", "localhost:18085", "0.0.0.0:18085", "[::1]:18085", "192.168.1.1:18085",
+		"/tmp/api.sock", "127.0.0.1:0", "127.0.0.1:99999"}
+	for _, listen := range bad {
+		in := baseInput()
+		in.APIListen = listen
+		if _, err := NewCompiler().BuildConfig(in); err == nil {
+			t.Fatalf("api.listen %q was accepted", listen)
+		}
+	}
+}
+
+func TestGeneratedJSONShape(t *testing.T) {
+	in := baseInput()
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	body, err := cfg.Marshal()
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if _, ok := doc["observatory"]; !ok {
+		t.Fatal("observatory block missing from JSON")
+	}
+	if strings.Contains(string(body), "inbounds\":[{\"tag\"") {
+		t.Fatal("compiler must not add a production inbound")
+	}
+}
+
+func TestValidateMissingBinaryAndEmptyConfig(t *testing.T) {
+	m := NewProcessManager(ProcessOptions{BinaryPath: filepath.Join(t.TempDir(), "missing-xray")})
+	if err := m.Validate(context.Background(), nil); err == nil {
+		t.Fatal("empty configuration accepted")
+	}
+	if err := m.Validate(context.Background(), []byte("{}")); err == nil {
+		t.Fatal("missing xray binary accepted")
+	}
+}
+
+func TestValidateRunsPinnedBinaryArguments(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := os.Stat("/bin/sh"); err != nil {
+		t.Skip("no /bin/sh on this host")
+	}
+	script := filepath.Join(dir, "fake-xray")
+	// The fake binary records its arguments and accepts only the expected call.
+	body := "#!/bin/sh\n[ \"$1\" = run ] && [ \"$2\" = -test ] && [ \"$3\" = -config ] || exit 7\ntest -s \"$4\" || exit 8\nexit 0\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatalf("write fake binary: %v", err)
+	}
+	m := NewProcessManager(ProcessOptions{BinaryPath: script})
+	if err := m.Validate(context.Background(), []byte(`{"outbounds":[]}`)); err != nil {
+		t.Fatalf("Validate with the expected arguments: %v", err)
+	}
+}

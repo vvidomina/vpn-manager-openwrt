@@ -10,6 +10,17 @@
 			"acl": ["luci-app-vpnmanager"]
 		}
 	},
+	"admin/services/vpnmanager/profiles": {
+		"title": "Профили",
+		"order": 20,
+		"action": {
+			"type": "view",
+			"path": "vpnmanager/profiles"
+		},
+		"depends": {
+			"acl": ["luci-app-vpnmanager"]
+		}
+	},
 	"admin/services/vpnmanager/subscriptions": {
 		"title": "Подписки",
 		"order": 10,

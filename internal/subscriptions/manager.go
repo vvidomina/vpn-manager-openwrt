@@ -53,6 +53,11 @@ type Options struct {
 	CrontabPath string
 	BinaryPath  string
 	LockPath    string
+	// OnServerSetReplaced reconciles server-to-profile assignments after a new
+	// server set is published or a subscription is removed. The hook owns the
+	// assignments file; the subscription manager never writes it. A nil hook
+	// disables reconciliation.
+	OnServerSetReplaced func(ctx context.Context, serverIDs []string) error
 }
 
 // Manager implements the Subscription Manager and the server registry. It is
@@ -65,6 +70,7 @@ type Manager struct {
 	crontabPath string
 	binaryPath  string
 	lockPath    string
+	onServers   func(ctx context.Context, serverIDs []string) error
 	mu          sync.Mutex
 }
 
@@ -98,6 +104,7 @@ func New(opts Options) (*Manager, error) {
 		crontabPath: crontabPath,
 		binaryPath:  binaryPath,
 		lockPath:    opts.LockPath,
+		onServers:   opts.OnServerSetReplaced,
 	}, nil
 }
 
@@ -361,6 +368,10 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 	doc.Subscriptions[idx].UpdatedAt = unixMilli(now)
 	doc.Subscriptions[idx].Report = toStoredReport(report)
 	pub := m.publish("subscriptions.update", previousServers, next, doc)
+	var assignErr error
+	if pub.serverSetNew {
+		assignErr = m.reconcileAssignments(ctx, next)
+	}
 	if !pub.serverSetNew && pub.err != nil {
 		// servers.json still holds the previous set: the existing selection
 		// still references a server of the published set, so it is not touched.
@@ -372,6 +383,9 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 	// selection never keeps an identifier that the published set does not
 	// contain; the storage problem is still returned below.
 	override := m.reconcileOverride(previousServers, servers, id)
+	if assignErr != nil {
+		return Report{}, assignErr
+	}
 	if override.skipped() || override.err == nil {
 		if pub.err != nil {
 			return Report{}, pub.err
@@ -505,6 +519,11 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	}
 	doc.Subscriptions = kept
 	pub := m.publish("subscriptions.remove", servers, keptServers, doc)
+	if pub.serverSetNew {
+		if assignErr := m.reconcileAssignments(ctx, keptServers); assignErr != nil {
+			return assignErr
+		}
+	}
 
 	if pub.serverSetNew && cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
 		// The selected server is absent from the published set: clear the
@@ -532,6 +551,24 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		}
 	}
 	return pub.err
+}
+
+// reconcileAssignments hands the published server IDs to the assignment owner.
+// A failure is returned to the caller so a partial update is not reported as
+// success; the published server set is not rolled back by this step.
+func (m *Manager) reconcileAssignments(ctx context.Context, servers []storedServer) error {
+	if m.onServers == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(servers))
+	for _, s := range servers {
+		ids = append(ids, s.ID)
+	}
+	if err := m.onServers(ctx, ids); err != nil {
+		m.logInfo("server-to-profile assignments were not reconciled", "error", err)
+		return vmerrors.Wrap(vmerrors.CodeStorage, "subscriptions.assignments", err)
+	}
+	return nil
 }
 
 // Reorder saves a new subscription order. The list must be a permutation of

@@ -36,8 +36,37 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 			if s.core == nil {
 				return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.status", "core is not available")
 			}
-			return s.statusResult(), nil
+			return s.statusResult(ctx), nil
+		case "enable":
+			if s.runtime == nil {
+				return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.enable",
+					"engine is not available")
+			}
+			serverID := strArg(args, "server_id")
+			profileID := strArg(args, "profile_id")
+			opID, err := s.startRuntime("vpnmanager.enable", strArg(args, "client_token"), func(ctx context.Context) error {
+				_, err := s.runtime.Enable(ctx, serverID, profileID)
+				return err
+			})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"op_id": opID}, nil
+		case "disable":
+			if s.runtime == nil {
+				return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.disable",
+					"engine is not available")
+			}
+			opID, err := s.startRuntime("vpnmanager.disable", strArg(args, "client_token"), func(ctx context.Context) error {
+				return s.runtime.Disable(ctx)
+			})
+			if err != nil {
+				return nil, err
+			}
+			return map[string]any{"op_id": opID}, nil
 		}
+	case "vpnmanager.profiles":
+		return s.profileCall(ctx, method, args)
 	case "vpnmanager.operation":
 		switch method {
 		case "status":
@@ -55,9 +84,9 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 		"method is not implemented in this phase")
 }
 
-func (s *Service) statusResult() map[string]any {
+func (s *Service) statusResult(ctx context.Context) map[string]any {
 	snap := s.core.Status()
-	return map[string]any{
+	res := map[string]any{
 		"api_version":  int64(1),
 		"state":        string(snap.State),
 		"reason":       snap.Reason,
@@ -66,6 +95,23 @@ func (s *Service) statusResult() map[string]any {
 		"ready":        s.core.Ready(),
 		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
 	}
+	if s.runtime == nil {
+		return res
+	}
+	if st, err := s.runtime.Process(ctx); err == nil {
+		res["process"] = map[string]any{"running": st.Running, "pid": int64(st.PID)}
+	}
+	// Observability is an observation of the native service, never proof that
+	// system traffic is routed through the tunnel.
+	res["observability"] = s.runtime.Observe(ctx)
+	if strategy, mode, override, err := s.runtime.GetStrategy(ctx); err == nil {
+		selection := map[string]any{"strategy": strategy, "mode": mode}
+		if override != "" {
+			selection["override_server_id"] = override
+		}
+		res["selection"] = selection
+	}
+	return res
 }
 
 func (s *Service) operationResult(args map[string]any) (map[string]any, error) {
@@ -276,6 +322,53 @@ func (s *Service) serverCall(ctx context.Context, method string, args map[string
 			return nil, err
 		}
 		return map[string]any{"server": serverMap(srv.View())}, nil
+
+	case "get_strategy":
+		if s.runtime == nil {
+			return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers.get_strategy",
+				"engine is not available")
+		}
+		strategy, mode, override, err := s.runtime.GetStrategy(ctx)
+		if err != nil {
+			return nil, err
+		}
+		res := map[string]any{"strategy": strategy, "mode": mode}
+		if override != "" {
+			res["override_server_id"] = override
+		}
+		return res, nil
+
+	case "set_strategy":
+		if s.runtime == nil {
+			return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers.set_strategy",
+				"engine is not available")
+		}
+		strategy := strArg(args, "strategy")
+		if strategy == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.servers.set_strategy",
+				"strategy is required")
+		}
+		opID, err := s.startRuntime("vpnmanager.servers.set_strategy", strArg(args, "client_token"), func(ctx context.Context) error {
+			return s.runtime.SetStrategy(ctx, strategy)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"op_id": opID}, nil
+
+	case "set_override":
+		if s.runtime == nil {
+			return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers.set_override",
+				"engine is not available")
+		}
+		serverID := strArg(args, "server_id")
+		opID, err := s.startRuntime("vpnmanager.servers.set_override", strArg(args, "client_token"), func(ctx context.Context) error {
+			return s.runtime.SetOverride(ctx, serverID)
+		})
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"op_id": opID}, nil
 	}
 	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.servers."+method,
 		"method is not implemented in this phase")

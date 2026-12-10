@@ -164,18 +164,9 @@ func NewProcessManager(opts ProcessOptions) *ProcessManager {
 // Name implements core.Component through Component.
 func (m *ProcessManager) Name() string { return "xray" }
 
-// Build is not part of Task 79: the configuration compiler is a separate task
-// and the component does not generate configuration.
+// Build delegates to the deterministic configuration compiler.
 func (m *ProcessManager) Build(ctx context.Context, cfg any) (BuildResult, error) {
-	return BuildResult{}, vmerrors.New(vmerrors.CodeUnsupported, "xray.build",
-		"configuration generation is not part of Task 79 (phase 4)")
-}
-
-// Validate is not part of Task 79: `xray run -test` runs before an apply in the
-// phase that produces a configuration to validate.
-func (m *ProcessManager) Validate(ctx context.Context, configJSON []byte) error {
-	return vmerrors.New(vmerrors.CodeUnsupported, "xray.validate",
-		"xray run -test is not part of Task 79 (phase 4)")
+	return NewCompiler().Build(ctx, cfg)
 }
 
 // Start launches the child through the single launcher. One launch path only:

@@ -1,84 +1,438 @@
-// Package profiles — профили маршрутизации и их назначения серверам.
-// Контракт — документ №11 §9. Этап 1: интерфейс и заглушка; профили не
-// хранятся и не компилируются, конфигурация Xray не генерируется.
 package profiles
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+	"strings"
+	"sync"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-// PortRange — диапазон UDP-портов профиля.
-type PortRange struct {
-	From int
-	To   int
+// Options configures the Profile Manager. The storage must be the initialized
+// persistent store: the manager never creates its own writer.
+type Options struct {
+	Store  *storage.Store
+	Logger logging.Logger
 }
 
-// Profile — профиль маршрутизации (routeOrder, списки, DomainStrategy,
-// GlobalProxy, UDP). Секреты в профиле не хранятся.
-type Profile struct {
-	ID             string
-	Name           string
-	RouteOrder     []string
-	DomainStrategy string
-	GlobalProxy    bool
-	UDPAllowlist   []PortRange
-	Restricted     bool // профиль подписки с ограничениями (D-07/D-13)
+// Manager implements the Profile Manager (document 11 section 9). It owns
+// profiles.json and assignments.json only. Server selection stays in
+// settings.json and is not touched here.
+type Manager struct {
+	fs  *fileStore
+	log logging.Logger
+	mu  sync.Mutex
 }
 
-// Ruleset — детерминированный результат компиляции профиля. Формат правил
-// определяет Xray Manager (этап 3), а не этот пакет.
-type Ruleset struct {
-	ProfileID string
-	Rules     []string
+// New creates the manager. No file is written until a mutating call runs.
+func New(opts Options) (*Manager, error) {
+	if opts.Store == nil {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "profiles.new", "storage is not provided")
+	}
+	return &Manager{fs: &fileStore{store: opts.Store}, log: opts.Logger}, nil
 }
 
-// Profiles — контракт Profile Manager (№11 §9).
-type Profiles interface {
-	Save(ctx context.Context, p Profile) error
-	Assign(ctx context.Context, serverID, profileID string) error
-	Compile(ctx context.Context, p Profile) (Ruleset, error)
-	SetPending(ctx context.Context, profileID string) error
-	List(ctx context.Context) ([]Profile, error)
+// Name implements core.Component.
+func (*Manager) Name() string { return "profiles" }
+
+// Start publishes the built-in profiles once. A storage error is reported and
+// does not stop the daemon: the API then reports the missing profiles instead
+// of inventing them.
+func (m *Manager) Start(ctx context.Context) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.ensureDefaultsLocked()
 }
 
-// Stub — заглушка этапа 1: любая операция возвращает VM_ERR_UNSUPPORTED.
-type Stub struct{}
+// Stop implements core.Component. The manager owns no background work.
+func (*Manager) Stop(ctx context.Context) error { return nil }
 
-// NewStub создаёт заглушку.
-func NewStub() *Stub { return &Stub{} }
-
-// Name реализует core.Component.
-func (*Stub) Name() string { return "profiles" }
-
-// Start реализует core.Component.
-func (*Stub) Start(ctx context.Context) error { return nil }
-
-// Stop реализует core.Component.
-func (*Stub) Stop(ctx context.Context) error { return nil }
-
-// Save реализует Profiles; профиль не сохраняется.
-func (*Stub) Save(ctx context.Context, p Profile) error {
-	return vmerrors.Unsupported("profiles.save", "хранение профилей (этап 2/3)")
+func (m *Manager) ensureDefaultsLocked() error {
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return err
+	}
+	changed := false
+	have := map[string]bool{}
+	for _, p := range items {
+		have[p.ID] = true
+	}
+	if !have[restrictedID] {
+		items = append(items, RestrictedProfile())
+		changed = true
+	}
+	if !have["prf_default"] {
+		items = append(items, DefaultProfile())
+		changed = true
+	}
+	if !changed {
+		return nil
+	}
+	if w := m.fs.saveProfiles(items); w.err != nil {
+		return storageProblem("profiles.start", w)
+	}
+	return nil
 }
 
-// Assign реализует Profiles; назначение не выполняется.
-func (*Stub) Assign(ctx context.Context, serverID, profileID string) error {
-	return vmerrors.Unsupported("profiles.assign", "назначение профиля (этап 2/3)")
+// List returns every profile. The built-in profiles are created on Start; a
+// missing file simply has no profiles.
+func (m *Manager) List(ctx context.Context) ([]Profile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Profile, 0, len(items))
+	for _, p := range items {
+		p.Normalize()
+		out = append(out, p)
+	}
+	return out, nil
 }
 
-// Compile реализует Profiles; правила не компилируются.
-func (*Stub) Compile(ctx context.Context, p Profile) (Ruleset, error) {
-	return Ruleset{}, vmerrors.Unsupported("profiles.compile", "компиляция профиля (этап 3)")
+// Get returns one profile.
+func (m *Manager) Get(ctx context.Context, id string) (Profile, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "profiles.get", "id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return Profile{}, err
+	}
+	for _, p := range items {
+		if p.ID == id {
+			p.Normalize()
+			return p, nil
+		}
+	}
+	return Profile{}, vmerrors.New(vmerrors.CodeNotFound, "profiles.get", "profile not found")
 }
 
-// SetPending реализует Profiles; признак Pending reconnect не ставится.
-func (*Stub) SetPending(ctx context.Context, profileID string) error {
-	return vmerrors.Unsupported("profiles.set_pending", "Pending reconnect (этап 3)")
+// Save creates or replaces a profile. An invalid profile is rejected and never
+// replaces the stored one. The protected profile cannot be edited.
+func (m *Manager) Save(ctx context.Context, p Profile, expectedRevision int) (Profile, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	p.ID = strings.TrimSpace(p.ID)
+	if p.ID == restrictedID {
+		return Profile{}, vmerrors.New(vmerrors.CodeForbidden, "profiles.save",
+			"the restricted profile cannot be modified")
+	}
+	if p.Restricted {
+		return Profile{}, vmerrors.New(vmerrors.CodeForbidden, "profiles.save",
+			"a profile cannot be marked restricted by the user")
+	}
+	p.Name = strings.TrimSpace(p.Name)
+	p.Normalize()
+	if len(p.ID) > maxIDLength {
+		return Profile{}, vmerrors.New(vmerrors.CodeValidation, "profiles.save", "profile id is too long")
+	}
+	if err := p.Validate(); err != nil {
+		return Profile{}, err
+	}
+
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return Profile{}, err
+	}
+	idx := -1
+	for i := range items {
+		if items[i].ID == p.ID {
+			idx = i
+			break
+		}
+	}
+	if idx >= 0 {
+		stored := items[idx]
+		if stored.Restricted {
+			return Profile{}, vmerrors.New(vmerrors.CodeForbidden, "profiles.save",
+				"the restricted profile cannot be modified")
+		}
+		if expectedRevision > 0 && stored.Revision != expectedRevision {
+			return Profile{}, vmerrors.New(vmerrors.CodeConflict, "profiles.save",
+				fmt.Sprintf("profile revision changed (expected %d, current %d)", expectedRevision, stored.Revision))
+		}
+		p.ID = stored.ID
+		p.Builtin = stored.Builtin
+		p.Restricted = stored.Restricted
+		p.Revision = stored.Revision + 1
+		p.State = StateSaved
+		items[idx] = p
+	} else {
+		if expectedRevision > 0 {
+			return Profile{}, vmerrors.New(vmerrors.CodeConflict, "profiles.save",
+				"profile does not exist at the expected revision")
+		}
+		if len(items) >= MaxProfiles {
+			return Profile{}, vmerrors.New(vmerrors.CodeStorage, "profiles.save", "profile limit reached")
+		}
+		id, err := newProfileID()
+		if err != nil {
+			return Profile{}, vmerrors.Wrap(vmerrors.CodeInternal, "profiles.save", err)
+		}
+		p.ID = id
+		p.Revision = 1
+		p.State = StateSaved
+		p.Builtin = false
+		items = append(items, p)
+	}
+	if w := m.fs.saveProfiles(items); w.err != nil {
+		return Profile{}, storageProblem("profiles.save", w)
+	}
+	m.info("profile saved", "id", p.ID, "revision", p.Revision)
+	return p, nil
 }
 
-// List реализует Profiles; список не формируется.
-func (*Stub) List(ctx context.Context) ([]Profile, error) {
-	return nil, vmerrors.Unsupported("profiles.list", "список профилей (этап 2/3)")
+// Remove deletes a profile and every assignment that references it. The
+// protected profile cannot be removed.
+func (m *Manager) Remove(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "profiles.remove", "id is required")
+	}
+	if id == restrictedID {
+		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
+			"the restricted profile cannot be removed")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return err
+	}
+	idx := -1
+	for i := range items {
+		if items[i].ID == id {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return vmerrors.New(vmerrors.CodeNotFound, "profiles.remove", "profile not found")
+	}
+	if items[idx].Restricted {
+		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
+			"the restricted profile cannot be removed")
+	}
+	kept := append([]Profile(nil), items[:idx]...)
+	kept = append(kept, items[idx+1:]...)
+	if w := m.fs.saveProfiles(kept); w.err != nil {
+		return storageProblem("profiles.remove", w)
+	}
+
+	assignments, err := m.fs.loadAssignments()
+	if err != nil {
+		return err
+	}
+	filtered := make([]Assignment, 0, len(assignments))
+	for _, a := range assignments {
+		if a.ProfileID != id {
+			filtered = append(filtered, a)
+		}
+	}
+	if len(filtered) != len(assignments) {
+		if w := m.fs.saveAssignments(filtered); w.err != nil {
+			return storageProblem("profiles.remove.assignments", w)
+		}
+	}
+	m.info("profile removed", "id", id)
+	return nil
+}
+
+// Assign binds one server to one profile. A previous assignment of that server
+// is replaced. The profile must exist.
+func (m *Manager) Assign(ctx context.Context, serverID, profileID string) error {
+	serverID = strings.TrimSpace(serverID)
+	profileID = strings.TrimSpace(profileID)
+	if serverID == "" || profileID == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "profiles.assign",
+			"server_id and profile_id are required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return err
+	}
+	found := false
+	for _, p := range items {
+		if p.ID == profileID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return vmerrors.New(vmerrors.CodeNotFound, "profiles.assign", "profile not found")
+	}
+	assignments, err := m.fs.loadAssignments()
+	if err != nil {
+		return err
+	}
+	replaced := false
+	for i := range assignments {
+		if assignments[i].ServerID == serverID {
+			assignments[i].ProfileID = profileID
+			replaced = true
+			break
+		}
+	}
+	if !replaced {
+		assignments = append(assignments, Assignment{ServerID: serverID, ProfileID: profileID})
+	}
+	if err := ValidateAssignments(assignments, profileSet(items)); err != nil {
+		return err
+	}
+	if w := m.fs.saveAssignments(assignments); w.err != nil {
+		return storageProblem("profiles.assign", w)
+	}
+	m.info("profile assigned", "server_id", serverID, "profile_id", profileID)
+	return nil
+}
+
+// Assignments returns a copy of the saved server-to-profile assignments.
+func (m *Manager) Assignments(ctx context.Context) ([]Assignment, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	items, err := m.fs.loadAssignments()
+	if err != nil {
+		return nil, err
+	}
+	SortAssignments(items)
+	return items, nil
+}
+
+// ProfileForServer returns the assigned profile ID for a server, or "".
+func (m *Manager) ProfileForServer(ctx context.Context, serverID string) (string, error) {
+	items, err := m.Assignments(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range items {
+		if a.ServerID == serverID {
+			return a.ProfileID, nil
+		}
+	}
+	return "", nil
+}
+
+// Compile returns the deterministic rule set of a stored profile.
+func (m *Manager) Compile(ctx context.Context, id string) (Ruleset, error) {
+	p, err := m.Get(ctx, id)
+	if err != nil {
+		return Ruleset{}, err
+	}
+	return p.Compile()
+}
+
+// SetPending marks a profile as pending_reconnect after a saved change while
+// the VPN stays active (D-13). The state persists until the next reconnection.
+func (m *Manager) SetPending(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "profiles.set_pending", "id is required")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	items, err := m.fs.loadProfiles()
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if items[i].ID != id {
+			continue
+		}
+		if items[i].State == StatePendingReconnect {
+			return nil
+		}
+		items[i].State = StatePendingReconnect
+		if w := m.fs.saveProfiles(items); w.err != nil {
+			return storageProblem("profiles.set_pending", w)
+		}
+		return nil
+	}
+	return vmerrors.New(vmerrors.CodeNotFound, "profiles.set_pending", "profile not found")
+}
+
+// ReconcileServers removes assignments that reference server IDs no longer
+// present in the published set. Profiles are preserved. The call is
+// idempotent and returns how many stale assignments were removed.
+func (m *Manager) ReconcileServers(ctx context.Context, serverIDs []string) (int, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	assignments, err := m.fs.loadAssignments()
+	if err != nil {
+		return 0, err
+	}
+	if len(assignments) == 0 {
+		return 0, nil
+	}
+	valid := make(map[string]bool, len(serverIDs))
+	for _, id := range serverIDs {
+		valid[id] = true
+	}
+	kept := make([]Assignment, 0, len(assignments))
+	removed := 0
+	for _, a := range assignments {
+		if valid[a.ServerID] {
+			kept = append(kept, a)
+			continue
+		}
+		removed++
+	}
+	if removed == 0 {
+		return 0, nil
+	}
+	if w := m.fs.saveAssignments(kept); w.err != nil {
+		return removed, storageProblem("profiles.reconcile", w)
+	}
+	m.info("stale assignments removed", "count", removed)
+	return removed, nil
+}
+
+func profileSet(items []Profile) map[string]bool {
+	set := make(map[string]bool, len(items))
+	for _, p := range items {
+		set[p.ID] = true
+	}
+	return set
+}
+
+func newProfileID() (string, error) {
+	var raw [8]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return "prf_" + hex.EncodeToString(raw[:]), nil
+}
+
+// storageProblem preserves the storage outcome: a published-but-unsynced file
+// is not reported as an unchanged file.
+func storageProblem(op string, w fileWrite) error {
+	if w.err == nil {
+		return nil
+	}
+	code := vmerrors.CodeOf(w.err)
+	if code == "" {
+		code = vmerrors.CodeStorage
+	}
+	return vmerrors.Wrap(code, op, fmt.Errorf("%s: %s", w.name, w.state()))
+}
+
+func (m *Manager) info(msg string, kv ...any) {
+	if m.log != nil {
+		m.log.Info(msg, kv...)
+	}
 }

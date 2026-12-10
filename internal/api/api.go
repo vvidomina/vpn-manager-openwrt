@@ -94,6 +94,8 @@ type OperationResult struct {
 type Service struct {
 	core     Core
 	features Features
+	profiles ProfileFeatures
+	runtime  Runtime
 	baseCtx  context.Context
 }
 

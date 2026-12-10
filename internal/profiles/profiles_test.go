@@ -2,46 +2,190 @@ package profiles
 
 import (
 	"context"
+	"errors"
+	"os"
 	"testing"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-func TestStubImplementsContract(t *testing.T) {
-	var p Profiles = NewStub()
-	ctx := context.Background()
-	profile := Profile{ID: "p1", Name: "default", RouteOrder: []string{"direct", "proxy"}}
+type memStore struct {
+	files    map[string][]byte
+	failName string
+	fail     bool
+}
 
-	if err := p.Save(ctx, profile); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("Save: ожидался VM_ERR_UNSUPPORTED, получено %v", err)
+func newMemStore() *memStore { return &memStore{files: map[string][]byte{}} }
+
+func (m *memStore) Read(name string) ([]byte, error) {
+	if body, ok := m.files[name]; ok {
+		return body, nil
 	}
-	if err := p.Assign(ctx, "srv-1", "p1"); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("Assign: ожидался VM_ERR_UNSUPPORTED, получено %v", err)
+	return nil, vmerrors.New(vmerrors.CodeNotFound, "test.read", "missing")
+}
+
+func (m *memStore) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error) {
+	if m.fail && m.failName == name {
+		return storage.WriteNotPublished, errors.New("injected write failure")
 	}
-	if set, err := p.Compile(ctx, profile); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("Compile: ожидался VM_ERR_UNSUPPORTED, получено %v", err)
-	} else if len(set.Rules) != 0 || set.ProfileID != "" {
-		t.Fatalf("Compile вернул правила: %+v", set)
+	m.files[name] = append([]byte(nil), data...)
+	return storage.WritePublished, nil
+}
+
+func newManager(t *testing.T) (*Manager, *memStore) {
+	t.Helper()
+	store := newMemStore()
+	mgr, err := New(Options{Store: nil})
+	if err == nil || !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
+		t.Fatalf("New without storage: got %v", err)
 	}
-	if err := p.SetPending(ctx, "p1"); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("SetPending: ожидался VM_ERR_UNSUPPORTED, получено %v", err)
+	_ = mgr
+	fs := &fileStore{store: store}
+	return &Manager{fs: fs}, store
+}
+
+func TestStartPublishesBuiltinProfiles(t *testing.T) {
+	m, _ := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
-	if list, err := p.List(ctx); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("List: ожидался VM_ERR_UNSUPPORTED, получено %v", err)
-	} else if len(list) != 0 {
-		t.Fatalf("List вернул профили: %+v", list)
+	items, err := m.List(context.Background())
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected default and restricted profiles, got %d", len(items))
+	}
+	got, err := m.Get(context.Background(), "prf_restricted")
+	if err != nil {
+		t.Fatalf("Get restricted: %v", err)
+	}
+	if !got.Restricted || got.Name != "Restricted" {
+		t.Fatalf("unexpected restricted profile: %+v", got)
 	}
 }
 
-func TestStubLifecycleIsNoop(t *testing.T) {
-	stub := NewStub()
-	if stub.Name() != "profiles" {
-		t.Fatalf("имя компонента = %q", stub.Name())
-	}
-	if err := stub.Start(context.Background()); err != nil {
+func TestSaveValidationRevisionAndRestrictedProtection(t *testing.T) {
+	m, _ := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	if err := stub.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop: %v", err)
+	ctx := context.Background()
+
+	if _, err := m.Save(ctx, Profile{Name: "broken", RouteOrder: []string{"proxy"}}, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("route_order validation: got %v", err)
+	}
+	if _, err := m.Save(ctx, Profile{Name: "bad rule", RouteOrder: []string{"direct", "proxy"},
+		Lists: Lists{Proxy: []Rule{{Type: "unknown", Value: "x"}}}}, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("rule validation: got %v", err)
+	}
+
+	saved, err := m.Save(ctx, Profile{
+		Name:           "Custom",
+		RouteOrder:     []string{"proxy", "direct"},
+		DomainStrategy: StrategyAsIs,
+		Lists: Lists{
+			Direct: []Rule{{Type: RuleDomain, Value: "direct.example"}},
+			Proxy:  []Rule{{Type: RuleSuffix, Value: "example.org"}, {Type: RulePort, Value: "443", Port: 443}},
+		},
+	}, 0)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if saved.ID == "" || saved.Revision != 1 || saved.State != StateSaved {
+		t.Fatalf("unexpected saved profile: %+v", saved)
+	}
+	// A stale expected revision is refused.
+	if _, err := m.Save(ctx, Profile{ID: saved.ID, Name: "again", RouteOrder: []string{"direct", "proxy"}}, 99); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("revision conflict: got %v", err)
+	}
+	// The protected profile cannot be edited or removed.
+	if _, err := m.Save(ctx, Profile{ID: "prf_restricted", Name: "x", RouteOrder: []string{"direct", "proxy"}}, 0); !vmerrors.Is(err, vmerrors.CodeForbidden) {
+		t.Fatalf("restricted save: got %v", err)
+	}
+	if err := m.Remove(ctx, "prf_restricted"); !vmerrors.Is(err, vmerrors.CodeForbidden) {
+		t.Fatalf("restricted remove: got %v", err)
+	}
+}
+
+func TestCompileIsDeterministicAndHonorsRouteOrder(t *testing.T) {
+	p := Profile{
+		ID:             "prf_x",
+		Name:           "X",
+		RouteOrder:     []string{"proxy", "direct"},
+		DomainStrategy: StrategyIPIfNonMac,
+		GlobalProxy:    true,
+		Lists: Lists{
+			Direct: []Rule{{Type: RuleDomain, Value: "a.example"}},
+			Proxy:  []Rule{{Type: RuleDomain, Value: "b.example"}},
+		},
+	}
+	first, err := p.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	second, err := p.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	if len(first.Rules) != 2 || first.Rules[0].Outbound != CategoryProxy || first.Rules[1].Outbound != CategoryDirect {
+		t.Fatalf("route_order not honored: %+v", first.Rules)
+	}
+	if first.Rules[0] != second.Rules[0] || first.Rules[1] != second.Rules[1] {
+		t.Fatal("compilation is not deterministic")
+	}
+}
+
+func TestAssignReconcileAndFailedWriteKeepsState(t *testing.T) {
+	m, store := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ctx := context.Background()
+	if err := m.Assign(ctx, "srv_1", "prf_default"); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+	if err := m.Assign(ctx, "srv_2", "prf_default"); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+	removed, err := m.ReconcileServers(ctx, []string{"srv_1"})
+	if err != nil {
+		t.Fatalf("ReconcileServers: %v", err)
+	}
+	if removed != 1 {
+		t.Fatalf("expected 1 removed assignment, got %d", removed)
+	}
+	items, err := m.Assignments(ctx)
+	if err != nil || len(items) != 1 || items[0].ServerID != "srv_1" {
+		t.Fatalf("unexpected assignments: %+v, %v", items, err)
+	}
+	// Profiles survive reconciliation.
+	if _, err := m.Get(ctx, "prf_default"); err != nil {
+		t.Fatalf("profile lost: %v", err)
+	}
+
+	store.fail, store.failName = true, ProfilesFile
+	if _, err := m.Save(ctx, Profile{Name: "new", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0); err == nil {
+		t.Fatal("expected a storage error")
+	}
+	store.fail = false
+	itemsAfter, err := m.List(ctx)
+	if err != nil || len(itemsAfter) != 2 {
+		t.Fatalf("previous profiles were not preserved: %v, %d", err, len(itemsAfter))
+	}
+}
+
+func TestSetPending(t *testing.T) {
+	m, _ := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if err := m.SetPending(context.Background(), "prf_default"); err != nil {
+		t.Fatalf("SetPending: %v", err)
+	}
+	p, err := m.Get(context.Background(), "prf_default")
+	if err != nil || p.State != StatePendingReconnect {
+		t.Fatalf("pending state not saved: %+v, %v", p, err)
 	}
 }

@@ -1,0 +1,206 @@
+'use strict';
+'require view';
+'require rpc';
+'require ui';
+
+/*
+ * Profiles. A profile is routing rules and their behavior; it is not a server
+ * and it has no VPN/Direct mode. Server selection lives on the overview page.
+ * The built-in Restricted profile is read-only and cannot be removed.
+ */
+
+var callList = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'list',
+	expect: { items: [] }
+});
+
+var callSave = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'save',
+	params: [ 'profile', 'expected_revision' ]
+});
+
+var callRemove = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'remove',
+	params: [ 'id', 'confirm' ]
+});
+
+function errorText(err) {
+	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
+}
+
+function notifyError(err) {
+	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+function cell(text) {
+	return E('td', { 'class': 'td left' }, text == null || text === '' ? '—' : text);
+}
+
+/*
+ * Rule text format, one rule per line: type:value. The port type uses
+ * port:<number>. Unsupported types are refused by the daemon, not silently
+ * accepted here.
+ */
+function parseRules(text) {
+	return (text || '').split('\n').map(function(line) {
+		line = line.trim();
+		if (!line)
+			return null;
+		var idx = line.indexOf(':');
+		if (idx <= 0)
+			throw new Error(_('Неверное правило: %s').format(line));
+		var rule = { type: line.slice(0, idx).trim(), value: line.slice(idx + 1).trim() };
+		if (rule.type === 'port')
+			rule.port = parseInt(rule.value, 10);
+		return rule;
+	}).filter(function(r) { return r !== null; });
+}
+
+function rulesText(list) {
+	return (list || []).map(function(r) {
+		return r.type + ':' + (r.type === 'port' && r.port ? r.port : r.value);
+	}).join('\n');
+}
+
+return view.extend({
+	load: function() {
+		return L.resolveDefault(callList(), { items: [] });
+	},
+
+	render: function(data) {
+		var items = (data && data.items) || [];
+
+		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text' });
+		var orderSelect = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'direct,proxy' }, _('Сначала DIRECT, затем PROXY')),
+			E('option', { 'value': 'proxy,direct' }, _('Сначала PROXY, затем DIRECT'))
+		]);
+		var strategySelect = E('select', { 'class': 'cbi-input-select' }, [
+			E('option', { 'value': 'AsIs' }, 'AsIs'),
+			E('option', { 'value': 'IPIfNonMatch', 'selected': true }, 'IPIfNonMatch'),
+			E('option', { 'value': 'IPOnDemand' }, 'IPOnDemand')
+		]);
+		var globalInput = E('input', { 'type': 'checkbox', 'checked': true });
+		var directArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': '4', 'placeholder': 'domain:example.org' });
+		var proxyArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': '4', 'placeholder': 'geosite:netflix' });
+		var editing = null;
+
+		function resetForm() {
+			editing = null;
+			nameInput.value = '';
+			orderSelect.value = 'direct,proxy';
+			strategySelect.value = 'IPIfNonMatch';
+			globalInput.checked = true;
+			directArea.value = '';
+			proxyArea.value = '';
+		}
+
+		function edit(profile) {
+			editing = profile;
+			nameInput.value = profile.name || '';
+			orderSelect.value = (profile.route_order || [ 'direct', 'proxy' ]).join(',');
+			strategySelect.value = profile.domain_strategy || 'IPIfNonMatch';
+			globalInput.checked = !!profile.global_proxy;
+			directArea.value = rulesText(profile.lists && profile.lists.direct);
+			proxyArea.value = rulesText(profile.lists && profile.lists.proxy);
+			window.scrollTo(0, 0);
+		}
+
+		function save() {
+			var profile = {
+				'name': nameInput.value.trim(),
+				'route_order': orderSelect.value.split(','),
+				'domain_strategy': strategySelect.value,
+				'global_proxy': globalInput.checked,
+				'lists': {}
+			};
+			if (editing) {
+				profile.id = editing.id;
+				profile.expected_revision = editing.revision;
+			}
+			try {
+				profile.lists.direct = parseRules(directArea.value);
+				profile.lists.proxy = parseRules(proxyArea.value);
+			} catch (err) {
+				notifyError(err);
+				return;
+			}
+			callSave(profile, editing ? editing.revision : 0).then(function() {
+				ui.addNotification(null, E('p', {}, _('Профиль сохранён.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		function remove(profile) {
+			if (!window.confirm(_('Удалить профиль «%s»?').format(profile.name)))
+				return;
+			callRemove(profile.id, true).then(function() {
+				ui.addNotification(null, E('p', {}, _('Профиль удалён.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		var rows = items.map(function(p) {
+			var actions = [];
+			if (!p.restricted)
+				actions.push(E('button', { 'class': 'btn cbi-button', 'click': function() { edit(p); } }, _('Изменить')));
+			if (!p.restricted && !p.builtin)
+				actions.push(E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { remove(p); } }, _('Удалить')));
+			return E('tr', { 'class': 'tr' }, [
+				cell(p.name),
+				cell((p.route_order || []).join(' → ')),
+				cell(p.domain_strategy),
+				cell(p.global_proxy ? _('да') : _('нет')),
+				cell(String((p.lists && p.lists.direct ? p.lists.direct.length : 0) + '/' +
+					(p.lists && p.lists.proxy ? p.lists.proxy.length : 0))),
+				cell(p.revision),
+				cell(p.state),
+				cell(p.restricted ? _('ограниченный провайдером') : ''),
+				E('td', { 'class': 'td' }, actions)
+			]);
+		});
+
+		return E('div', { 'class': 'cbi-map' }, [
+			E('h2', {}, _('VPN Manager: профили')),
+			E('p', { 'class': 'cbi-section-descr' },
+				_('Профиль задаёт правила маршрутизации. Сервер выбирается отдельно на странице состояния.')),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Сохранённые профили')),
+				E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Название')),
+						E('th', { 'class': 'th' }, _('Порядок')),
+						E('th', { 'class': 'th' }, _('Domain strategy')),
+						E('th', { 'class': 'th' }, _('Global proxy')),
+						E('th', { 'class': 'th' }, _('Правила DIRECT/PROXY')),
+						E('th', { 'class': 'th' }, _('Ревизия')),
+						E('th', { 'class': 'th' }, _('Состояние')),
+						E('th', { 'class': 'th' }, ''),
+						E('th', { 'class': 'th' }, '')
+					])
+				].concat(rows))
+			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Профиль')),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Порядок категорий')), orderSelect ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Domain strategy')), strategySelect ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Global proxy')), globalInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Правила DIRECT')), directArea ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Правила PROXY')), proxyArea ]),
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': save }, _('Сохранить')),
+					' ',
+					E('button', { 'class': 'btn cbi-button', 'click': resetForm }, _('Новый профиль'))
+				])
+			])
+		]);
+	},
+
+	handleSaveApply: null,
+	handleSave: null,
+	handleReset: null
+});

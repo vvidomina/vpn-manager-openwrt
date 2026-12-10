@@ -1,0 +1,206 @@
+package xray
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+)
+
+// CheckInvariants proves the configuration-level guarantees of document 18
+// section 7.3.1 (G2-G6) and section 7.4.1. It cannot prove device interception
+// or system traffic routing: those belong to Phase 6.
+func CheckInvariants(cfg *Config, in BuildInput) error {
+	if cfg == nil {
+		return invariant("configuration is nil")
+	}
+	if err := invariantAPI(cfg); err != nil {
+		return err
+	}
+	if err := invariantObservatory(cfg); err != nil {
+		return err
+	}
+
+	// G4: the balancer selector contains exactly the server outbounds of the
+	// current set and no technical outbound. Matching is by prefix, like Xray.
+	if len(cfg.Balancers) != 1 {
+		return invariant(fmt.Sprintf("expected exactly one balancer, got %d", len(cfg.Balancers)))
+	}
+	bal := cfg.Balancers[0]
+	if bal.Tag != BalancerTag {
+		return invariant("unexpected balancer tag")
+	}
+	if len(bal.Selector) == 0 {
+		return invariant("balancer selector is empty")
+	}
+	candidates := selectByPrefix(cfg.Outbounds, bal.Selector)
+	if len(candidates) == 0 {
+		return invariant("balancer selector matches no outbound")
+	}
+	for _, tag := range candidates {
+		if tag == DirectTag || tag == BlackholeTag {
+			return invariant("balancer selector matches a technical outbound")
+		}
+	}
+	if in.ManualServerID != "" {
+		want := ServerTag(in.ManualServerID)
+		if len(candidates) != 1 || candidates[0] != want {
+			return invariant("manual override selector does not contain exactly the pinned server")
+		}
+		for _, o := range cfg.Outbounds {
+			if o.Tag != want && strings.HasPrefix(o.Tag, want) {
+				return invariant("manual override selector has a tag prefix collision")
+			}
+		}
+	}
+
+	// G5: fallbackTag exists and matches direct_on_failure.
+	wantFallback := DirectTag
+	if !in.DirectOnFailure {
+		wantFallback = BlackholeTag
+	}
+	if bal.FallbackTag != wantFallback {
+		return invariant("balancer fallbackTag does not match direct_on_failure")
+	}
+	if !hasOutbound(cfg, wantFallback) {
+		return invariant("fallback outbound is missing")
+	}
+
+	// G6: the first outbound is a server outbound, never DIRECT.
+	if len(cfg.Outbounds) == 0 || cfg.Outbounds[0].Tag == DirectTag || cfg.Outbounds[0].Tag == BlackholeTag {
+		return invariant("default outbound is a technical outbound")
+	}
+	if !strings.HasPrefix(cfg.Outbounds[0].Tag, ServerTagPfx) {
+		return invariant("default outbound is not a server outbound")
+	}
+
+	// Every server outbound is reachable through the balancer and vice versa.
+	serverTags := map[string]bool{}
+	for _, o := range cfg.Outbounds {
+		if strings.HasPrefix(o.Tag, ServerTagPfx) {
+			if serverTags[o.Tag] {
+				return invariant("duplicate server outbound tag")
+			}
+			serverTags[o.Tag] = true
+		}
+	}
+	candidateSet := map[string]bool{}
+	for _, tag := range candidates {
+		candidateSet[tag] = true
+	}
+	if in.ManualServerID == "" && len(candidateSet) != len(serverTags) {
+		return invariant("balancer candidates do not match the server outbound set")
+	}
+
+	// G2: the final rule is a catch-all. G3: VPN-intended traffic never turns
+	// into DIRECT unless a profile direct rule says so.
+	matchAuthored := 0
+	for _, r := range in.Ruleset.Rules {
+		if r.Outbound == "direct" || r.Outbound == "proxy" {
+			matchAuthored++
+		}
+	}
+	if len(cfg.Routing.Rules) != matchAuthored+1 {
+		return invariant("routing rules do not match the compiled profile rules plus one catch-all")
+	}
+	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
+	if in.Ruleset.GlobalProxy {
+		if last.BalancerTag != BalancerTag || last.OutboundTag != "" {
+			return invariant("catch-all does not lead to the balancer")
+		}
+	} else if last.OutboundTag != DirectTag || last.BalancerTag != "" {
+		return invariant("catch-all does not follow global_proxy behavior")
+	}
+	directRules := 0
+	proxyRules := 0
+	for _, r := range cfg.Routing.Rules[:len(cfg.Routing.Rules)-1] {
+		switch {
+		case r.OutboundTag == DirectTag:
+			directRules++
+		case r.BalancerTag == BalancerTag:
+			proxyRules++
+		case r.OutboundTag != "":
+			return invariant("a routing rule leads to an unexpected outbound")
+		}
+	}
+	wantDirect, wantProxy := 0, 0
+	for _, r := range in.Ruleset.Rules {
+		if r.Outbound == "direct" {
+			wantDirect++
+		} else {
+			wantProxy++
+		}
+	}
+	if directRules != wantDirect || proxyRules != wantProxy {
+		return invariant("routing rule targets differ from the compiled profile")
+	}
+
+	// domainStrategy is the approved profile value.
+	if cfg.Routing.DomainStrategy != in.Ruleset.DomainStrategy {
+		return invariant("routing domainStrategy differs from the profile")
+	}
+	return nil
+}
+
+func invariantAPI(cfg *Config) error {
+	if cfg.API == nil || cfg.API.Tag == "" {
+		return invariant("api block is missing or has an empty tag")
+	}
+	if cfg.API.Listen != DefaultAPIListen && !strings.HasPrefix(cfg.API.Listen, "127.0.0.1:") {
+		return invariant("api.listen is not an IPv4 loopback address")
+	}
+	if err := checkAPIListen(cfg.API.Listen); err != nil {
+		return invariant("api.listen is not an approved loopback listener")
+	}
+	if len(cfg.API.Services) != 1 || cfg.API.Services[0] != ObservatoryService {
+		return invariant("api.services must contain exactly ObservatoryService")
+	}
+	return nil
+}
+
+func invariantObservatory(cfg *Config) error {
+	if cfg.Observatory == nil {
+		return invariant("observatory block is missing")
+	}
+	if len(cfg.Observatory.SubjectSelector) == 0 {
+		return invariant("observatory subjectSelector is empty")
+	}
+	for _, sel := range cfg.Observatory.SubjectSelector {
+		if strings.TrimSpace(sel) == "" {
+			return invariant("observatory subjectSelector has an empty entry")
+		}
+		if sel == DirectTag || sel == BlackholeTag {
+			return invariant("observatory subjectSelector matches a technical outbound")
+		}
+	}
+	if cfg.Observatory.ProbeURL == "" || cfg.Observatory.ProbeInterval == "" {
+		return invariant("observatory probeUrl or probeInterval is empty")
+	}
+	return nil
+}
+
+func selectByPrefix(outbounds []Outbound, selectors []string) []string {
+	var tags []string
+	for _, o := range outbounds {
+		for _, sel := range selectors {
+			if strings.HasPrefix(o.Tag, sel) {
+				tags = append(tags, o.Tag)
+				break
+			}
+		}
+	}
+	return tags
+}
+
+func hasOutbound(cfg *Config, tag string) bool {
+	for _, o := range cfg.Outbounds {
+		if o.Tag == tag {
+			return true
+		}
+	}
+	return false
+}
+
+func invariant(msg string) error {
+	return vmerrors.New(vmerrors.CodeValidation, "xray.build", "configuration invariant failed: "+msg)
+}

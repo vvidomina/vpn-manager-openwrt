@@ -23,6 +23,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/devices"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
@@ -131,6 +132,19 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 	}
 
+	// Profiles own profiles.json and assignments.json. The manager is created
+	// before the subscription manager so that a replaced server set can
+	// reconcile stale assignments immediately.
+	var profileMgr *profiles.Manager
+	if persistent != nil {
+		mgr, pErr := profiles.New(profiles.Options{Store: persistent.Store, Logger: log})
+		if pErr != nil {
+			log.Error("profile manager not created", "error", pErr)
+		} else {
+			profileMgr = mgr
+		}
+	}
+
 	// Subscription import and the server registry use the persistent store as
 	// the only writer. Without persistent storage the diagnostic stub keeps
 	// every feature method unsupported.
@@ -138,12 +152,19 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	var subFeatures api.Features
 	var subMgr *subscriptions.Manager
 	if persistent != nil {
-		mgr, mErr := subscriptions.New(subscriptions.Options{
+		subOpts := subscriptions.Options{
 			Store:       persistent.Store,
 			Logger:      log,
 			CrontabPath: env.crontabPath,
 			LockPath:    filepath.Join(env.lockDir, "subscriptions.lock"),
-		})
+		}
+		if profileMgr != nil {
+			subOpts.OnServerSetReplaced = func(ctx context.Context, serverIDs []string) error {
+				_, rErr := profileMgr.ReconcileServers(ctx, serverIDs)
+				return rErr
+			}
+		}
+		mgr, mErr := subscriptions.New(subOpts)
 		if mErr != nil {
 			log.Error("subscription manager not created", "error", mErr)
 		} else {
@@ -210,14 +231,17 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
 	}
 
-	for _, comp := range []core.Component{
+	components := []core.Component{
 		policy.NewStub(),
 		devices.NewStub(),
 		subComponent,
-		profiles.NewStub(),
 		txn.NewStub(),
 		xray.NewComponent(xrayMgr),
-	} {
+	}
+	if profileMgr != nil {
+		components = append(components, profileMgr)
+	}
+	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)
 			return 1
@@ -248,6 +272,33 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
+	if profileMgr != nil {
+		svc.SetProfiles(api.NewProfileFeatures(profileMgr))
+	}
+	// The Phase 4 engine compiles, validates and publishes the configuration
+	// and owns no process of its own: it drives the existing ProcessManager.
+	var eng *engine.Engine
+	if persistent != nil && profileMgr != nil && subMgr != nil {
+		e, eErr := engine.New(engine.Options{
+			Store:         persistent.Store,
+			Profiles:      profileMgr,
+			Servers:       subMgr,
+			Process:       xrayMgr,
+			Observatory:   xray.NewObservatory(xray.DefaultAPIListen),
+			Log:           log,
+			APIListen:     xray.DefaultAPIListen,
+			ProbeURL:      xray.DefaultProbeURL,
+			ProbeInterval: xray.DefaultProbeInterval,
+			AccessLog:     filepath.Join(env.logDir, "xray", "access.log"),
+			ErrorLog:      filepath.Join(env.logDir, "xray", "error.log"),
+		})
+		if eErr != nil {
+			log.Error("engine not created", "error", eErr)
+		} else {
+			eng = e
+			svc.SetRuntime(eng)
+		}
+	}
 	// A long operation runs on the daemon context, not on the request context
 	// of the ubus call that started it.
 	svc.SetBaseContext(ctx)
