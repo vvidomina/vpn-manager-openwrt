@@ -107,7 +107,6 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 		Routing: &Routing{
 			DomainStrategy: in.Ruleset.DomainStrategy,
 			Rules:          []Rule{},
-			Balancers:      []string{BalancerTag},
 		},
 		Balancers: []Balancer{},
 	}

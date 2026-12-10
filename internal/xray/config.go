@@ -105,9 +105,8 @@ type XHTTPSettings struct {
 
 // Routing is the routing block.
 type Routing struct {
-	DomainStrategy string   `json:"domainStrategy,omitempty"`
-	Rules          []Rule   `json:"rules"`
-	Balancers      []string `json:"balancers,omitempty"`
+	DomainStrategy string `json:"domainStrategy,omitempty"`
+	Rules          []Rule `json:"rules"`
 }
 
 // Rule is one Xray routing rule.
