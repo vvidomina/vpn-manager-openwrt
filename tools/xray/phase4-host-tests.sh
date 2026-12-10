@@ -30,6 +30,18 @@ SCENARIOS="vless-reality-tcp-vision vmess-ws-tls trojan-tls"
 say() { printf '%s\n' "$*" | tee -a "$OUT"; }
 fail() { say "FAIL: $*"; exit 1; }
 
+wait_port() {
+	host=$1
+	port=$2
+	i=0
+	while [ $i -lt 100 ]; do
+		if nc -z "$host" "$port" 2>/dev/null; then return 0; fi
+		i=$((i + 1))
+		sleep 0.1
+	done
+	return 1
+}
+
 [ -x "$XRAY" ] || fail "pinned Xray binary not found at $XRAY"
 [ -f "$SECRETS/tls-cert.pem" ] || fail "Task 78 TLS certificate is missing"
 [ -f "$SECRETS/tls-key.pem" ] || fail "Task 78 TLS key is missing"
@@ -66,6 +78,32 @@ for scenario in $SCENARIOS; do
 	fi
 done
 
+# Native Observatory readout from a real running Xray process. The Task 78
+# standalone observatory configuration and its local probe target are reused.
+say ""
+say "== native Observatory readout from a running Xray process =="
+OBS_CFG="$TASK78_DIR/configs/server/observatory.json"
+if [ -f "$OBS_CFG" ]; then
+	PROBE_PORT=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["observatory"]["probeUrl"].rsplit(":",1)[1].split("/")[0])' "$OBS_CFG")
+	mkdir -p "$WORK_DIR/serve"
+	: >"$WORK_DIR/serve/health"
+	( cd "$WORK_DIR/serve" && python3 -m http.server "$PROBE_PORT" --bind 127.0.0.1 >"$LOG_DIR/obs-probe.log" 2>&1 ) &
+	OBS_PROBE_PID=$!
+	"$XRAY" run -c "$OBS_CFG" >"$LOG_DIR/obs-xray.log" 2>&1 &
+	OBS_XRAY_PID=$!
+	wait_port 127.0.0.1 18085 || { say "FAIL  observatory listener did not open"; kill "$OBS_XRAY_PID" "$OBS_PROBE_PID" 2>/dev/null || true; exit 1; }
+	if ( cd "$REPO_DIR" && go run ./tools/xray/testdata/obs-client -addr 127.0.0.1:18085 ) >"$LOG_DIR/obs-client.json" 2>"$LOG_DIR/obs-client.err"; then
+		say "PASS  Observatory GetOutboundStatus ($(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["count"])' "$LOG_DIR/obs-client.json") outbound records)"
+	else
+		say "FAIL  Observatory GetOutboundStatus"
+		cat "$LOG_DIR/obs-client.err" | tee -a "$OUT"
+	fi
+	kill "$OBS_XRAY_PID" "$OBS_PROBE_PID" 2>/dev/null || true
+	wait "$OBS_XRAY_PID" "$OBS_PROBE_PID" 2>/dev/null || true
+else
+	say "FAIL  Task 78 observatory configuration is missing"
+fi
+
 # Local payload and the REALITY masquerade destination.
 dd if=/dev/urandom of="$PAYLOAD_DIR/payload.bin" bs=1M count=1 status=none
 PAYLOAD_SHA=$(sha256sum "$PAYLOAD_DIR/payload.bin" | awk '{print $1}')
@@ -88,18 +126,6 @@ cleanup() {
 	wait 2>/dev/null || true
 }
 trap cleanup EXIT INT TERM
-
-wait_port() {
-	host=$1
-	port=$2
-	i=0
-	while [ $i -lt 100 ]; do
-		if nc -z "$host" "$port" 2>/dev/null; then return 0; fi
-		i=$((i + 1))
-		sleep 0.1
-	done
-	return 1
-}
 
 sleep 1
 socks_port=10901
