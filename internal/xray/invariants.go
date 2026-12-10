@@ -23,10 +23,10 @@ func CheckInvariants(cfg *Config, in BuildInput) error {
 
 	// G4: the balancer selector contains exactly the server outbounds of the
 	// current set and no technical outbound. Matching is by prefix, like Xray.
-	if len(cfg.Balancers) != 1 {
-		return invariant(fmt.Sprintf("expected exactly one balancer, got %d", len(cfg.Balancers)))
+	if cfg.Routing == nil || len(cfg.Routing.Balancers) != 1 {
+		return invariant("expected exactly one balancer under routing")
 	}
-	bal := cfg.Balancers[0]
+	bal := cfg.Routing.Balancers[0]
 	if bal.Tag != BalancerTag {
 		return invariant("unexpected balancer tag")
 	}

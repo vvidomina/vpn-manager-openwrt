@@ -63,7 +63,7 @@ func TestBuildCompleteConfigForAllProtocols(t *testing.T) {
 	if last.BalancerTag != BalancerTag {
 		t.Fatal("catch-all does not lead to the balancer")
 	}
-	if cfg.Balancers[0].FallbackTag != DirectTag {
+	if cfg.Routing.Balancers[0].FallbackTag != DirectTag {
 		t.Fatal("direct_on_failure=true must fall back to DIRECT")
 	}
 	if cfg.API == nil || cfg.API.Listen != DefaultAPIListen || cfg.Observatory == nil {
@@ -94,8 +94,8 @@ func TestDirectOnFailureFalseUsesBlackhole(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	if cfg.Balancers[0].FallbackTag != BlackholeTag {
-		t.Fatalf("expected blackhole fallback, got %q", cfg.Balancers[0].FallbackTag)
+	if cfg.Routing.Balancers[0].FallbackTag != BlackholeTag {
+		t.Fatalf("expected blackhole fallback, got %q", cfg.Routing.Balancers[0].FallbackTag)
 	}
 }
 
@@ -106,7 +106,7 @@ func TestManualOverrideNarrowsSelector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	sel := cfg.Balancers[0].Selector
+	sel := cfg.Routing.Balancers[0].Selector
 	if len(sel) != 1 || sel[0] != ServerTag("srv_b") {
 		t.Fatalf("selector not narrowed: %+v", sel)
 	}

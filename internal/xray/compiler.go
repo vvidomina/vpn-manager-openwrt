@@ -106,10 +106,9 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 		Outbounds: []Outbound{},
 		Routing: &Routing{
 			DomainStrategy: in.Ruleset.DomainStrategy,
-			Balancers:      []BalancerRef{{Tag: BalancerTag}},
+			Balancers:      []Balancer{},
 			Rules:          []Rule{},
 		},
-		Balancers: []Balancer{},
 	}
 	if in.LogLevel != "" || in.AccessLog != "" || in.ErrorLog != "" {
 		cfg.Log = &LogConfig{Access: in.AccessLog, Error: in.ErrorLog, LogLevel: in.LogLevel}
@@ -142,7 +141,7 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 	if !in.DirectOnFailure {
 		fallback = BlackholeTag
 	}
-	cfg.Balancers = append(cfg.Balancers, Balancer{
+	cfg.Routing.Balancers = append(cfg.Routing.Balancers, Balancer{
 		Tag:         BalancerTag,
 		Selector:    selector,
 		Strategy:    &BalancerStrategy{Type: in.Strategy},

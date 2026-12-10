@@ -17,7 +17,6 @@ type Config struct {
 	Inbounds    []Inbound          `json:"inbounds"`
 	Outbounds   []Outbound         `json:"outbounds"`
 	Routing     *Routing           `json:"routing,omitempty"`
-	Balancers   []Balancer         `json:"balancers,omitempty"`
 }
 
 // LogConfig follows the approved two Xray log files.
@@ -105,14 +104,9 @@ type XHTTPSettings struct {
 
 // Routing is the routing block.
 type Routing struct {
-	DomainStrategy string        `json:"domainStrategy,omitempty"`
-	Balancers      []BalancerRef `json:"balancers,omitempty"`
-	Rules          []Rule        `json:"rules"`
-}
-
-// BalancerRef enables a declared balancer for routing rules.
-type BalancerRef struct {
-	Tag string `json:"tag"`
+	DomainStrategy string     `json:"domainStrategy,omitempty"`
+	Balancers      []Balancer `json:"balancers,omitempty"`
+	Rules          []Rule     `json:"rules"`
 }
 
 // Rule is one Xray routing rule.
