@@ -167,6 +167,7 @@ than restating its values.
 | E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 9; C-1, C-2 and C-3 executed and verified on the target, including the protocol rows and L-01/L-09/L-12; E-05 is accepted and the Phase 2 exit gate is met; reboot/autostart not run |
 | E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
 | Phase 3 delivery (Task 104) | `104-phase3-delivery-report.md` | Subscription parsing, persistence, server IDs, API handlers, LuCI flow, `crond` auto-update, Git handover and test evidence |
+| Phase 4 delivery (host, `work`) | `105-phase4-delivery-report.md` | Profile manager and assignments, deterministic compiler, invariants, exact `xray run -test`, last-good publication, Observatory client, LuCI pages, host evidence and pending target/provider stages |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |

@@ -3,8 +3,9 @@
 **Status:** Execution roadmap. The historical baseline is `main` commit
 `77f72d82aee7e9fd6b4afab1f46ed81d7f116737`. Phase 2 (Xray runtime and process
 ownership) and Phase 3 (subscription import and server registry) are accepted.
-Phase 3, Task 104, is merged into `main`; Phase 4 (profile model and Xray
-configuration compiler) is the next implementation phase.
+Phase 3, Task 104, is merged into `main`. Phase 4 (profile model and Xray
+configuration compiler) is implemented and host-verified in `work`; it is not
+yet accepted, not merged into `main`, and not target-verified.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -66,8 +67,8 @@ the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2). Configuration generation, `xray run -test` validation and the Observatory client remain unimplemented.
-- Profile persistence/compilation and real server/profile selection.
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). They are not merged into `main` and not target-verified. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
+- Profile persistence and compilation and real server/profile selection are implemented in the Phase 4 `work` branch and host-verified; they are not merged and not target-verified.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
 - Transaction execution, trial, commit, rollback, and crash recovery.
@@ -218,6 +219,18 @@ Work:
 ### Phase 4 — Profile model and Xray configuration compiler
 
 **Purpose:** Convert a selected server and approved profile into a configuration that the integrated engine accepts.
+
+**Status (2026-12-10, `work` branch, not merged):** `Implemented` and
+`verified in test environment` on the host for the profile manager,
+assignments and reconciliation, API methods, deterministic compiler,
+static invariants, exact `xray run -test` validation, last-good publication,
+Observatory client and the compact LuCI pages. 3/3 protocol configurations
+passed `xray run -test`, 3/3 real loopback transfers matched SHA-256 and the
+native Observatory answered from a real process (`analysis/105` §3). **Not**
+`Target-verified`, real-provider tests are pending, the LuCI pages were not
+browser-tested, and no system-wide traffic interception is implemented. The
+exit gate is therefore not met; target testing requires separate owner
+approval.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.

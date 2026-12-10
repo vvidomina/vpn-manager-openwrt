@@ -71,6 +71,7 @@ type Engine struct {
 	errorLog      string
 
 	mu       sync.Mutex
+	obsMu    sync.RWMutex
 	tagOwner map[string]string
 }
 
@@ -193,10 +194,13 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 			return xray.Status{}, err
 		}
 	}
-	e.tagOwner = map[string]string{}
+	owners := make(map[string]string, len(servers))
 	for _, s := range servers {
-		e.tagOwner[xray.ServerTag(s.ID)] = s.ID
+		owners[xray.ServerTag(s.ID)] = s.ID
 	}
+	e.obsMu.Lock()
+	e.tagOwner = owners
+	e.obsMu.Unlock()
 	e.info("engine started from a validated configuration",
 		"pid", status.PID, "server_id", server.ID, "profile_id", profile.ID, "strategy", cfg.Strategy)
 	return status, nil
@@ -285,10 +289,11 @@ func (e *Engine) Observe(ctx context.Context) ObservatoryView {
 	if !res.LastOK.IsZero() {
 		view.LastOKTS = res.LastOK.UnixNano() / int64(time.Millisecond)
 	}
+	owners := e.owners(ctx)
 	fresh := 0
 	alive := 0
 	for _, st := range res.Statuses {
-		owner, ok := e.tagOwner[st.Tag]
+		owner, ok := owners[st.Tag]
 		if !ok {
 			continue
 		}
@@ -371,6 +376,30 @@ func (e *Engine) SetOverride(ctx context.Context, serverID string) error {
 		return err
 	}
 	return e.saveSettings(cfg)
+}
+
+// owners maps outbound tags to server IDs. The last successful build is used;
+// after a restart the current server set is derived again so observations are
+// not lost.
+func (e *Engine) owners(ctx context.Context) map[string]string {
+	e.obsMu.RLock()
+	owners := e.tagOwner
+	e.obsMu.RUnlock()
+	if len(owners) > 0 {
+		return owners
+	}
+	servers, err := e.servers.Servers(ctx, "")
+	if err != nil {
+		return map[string]string{}
+	}
+	built := make(map[string]string, len(servers))
+	for _, s := range servers {
+		built[xray.ServerTag(s.ID)] = s.ID
+	}
+	e.obsMu.Lock()
+	e.tagOwner = built
+	e.obsMu.Unlock()
+	return built
 }
 
 func (e *Engine) directOnFailure() bool {

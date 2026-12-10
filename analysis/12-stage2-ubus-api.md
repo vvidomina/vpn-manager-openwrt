@@ -477,6 +477,8 @@ Rules:
 | Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
+| Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |
+| `servers.get_strategy` / `set_strategy` / `set_override` and `vpnmanager.enable` / `disable` | Implemented in the Phase 4 `work` branch; `enable` builds, validates and publishes the configuration before starting the owned process. Target and real-provider checks — [Т] (`analysis/105`) |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |
 
 ---

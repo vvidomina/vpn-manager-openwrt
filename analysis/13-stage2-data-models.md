@@ -179,6 +179,8 @@ Secrets are addressed by `secret:<n>` and stored in a protected section of the f
 }
 ```
 
+**Implementation note (Phase 4, `work` branch, not merged).** `internal/profiles` writes this file and `assignments.json` through Storage. Rules are restricted to the approved L3 types (`domain`, `suffix`, `ip`, `geoip`, `geosite`, `port`). The built-in `prf_restricted` profile is read-only and cannot be created, edited or removed by the user. `assignments.json` maps `server_id` to `profile_id`; when a subscription replacement publishes a new server set, assignments that reference a removed server are deleted and profiles are preserved. `profiles.json` and `assignments.json` are separate atomic files, not one transaction. Full evidence: `analysis/105`.
+
 A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP mode is not set in a profile — UDP is determined by the L2 level (allowlist) of the model in №18.
 
 ### 4.4 `devices.json` (U9)

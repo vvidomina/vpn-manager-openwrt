@@ -54,14 +54,27 @@ delivery, not a built artifact.
   import/list/detail/update/remove flow.
   Host and API tests pass; no target test was run.
 
+### Implemented on the host in the Phase 4 `work` branch, not merged
+
+- The profile model, persistence and assignments, server/profile assignment
+  reconciliation, profile API and LuCI pages.
+- Deterministic Xray configuration generation for VLESS, VMess and Trojan,
+  static routing invariants, exact `xray run -test` validation and atomic
+  last-known-good publication. The generated configuration has no inbound:
+  system-wide traffic capture remains Phase 6.
+- The loopback-only gRPC client of the native Xray observatory and its honest
+  state reporting.
+
+Host evidence: all Go tests pass, the ARM64 static build succeeds, 3/3 protocol
+configurations are accepted by the pinned Xray binary, 3/3 loopback transfers
+match SHA-256, and the Observatory answers from a real process
+(`analysis/105`). These items are not merged into `main` and are not
+target-verified. The LuCI pages were not browser-tested.
+
 ### Planned, not implemented or not verified
 
-- Xray configuration generation and `xray run -test` validation. The process
-  path exists, but the product does not yet produce or validate its own Xray
-  configuration.
-- gRPC observability of the Xray observatory.
-- Network policy: nftables/fw4 rules, `ip rule`/`ip route`, fwmark, UDP
-  allowlist.
+- System-wide traffic capture and network policy: nftables/fw4 rules,
+  `ip rule`/`ip route`, fwmark, UDP allowlist.
 - Release lifecycle scripts and the install manifest.
 - OpenWrt SDK/APK packaging, the `xray-core` package conflict and `sysupgrade`
   retention.

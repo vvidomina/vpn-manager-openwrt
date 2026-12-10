@@ -1060,3 +1060,23 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Failure signs | second launch path; world-writable directory; lock file deleted and recreated while a process is alive |
 | Status | **not executed** [Т] |
 | Related | REQ-172; No. 20 §8.1; No. 10 §13; scenario 146 |
+
+---
+
+## Phase 4 host evidence (2026-12-10, `work` branch, not merged)
+
+This section records executed evidence. It does not mark any scenario above as
+passed on a target device.
+
+| Check | Command / environment | Result |
+|---|---|---|
+| Unit and API tests for profiles, compiler, invariants, Observatory decoding and API shape | `go test ./...` on Linux WSL2, Go 1.27.4 | Pass |
+| Race detector on affected packages | `go test -race ./internal/profiles ./internal/xray ./internal/api ./internal/subscriptions` | Pass |
+| Static checks | `go vet ./...`, `git diff --check` | Pass |
+| ARM64 static build | `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -buildvcs=false -ldflags "-s -w" ./cmd/vpnmand` | Pass |
+| Exact pinned Xray validation of compiler output | `tools/xray/phase4-host-tests.sh`, Xray v26.11.9, VLESS+REALITY, VMess WS+TLS, Trojan TLS | 3/3 `run -test` pass |
+| Real loopback data transfer | same harness, 1 MiB payload, SHA-256 compared | 3/3 match |
+| Native Observatory readout | same harness, `GetOutboundStatus` on 127.0.0.1 from a real process | Pass, 1 record |
+
+Not executed: target-router tests, real-provider tests, browser/uhttpd LuCI
+checks, system-wide interception. See `analysis/105` §3.3 and §7.
