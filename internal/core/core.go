@@ -229,6 +229,26 @@ func (c *Core) ConfigStatus() (state.ConfigState, string) {
 	return c.cfgState, c.cfgErr
 }
 
+// SetIntent publishes the user intent changed by a completed engine operation.
+// The state is derived by the same rules as at start: an enabled intent yields
+// STARTING because no other signal is observed yet, and a disabled intent yields
+// DISABLED_BY_USER. Without this update the status would contradict a running
+// process.
+func (c *Core) SetIntent(ctx context.Context, enabled bool) error {
+	if err := ctx.Err(); err != nil {
+		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.intent", err)
+	}
+	c.mu.Lock()
+	if enabled {
+		c.cfg.Intent = config.IntentEnabled
+	} else {
+		c.cfg.Intent = config.IntentDisabled
+	}
+	cfgState, cfgErr := c.cfgState, c.cfgErr
+	c.mu.Unlock()
+	return c.state.Set(state.NewSnapshot(cfgState, cfgErr, enabled, c.now()))
+}
+
 // Stop останавливает компоненты в обратном порядке. Идемпотентно.
 func (c *Core) Stop(ctx context.Context) error {
 	c.mu.Lock()

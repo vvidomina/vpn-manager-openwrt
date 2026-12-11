@@ -322,6 +322,28 @@ func TestSubmitAndComplete(t *testing.T) {
 	}
 }
 
+func TestSetIntentPublishesDerivedState(t *testing.T) {
+	c, _, _ := newTestCore(t, config.IntentDisabled)
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Status().State; got != state.StateDisabledByUser {
+		t.Fatalf("initial state = %q", got)
+	}
+	if err := c.SetIntent(context.Background(), true); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Status().State; got != state.StateStarting {
+		t.Fatalf("enabled intent state = %q, want STARTING", got)
+	}
+	if err := c.SetIntent(context.Background(), false); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Status().State; got != state.StateDisabledByUser {
+		t.Fatalf("disabled intent state = %q, want DISABLED_BY_USER", got)
+	}
+}
+
 func TestStopIsIdempotent(t *testing.T) {
 	c, _, _ := newTestCore(t, config.IntentDisabled)
 	if err := c.Start(context.Background()); err != nil {

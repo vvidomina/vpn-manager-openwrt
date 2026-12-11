@@ -9,7 +9,7 @@
 //     once, with a verified backup and an atomic publish;
 //  3. create the runtime directory /tmp/vpnmanager with tx/, the lock
 //     directory /var/run/vpn-manager and the log directory
-//     /var/log/vpnmanager.
+//     /var/log/vpnmanager with xray/.
 //
 // Persistent data is written only through internal/storage. Defaults are read
 // from the package path and are never used as the working configuration.
@@ -41,6 +41,7 @@ const (
 const (
 	RuntimeFile = "runtime.json"
 	TxDir       = "tx"
+	XrayLogDir  = "xray"
 )
 
 // Options configures persistent initialization.
@@ -244,6 +245,17 @@ func InitRuntime(runtimeDir, lockDir, logDir string) (*storage.Store, error) {
 		return nil, err
 	}
 	if err := logStore.EnsureRoot(0o755); err != nil {
+		return nil, err
+	}
+	// The compiled configuration keeps access.log and error.log in this
+	// subdirectory. Xray refuses to start when the directory is missing, so
+	// the runtime layout owns it. It is its own store root: EnsureDir would
+	// force the parent log directory to the private runtime mode.
+	xrayLogStore, err := storage.New(filepath.Join(logDir, XrayLogDir))
+	if err != nil {
+		return nil, err
+	}
+	if err := xrayLogStore.EnsureRoot(0o755); err != nil {
 		return nil, err
 	}
 

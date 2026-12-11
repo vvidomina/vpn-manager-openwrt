@@ -45,8 +45,12 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 			serverID := strArg(args, "server_id")
 			profileID := strArg(args, "profile_id")
 			opID, err := s.startRuntime("vpnmanager.enable", strArg(args, "client_token"), func(ctx context.Context) error {
-				_, err := s.runtime.Enable(ctx, serverID, profileID)
-				return err
+				if _, err := s.runtime.Enable(ctx, serverID, profileID); err != nil {
+					return err
+				}
+				// The engine persists intent=enabled; publish the derived state so
+				// status does not keep reporting DISABLED_BY_USER.
+				return s.core.SetIntent(ctx, true)
 			})
 			if err != nil {
 				return nil, err
@@ -58,7 +62,10 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 					"engine is not available")
 			}
 			opID, err := s.startRuntime("vpnmanager.disable", strArg(args, "client_token"), func(ctx context.Context) error {
-				return s.runtime.Disable(ctx)
+				if err := s.runtime.Disable(ctx); err != nil {
+					return err
+				}
+				return s.core.SetIntent(ctx, false)
 			})
 			if err != nil {
 				return nil, err

@@ -413,7 +413,7 @@ func TestRuntimeLayout(t *testing.T) {
 	if store.Root() != runtimeDir {
 		t.Fatalf("unexpected runtime root: %s", store.Root())
 	}
-	for _, path := range []string{runtimeDir, filepath.Join(runtimeDir, TxDir), lockDir, logDir} {
+	for _, path := range []string{runtimeDir, filepath.Join(runtimeDir, TxDir), lockDir, logDir, filepath.Join(logDir, XrayLogDir)} {
 		info, statErr := os.Stat(path)
 		if statErr != nil {
 			t.Fatalf("%s not created: %v", path, statErr)
@@ -423,7 +423,7 @@ func TestRuntimeLayout(t *testing.T) {
 		}
 	}
 	if runtime.GOOS != "windows" {
-		want := map[string]os.FileMode{runtimeDir: 0o700, filepath.Join(runtimeDir, TxDir): 0o700, lockDir: 0o700, logDir: 0o755}
+		want := map[string]os.FileMode{runtimeDir: 0o700, filepath.Join(runtimeDir, TxDir): 0o700, lockDir: 0o700, logDir: 0o755, filepath.Join(logDir, XrayLogDir): 0o755}
 		for path, mode := range want {
 			info, statErr := os.Stat(path)
 			if statErr != nil {

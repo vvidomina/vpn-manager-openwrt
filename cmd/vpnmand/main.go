@@ -48,8 +48,9 @@ const (
 	defaultLogDir       = "/var/log/vpnmanager"
 )
 
-// environment carries the fixed package paths. The daemon itself always uses
-// the approved values; tests substitute temporary directories.
+// environment carries the package paths. The daemon uses the approved defaults
+// unless -crontab-path, -lock-dir or -log-dir overrides them; tests substitute
+// temporary directories.
 type environment struct {
 	defaultsPath string
 	lockDir      string

@@ -35,6 +35,7 @@ type Core interface {
 	SetOperationProgress(opID, phase string, progress int) error
 	FinishOperation(opID string, opErr error) error
 	Operation(opID string) (core.OperationStatus, error)
+	SetIntent(ctx context.Context, enabled bool) error
 }
 
 // Request — запрос LuCI → демон.
