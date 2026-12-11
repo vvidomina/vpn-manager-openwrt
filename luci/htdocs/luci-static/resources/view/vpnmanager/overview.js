@@ -134,6 +134,26 @@ return view.extend({
 
 		var process = status.process || {};
 		var obs = status.observability || null;
+		var applied = selection.applied || null;
+		var applicationText;
+		switch (selection.application_state) {
+		case 'applied':
+			applicationText = _('применена: профиль %s, серверов: %s').format(
+				applied && applied.profile_id || '—', applied ? String(applied.servers) : '—');
+			break;
+		case 'pending_reconnect':
+			applicationText = _('сохранённые изменения не применены; Xray использует предыдущую конфигурацию');
+			break;
+		case 'unknown':
+			applicationText = _('неизвестно после перезапуска демона');
+			break;
+		default:
+			applicationText = _('нет; Xray не запущен');
+		}
+		var pendingNote = selection.application_state === 'pending_reconnect'
+			? E('p', { 'class': 'alert-message warning' },
+				_('Сохранённые настройки не действуют. Xray использует конфигурацию, с которой был запущен. Чтобы применить сохранённые настройки, остановите и снова запустите Xray.'))
+			: null;
 
 		var nameByID = {};
 		servers.forEach(function(s) { nameByID[s.id] = s.name; });
@@ -224,6 +244,7 @@ return view.extend({
 				row(_('Причина'), status.reason || '—'),
 				row(_('Конфигурация'), status.config ? (status.config + (status.config_error ? ': ' + status.config_error : '')) : '—'),
 				row(_('Процесс Xray'), process.running ? _('запущен, PID %s').format(String(process.pid || '—')) : _('остановлен')),
+				row(_('Применённая конфигурация'), applicationText),
 				row(_('Наблюдение'), observabilityText(obs)),
 				row(_('Стратегия'), selection.strategy || '—'),
 				row(_('Режим выбора'), selection.mode === 'manual'
@@ -231,6 +252,7 @@ return view.extend({
 					: _('автоматически')),
 				row(_('Наблюдение за состоянием'), status.observed_at || '—')
 			]),
+			pendingNote,
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Состояние процесса и наблюдение за серверами не доказывают, что трафик устройств направлен через VPN.')),
 			E('div', { 'class': 'cbi-page-actions' }, [

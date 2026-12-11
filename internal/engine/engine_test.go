@@ -125,6 +125,21 @@ func newHarness(t *testing.T, servers ...subscriptions.Server) *harness {
 	return &harness{engine: eng, runner: runner, store: store, root: root, mgrs: mgrs, cfg: cfg}
 }
 
+func (h *harness) newEngine(t *testing.T, runner ProcessRunner) *Engine {
+	t.Helper()
+	eng, err := New(Options{
+		Store:     h.store,
+		Profiles:  h.mgrs,
+		Servers:   h.engine.servers,
+		Process:   runner,
+		APIListen: "127.0.0.1:18085",
+	})
+	if err != nil {
+		t.Fatalf("engine.New: %v", err)
+	}
+	return eng
+}
+
 func server(id string, restricted bool) subscriptions.Server {
 	return subscriptions.Server{
 		ID: id, Protocol: "vless", Host: "127.0.0.1", Port: 18444,
@@ -407,6 +422,172 @@ func TestStrategyAndOverrideStatesAreTruthful(t *testing.T) {
 	}
 }
 
+func TestProfileEditWhileRunningIsPending(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	p := customProfile(t, h, "Custom")
+	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	view, _ := h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied {
+		t.Fatalf("expected the applied state: %+v", view)
+	}
+
+	// The running child keeps its configuration; the saved profile changed.
+	p.Lists.Proxy = []profiles.Rule{{Type: profiles.RuleDomain, Value: "proxy.example"}}
+	if _, err := h.mgrs.Save(ctx, p, p.Revision); err != nil {
+		t.Fatalf("save edited profile: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationPending || !view.PendingReconnect {
+		t.Fatalf("an edited active profile must be pending: %+v", view)
+	}
+	if view.Applied == nil || view.Applied.ProfileID != p.ID {
+		t.Fatalf("the applied snapshot must stay visible: %+v", view.Applied)
+	}
+
+	// Explicit stop and enable publish the saved profile again.
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied || view.PendingReconnect {
+		t.Fatalf("a successful enable must apply the saved profile: %+v", view)
+	}
+}
+
+func TestAssignmentChangeWhileRunningIsPending(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	ctx := context.Background()
+	p := customProfile(t, h, "Custom")
+	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("assign srv_1: %v", err)
+	}
+	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
+		t.Fatalf("assign srv_2: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	view, _ := h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied {
+		t.Fatalf("expected the applied state: %+v", view)
+	}
+
+	// Moving a server out of the running profile changes the balancer.
+	if err := h.mgrs.Assign(ctx, "srv_2", DefaultProfileID); err != nil {
+		t.Fatalf("reassign srv_2: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationPending || !view.PendingReconnect {
+		t.Fatalf("a moved assignment must be pending: %+v", view)
+	}
+
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied || view.Applied.Servers != 1 {
+		t.Fatalf("the moved assignment must be applied after enable: %+v", view)
+	}
+}
+
+func TestUnrelatedChangesDoNotCreatePendingState(t *testing.T) {
+	disabled := server("srv_off", false)
+	disabled.Enabled = false
+	h := newHarness(t, server("srv_1", false), disabled)
+	ctx := context.Background()
+	unused := customProfile(t, h, "Unused")
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+
+	// Editing a profile that is not in the running configuration changes no
+	// compiled input.
+	unused.Lists.Direct = []profiles.Rule{{Type: profiles.RuleDomain, Value: "local.example"}}
+	if _, err := h.mgrs.Save(ctx, unused, unused.Revision); err != nil {
+		t.Fatalf("save unused profile: %v", err)
+	}
+	// Assigning a disabled server changes no enabled server either.
+	if err := h.mgrs.Assign(ctx, "srv_off", unused.ID); err != nil {
+		t.Fatalf("assign disabled server: %v", err)
+	}
+
+	view, _ := h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied || view.PendingReconnect {
+		t.Fatalf("an unrelated change must not be pending: %+v", view)
+	}
+}
+
+func TestFailedEnableDoesNotAdvanceAppliedState(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	p := customProfile(t, h, "Custom")
+	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	before, _ := h.engine.Selection(ctx)
+
+	p.Lists.Proxy = []profiles.Rule{{Type: profiles.RuleDomain, Value: "proxy.example"}}
+	if _, err := h.mgrs.Save(ctx, p, p.Revision); err != nil {
+		t.Fatalf("save edited profile: %v", err)
+	}
+	h.runner.startErr = vmerrors.New(vmerrors.CodeInternal, "xray.start", "xray exited during startup")
+	if _, err := h.engine.Enable(ctx, "", p.ID); err == nil {
+		t.Fatal("expected a start failure")
+	}
+	after, _ := h.engine.Selection(ctx)
+	if after.ApplicationState != ApplicationPending || !after.PendingReconnect {
+		t.Fatalf("a failed enable must not mark the saved profile applied: %+v", after)
+	}
+	if after.Applied == nil || after.Applied.AppliedAt != before.Applied.AppliedAt {
+		t.Fatalf("a failed enable changed the applied snapshot: %+v", after.Applied)
+	}
+}
+
+func TestUnexpectedExitIsNotReportedAsApplied(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	// The ProcessManager clears its child when the child exits unexpectedly.
+	h.runner.running = false
+	view, _ := h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationNotActive || view.Applied != nil || view.PendingReconnect {
+		t.Fatalf("an exited child must not be reported as applied: %+v", view)
+	}
+}
+
+func TestDaemonRestartDoesNotClaimApplied(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+
+	// A new engine instance has no applied snapshot, though the persistent
+	// configuration and the adopted process exist.
+	restarted := h.newEngine(t, &fakeRunner{running: true, pid: 5150})
+	view, _ := restarted.Selection(ctx)
+	if view.ApplicationState != ApplicationUnknown || view.Applied != nil || view.PendingReconnect {
+		t.Fatalf("a restarted daemon must not claim the previous snapshot: %+v", view)
+	}
+}
+
 func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 	h := newHarness(t, server("srv_1", false))
 	p := customProfile(t, h, "Geo", profiles.Rule{Type: profiles.RuleGeoSite, Value: "netflix"})
@@ -455,5 +636,8 @@ func TestCompilerOutputIsDeterministicThroughTheEngine(t *testing.T) {
 	applied, _ := h.engine.Selection(ctx)
 	if applied.Applied == nil || len(first) == 0 {
 		t.Fatal("applied configuration was not recorded")
+	}
+	if applied.ApplicationState != ApplicationApplied {
+		t.Fatalf("identical saved input must be applied: %+v", applied)
 	}
 }

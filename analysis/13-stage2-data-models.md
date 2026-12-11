@@ -174,7 +174,7 @@ Secrets are addressed by `secret:<n>` and stored in a protected section of the f
     "domain_strategy": "IPIfNonMatch",
     "global_proxy": true,
     "revision": 3,
-    "state": "applied"
+    "state": "saved"
   }]
 }
 ```
@@ -182,6 +182,8 @@ Secrets are addressed by `secret:<n>` and stored in a protected section of the f
 **Implementation note (Phase 4, `work` branch, not merged).** `internal/profiles` writes this file and `assignments.json` through Storage. Rules are restricted to the approved L3 types (`domain`, `suffix`, `ip`, `geoip`, `geosite`, `port`). The built-in `prf_restricted` profile is read-only and cannot be created, edited or removed by the user. `assignments.json` maps `server_id` to `profile_id`; when a subscription replacement publishes a new server set, assignments that reference a removed server are deleted and profiles are preserved. `profiles.json` and `assignments.json` are separate atomic files, not one transaction. Full evidence: `analysis/105`.
 
 **Corrective note (Task 106).** One running configuration has exactly one active profile, and the compiled balancer contains only the enabled servers whose saved assignment resolves to that profile (Task 106 §1.1). `Remove` publishes `assignments.json` before `profiles.json`, so a failed profile write cannot leave an assignment to a removed profile. A stale assignment is refused before compilation. Applied strategy, override and profile are recorded only after a child accepted the configuration, and are reported separately from saved values.
+
+**Corrective note (Task 107).** The `state` field of `profiles.json` is a saved state, not proof of what Xray runs. Built-in profiles are created as `saved`. The API derives `applied` or `pending_reconnect` only for the profile of the running configuration, using the in-memory applied snapshot; `applied` is never persisted, so a daemon restart cannot claim that a saved profile is active. The snapshot also contains a digest of the exact compiler input (settings, compiled ruleset and server specifications), so a profile edit or a server-to-profile assignment change is reported as pending even when the selection strategy did not change. See `analysis/107`.
 
 A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP mode is not set in a profile — UDP is determined by the L2 level (allowlist) of the model in №18.
 

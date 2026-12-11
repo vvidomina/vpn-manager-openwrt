@@ -39,6 +39,11 @@ var callServers = rpc.declare({
 	expect: { items: [] }
 });
 
+var callStatus = rpc.declare({
+	object: 'vpnmanager',
+	method: 'status'
+});
+
 function errorText(err) {
 	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
 }
@@ -49,6 +54,28 @@ function notifyError(err) {
 
 function cell(text) {
 	return E('td', { 'class': 'td left' }, text == null || text === '' ? '—' : text);
+}
+
+/*
+ * The API reports the profile application state. "saved" means the profile
+ * exists on disk; "applied" is reported only while Xray runs a configuration
+ * that still matches the saved inputs.
+ */
+function stateText(state) {
+	switch (state) {
+	case 'applied':
+		return _('применён');
+	case 'pending_reconnect':
+		return _('ожидает перезапуска');
+	case 'saved':
+		return _('сохранён');
+	case 'draft':
+		return _('черновик');
+	case 'invalid':
+		return _('недействителен');
+	default:
+		return state == null || state === '' ? '—' : state;
+	}
 }
 
 /*
@@ -81,9 +108,10 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			L.resolveDefault(callList(), { items: [], assignments: [] }),
-			L.resolveDefault(callServers(), { items: [] })
+			L.resolveDefault(callServers(), { items: [] }),
+			L.resolveDefault(callStatus(), null)
 		]).then(function(res) {
-			return { profiles: res[0], servers: res[1] };
+			return { profiles: res[0], servers: res[1], status: res[2] };
 		});
 	},
 
@@ -91,6 +119,8 @@ return view.extend({
 		var items = (data && data.profiles && data.profiles.items) || [];
 		var assignments = (data && data.profiles && data.profiles.assignments) || [];
 		var servers = (data && data.servers && data.servers.items) || [];
+		var selection = (data && data.status && data.status.selection) || {};
+		var applied = selection.applied || null;
 
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text' });
 		var orderSelect = E('select', { 'class': 'cbi-input-select' }, [
@@ -239,16 +269,39 @@ return view.extend({
 				cell(String((p.lists && p.lists.direct ? p.lists.direct.length : 0) + '/' +
 					(p.lists && p.lists.proxy ? p.lists.proxy.length : 0))),
 				cell(p.revision),
-				cell(p.state),
+				cell(stateText(p.state)),
 				cell(p.restricted ? _('ограниченный провайдером') : ''),
 				E('td', { 'class': 'td' }, actions)
 			]);
 		});
 
+		var appliedDescription = applied
+			? _('профиль %s, серверов: %s').format(profileName(applied.profile_id), String(applied.servers))
+			: '';
+		var applicationNote;
+		switch (selection.application_state) {
+		case 'pending_reconnect':
+			applicationNote = E('p', { 'class': 'alert-message warning' },
+				_('Сохранённые изменения не действуют. Xray использует %s. Чтобы применить изменения, остановите и запустите Xray на странице состояния.').format(appliedDescription));
+			break;
+		case 'applied':
+			applicationNote = E('p', { 'class': 'alert-message success' },
+				_('Xray использует сохранённую конфигурацию: %s.').format(appliedDescription));
+			break;
+		case 'unknown':
+			applicationNote = E('p', { 'class': 'alert-message warning' },
+				_('Состояние применения неизвестно после перезапуска демона. Остановите и запустите Xray, чтобы зафиксировать настройки.'));
+			break;
+		default:
+			applicationNote = E('p', { 'class': 'alert-message' },
+				_('Xray не запущен. Сохранённые настройки не действуют.'));
+		}
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('VPN Manager: профили')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Профиль задаёт правила маршрутизации. Сервер выбирается отдельно на странице состояния.')),
+			E('div', { 'class': 'cbi-section' }, [ applicationNote ]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Серверы и профили')),
 				E('p', { 'class': 'cbi-section-descr' },

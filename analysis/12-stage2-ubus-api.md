@@ -141,6 +141,16 @@ Auto-update is disabled by default; the scheduler is the standard `crond`. The f
 `enable`, and `status.selection.application_state` reports that truthfully. A
 saved assignment to a missing profile is refused at enable time.
 
+**Task 107 correction.** `list` reads profiles and assignments with the same
+policy: a successfully read empty set is `assignments: []`; a failed assignment
+read returns the structured error (`VM_ERR_STORAGE` for a storage or parse
+failure) and never an empty array. The public message omits storage paths and
+internal detail. The `state` field of every returned profile is the application
+state derived from the running configuration: `applied` only when the current
+saved inputs still match the snapshot the child accepted,
+`pending_reconnect` when they differ, and `saved` when no running child confirms
+the profile. A persisted `applied` value is not returned without that proof.
+
 ### 3.6 `vpnmanager.devices`
 
 | Method | Request | Response |

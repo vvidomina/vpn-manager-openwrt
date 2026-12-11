@@ -136,8 +136,10 @@ func DefaultProfile() Profile {
 		DomainStrategy: StrategyIPIfNonMac,
 		GlobalProxy:    true,
 		Revision:       1,
-		State:          StateApplied,
-		Builtin:        true,
+		// A built-in profile is saved on disk, not running. "applied" is
+		// derived from a running child and is never persisted as a claim.
+		State:   StateSaved,
+		Builtin: true,
 	}
 }
 
@@ -152,7 +154,7 @@ func RestrictedProfile() Profile {
 		DomainStrategy: StrategyIPIfNonMac,
 		GlobalProxy:    true,
 		Revision:       1,
-		State:          StateApplied,
+		State:          StateSaved,
 		Restricted:     true,
 		Builtin:        true,
 	}

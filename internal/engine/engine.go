@@ -17,6 +17,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -92,15 +93,32 @@ type ServerSource interface {
 // Applied is the configuration the running child accepted. It is the truthful
 // counterpart of the saved settings: a change is not applied because it was
 // saved, only because a child was started with it.
+//
+// The record keeps three kinds of evidence: the effective values the child
+// uses, the saved settings that existed at enable time, and a digest of the
+// exact compiler input. Selection compares the current saved state with this
+// evidence, so an edited profile or a moved assignment is pending even when
+// the selection strategy did not change.
 type Applied struct {
-	Strategy      string    `json:"strategy"`
-	SelectionMode string    `json:"selection_mode"`
-	ManualServer  string    `json:"manual_server_id,omitempty"`
-	ProfileID     string    `json:"profile_id"`
-	ServerIDs     []string  `json:"server_ids"`
-	ConfigSHA256  string    `json:"config_sha256"`
-	Durable       bool      `json:"durable"`
-	AppliedAt     time.Time `json:"applied_at"`
+	Strategy      string `json:"strategy"`
+	SelectionMode string `json:"selection_mode"`
+	// ManualServer is the effective pin the child uses: an explicit enable
+	// server, or the saved manual override.
+	ManualServer string `json:"manual_server_id,omitempty"`
+	// SavedStrategy, SavedSelectionMode and SavedOverride are the saved
+	// selection at enable time. They detect a later saved change even when the
+	// enable call carried an explicit server or profile.
+	SavedStrategy      string    `json:"saved_strategy"`
+	SavedSelectionMode string    `json:"saved_selection_mode"`
+	SavedOverride      string    `json:"saved_manual_server_id,omitempty"`
+	RequestedServer    string    `json:"requested_server_id,omitempty"`
+	RequestedProfile   string    `json:"requested_profile_id,omitempty"`
+	ProfileID          string    `json:"profile_id"`
+	ServerIDs          []string  `json:"server_ids"`
+	ConfigSHA256       string    `json:"config_sha256"`
+	InputsSHA256       string    `json:"inputs_sha256"`
+	Durable            bool      `json:"durable"`
+	AppliedAt          time.Time `json:"applied_at"`
 }
 
 // AppliedView is the API view of Applied without internal hashes.
@@ -219,18 +237,10 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 		pin = *cfg.ManualServerID
 	}
 
-	in := xray.BuildInput{
-		Servers:         specs(scoped),
-		Strategy:        string(cfg.Strategy),
-		DirectOnFailure: cfg.DirectOnFail,
-		Ruleset:         ruleset,
-		APIListen:       e.apiListen,
-		ProbeURL:        e.probeURL,
-		ProbeInterval:   e.probeInterval,
-		LogLevel:        logLevel(cfg),
-		AccessLog:       e.accessLog,
-		ErrorLog:        e.errorLog,
-		ManualServerID:  pin,
+	in := e.buildInput(cfg, ruleset, scoped, pin)
+	inputsDigest, err := digestInput(in)
+	if err != nil {
+		return xray.Status{}, vmerrors.Wrap(vmerrors.CodeInternal, "engine.digest", err)
 	}
 	result, err := e.process.Build(ctx, in)
 	if err != nil {
@@ -247,14 +257,24 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 		return xray.Status{}, err
 	}
 
+	savedOverride := ""
+	if cfg.ManualServerID != nil {
+		savedOverride = *cfg.ManualServerID
+	}
 	record := &Applied{
-		Strategy:      string(cfg.Strategy),
-		SelectionMode: string(cfg.SelectionMode),
-		ManualServer:  pin,
-		ProfileID:     profile.ID,
-		ServerIDs:     serverIDs(scoped),
-		ConfigSHA256:  sha256Hex(result.ConfigJSON),
-		AppliedAt:     e.now(),
+		Strategy:           string(cfg.Strategy),
+		SelectionMode:      string(cfg.SelectionMode),
+		ManualServer:       pin,
+		SavedStrategy:      string(cfg.Strategy),
+		SavedSelectionMode: string(cfg.SelectionMode),
+		SavedOverride:      savedOverride,
+		RequestedServer:    strings.TrimSpace(serverID),
+		RequestedProfile:   strings.TrimSpace(profileID),
+		ProfileID:          profile.ID,
+		ServerIDs:          serverIDs(scoped),
+		ConfigSHA256:       sha256Hex(result.ConfigJSON),
+		InputsSHA256:       inputsDigest,
+		AppliedAt:          e.now(),
 	}
 
 	outcome, pubErr := e.store.WriteAtomicOutcome(ConfigFile, result.ConfigJSON, storage.FileMode)
@@ -514,33 +534,98 @@ func (e *Engine) Selection(ctx context.Context) (SelectionView, error) {
 	e.obsMu.RLock()
 	applied := e.applied
 	e.obsMu.RUnlock()
-	if status.Running && applied != nil {
-		av := &AppliedView{
-			Strategy:      applied.Strategy,
-			SelectionMode: applied.SelectionMode,
-			ManualServer:  applied.ManualServer,
-			ProfileID:     applied.ProfileID,
-			Servers:       len(applied.ServerIDs),
-			AppliedAt:     applied.AppliedAt.UTC().Format(time.RFC3339),
-			Durable:       applied.Durable,
-		}
-		view.Applied = av
+	if !status.Running {
+		return view, nil
 	}
-	switch {
-	case !status.Running:
-		view.ApplicationState = ApplicationNotActive
-	case applied == nil:
+	if applied == nil {
 		// The child was started before this engine instance existed (daemon
 		// restart). The applied values are not known, so they are not claimed.
 		view.ApplicationState = ApplicationUnknown
-	case applied.Strategy != view.Strategy || applied.SelectionMode != view.Mode ||
-		applied.ManualServer != view.OverrideServerID:
-		view.ApplicationState = ApplicationPending
-		view.PendingReconnect = true
-	default:
-		view.ApplicationState = ApplicationApplied
+		return view, nil
 	}
+	view.Applied = &AppliedView{
+		Strategy:      applied.Strategy,
+		SelectionMode: applied.SelectionMode,
+		ManualServer:  applied.ManualServer,
+		ProfileID:     applied.ProfileID,
+		Servers:       len(applied.ServerIDs),
+		AppliedAt:     applied.AppliedAt.UTC().Format(time.RFC3339),
+		Durable:       applied.Durable,
+	}
+	view.ApplicationState = e.applicationState(ctx, cfg, applied)
+	view.PendingReconnect = view.ApplicationState == ApplicationPending
 	return view, nil
+}
+
+// applicationState compares the current saved state with the snapshot a
+// running child accepted. Only an exact match is reported as applied. Saved
+// changes that would alter the compiled configuration, or that cannot be
+// compiled at all, are pending. The check never starts, stops or restarts the
+// child.
+func (e *Engine) applicationState(ctx context.Context, cfg config.Config, applied *Applied) string {
+	override := ""
+	if cfg.ManualServerID != nil {
+		override = *cfg.ManualServerID
+	}
+	if applied.SavedStrategy != string(cfg.Strategy) ||
+		applied.SavedSelectionMode != string(cfg.SelectionMode) ||
+		applied.SavedOverride != override {
+		return ApplicationPending
+	}
+
+	servers, err := e.servers.Servers(ctx, "")
+	if err != nil {
+		return ApplicationPending
+	}
+	profile, scoped, _, err := e.resolve(ctx, cfg, servers, applied.RequestedServer, applied.RequestedProfile)
+	if err != nil {
+		// The saved state can no longer produce a configuration. It cannot be
+		// the configuration the child accepted.
+		return ApplicationPending
+	}
+	ruleset, err := profile.Compile()
+	if err != nil {
+		return ApplicationPending
+	}
+	pin := applied.RequestedServer
+	if pin == "" && cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+		pin = *cfg.ManualServerID
+	}
+	digest, err := digestInput(e.buildInput(cfg, ruleset, scoped, pin))
+	if err != nil {
+		return ApplicationUnknown
+	}
+	if digest != applied.InputsSHA256 || profile.ID != applied.ProfileID {
+		return ApplicationPending
+	}
+	return ApplicationApplied
+}
+
+// buildInput is the single place that turns saved state into compiler input.
+// Enable compiles it; Selection fingerprints it, so both use the same rules.
+func (e *Engine) buildInput(cfg config.Config, ruleset profiles.Ruleset, scoped []subscriptions.Server, pin string) xray.BuildInput {
+	return xray.BuildInput{
+		Servers:         specs(scoped),
+		Strategy:        string(cfg.Strategy),
+		DirectOnFailure: cfg.DirectOnFail,
+		Ruleset:         ruleset,
+		APIListen:       e.apiListen,
+		ProbeURL:        e.probeURL,
+		ProbeInterval:   e.probeInterval,
+		LogLevel:        logLevel(cfg),
+		AccessLog:       e.accessLog,
+		ErrorLog:        e.errorLog,
+		ManualServerID:  pin,
+	}
+}
+
+// digestInput is the deterministic fingerprint of one compiler input.
+func digestInput(in xray.BuildInput) (string, error) {
+	body, err := json.Marshal(in)
+	if err != nil {
+		return "", err
+	}
+	return sha256Hex(body), nil
 }
 
 func (e *Engine) infoSelectionChange(ctx context.Context, msg string) {

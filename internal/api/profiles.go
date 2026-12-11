@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -67,20 +68,24 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if err != nil {
 			return nil, err
 		}
+		// Saved server-to-profile assignments are part of the profile view:
+		// the UI must show which profile each server uses. A failed read is
+		// propagated: an empty list would claim that no assignment exists.
+		list, err := s.profiles.ListAssignments(ctx)
+		if err != nil {
+			return nil, assignmentReadError("vpnmanager.profiles.list", err)
+		}
+		assignments := make([]any, 0, len(list))
+		for _, a := range list {
+			assignments = append(assignments, map[string]any{
+				"server_id":  a.ServerID,
+				"profile_id": a.ProfileID,
+			})
+		}
+		view := s.selectionView(ctx)
 		out := make([]any, 0, len(items))
 		for _, p := range items {
-			out = append(out, profileMap(p))
-		}
-		// Saved server-to-profile assignments are part of the profile view:
-		// the UI must show which profile each server uses.
-		assignments := make([]any, 0)
-		if list, aErr := s.profiles.ListAssignments(ctx); aErr == nil {
-			for _, a := range list {
-				assignments = append(assignments, map[string]any{
-					"server_id":  a.ServerID,
-					"profile_id": a.ProfileID,
-				})
-			}
+			out = append(out, profileMap(p, view))
 		}
 		return map[string]any{"items": out, "assignments": assignments}, nil
 
@@ -93,7 +98,7 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"profile": profileMap(p)}, nil
+		return map[string]any{"profile": profileMap(p, s.selectionView(ctx))}, nil
 
 	case "save":
 		p, err := parseProfile(args["profile"])
@@ -146,7 +151,7 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		"method is not implemented in this phase")
 }
 
-func profileMap(p profiles.Profile) map[string]any {
+func profileMap(p profiles.Profile, view *engine.SelectionView) map[string]any {
 	return map[string]any{
 		"id":          p.ID,
 		"name":        p.Name,
@@ -158,10 +163,52 @@ func profileMap(p profiles.Profile) map[string]any {
 		"domain_strategy": p.DomainStrategy,
 		"global_proxy":    p.GlobalProxy,
 		"revision":        int64(p.Revision),
-		"state":           p.State,
+		"state":           presentedProfileState(p, view),
 		"restricted":      p.Restricted,
 		"builtin":         p.Builtin,
 	}
+}
+
+// selectionView reads the application state once per request. A nil view means
+// the engine cannot confirm anything, and no profile state is claimed.
+func (s *Service) selectionView(ctx context.Context) *engine.SelectionView {
+	if s.runtime == nil {
+		return nil
+	}
+	view, err := s.runtime.Selection(ctx)
+	if err != nil {
+		return nil
+	}
+	return &view
+}
+
+// presentedProfileState reports the profile state for the API without a false
+// claim. The active profile is "applied" only when the running child confirms
+// its exact inputs, and "pending_reconnect" when the saved inputs differ. A
+// persisted "applied" state is otherwise downgraded to "saved".
+func presentedProfileState(p profiles.Profile, view *engine.SelectionView) string {
+	if view != nil && view.Applied != nil && view.Applied.ProfileID == p.ID {
+		switch view.ApplicationState {
+		case engine.ApplicationApplied:
+			return profiles.StateApplied
+		case engine.ApplicationPending:
+			return profiles.StatePendingReconnect
+		}
+	}
+	if p.State == profiles.StateApplied {
+		return profiles.StateSaved
+	}
+	return p.State
+}
+
+// assignmentReadError keeps the code of a failed assignment read and removes
+// storage paths and internal detail from the public message.
+func assignmentReadError(method string, err error) error {
+	code := vmerrors.CodeOf(err)
+	if code == "" {
+		code = vmerrors.CodeStorage
+	}
+	return vmerrors.New(code, method, "saved assignments cannot be read")
 }
 
 func ruleList(items []profiles.Rule) []any {

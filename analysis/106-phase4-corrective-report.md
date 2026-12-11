@@ -67,6 +67,14 @@ reported as applied because it was saved. No automatic restart was added: a
 saved change becomes active after an explicit stop and enable, as accepted in
 Phase 4. `status` and `servers.get_strategy` expose these fields.
 
+**Task 107 correction (supersedes the comparison described above).** Comparing
+only strategy, selection mode and manual override was not sufficient: a saved
+profile edit or a server-to-profile assignment change left the state `applied`.
+The applied snapshot now keeps the saved selection at enable time and a digest
+of the exact compiler input; `Selection` recomputes that digest from the saved
+state and reports pending on any difference. Profile `state` values are derived
+from the same view and are not persisted as `applied`. See `analysis/107`.
+
 ### 1.3 Persistent configuration was published before the process started
 
 **Root cause.** `Enable` wrote `xray/config.json` and then called

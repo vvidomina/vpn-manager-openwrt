@@ -14,11 +14,15 @@ type memStore struct {
 	files    map[string][]byte
 	failName string
 	fail     bool
+	readFail string
 }
 
 func newMemStore() *memStore { return &memStore{files: map[string][]byte{}} }
 
 func (m *memStore) Read(name string) ([]byte, error) {
+	if m.readFail == name {
+		return nil, errors.New("injected read failure at /etc/vpnmanager/assignments.json")
+	}
 	if body, ok := m.files[name]; ok {
 		return body, nil
 	}
@@ -240,6 +244,35 @@ func TestRemoveStopsWhenAssignmentPublishFails(t *testing.T) {
 	items, _ := m.Assignments(ctx)
 	if len(items) != 1 || items[0].ProfileID != p.ID {
 		t.Fatalf("assignments must be unchanged: %+v", items)
+	}
+}
+
+// TestAssignmentsReadOutcomes proves that only a successful empty read is an
+// empty list; malformed data and a read failure are errors.
+func TestAssignmentsReadOutcomes(t *testing.T) {
+	m, store := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ctx := context.Background()
+
+	// No file: a successful empty read.
+	items, err := m.Assignments(ctx)
+	if err != nil || len(items) != 0 {
+		t.Fatalf("a missing assignments file must be empty, not an error: %+v, %v", items, err)
+	}
+
+	// Malformed data is a storage error.
+	store.files[AssignmentsFile] = []byte("{not json")
+	if _, err := m.Assignments(ctx); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("malformed assignments must be a storage error, got %v", err)
+	}
+
+	// A read failure is propagated, not hidden as an empty list.
+	store.files[AssignmentsFile] = []byte(`{"schema_version":1,"assignments":[]}`)
+	store.readFail = AssignmentsFile
+	if _, err := m.Assignments(ctx); err == nil || vmerrors.Is(err, vmerrors.CodeNotFound) {
+		t.Fatalf("a read failure must be propagated, got %v", err)
 	}
 }
 
