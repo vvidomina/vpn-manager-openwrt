@@ -6,11 +6,15 @@
 on the Xiaomi AX3000T.
 **Base:** branch `work`, commit `2cb314c68acea6c8f000062cf0006e0448c76471`
 (`19d6749` Phase 4 state report plus `2cb314c` LuCI RPC-error visibility).
-**Status:** Stage 1 executed. **The test is stopped in Stage 1 by preflight
-blockers** defined in the task itself. No artifact was built, transferred or
-started. The target was only read.
-**Evidence level:** source inspection plus read-only target commands. Nothing in
-this document is a test result, and no acceptance criterion is claimed.
+**Status:** Stage 1 executed and kept below as the historical preflight record
+(sections 1-9). Task 111 continued the test: Stages 2-6 ran in an isolated
+runtime under `/tmp/task109` and in a dedicated WSL2 directory (section 10).
+Two Major defects were found and fixed in `work`; the test artifacts were
+removed and the router state was verified after cleanup.
+**Evidence level:** sections 1-9 are source inspection and read-only target
+commands. Section 10 separates static validation, host tests, Xray `run -test`,
+real WSL2 transfers, router reachability and the router-side managed run. No
+level is used as proof of another.
 
 ## 1. Result
 
@@ -265,3 +269,274 @@ keep a single server in the subscription.
 
 Until these decisions exist, running the test would require either writing outside
 `/tmp` or bypassing the architecture; both are excluded by the task.
+## 10. Task 111 continuation: isolated runtime execution
+
+**Date:** 2026-12-11.
+**Base for this part:** `work`, commit
+`1739ef38281a4ebad2211352d9a8e823abe1a8e7` (Task 110).
+**Code commit of this part:** `52aeec6c629a731b26b154d9ff9a77180ffb0a79`.
+**Status:** Stages 2-6 executed inside `/tmp/task109` on the target and in
+`~/task109-wsl` in WSL2 Ubuntu 24.04. B-3, B-4, B-5 and B-6 are closed. Two
+Major defects were found and fixed in the same branch; one Minor finding is
+recorded and left open. All test artifacts were removed and the target was
+re-checked.
+
+### 10.1. Task 110 Minor closure
+
+The outdated comment in `cmd/vpnmand/main.go` said that runtime paths are always
+fixed package paths and that temporary paths exist only in tests. It now states
+that the daemon uses the approved defaults unless `-crontab-path`, `-lock-dir`
+or `-log-dir` overrides them. No behaviour changed.
+
+### 10.2. Test environment and Xray identity
+
+| Item | Value |
+| --- | --- |
+| Server side | WSL2 Ubuntu 24.04, `192.168.1.132`, one Xray process, ten inbounds |
+| Xray version | `Xray 26.11.9` (go1.27.4), built from the approved upstream source |
+| Xray amd64 SHA-256 | `a16afe3ab9d10bb06c06f4a7a7d4747d65e60c8ea367971ac0dda7a7df000771` |
+| Xray arm64 SHA-256 | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
+| Templates | `tools/xray/configs`, all ten client/server pairs; every placeholder replaced with generated values |
+| TLS material | Test-only self-signed certificate, SAN `DNS:task109.test`, `IP:127.0.0.1`, `IP:192.168.1.132` |
+| REALITY keys | Generated locally with `xray x25519`; no provider key was reused |
+| Credentials | Generated locally per inbound; not stored in this report or in ordinary logs |
+| State | The whole WSL2 test tree was removed after the run because it held test credentials |
+
+Ports: ten inbounds on `0.0.0.0`, client SOCKS/HTTP inbounds on `127.0.0.1`,
+masquerade TLS endpoint on `127.0.0.1:24440`, payload HTTP server on
+`127.0.0.1:24441`, subscription feed on `0.0.0.0:24480`.
+
+### 10.3. Server inbound inventory
+
+| Tag | Protocol | Transport | Security | Port |
+| --- | --- | --- | --- | --- |
+| `vless-tls-xhttp` | VLESS | XHTTP | TLS | 24430/TCP |
+| `vmess-ws-tls` | VMess | WebSocket | TLS | 24431/TCP |
+| `hysteria2` | Hysteria2 | Hysteria (QUIC) | TLS | 24432/UDP |
+| `shadowsocks` | Shadowsocks | - | none | 24433/TCP+UDP |
+| `trojan-tls` | Trojan | TCP | TLS | 24434/TCP |
+| `vless-grpc-tls` | VLESS | gRPC | TLS | 24435/TCP |
+| `vless-reality-tcp-vision` | VLESS | TCP | REALITY | 24436/TCP |
+| `vless-reality-xhttp` | VLESS | XHTTP | REALITY | 24437/TCP |
+| `http` | HTTP proxy | - | none | 24438/TCP |
+| `socks` | SOCKS5 | - | none | 24439/TCP |
+
+Unique tags and non-overlapping ports were used. The UDP requirement was
+satisfied for Hysteria2 and Shadowsocks; `ss -lntu` showed both UDP listeners.
+Every template was inspected and every placeholder was replaced; the rendered
+server and ten client files contained no `{{...}}` marker.
+
+### 10.4. Importer compatibility matrix (B-5)
+
+The real importer (`internal/subscriptions/parse.go`) accepts exactly the three
+protocols of D-04. One plain-text feed with ten URIs, one per line, was imported
+through `vpnmanager.subscriptions.add` on the target:
+
+| # | Variant | URI scheme | Importer result |
+| --- | --- | --- | --- |
+| 1 | VLESS TLS XHTTP | `vless://` | accepted: XHTTP + TLS |
+| 2 | VMess WS TLS | `vmess://` | accepted: WebSocket + TLS |
+| 3 | Hysteria2 | `hysteria2://` | rejected: `unsupported scheme: hysteria2` |
+| 4 | Shadowsocks | `ss://` | rejected: `unsupported scheme: ss` |
+| 5 | Trojan TLS | `trojan://` | accepted: TCP + TLS |
+| 6 | VLESS gRPC TLS | `vless://` | accepted: gRPC + TLS |
+| 7 | VLESS REALITY TCP Vision | `vless://` | accepted: TCP + REALITY + `xtls-rprx-vision` |
+| 8 | VLESS REALITY XHTTP | `vless://` | accepted: XHTTP + REALITY |
+| 9 | HTTP | `http://` | rejected: `unsupported scheme: http` |
+| 10 | SOCKS | `socks://` | rejected: `unsupported scheme: socks` |
+
+The target API returned `accepted: 6`, `rejected: 4` with the exact reasons
+above. The host probe that calls the same importer returned the same result.
+
+**Limitation.** One combined feed cannot represent all ten variants through the
+product importer. Hysteria2, Shadowsocks, HTTP and SOCKS are outside the D-04
+protocol set; the importer was not changed and no entry was silently omitted -
+the feed contains all ten lines and the rejections are reported. The four
+unsupported variants were exercised as an Xray compatibility test with the
+supplied template client/server pairs, not as product server imports. This does
+not widen the v1 protocol scope, which stays VLESS+REALITY, VMess and Trojan.
+
+### 10.5. Static and configuration validation
+
+`xray run -test` with the pinned binary passed for every configuration:
+
+| Set | Configurations | Result |
+| --- | --- | --- |
+| Rendered server | 1 (ten inbounds) | exit 0 |
+| Rendered clients | 10 (one per variant) | exit 0 |
+| Compiler output | 6 (one per imported server) | exit 0 |
+
+The six compiler configurations were generated by the real `xray.Compiler` from
+the imported servers (`1604`, `1694`, `1420`, `1611`, `1750`, `1777` bytes).
+They contain `"inbounds": []` as designed: the product provides no inbound.
+
+### 10.6. Real transfers in WSL2 (server-side evidence)
+
+Each variant was tested independently through its own client process and a real
+HTTP payload: 262144 bytes, SHA-256
+`2312394bd99545d9de131c24efb781e765ac1aec243f2ed9347597a793a415e9`.
+
+| Tunnel | Bytes | SHA-256 match | Server-side tag |
+| --- | --- | --- | --- |
+| VLESS TLS XHTTP | 262144 | yes | `vless-tls-xhttp` |
+| VMess WS TLS | 262144 | yes | `vmess-ws-tls` |
+| Hysteria2 | 262144 | yes | `hysteria2` |
+| Shadowsocks | 262144 | yes | `shadowsocks` |
+| Trojan TLS | 262144 | yes | `trojan-tls` |
+| VLESS gRPC TLS | 262144 | yes | `vless-grpc-tls` |
+| VLESS REALITY TCP Vision | 262144 | yes | `vless-reality-tcp-vision` |
+| VLESS REALITY XHTTP | 262144 | yes | `vless-reality-xhttp` |
+| HTTP | 262144 | yes | `http` |
+| SOCKS | 262144 | yes | `socks` |
+
+The single server process wrote one access-log line per tunnel with the inbound
+tag and the payload destination, so each transfer has both a client-side hash
+and a server-side record.
+
+### 10.7. REALITY masquerade dependency
+
+Both REALITY templates use `dest 127.0.0.1:<port>`. The endpoint was provided by
+the repository's test-only `tools/xray/testdata/tls-masquerade.py`, bound to
+`127.0.0.1:24440`, with the same certificate and `serverNames` (`task109.test`)
+as the REALITY inbounds. It was verified directly: an `openssl s_client`
+handshake with `-servername task109.test -CAfile cert.pem` returned
+`Verify return code: 0 (ok)` and served the expected `task78-masquerade` body.
+Both REALITY configurations passed `xray run -test` and both transferred the
+payload. The dependency was neither removed nor bypassed.
+
+### 10.8. B-4: temporary loopback traffic through the managed lifecycle
+
+The approved mechanism was used: the loopback SOCKS inbound is added to a
+temporary copy of the compiler output, and Xray is started and stopped only by
+`xray.ProcessManager`. A temporary harness (not committed) imported the feed
+with the real importer, compiled the REALITY TCP server with the real compiler,
+injected the SOCKS inbound into the copy, and started it through the real
+manager.
+
+| Item | Result |
+| --- | --- |
+| Managed PID | 1042 |
+| Transfer | 262144 bytes, SHA-256 match |
+| Stop | process stopped; no SOCKS listener or Xray process left |
+| Production files | not modified; no inbound was added to the compiler or to the daemon |
+
+The production configuration and the compiler were not changed, and no TUN,
+TProxy, firewall or policy-routing mechanism was introduced.
+
+### 10.9. B-6 and the router-side managed run
+
+The ARM64 daemon was built from `52aeec6` with `CGO_ENABLED=0 GOOS=linux
+GOARCH=arm64 GOARM64=v8.0`, `-trimpath -buildvcs=false` (SHA-256
+`d91b96bd31f0f8c7c3826d441fed57069c1cde74b1e89cdd07689b9498d7a7d9`) and started
+with the path overrides `-crontab-path /tmp/task109/etc/root`, `-lock-dir
+/tmp/task109/lock` and `-log-dir /tmp/task109/log`, plus `-config
+/tmp/task109/etc/settings.json`, `-runtime-dir /tmp/task109/run` and
+`-xray-binary /tmp/task109/bin/xray`.
+
+**B-3.** `/tmp/task109/etc/settings.json` was copied from the packaged defaults
+`files/usr/share/vpnmanager/defaults/settings.json`; source and target SHA-256
+are both `1830fafdd303d0ac0c0d7f3f345163d15b45f38e2239ccaa6b9ca34e0fb681ab`.
+No value was invented or approximated.
+
+**B-6.** One temporary session was created with `session.create` and given only
+eleven exact `[object, method]` pairs with `session.grant` (status, enable, disable,
+operation status, servers list/get, subscriptions list/report/add, profiles
+list/assign). `session.access` returned `true` for `vpnmanager.status` and
+`vpnmanager.subscriptions.add`, and `false` for `vpnmanager.config.set`; no ACL
+file was created or changed (the ACL directory stayed at nine files). The
+session was destroyed at cleanup and a later call with the same SID returned
+`Not found`.
+
+**Run.**
+
+1. Subscription import through the API: `accepted: 6`, `rejected: 4` with the
+   reasons in 10.4; six servers visible through `vpnmanager.servers.list`.
+2. Six assignments to `prf_default` through `vpnmanager.profiles.assign`.
+3. `vpnmanager.enable`: operation completed; ProcessManager wrote
+   `/tmp/task109/etc/xray/config.json` (4933 bytes, empty inbounds),
+   `xray/access.log` and `xray/error.log`, and started Xray (first run: PID 32680, PID file
+   `32680`). The daemon reported `process.running=true` and
+   `selection.application_state=applied`.
+4. Router-to-WSL2 reachability: the managed Xray opened three REALITY
+   connections to the WSL2 inbound, logged by the server at 22:56:38, 23:01:40
+   and 23:02:26 (WSL local time, UTC+3). The destination was the observatory
+   probe URL. This is real tunneled TCP but it is a probe, not payload proof.
+5. After a daemon restart with the saved intent, the state was `STARTING` with
+   the process stopped (rule 7 of the state machine); `disable` produced
+   `DISABLED_BY_USER`; the next `enable` produced `STARTING` with
+   `process.running=true` (PID 333 after the restart) and
+   `application_state=applied`.
+
+TLS variants fail certificate verification on the target
+(`x509: certificate signed by unknown authority`) because the test certificate is
+self-signed and the product has no certificate-trust injection, by design. The
+balancer therefore succeeded only on a REALITY outbound. A real provider with a
+public certificate does not have this limitation; the test certificate is a test
+environment constraint, not a product defect.
+
+### 10.10. Defects found and fixed
+
+| ID | Severity | Finding | Fix |
+| --- | --- | --- | --- |
+| 111-M1 | Major | The first enable from a clean start failed `xray run -test` with exit 23: `failed to initialize access logger > open /var/log/vpnmanager/xray/access.log: no such file or directory`. The approved `xray/` log subdirectory was created by no component. | `bootstrap.InitRuntime` now creates `<log-dir>/xray` with mode `0755` as its own store root; `TestRuntimeLayout` checks its presence and mode. Verified on the target: the directory appeared at start and enable completed. |
+| 111-M2 | Major | After a successful `vpnmanager.enable`, `vpnmanager.status` still returned `DISABLED_BY_USER` and `intent=disabled` while `process.running=true` and the saved settings already held `intent=enabled`; the core kept the config snapshot from its start. | `Core.SetIntent` re-derives and publishes the state after a completed enable or disable; the API calls it only after the engine succeeds. `TestSetIntentPublishesDerivedState` covers both directions. Verified on the target. |
+| 111-m1 | Minor | The ProcessManager restore check and its log line use the package config path `/etc/vpnmanager/xray/config.json` even when `-config` points elsewhere, so an isolated deployment logs a production path and does not restore Xray from its own generated config after a daemon restart. | Not fixed: outside the three approved overrides; it does not affect a normal installation, where both paths coincide. Recorded for a separate decision. |
+
+Both Major fixes were found by the target run, are committed in `work` and were
+verified on the device. No Critical finding was found.
+
+### 10.11. Cleanup verification
+
+| Check | Result |
+| --- | --- |
+| Managed processes | no `vpnmand`, no `xray` |
+| procd registrations | `service list` contains no `vpnmanager` entry |
+| ubus objects | 0 `vpnmanager.*` objects |
+| Task directory | `/tmp/task109` removed |
+| System crontab | `/etc/crontabs/root` still 0 bytes, SHA-256 `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`, mtime `Nov 28 12:20` |
+| rpcd ACL | nine files, unchanged |
+| Persistent paths | `/etc/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager` absent, as before |
+| Test session | destroyed; reuse returns `Not found` |
+| WSL2 | test tree, harness source and listeners removed; the WSL2 clone is clean at `1739ef3` |
+
+### 10.12. Evidence levels
+
+| Level | Result | What it does not prove |
+| --- | --- | --- |
+| 1. Static/configuration validation | 17 configurations pass `xray run -test` | that traffic flows |
+| 2. Host unit and integration tests | `go vet ./...` and `go test ./...` pass | target behaviour |
+| 3. Xray `run -test` on the device | engine validation passed before publishing | traffic |
+| 4. WSL2 client-to-server transfers | 10/10 tunnels, exact payload | product import or router behaviour |
+| 5. Router-to-WSL2 reachability | three REALITY connections from `192.168.1.1`, server logs | payload transfer |
+| 6. Router managed runtime | import, assignment, enable, ProcessManager start, state transitions | payload through the tunnel (no product inbound) |
+
+### 10.13. Task 109 acceptance status
+
+| Criterion | Status |
+| --- | --- |
+| 1. `/tmp`-only task files | PASS: all files under `/tmp/task109`, removed after the run |
+| 2. No system change | PASS: crontab, ACL and persistent paths unchanged |
+| 3. Subscription import through the API | PASS: 6 accepted, 4 rejected with reasons |
+| 4. Assignment through Profile Manager | PASS: six assignments |
+| 5. Compiler JSON and pinned `run -test` | PASS: 4933-byte config, empty inbounds, validation before publish |
+| 6. Xray started by ProcessManager | PASS: managed PID and PID file, no manual start |
+| 7. Real tunnel traffic with server-side evidence | PASS at host level (262144-byte payload, server log); PARTIAL at router level (REALITY probe connections only, no payload) |
+| 8. Clean exit and removal | PASS: see 10.11 |
+| 9. No Critical or Major defect in scope | PASS after `52aeec6`; no unresolved Critical or Major finding |
+
+### 10.14. Remaining limitations and blockers
+
+1. Router-side payload transfer is not possible without a production inbound;
+   the approved SOCKS mechanism exists only in the test harness. Criterion 7
+   therefore stays PARTIAL for the device.
+2. TLS variants cannot be used from the target with the self-signed test
+   certificate; no trust-injection path exists in the product and none was added.
+3. Hysteria2, Shadowsocks, HTTP and SOCKS are not product protocols and cannot be
+   imported. The extended test proves Xray compatibility only.
+4. F-1 from Task 110 remains: every daemon start rewrites the crontab file even
+   when auto-update is disabled. The override kept it inside `/tmp`; the product
+   behaviour was not changed.
+5. 111-m1 (ProcessManager restore path) remains open, as described in 10.10.
+6. L-2 remains: ACL groups were verified through a temporary session, not through
+   a login that loads the application ACL file.
+7. No merge to `main`; owner acceptance is still required.
