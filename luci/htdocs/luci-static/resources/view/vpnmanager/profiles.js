@@ -52,6 +52,19 @@ function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
 }
 
+/*
+ * Keep the outcome of one RPC call. A failure is never replaced with a valid
+ * empty value: the caller can then show the error and refuse to edit data it
+ * does not have.
+ */
+function settle(promise) {
+	return promise.then(function(value) {
+		return { ok: true, data: value };
+	}, function(err) {
+		return { ok: false, error: err };
+	});
+}
+
 function cell(text) {
 	return E('td', { 'class': 'td left' }, text == null || text === '' ? '—' : text);
 }
@@ -107,20 +120,35 @@ function rulesText(list) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			L.resolveDefault(callList(), { items: [], assignments: [] }),
-			L.resolveDefault(callServers(), { items: [] }),
-			L.resolveDefault(callStatus(), null)
+			settle(callList()),
+			settle(callServers()),
+			settle(callStatus())
 		]).then(function(res) {
 			return { profiles: res[0], servers: res[1], status: res[2] };
 		});
 	},
 
 	render: function(data) {
-		var items = (data && data.profiles && data.profiles.items) || [];
-		var assignments = (data && data.profiles && data.profiles.assignments) || [];
-		var servers = (data && data.servers && data.servers.items) || [];
-		var selection = (data && data.status && data.status.selection) || {};
-		var applied = selection.applied || null;
+		var profilesResult = (data && data.profiles) || { ok: false, error: null };
+		if (!profilesResult.ok) {
+			// Without the saved profiles and assignments the page cannot show or
+			// edit anything. An empty list would be a false statement.
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: профили')),
+				E('p', { 'class': 'alert-message danger' },
+					_('Не удалось загрузить профили и назначения: %s').format(errorText(profilesResult.error)))
+			]);
+		}
+		var profilesData = profilesResult.data || {};
+		var items = profilesData.items || [];
+		var assignments = profilesData.assignments || [];
+
+		var serversResult = (data && data.servers) || { ok: false, error: null };
+		var servers = serversResult.ok ? ((serversResult.data && serversResult.data.items) || []) : [];
+
+		var statusResult = (data && data.status) || { ok: false, error: null };
+		var selection = statusResult.ok && statusResult.data ? statusResult.data.selection : null;
+		var applied = (selection && selection.applied) || null;
 
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text' });
 		var orderSelect = E('select', { 'class': 'cbi-input-select' }, [
@@ -217,7 +245,7 @@ return view.extend({
 			}).catch(notifyError);
 		}
 
-		var assignRows = servers.map(function(s) {
+		var assignRows = serversResult.ok ? servers.map(function(s) {
 			var current = assignmentOf(s.id);
 			var select = E('select', { 'class': 'cbi-input-select', 'disabled': s.restricted ? 'disabled' : null });
 			items.filter(function(p) {
@@ -237,13 +265,13 @@ return view.extend({
 				E('td', { 'class': 'td' }, select),
 				E('td', { 'class': 'td' }, action)
 			]);
-		});
+		}) : [];
 
 		// An assignment that references a server not in the current set is shown,
 		// not hidden: it is stale and the daemon refuses to use it.
 		var knownServers = {};
 		servers.forEach(function(s) { knownServers[s.id] = true; });
-		var staleRows = assignments.filter(function(a) {
+		var staleRows = !serversResult.ok ? [] : assignments.filter(function(a) {
 			return !knownServers[a.server_id];
 		}).map(function(a) {
 			return E('tr', { 'class': 'tr' }, [
@@ -279,7 +307,8 @@ return view.extend({
 			? _('профиль %s, серверов: %s').format(profileName(applied.profile_id), String(applied.servers))
 			: '';
 		var applicationNote;
-		switch (selection.application_state) {
+		var applicationState = statusResult.ok ? (selection && selection.application_state) : null;
+		switch (applicationState) {
 		case 'pending_reconnect':
 			applicationNote = E('p', { 'class': 'alert-message warning' },
 				_('Сохранённые изменения не действуют. Xray использует %s. Чтобы применить изменения, остановите и запустите Xray на странице состояния.').format(appliedDescription));
@@ -292,9 +321,21 @@ return view.extend({
 			applicationNote = E('p', { 'class': 'alert-message warning' },
 				_('Состояние применения неизвестно после перезапуска демона. Остановите и запустите Xray, чтобы зафиксировать настройки.'));
 			break;
-		default:
+		case 'not_applied':
 			applicationNote = E('p', { 'class': 'alert-message' },
 				_('Xray не запущен. Сохранённые настройки не действуют.'));
+			break;
+		case null:
+			// The status request failed or returned no selection. This is not
+			// the same as a stopped engine, and it is not a pending change.
+			applicationNote = E('p', { 'class': 'alert-message warning' },
+				statusResult.ok
+					? _('Демон не вернул состояние применения. Настройки не подтверждены.')
+					: _('Состояние применения недоступно: %s').format(errorText(statusResult.error)));
+			break;
+		default:
+			applicationNote = E('p', { 'class': 'alert-message warning' },
+				_('Демон вернул неизвестное состояние применения.'));
 		}
 
 		return E('div', { 'class': 'cbi-map' }, [
@@ -306,15 +347,18 @@ return view.extend({
 				E('h3', {}, _('Серверы и профили')),
 				E('p', { 'class': 'cbi-section-descr' },
 					_('Назначение связывает сервер с правилами профиля. Один запущенный балансировщик содержит только серверы одного профиля. Изменение вступает в силу после явного запуска.')),
-				E('table', { 'class': 'table' }, [
-					E('tr', { 'class': 'tr' }, [
-						E('th', { 'class': 'th' }, _('Сервер')),
-						E('th', { 'class': 'th' }, _('Адрес')),
-						E('th', { 'class': 'th' }, _('Назначенный профиль')),
-						E('th', { 'class': 'th' }, _('Профиль')),
-						E('th', { 'class': 'th' }, '')
-					])
-				].concat(assignRows).concat(staleRows))
+				serversResult.ok
+					? E('table', { 'class': 'table' }, [
+						E('tr', { 'class': 'tr' }, [
+							E('th', { 'class': 'th' }, _('Сервер')),
+							E('th', { 'class': 'th' }, _('Адрес')),
+							E('th', { 'class': 'th' }, _('Назначенный профиль')),
+							E('th', { 'class': 'th' }, _('Профиль')),
+							E('th', { 'class': 'th' }, '')
+						])
+					].concat(assignRows).concat(staleRows))
+					: E('p', { 'class': 'alert-message warning' },
+						_('Не удалось загрузить серверы: %s. Назначения недоступны.').format(errorText(serversResult.error)))
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Сохранённые профили')),

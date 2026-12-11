@@ -86,6 +86,13 @@ returns `assignments: []`.
   `pending_reconnect`, `applied`, `unknown` and `not_applied`, and translates
   the profile state labels.
 
+**Task 108 correction.** Both views now keep the outcome of every RPC call. A
+failed `profiles.list` shows an error page and no profile or assignment editing;
+a failed `servers.list` disables assignment editing; a failed `status` is shown
+as unavailable and is never presented as a stopped Xray. Valid empty responses
+still render an empty state. The focused check is
+`tools/luci/check-rpc-errors.js`.
+
 ## 3. Changed files
 
 | File | Change |

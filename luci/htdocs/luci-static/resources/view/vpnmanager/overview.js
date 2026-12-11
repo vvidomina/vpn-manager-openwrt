@@ -71,6 +71,15 @@ function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
 }
 
+/* Keep a failed RPC result as a failure; never substitute a valid default. */
+function settle(promise) {
+	return promise.then(function(value) {
+		return { ok: true, data: value };
+	}, function(err) {
+		return { ok: false, error: err };
+	});
+}
+
 function pollOperation(opId, done) {
 	var tries = 0;
 
@@ -116,27 +125,37 @@ function observabilityText(obs) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			L.resolveDefault(callStatus(), null),
-			L.resolveDefault(callServers(), { items: [] }),
-			L.resolveDefault(callStrategy(), {})
+			settle(callStatus()),
+			settle(callServers()),
+			settle(callStrategy())
 		]);
 	},
 
 	render: function(data) {
-		var status = data[0];
-		var servers = (data[1] && data[1].items) || [];
-		var selection = data[2] || {};
-
-		if (!status) {
-			return E('p', { 'class': 'alert-message warning' },
-				_('Демон VPN Manager недоступен: ubus-объект vpnmanager не зарегистрирован.'));
+		var statusResult = (data && data[0]) || { ok: false, error: null };
+		if (!statusResult.ok) {
+			// A failed status request says nothing about the Xray process. It
+			// must not be shown as a stopped engine.
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: состояние')),
+				E('p', { 'class': 'alert-message danger' },
+					_('Состояние VPN Manager недоступно: %s').format(errorText(statusResult.error)))
+			]);
 		}
-
+		var status = statusResult.data || {};
+		var serversResult = (data && data[1]) || { ok: false, error: null };
+		var servers = serversResult.ok ? ((serversResult.data && serversResult.data.items) || []) : [];
+		var strategyResult = (data && data[2]) || { ok: false, error: null };
+		var savedStrategy = strategyResult.ok ? (strategyResult.data || {}) : {};
+		var runtimeSelection = status.selection || null;
+		var selection = runtimeSelection || savedStrategy;
+		var selectionKnown = !!runtimeSelection;
+		var processKnown = !!status.process && typeof status.process.running === 'boolean';
 		var process = status.process || {};
 		var obs = status.observability || null;
 		var applied = selection.applied || null;
 		var applicationText;
-		switch (selection.application_state) {
+		switch (selectionKnown ? selection.application_state : null) {
 		case 'applied':
 			applicationText = _('применена: профиль %s, серверов: %s').format(
 				applied && applied.profile_id || '—', applied ? String(applied.servers) : '—');
@@ -147,10 +166,13 @@ return view.extend({
 		case 'unknown':
 			applicationText = _('неизвестно после перезапуска демона');
 			break;
-		default:
+		case 'not_applied':
 			applicationText = _('нет; Xray не запущен');
+			break;
+		default:
+			applicationText = _('нет данных');
 		}
-		var pendingNote = selection.application_state === 'pending_reconnect'
+		var pendingNote = selectionKnown && selection.application_state === 'pending_reconnect'
 			? E('p', { 'class': 'alert-message warning' },
 				_('Сохранённые настройки не действуют. Xray использует конфигурацию, с которой был запущен. Чтобы применить сохранённые настройки, остановите и снова запустите Xray.'))
 			: null;
@@ -178,7 +200,8 @@ return view.extend({
 					: _('Нет доступных серверов. Трафик, предназначенный для VPN, может идти напрямую (direct_on_failure).'));
 		}
 
-		var strategySelect = E('select', { 'class': 'cbi-input-select' }, [
+		var selectionControls = serversResult.ok && strategyResult.ok && selectionKnown;
+		var strategySelect = E('select', { 'class': 'cbi-input-select', 'disabled': selectionControls ? null : 'disabled' }, [
 			[ 'random', _('Случайный выбор') ],
 			[ 'roundRobin', _('По очереди') ],
 			[ 'leastPing', _('По минимальной задержке') ],
@@ -187,7 +210,7 @@ return view.extend({
 			return E('option', { 'value': pair[0], 'selected': (selection.strategy || 'random') === pair[0] }, pair[1]);
 		}));
 
-		var overrideSelect = E('select', { 'class': 'cbi-input-select' }, [
+		var overrideSelect = E('select', { 'class': 'cbi-input-select', 'disabled': selectionControls ? null : 'disabled' }, [
 			E('option', { 'value': '', 'selected': selection.mode !== 'manual' }, _('Автоматически (по стратегии)'))
 		].concat(servers.map(function(s) {
 			return E('option', {
@@ -197,6 +220,10 @@ return view.extend({
 		})));
 
 		function saveSelection() {
+			if (!selectionControls) {
+				ui.addNotification(null, E('p', {}, _('Выбор сервера недоступен: данные состояния не загружены.')), 'warning');
+				return;
+			}
 			var override = overrideSelect.value;
 			callSetStrategy(strategySelect.value).then(function(res) {
 				return res && res.op_id ? new Promise(function(resolve, reject) {
@@ -243,13 +270,15 @@ return view.extend({
 				row(_('Состояние демона'), status.state || _('нет данных')),
 				row(_('Причина'), status.reason || '—'),
 				row(_('Конфигурация'), status.config ? (status.config + (status.config_error ? ': ' + status.config_error : '')) : '—'),
-				row(_('Процесс Xray'), process.running ? _('запущен, PID %s').format(String(process.pid || '—')) : _('остановлен')),
+				row(_('Процесс Xray'), !processKnown
+					? _('нет данных')
+					: process.running ? _('запущен, PID %s').format(String(process.pid || '—')) : _('остановлен')),
 				row(_('Применённая конфигурация'), applicationText),
 				row(_('Наблюдение'), observabilityText(obs)),
 				row(_('Стратегия'), selection.strategy || '—'),
 				row(_('Режим выбора'), selection.mode === 'manual'
 					? _('вручную: %s').format(nameByID[selection.override_server_id] || selection.override_server_id)
-					: _('автоматически')),
+					: selection.mode === 'auto' ? _('автоматически') : _('нет данных')),
 				row(_('Наблюдение за состоянием'), status.observed_at || '—')
 			]),
 			pendingNote,
@@ -262,6 +291,18 @@ return view.extend({
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Выбор сервера')),
+				!strategyResult.ok
+					? E('p', { 'class': 'alert-message warning' },
+						_('Настройки выбора сервера недоступны: %s').format(errorText(strategyResult.error)))
+					: null,
+				!selectionKnown
+					? E('p', { 'class': 'alert-message warning' },
+						_('Состояние применения не загружено; изменение выбора недоступно.'))
+					: null,
+				!serversResult.ok
+					? E('p', { 'class': 'alert-message warning' },
+						_('Список серверов недоступен: %s. Изменение выбора недоступно.').format(errorText(serversResult.error)))
+					: null,
 				E('div', { 'class': 'cbi-value' }, [
 					E('label', { 'class': 'cbi-value-title' }, _('Стратегия')),
 					strategySelect
@@ -271,7 +312,11 @@ return view.extend({
 					overrideSelect
 				]),
 				E('div', { 'class': 'cbi-page-actions' },
-					E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': saveSelection }, _('Сохранить выбор')))
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'disabled': selectionControls ? null : 'disabled',
+						'click': saveSelection
+					}, _('Сохранить выбор')))
 			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Наблюдение за серверами (Xray Observatory)')),
