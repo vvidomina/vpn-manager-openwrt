@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -82,6 +83,9 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultConfigPath, "path to the settings file")
 	runtimeDir := fs.String("runtime-dir", defaultRuntimeDir, "runtime directory")
+	crontabPath := fs.String("crontab-path", env.crontabPath, "crontab file updated for subscription auto-update")
+	lockDir := fs.String("lock-dir", env.lockDir, "directory for the lock and PID files")
+	logDir := fs.String("log-dir", env.logDir, "directory for the logs")
 	logLevel := fs.String("log-level", "info", "log level: debug|info|warn|error")
 	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "ubusd socket path; an empty value disables object registration")
 	xrayBinary := fs.String("xray-binary", xray.DefaultBinaryPath, "path to the Xray binary owned by the daemon")
@@ -94,6 +98,17 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		fmt.Fprintf(stderr, "vpnmand %s\n", Version)
 		return 0
 	}
+
+	// The three path overrides keep an isolated deployment inside one root.
+	// A refused value is a startup error: the daemon never falls back to a
+	// package path.
+	resolved, rErr := resolveEnvironment(env, *crontabPath, *lockDir, *logDir)
+	if rErr != nil {
+		fmt.Fprintf(stderr, "vpnmand: %v\n", rErr)
+		return 2
+	}
+	env = resolved
+	paths := pathsFor(env)
 
 	level, err := logging.ParseLevel(*logLevel)
 	if err != nil {
@@ -156,7 +171,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			Store:       persistent.Store,
 			Logger:      log,
 			CrontabPath: env.crontabPath,
-			LockPath:    filepath.Join(env.lockDir, "subscriptions.lock"),
+			LockPath:    paths.subscriptionLock,
 		}
 		if profileMgr != nil {
 			subOpts.OnServerSetReplaced = func(ctx context.Context, serverIDs []string) error {
@@ -207,16 +222,12 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	c := core.New(cfg, log, st, opts...)
 
 	// The daemon owns the single Xray child process; procd owns only vpnmand.
-	// The lock and the PID file live in the approved runtime directory, and
-	// nothing starts Xray except the manager's launcher.
-	xrayMgr := xray.NewProcessManager(xray.ProcessOptions{
-		BinaryPath: *xrayBinary,
-		RuntimeDir: *runtimeDir,
-		LockPath:   filepath.Join(env.lockDir, xray.LockFileName),
-		PIDPath:    filepath.Join(env.lockDir, xray.PIDFileName),
-		Output:     os.Stderr,
-		Log:        log,
-	})
+	// The lock and the PID file live in the resolved lock directory, and nothing
+	// starts Xray except the manager's launcher.
+	procOpts := processOptions(env, *runtimeDir, *xrayBinary)
+	procOpts.Output = os.Stderr
+	procOpts.Log = log
+	xrayMgr := xray.NewProcessManager(procOpts)
 	// D-16: an already running Xray that terminates unexpectedly leaves the
 	// daemon alive, publishes DEGRADED/ENGINE_DOWN and is never restarted
 	// automatically. The daemon does not exit, so procd is not used as an
@@ -268,6 +279,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	log.Info("daemon started in foreground",
 		"config", *cfgPath, "runtime_dir", *runtimeDir,
+		"lock_dir", env.lockDir, "log_dir", env.logDir, "crontab_path", env.crontabPath,
 		"state", string(c.Status().State), "ready", c.Ready())
 
 	svc := api.New(c)
@@ -289,8 +301,8 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			APIListen:     xray.DefaultAPIListen,
 			ProbeURL:      xray.DefaultProbeURL,
 			ProbeInterval: xray.DefaultProbeInterval,
-			AccessLog:     filepath.Join(env.logDir, "xray", "access.log"),
-			ErrorLog:      filepath.Join(env.logDir, "xray", "error.log"),
+			AccessLog:     paths.accessLog,
+			ErrorLog:      paths.errorLog,
 		})
 		if eErr != nil {
 			log.Error("engine not created", "error", eErr)
@@ -352,6 +364,76 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	}
 	log.Info("daemon stopped")
 	return 0
+}
+
+// derivedPaths are the file paths the Manager and the engine build from the
+// resolved lock and log directories. They are computed in one place, so an
+// override cannot leave a consumer on a package path.
+type derivedPaths struct {
+	subscriptionLock string
+	xrayLock         string
+	xrayPID          string
+	accessLog        string
+	errorLog         string
+}
+
+func pathsFor(env environment) derivedPaths {
+	return derivedPaths{
+		subscriptionLock: filepath.Join(env.lockDir, "subscriptions.lock"),
+		xrayLock:         filepath.Join(env.lockDir, xray.LockFileName),
+		xrayPID:          filepath.Join(env.lockDir, xray.PIDFileName),
+		accessLog:        filepath.Join(env.logDir, "xray", "access.log"),
+		errorLog:         filepath.Join(env.logDir, "xray", "error.log"),
+	}
+}
+
+// processOptions returns the ProcessManager options for the resolved paths.
+// Output and Log are set by the caller, so the helper performs no I/O.
+func processOptions(env environment, runtimeDir, binary string) xray.ProcessOptions {
+	paths := pathsFor(env)
+	return xray.ProcessOptions{
+		BinaryPath: binary,
+		RuntimeDir: runtimeDir,
+		LockPath:   paths.xrayLock,
+		PIDPath:    paths.xrayPID,
+	}
+}
+
+// resolveEnvironment applies the three path overrides to the fixed package
+// paths. An empty or relative value is refused, and so is a crontab path whose
+// directory is missing or that is itself a directory. A refused value is never
+// replaced by a package path.
+func resolveEnvironment(env environment, crontabPath, lockDir, logDir string) (environment, error) {
+	for _, p := range []struct {
+		flag string
+		raw  string
+		dst  *string
+	}{
+		{"-lock-dir", lockDir, &env.lockDir},
+		{"-log-dir", logDir, &env.logDir},
+		{"-crontab-path", crontabPath, &env.crontabPath},
+	} {
+		value := strings.TrimSpace(p.raw)
+		if value == "" {
+			return environment{}, fmt.Errorf("%s: empty path", p.flag)
+		}
+		if !filepath.IsAbs(value) {
+			return environment{}, fmt.Errorf("%s: %q is not an absolute path", p.flag, value)
+		}
+		*p.dst = filepath.Clean(value)
+	}
+
+	// The Subscription Manager rewrites the crontab file inside its directory,
+	// so that directory must already exist. The lock and log directories are
+	// created by the runtime bootstrap instead.
+	dir := filepath.Dir(env.crontabPath)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return environment{}, fmt.Errorf("-crontab-path: directory %s is not available", dir)
+	}
+	if info, err := os.Stat(env.crontabPath); err == nil && info.IsDir() {
+		return environment{}, fmt.Errorf("-crontab-path: %s is a directory", env.crontabPath)
+	}
+	return env, nil
 }
 
 // writeRuntimeSnapshot stores the computed snapshot in the runtime directory.

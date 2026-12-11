@@ -555,6 +555,34 @@ Rules:
 | Subscription auto-update schedule | — | — | `/etc/crontabs/root`, one line ending in `# vpnmanager-autoupdate` | standard `crond` entry running `/usr/bin/vpnmand -autoupdate`, anchored to the enable minute plus one interval (No. 12 §3.4) | Flash (system crontab) | Subscription Manager | add, update or remove only the marked line; keep every other line; no project scheduler; a restart or reboot reuses the stored anchor | preserved (system file) |
 | UCI `/etc/config/vpnmanager` | not read | not read | not created or shipped (O-3) | no second settings source | — | — | **done in R3 (No. 75)**: `files/vpnmanager.config` removed, init does not use UCI | — |
 
+**Deployment path overrides (Task 110, implemented).** `cmd/vpnmand` accepts
+three path overrides for an isolated deployment: `-crontab-path` (the crontab
+file the Subscription Manager rewrites), `-lock-dir` (the Manager lock and PID
+files) and `-log-dir` (the daemon and Xray logs). Their defaults are unchanged
+and are the paths in the table above: `/etc/crontabs/root`,
+`/var/run/vpn-manager` and `/var/log/vpnmanager`. The packaged init script
+passes none of them, so the installed service behaves as before.
+
+An empty or relative value, a crontab path whose directory is missing, and a
+crontab path that is itself a directory stop the daemon with exit code 2 before
+any component starts; a refused value is never replaced by a package path. The
+lock and log directories are still created by the runtime bootstrap, and an
+unavailable one keeps the daemon not ready (H-09) instead of redirecting it.
+Example for the temporary target test of Task 109:
+
+```text
+/tmp/task109/bin/vpnmand \
+  -config /tmp/task109/etc/settings.json \
+  -runtime-dir /tmp/task109/run \
+  -lock-dir /tmp/task109/lock \
+  -log-dir /tmp/task109/log \
+  -crontab-path /tmp/task109/etc/crontabs/root \
+  -xray-binary /tmp/task109/bin/xray
+```
+
+The persistent root still follows the directory of `-config`. No other path
+becomes configurable in this task.
+
 ### 9.4. ADR on paths: `[У]` (Q-4, Q-10) and `[П]` preliminary (Q-3)
 
 **ADR-01. Where the generated Xray config lives — `[У]` (owner decision 29.11.2026).**
