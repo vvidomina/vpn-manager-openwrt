@@ -288,6 +288,7 @@ It follows that:
 3. **Variant A preserves standard unavailability handling.** The strategy filters candidates by Observatory (`random`/`roundRobin` — with non-empty `fallbackTag`; `leastPing`/`leastLoad` — always) and on absence of a live pinned server returns an empty tag → `fallbackTag`. There is no trying of other servers because they are not in `selector`.
 4. **Limitation of variant A — cold start.** For `random`/`roundRobin` an unchecked pinned server is considered alive and selected; if it is actually dead, the connection ends in error without `fallbackTag` until the first Observatory cycle. For `leastPing`/`leastLoad` there are no candidates before first results — immediately `fallbackTag` (§7.2).
 5. **Mandatory generator constraint.** The pinned server's tag in `selector` must not produce prefix collisions with other outbound (G4, §7.3.1): otherwise foreign tags enter the candidate set.
+6. **Implementation note (Task 106).** The compiled balancer contains only the enabled servers whose saved assignment resolves to the active profile. If enabled servers carry different assignments and no profile is selected explicitly, the generator refuses the request instead of choosing one. This keeps a server from being used with another profile's L3 rules; per-device profiles remain Phase 5.
 
 ---
 

@@ -225,12 +225,10 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
 			"the restricted profile cannot be removed")
 	}
-	kept := append([]Profile(nil), items[:idx]...)
-	kept = append(kept, items[idx+1:]...)
-	if w := m.fs.saveProfiles(kept); w.err != nil {
-		return storageProblem("profiles.remove", w)
-	}
-
+	// Order is part of the safety contract. assignments.json is published
+	// first: if the second write fails, assignments no longer reference the
+	// profile and the profile still exists. The opposite order could leave a
+	// stale assignment that the compiler must never see.
 	assignments, err := m.fs.loadAssignments()
 	if err != nil {
 		return err
@@ -245,6 +243,12 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		if w := m.fs.saveAssignments(filtered); w.err != nil {
 			return storageProblem("profiles.remove.assignments", w)
 		}
+	}
+
+	kept := append([]Profile(nil), items[:idx]...)
+	kept = append(kept, items[idx+1:]...)
+	if w := m.fs.saveProfiles(kept); w.err != nil {
+		return storageProblem("profiles.remove", w)
 	}
 	m.info("profile removed", "id", id)
 	return nil

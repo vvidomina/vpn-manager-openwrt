@@ -176,6 +176,73 @@ func TestAssignReconcileAndFailedWriteKeepsState(t *testing.T) {
 	}
 }
 
+// TestRemovePublishesAssignmentsBeforeProfiles proves the failure ordering: a
+// failed profile write leaves no assignment that references a missing profile.
+func TestRemovePublishesAssignmentsBeforeProfiles(t *testing.T) {
+	m, store := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ctx := context.Background()
+	p, err := m.Save(ctx, Profile{Name: "Temporary", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := m.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+
+	store.fail, store.failName = true, ProfilesFile
+	err = m.Remove(ctx, p.ID)
+	if !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("expected a storage error, got %v", err)
+	}
+	store.fail = false
+
+	// The profile still exists; its assignments are already gone, so the
+	// compiler cannot use a stale reference.
+	if _, err := m.Get(ctx, p.ID); err != nil {
+		t.Fatalf("profile must survive a failed removal: %v", err)
+	}
+	items, err := m.Assignments(ctx)
+	if err != nil {
+		t.Fatalf("Assignments: %v", err)
+	}
+	if len(items) != 0 {
+		t.Fatalf("stale assignment survived: %+v", items)
+	}
+}
+
+// TestRemoveStopsWhenAssignmentPublishFails proves that a failed first write
+// changes nothing and returns a truthful error.
+func TestRemoveStopsWhenAssignmentPublishFails(t *testing.T) {
+	m, store := newManager(t)
+	if err := m.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	ctx := context.Background()
+	p, err := m.Save(ctx, Profile{Name: "Temporary", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0)
+	if err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := m.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("Assign: %v", err)
+	}
+
+	store.fail, store.failName = true, AssignmentsFile
+	if err := m.Remove(ctx, p.ID); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("expected a storage error, got %v", err)
+	}
+	store.fail = false
+	if _, err := m.Get(ctx, p.ID); err != nil {
+		t.Fatalf("profile must be preserved: %v", err)
+	}
+	items, _ := m.Assignments(ctx)
+	if len(items) != 1 || items[0].ProfileID != p.ID {
+		t.Fatalf("assignments must be unchanged: %+v", items)
+	}
+}
+
 func TestSetPending(t *testing.T) {
 	m, _ := newManager(t)
 	if err := m.Start(context.Background()); err != nil {

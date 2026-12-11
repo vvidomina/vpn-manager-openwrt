@@ -71,6 +71,15 @@ func TestFreshnessTTL(t *testing.T) {
 	if (OutboundStatus{}).Fresh(now) {
 		t.Fatal("a record without a try time is not fresh")
 	}
+	// The pinned source reports Unix seconds; both units must be understood.
+	seconds := OutboundStatus{LastTry: now.Add(-time.Minute).Unix()}
+	if !seconds.Fresh(now) {
+		t.Fatalf("a one-minute-old record in seconds must be fresh: %d", seconds.LastTry)
+	}
+	staleSeconds := OutboundStatus{LastTry: now.Add(-10 * time.Minute).Unix()}
+	if staleSeconds.Fresh(now) {
+		t.Fatal("a ten-minute-old record in seconds must be stale")
+	}
 }
 
 func TestObservatoryDefaults(t *testing.T) {

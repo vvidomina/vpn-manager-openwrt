@@ -232,6 +232,12 @@ browser-tested, and no system-wide traffic interception is implemented. The
 exit gate is therefore not met; target testing requires separate owner
 approval.
 
+**Corrective task (2026-12-11, `work`):** the assignment scope, saved versus
+applied settings, start-before-publish ordering and profile-removal ordering are
+corrected; the full `Engine.Enable` path is verified on the host with real
+storage, a real child process and the pinned Xray binary. See `analysis/106`.
+Status is unchanged: host-verified, not target-verified, not merged.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

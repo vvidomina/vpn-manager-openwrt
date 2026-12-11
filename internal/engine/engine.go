@@ -6,11 +6,21 @@
 // The engine owns no process, no lock and no storage implementation. The Xray
 // ProcessManager owns the single child process; internal/storage is the only
 // writer; internal/profiles owns the profile files.
+//
+// Server-to-profile consistency: one running configuration has exactly one
+// active profile. The balancer contains only the enabled servers whose
+// assignment resolves to that profile, so a server can never be used with the
+// routing rules of a different profile (document 18 sections 3 and 7.4).
 package engine
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -25,18 +35,40 @@ import (
 )
 
 // ConfigFile is the persistent generated configuration inside the persistent
-// root. It is replaced only after static invariants and `xray run -test` pass.
+// root. It is replaced only after the running process accepted the same bytes.
 const ConfigFile = "xray/config.json"
 
-// DefaultProfileID is the profile used when no profile is selected or assigned.
+// DefaultAssetsDir is the approved location of the GeoIP/GeoSite assets.
+const DefaultAssetsDir = "/usr/share/xray"
+
+// DefaultProfileID is the profile used when no assignment exists.
 const DefaultProfileID = "prf_default"
+
+// Application states of the saved selection against the running process.
+const (
+	ApplicationApplied   = "applied"
+	ApplicationPending   = "pending_reconnect"
+	ApplicationNotActive = "not_applied"
+	ApplicationUnknown   = "unknown"
+)
+
+// ProcessRunner is the process surface the engine needs. The single
+// *xray.ProcessManager implements it; tests use a narrow double only to inject
+// failures that cannot be produced deterministically with a real binary.
+type ProcessRunner interface {
+	Build(ctx context.Context, cfg any) (xray.BuildResult, error)
+	Validate(ctx context.Context, configJSON []byte) error
+	Start(ctx context.Context, configJSON []byte) (xray.Status, error)
+	Stop(ctx context.Context) error
+	Status(ctx context.Context) (xray.Status, error)
+}
 
 // Options configures the engine.
 type Options struct {
 	Store       *storage.Store
 	Profiles    *profiles.Manager
 	Servers     ServerSource
-	Process     *xray.ProcessManager
+	Process     ProcessRunner
 	Observatory *xray.Observatory
 	Log         logging.Logger
 	Now         func() time.Time
@@ -46,6 +78,9 @@ type Options struct {
 	ProbeInterval string
 	AccessLog     string
 	ErrorLog      string
+	// AssetsDir holds geoip.dat and geosite.dat (document 13 section 2). A
+	// configuration that needs a geo rule is refused when the asset is absent.
+	AssetsDir string
 }
 
 // ServerSource is the read-only server registry surface the engine needs.
@@ -54,12 +89,47 @@ type ServerSource interface {
 	Server(ctx context.Context, id string) (subscriptions.Server, error)
 }
 
+// Applied is the configuration the running child accepted. It is the truthful
+// counterpart of the saved settings: a change is not applied because it was
+// saved, only because a child was started with it.
+type Applied struct {
+	Strategy      string    `json:"strategy"`
+	SelectionMode string    `json:"selection_mode"`
+	ManualServer  string    `json:"manual_server_id,omitempty"`
+	ProfileID     string    `json:"profile_id"`
+	ServerIDs     []string  `json:"server_ids"`
+	ConfigSHA256  string    `json:"config_sha256"`
+	Durable       bool      `json:"durable"`
+	AppliedAt     time.Time `json:"applied_at"`
+}
+
+// AppliedView is the API view of Applied without internal hashes.
+type AppliedView struct {
+	Strategy      string `json:"strategy"`
+	SelectionMode string `json:"selection_mode"`
+	ManualServer  string `json:"manual_server_id,omitempty"`
+	ProfileID     string `json:"profile_id"`
+	Servers       int    `json:"servers"`
+	AppliedAt     string `json:"applied_at"`
+	Durable       bool   `json:"durable"`
+}
+
+// SelectionView separates what is saved from what the running process uses.
+type SelectionView struct {
+	Strategy         string       `json:"strategy"`
+	Mode             string       `json:"mode"`
+	OverrideServerID string       `json:"override_server_id,omitempty"`
+	Applied          *AppliedView `json:"applied,omitempty"`
+	PendingReconnect bool         `json:"pending_reconnect"`
+	ApplicationState string       `json:"application_state"`
+}
+
 // Engine is the Phase 4 coordinator.
 type Engine struct {
 	store       *storage.Store
 	profiles    *profiles.Manager
 	servers     ServerSource
-	process     *xray.ProcessManager
+	process     ProcessRunner
 	observatory *xray.Observatory
 	log         logging.Logger
 	now         func() time.Time
@@ -69,10 +139,12 @@ type Engine struct {
 	probeInterval string
 	accessLog     string
 	errorLog      string
+	assetsDir     string
 
 	mu       sync.Mutex
 	obsMu    sync.RWMutex
 	tagOwner map[string]string
+	applied  *Applied
 }
 
 // New creates the engine.
@@ -98,6 +170,7 @@ func New(opts Options) (*Engine, error) {
 		probeInterval: opts.ProbeInterval,
 		accessLog:     opts.AccessLog,
 		errorLog:      opts.ErrorLog,
+		assetsDir:     firstNonEmpty(opts.AssetsDir, DefaultAssetsDir),
 		tagOwner:      map[string]string{},
 	}, nil
 }
@@ -105,9 +178,13 @@ func New(opts Options) (*Engine, error) {
 // Profiles exposes the profile manager to the API.
 func (e *Engine) Profiles() *profiles.Manager { return e.profiles }
 
-// Enable compiles the selected server and profile, validates the configuration
-// with the pinned Xray binary, publishes it and starts the owned process. Any
-// failure before publication leaves the previous configuration untouched.
+// Enable compiles the servers assigned to one profile, validates the
+// configuration with the pinned Xray binary, starts the owned process and only
+// then publishes the same bytes as the persistent configuration.
+//
+// Order matters: the child reads a private temporary copy, so a failed start
+// leaves the persistent file unchanged. A failed publication after a
+// successful start is reported as not durable, never as unchanged.
 func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.Status, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -120,39 +197,30 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 	if err != nil {
 		return xray.Status{}, err
 	}
-	server, err := chooseServer(servers, cfg, serverID)
+	profile, scoped, server, err := e.resolve(ctx, cfg, servers, serverID, profileID)
 	if err != nil {
 		return xray.Status{}, err
-	}
-	if profileID == "" {
-		if assigned, aErr := e.profiles.ProfileForServer(ctx, server.ID); aErr != nil {
-			return xray.Status{}, aErr
-		} else if assigned != "" {
-			profileID = assigned
-		}
-	}
-	if profileID == "" {
-		profileID = DefaultProfileID
-	}
-	profile, err := e.profiles.Get(ctx, profileID)
-	if err != nil {
-		return xray.Status{}, err
-	}
-	if profile.ID == profiles.RestrictedProfile().ID && !server.Restricted {
-		return xray.Status{}, vmerrors.New(vmerrors.CodeForbidden, "engine.enable",
-			"the restricted profile can only be used with a restricted subscription")
-	}
-	if server.Restricted && !profile.Restricted {
-		return xray.Status{}, vmerrors.New(vmerrors.CodeForbidden, "engine.enable",
-			"a restricted subscription server cannot use a custom profile")
 	}
 	ruleset, err := profile.Compile()
 	if err != nil {
 		return xray.Status{}, err
 	}
+	if err := e.checkGeoAssets(ruleset); err != nil {
+		return xray.Status{}, err
+	}
+
+	// A server passed to enable is a one-time manual selection: it narrows the
+	// balancer selector, exactly like the saved manual override (document 18
+	// section 7.4).
+	pin := ""
+	if strings.TrimSpace(serverID) != "" {
+		pin = server.ID
+	} else if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+		pin = *cfg.ManualServerID
+	}
 
 	in := xray.BuildInput{
-		Servers:         specs(servers),
+		Servers:         specs(scoped),
 		Strategy:        string(cfg.Strategy),
 		DirectOnFailure: cfg.DirectOnFail,
 		Ruleset:         ruleset,
@@ -162,9 +230,7 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 		LogLevel:        logLevel(cfg),
 		AccessLog:       e.accessLog,
 		ErrorLog:        e.errorLog,
-	}
-	if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil && serverID == "" {
-		in.ManualServerID = *cfg.ManualServerID
+		ManualServerID:  pin,
 	}
 	result, err := e.process.Build(ctx, in)
 	if err != nil {
@@ -173,36 +239,62 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 	if err := e.process.Validate(ctx, result.ConfigJSON); err != nil {
 		return xray.Status{}, err
 	}
-	// The previous configuration is replaced only after successful validation.
-	outcome, err := e.store.WriteAtomicOutcome(ConfigFile, result.ConfigJSON, storage.FileMode)
-	if err != nil {
-		return xray.Status{}, vmerrors.Wrap(vmerrors.CodeStorage, "engine.publish",
-			fmt.Errorf("%s: published=%t: %w", ConfigFile, outcome.Published(), err))
-	}
+
+	// The process starts first. An already-running engine or any start failure
+	// returns before the persistent configuration is touched.
 	status, err := e.process.Start(ctx, result.ConfigJSON)
 	if err != nil {
 		return xray.Status{}, err
 	}
 
-	// Persist the intent only after the engine accepted the configuration. A
-	// failed settings write stops the just-started process instead of leaving
-	// an unrecorded running engine.
+	record := &Applied{
+		Strategy:      string(cfg.Strategy),
+		SelectionMode: string(cfg.SelectionMode),
+		ManualServer:  pin,
+		ProfileID:     profile.ID,
+		ServerIDs:     serverIDs(scoped),
+		ConfigSHA256:  sha256Hex(result.ConfigJSON),
+		AppliedAt:     e.now(),
+	}
+
+	outcome, pubErr := e.store.WriteAtomicOutcome(ConfigFile, result.ConfigJSON, storage.FileMode)
+	if pubErr != nil {
+		if !outcome.Published() {
+			// The child runs the new bytes from its temporary copy while the
+			// persistent file still holds the previous configuration. Stop the
+			// child we just started, so saved, persisted and running state do
+			// not disagree, and report the failure.
+			stopErr := e.process.Stop(ctx)
+			e.clearApplied()
+			msg := fmt.Errorf("%s: configuration was not published", ConfigFile)
+			if stopErr != nil {
+				msg = fmt.Errorf("%s: configuration was not published; the started process could not be stopped: %v", ConfigFile, stopErr)
+			}
+			return xray.Status{}, vmerrors.Wrap(vmerrors.CodeStorage, "engine.publish", msg)
+		}
+		// Published but the directory sync failed: the running child and the
+		// readable file agree, durability does not. Keep the child and say so.
+		record.Durable = false
+	} else {
+		record.Durable = true
+	}
+	e.setApplied(record, scoped)
+
 	if cfg.Intent != config.IntentEnabled {
 		cfg.Intent = config.IntentEnabled
 		if err := e.saveSettings(cfg); err != nil {
+			e.clearApplied()
 			_ = e.process.Stop(ctx)
 			return xray.Status{}, err
 		}
 	}
-	owners := make(map[string]string, len(servers))
-	for _, s := range servers {
-		owners[xray.ServerTag(s.ID)] = s.ID
-	}
-	e.obsMu.Lock()
-	e.tagOwner = owners
-	e.obsMu.Unlock()
 	e.info("engine started from a validated configuration",
-		"pid", status.PID, "server_id", server.ID, "profile_id", profile.ID, "strategy", cfg.Strategy)
+		"pid", status.PID, "server_id", server.ID, "profile_id", profile.ID,
+		"servers", len(scoped), "strategy", cfg.Strategy, "durable", record.Durable)
+	if pubErr != nil {
+		return status, vmerrors.Wrap(vmerrors.CodeStorage, "engine.publish",
+			fmt.Errorf("%s: published, directory sync failed: %w", ConfigFile, pubErr))
+	}
 	return status, nil
 }
 
@@ -213,6 +305,7 @@ func (e *Engine) Disable(ctx context.Context) error {
 	if err := e.process.Stop(ctx); err != nil {
 		return err
 	}
+	e.clearApplied()
 	cfg, err := e.loadSettings()
 	if err != nil {
 		return err
@@ -340,8 +433,12 @@ func (e *Engine) GetStrategy(ctx context.Context) (string, string, string, error
 	return string(cfg.Strategy), string(cfg.SelectionMode), override, nil
 }
 
-// SetStrategy saves a standard Xray strategy.
+// SetStrategy saves a standard Xray strategy. A running process keeps the
+// configuration it started with; the selection view reports the saved value as
+// pending until an explicit stop and enable.
 func (e *Engine) SetStrategy(ctx context.Context, strategy string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	cfg, err := e.loadSettings()
 	if err != nil {
 		return err
@@ -350,12 +447,19 @@ func (e *Engine) SetStrategy(ctx context.Context, strategy string) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	return e.saveSettings(cfg)
+	if err := e.saveSettings(cfg); err != nil {
+		return err
+	}
+	e.infoSelectionChange(ctx, "strategy saved")
+	return nil
 }
 
 // SetOverride pins one server of the current set, or returns to automatic mode
-// when serverID is empty. The pinned server must exist.
+// when serverID is empty. The pinned server must exist. Like SetStrategy, the
+// change is saved and becomes active only after an explicit stop and enable.
 func (e *Engine) SetOverride(ctx context.Context, serverID string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	cfg, err := e.loadSettings()
 	if err != nil {
 		return err
@@ -364,10 +468,19 @@ func (e *Engine) SetOverride(ctx context.Context, serverID string) error {
 	if serverID == "" {
 		cfg.SelectionMode = config.SelectionAuto
 		cfg.ManualServerID = nil
-		return e.saveSettings(cfg)
+		if err := e.saveSettings(cfg); err != nil {
+			return err
+		}
+		e.infoSelectionChange(ctx, "manual override cleared")
+		return nil
 	}
-	if _, err := e.servers.Server(ctx, serverID); err != nil {
+	srv, err := e.servers.Server(ctx, serverID)
+	if err != nil {
 		return err
+	}
+	if !srv.Enabled {
+		return vmerrors.New(vmerrors.CodeValidation, "engine.override",
+			"the selected server is disabled and cannot be pinned")
 	}
 	id := serverID
 	cfg.SelectionMode = config.SelectionManual
@@ -375,7 +488,179 @@ func (e *Engine) SetOverride(ctx context.Context, serverID string) error {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
-	return e.saveSettings(cfg)
+	if err := e.saveSettings(cfg); err != nil {
+		return err
+	}
+	e.infoSelectionChange(ctx, "manual override saved")
+	return nil
+}
+
+// Selection reports the saved selection, the applied configuration and the
+// pending state. It never presents a saved value as applied.
+func (e *Engine) Selection(ctx context.Context) (SelectionView, error) {
+	cfg, err := e.loadSettings()
+	if err != nil {
+		return SelectionView{}, err
+	}
+	view := SelectionView{
+		Strategy:         string(cfg.Strategy),
+		Mode:             string(cfg.SelectionMode),
+		ApplicationState: ApplicationNotActive,
+	}
+	if cfg.ManualServerID != nil {
+		view.OverrideServerID = *cfg.ManualServerID
+	}
+	status, _ := e.process.Status(ctx)
+	e.obsMu.RLock()
+	applied := e.applied
+	e.obsMu.RUnlock()
+	if status.Running && applied != nil {
+		av := &AppliedView{
+			Strategy:      applied.Strategy,
+			SelectionMode: applied.SelectionMode,
+			ManualServer:  applied.ManualServer,
+			ProfileID:     applied.ProfileID,
+			Servers:       len(applied.ServerIDs),
+			AppliedAt:     applied.AppliedAt.UTC().Format(time.RFC3339),
+			Durable:       applied.Durable,
+		}
+		view.Applied = av
+	}
+	switch {
+	case !status.Running:
+		view.ApplicationState = ApplicationNotActive
+	case applied == nil:
+		// The child was started before this engine instance existed (daemon
+		// restart). The applied values are not known, so they are not claimed.
+		view.ApplicationState = ApplicationUnknown
+	case applied.Strategy != view.Strategy || applied.SelectionMode != view.Mode ||
+		applied.ManualServer != view.OverrideServerID:
+		view.ApplicationState = ApplicationPending
+		view.PendingReconnect = true
+	default:
+		view.ApplicationState = ApplicationApplied
+	}
+	return view, nil
+}
+
+func (e *Engine) infoSelectionChange(ctx context.Context, msg string) {
+	status, _ := e.process.Status(ctx)
+	e.info(msg, "running", status.Running, "note", "saved settings become active after an explicit stop and enable")
+}
+
+// resolve chooses the active profile and the enabled servers that belong to it.
+// It refuses to guess when enabled servers carry different assignments.
+func (e *Engine) resolve(ctx context.Context, cfg config.Config, servers []subscriptions.Server, requested, requestedProfile string) (profiles.Profile, []subscriptions.Server, subscriptions.Server, error) {
+	items, err := e.profiles.List(ctx)
+	if err != nil {
+		return profiles.Profile{}, nil, subscriptions.Server{}, err
+	}
+	known := make(map[string]bool, len(items))
+	for _, p := range items {
+		known[p.ID] = true
+	}
+	assignments, err := e.profiles.Assignments(ctx)
+	if err != nil {
+		return profiles.Profile{}, nil, subscriptions.Server{}, err
+	}
+	byServer := make(map[string]string, len(assignments))
+	for _, a := range assignments {
+		if !known[a.ProfileID] {
+			// A stale assignment must never reach the compiler.
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeInvalidState,
+				"engine.resolve", "a saved assignment references a missing profile")
+		}
+		byServer[a.ServerID] = a.ProfileID
+	}
+	effective := func(s subscriptions.Server) string {
+		if s.Restricted {
+			return profiles.RestrictedProfile().ID
+		}
+		if id := byServer[s.ID]; id != "" {
+			return id
+		}
+		return DefaultProfileID
+	}
+
+	enabled := make([]subscriptions.Server, 0, len(servers))
+	distinct := map[string]bool{}
+	for _, s := range servers {
+		if !s.Enabled {
+			continue
+		}
+		enabled = append(enabled, s)
+		distinct[effective(s)] = true
+	}
+	if len(enabled) == 0 {
+		return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeValidation,
+			"engine.enable", "no enabled server to activate")
+	}
+
+	active := strings.TrimSpace(requestedProfile)
+	switch {
+	case active != "":
+	case strings.TrimSpace(requested) != "":
+		srv, ok := findByID(enabled, requested)
+		if !ok {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound,
+				"engine.enable", "requested server is not in the enabled set")
+		}
+		active = effective(srv)
+	case cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil:
+		srv, ok := findByID(enabled, *cfg.ManualServerID)
+		if !ok {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound,
+				"engine.enable", "the manually selected server is not in the enabled set")
+		}
+		active = effective(srv)
+	default:
+		if len(distinct) != 1 {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+				"engine.enable", "enabled servers are assigned to different profiles; select a profile explicitly")
+		}
+		for id := range distinct {
+			active = id
+		}
+	}
+
+	profile, err := e.profiles.Get(ctx, active)
+	if err != nil {
+		return profiles.Profile{}, nil, subscriptions.Server{}, err
+	}
+	scoped := make([]subscriptions.Server, 0, len(enabled))
+	for _, s := range enabled {
+		if effective(s) == active {
+			scoped = append(scoped, s)
+		}
+	}
+	if len(scoped) == 0 {
+		return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+			"engine.enable", "no enabled server is assigned to the selected profile")
+	}
+	if id := strings.TrimSpace(requested); id != "" {
+		if _, ok := findByID(scoped, id); !ok {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+				"engine.enable", "the selected server is assigned to a different profile")
+		}
+	}
+	if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+		if _, ok := findByID(scoped, *cfg.ManualServerID); !ok {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+				"engine.enable", "the manually selected server is assigned to a different profile")
+		}
+	}
+
+	chosen := scoped[0]
+	if id := strings.TrimSpace(requested); id != "" {
+		chosen, _ = findByID(scoped, id)
+	} else if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+		chosen, _ = findByID(scoped, *cfg.ManualServerID)
+	}
+	if profile.Restricted != chosen.Restricted {
+		return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeForbidden,
+			"engine.enable", "the restricted profile and restricted subscription do not match")
+	}
+	return profile, scoped, chosen, nil
 }
 
 // owners maps outbound tags to server IDs. The last successful build is used;
@@ -400,6 +685,23 @@ func (e *Engine) owners(ctx context.Context) map[string]string {
 	e.tagOwner = built
 	e.obsMu.Unlock()
 	return built
+}
+
+func (e *Engine) setApplied(record *Applied, scoped []subscriptions.Server) {
+	owners := make(map[string]string, len(scoped))
+	for _, s := range scoped {
+		owners[xray.ServerTag(s.ID)] = s.ID
+	}
+	e.obsMu.Lock()
+	e.applied = record
+	e.tagOwner = owners
+	e.obsMu.Unlock()
+}
+
+func (e *Engine) clearApplied() {
+	e.obsMu.Lock()
+	e.applied = nil
+	e.obsMu.Unlock()
 }
 
 func (e *Engine) directOnFailure() bool {
@@ -435,32 +737,69 @@ func (e *Engine) saveSettings(cfg config.Config) error {
 	return nil
 }
 
-func chooseServer(servers []subscriptions.Server, cfg config.Config, requested string) (subscriptions.Server, error) {
-	if strings.TrimSpace(requested) != "" {
-		for _, s := range servers {
-			if s.ID == requested && s.Enabled {
-				return s, nil
-			}
+// checkGeoAssets refuses a profile that needs geoip.dat or geosite.dat when
+// the asset is missing. A missing asset never reaches validation, start or
+// publication, so the last-known-good configuration stays in place.
+func (e *Engine) checkGeoAssets(set profiles.Ruleset) error {
+	need := map[string]bool{}
+	for _, r := range set.Rules {
+		switch r.Type {
+		case profiles.RuleGeoIP:
+			need["geoip.dat"] = true
+		case profiles.RuleGeoSite:
+			need["geosite.dat"] = true
 		}
-		return subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound, "engine.enable",
-			"requested server is not in the current set")
 	}
-	if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
-		for _, s := range servers {
-			if s.ID == *cfg.ManualServerID && s.Enabled {
-				return s, nil
-			}
+	for _, name := range sortedKeys(need) {
+		path := filepath.Join(e.assetsDir, name)
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
+				"the profile needs "+name+" and the asset is missing")
 		}
-		return subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound, "engine.enable",
-			"the manually selected server is not in the current set")
 	}
+	return nil
+}
+
+func sortedKeys(set map[string]bool) []string {
+	keys := make([]string, 0, len(set))
+	for key := range set {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func findByID(servers []subscriptions.Server, id string) (subscriptions.Server, bool) {
 	for _, s := range servers {
-		if s.Enabled {
-			return s, nil
+		if s.ID == id {
+			return s, true
 		}
 	}
-	return subscriptions.Server{}, vmerrors.New(vmerrors.CodeValidation, "engine.enable",
-		"no enabled server to activate")
+	return subscriptions.Server{}, false
+}
+
+func serverIDs(servers []subscriptions.Server) []string {
+	ids := make([]string, 0, len(servers))
+	for _, s := range servers {
+		ids = append(ids, s.ID)
+	}
+	sort.Strings(ids)
+	return ids
+}
+
+func sha256Hex(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
 }
 
 func specs(servers []subscriptions.Server) []xray.ServerSpec {

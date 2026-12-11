@@ -1,0 +1,459 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
+)
+
+// fakeRunner is a narrow double of the single ProcessManager. It is used only
+// to inject start outcomes that a real binary cannot produce deterministically.
+type fakeRunner struct {
+	startErr  error
+	validate  error
+	running   bool
+	pid       int
+	started   int
+	stopped   int
+	lastInput xray.BuildInput
+	lastJSON  []byte
+}
+
+func (f *fakeRunner) Build(ctx context.Context, in any) (xray.BuildResult, error) {
+	value := in.(xray.BuildInput)
+	f.lastInput = value
+	return xray.NewCompiler().Build(ctx, value)
+}
+
+func (f *fakeRunner) Validate(context.Context, []byte) error { return f.validate }
+
+func (f *fakeRunner) Start(_ context.Context, body []byte) (xray.Status, error) {
+	if f.startErr != nil {
+		return xray.Status{}, f.startErr
+	}
+	f.started++
+	f.running = true
+	f.pid = 4242
+	f.lastJSON = append([]byte(nil), body...)
+	return xray.Status{Running: true, PID: 4242}, nil
+}
+
+func (f *fakeRunner) Stop(context.Context) error {
+	f.stopped++
+	f.running = false
+	return nil
+}
+
+func (f *fakeRunner) Status(context.Context) (xray.Status, error) {
+	if !f.running {
+		return xray.Status{Running: false}, nil
+	}
+	return xray.Status{Running: true, PID: f.pid}, nil
+}
+
+type fakeServers struct{ items []subscriptions.Server }
+
+func (f *fakeServers) Servers(context.Context, string) ([]subscriptions.Server, error) {
+	return f.items, nil
+}
+
+func (f *fakeServers) Server(_ context.Context, id string) (subscriptions.Server, error) {
+	for _, s := range f.items {
+		if s.ID == id {
+			return s, nil
+		}
+	}
+	return subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound, "servers.get", "server not found")
+}
+
+type harness struct {
+	engine *Engine
+	runner *fakeRunner
+	store  *storage.Store
+	root   string
+	mgrs   *profiles.Manager
+	cfg    config.Config
+}
+
+func newHarness(t *testing.T, servers ...subscriptions.Server) *harness {
+	t.Helper()
+	root := t.TempDir()
+	store, err := storage.New(root)
+	if err != nil {
+		t.Fatalf("storage.New: %v", err)
+	}
+	if err := store.EnsureRoot(storage.DirMode); err != nil {
+		t.Fatalf("EnsureRoot: %v", err)
+	}
+	cfg := config.Default()
+	cfg.SchemaVersion = config.SchemaVersion
+	cfg.Intent = config.IntentDisabled
+	body, err := config.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("Marshal settings: %v", err)
+	}
+	if _, err := store.WriteAtomicOutcome(config.SettingsFileName, body, storage.FileMode); err != nil {
+		t.Fatalf("write settings: %v", err)
+	}
+	mgrs, err := profiles.New(profiles.Options{Store: store})
+	if err != nil {
+		t.Fatalf("profiles.New: %v", err)
+	}
+	if err := mgrs.Start(context.Background()); err != nil {
+		t.Fatalf("profiles.Start: %v", err)
+	}
+	runner := &fakeRunner{}
+	eng, err := New(Options{
+		Store:     store,
+		Profiles:  mgrs,
+		Servers:   &fakeServers{items: servers},
+		Process:   runner,
+		APIListen: "127.0.0.1:18085",
+	})
+	if err != nil {
+		t.Fatalf("engine.New: %v", err)
+	}
+	return &harness{engine: eng, runner: runner, store: store, root: root, mgrs: mgrs, cfg: cfg}
+}
+
+func server(id string, restricted bool) subscriptions.Server {
+	return subscriptions.Server{
+		ID: id, Protocol: "vless", Host: "127.0.0.1", Port: 18444,
+		Transport: "tcp", Security: "none", UUID: "4656790c-24ca-4b48-bd3f-371630deae51",
+		Name: id, Enabled: true, Restricted: restricted,
+	}
+}
+
+func customProfile(t *testing.T, h *harness, name string, direct ...profiles.Rule) profiles.Profile {
+	t.Helper()
+	p, err := h.mgrs.Save(context.Background(), profiles.Profile{
+		Name: name, RouteOrder: []string{"direct", "proxy"},
+		DomainStrategy: profiles.StrategyIPIfNonMac, GlobalProxy: true,
+		Lists: profiles.Lists{Direct: direct, Proxy: []profiles.Rule{}},
+	}, 0)
+	if err != nil {
+		t.Fatalf("save profile: %v", err)
+	}
+	return p
+}
+
+// outboundTags returns the server outbounds of a published configuration.
+func outboundTags(t *testing.T, body []byte) []string {
+	t.Helper()
+	var doc struct {
+		Outbounds []struct {
+			Tag string `json:"tag"`
+		} `json:"outbounds"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("decode config: %v", err)
+	}
+	var tags []string
+	for _, o := range doc.Outbounds {
+		if o.Tag != xray.DirectTag && o.Tag != xray.BlackholeTag {
+			tags = append(tags, o.Tag)
+		}
+	}
+	return tags
+}
+
+func TestEnableUsesOnlyServersAssignedToTheActiveProfile(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false), server("srv_3", false))
+	p := customProfile(t, h, "Strict", profiles.Rule{Type: profiles.RuleDomain, Value: "blocked.example"})
+	ctx := context.Background()
+	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("assign srv_1: %v", err)
+	}
+	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
+		t.Fatalf("assign srv_2: %v", err)
+	}
+	// srv_3 stays on the default profile.
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	tags := outboundTags(t, h.runner.lastJSON)
+	if len(tags) != 2 || tags[0] != xray.ServerTag("srv_1") || tags[1] != xray.ServerTag("srv_2") {
+		t.Fatalf("balancer must contain only the profile's servers, got %v", tags)
+	}
+	if h.runner.lastInput.Ruleset.ProfileID != p.ID {
+		t.Fatalf("ruleset belongs to another profile: %s", h.runner.lastInput.Ruleset.ProfileID)
+	}
+	if len(h.runner.lastInput.Ruleset.Rules) != 1 {
+		t.Fatalf("expected the profile rule set, got %d rules", len(h.runner.lastInput.Ruleset.Rules))
+	}
+}
+
+func TestEnableRefusesMixedAssignmentsWithoutProfile(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	p := customProfile(t, h, "Other")
+	ctx := context.Background()
+	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	_, err := h.engine.Enable(ctx, "", "")
+	if !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("expected a conflict instead of an arbitrary profile, got %v", err)
+	}
+	if h.runner.started != 0 {
+		t.Fatal("no process may start when the profile is ambiguous")
+	}
+}
+
+func TestEnableMissingAssignmentUsesDefaultProfile(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if h.runner.lastInput.Ruleset.ProfileID != DefaultProfileID {
+		t.Fatalf("expected the default profile, got %s", h.runner.lastInput.Ruleset.ProfileID)
+	}
+}
+
+func TestEnableStaleAssignmentIsRefused(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	body := []byte(`{"schema_version":1,"assignments":[{"server_id":"srv_1","profile_id":"prf_missing"}]}`)
+	if _, err := h.store.WriteAtomicOutcome(profiles.AssignmentsFile, body, storage.FileMode); err != nil {
+		t.Fatalf("seed assignments: %v", err)
+	}
+	_, err := h.engine.Enable(context.Background(), "", "")
+	if !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+		t.Fatalf("expected an invalid-state error for a stale assignment, got %v", err)
+	}
+	if h.runner.started != 0 {
+		t.Fatal("a stale assignment must not reach the compiler")
+	}
+}
+
+func TestEnableManualServerOfAnotherProfileIsRefused(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	p := customProfile(t, h, "Other")
+	ctx := context.Background()
+	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "srv_2", ""); err != nil {
+		t.Fatalf("Enable with the server's own profile: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "srv_2", "prf_default"); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("expected a conflict for a server of another profile, got %v", err)
+	}
+}
+
+func TestEnableSelectedServerNarrowsTheBalancer(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	ctx := context.Background()
+	if _, err := h.engine.Enable(ctx, "srv_2", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if sel := h.runner.lastInput.ManualServerID; sel != "srv_2" {
+		t.Fatalf("selected server must narrow the selector, got %q", sel)
+	}
+	var doc struct {
+		Routing struct {
+			Balancers []struct {
+				Selector []string `json:"selector"`
+			} `json:"balancers"`
+		} `json:"routing"`
+	}
+	if err := json.Unmarshal(h.runner.lastJSON, &doc); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	sel := doc.Routing.Balancers[0].Selector
+	if len(sel) != 1 || sel[0] != xray.ServerTag("srv_2") {
+		t.Fatalf("unexpected selector: %v", sel)
+	}
+}
+
+func TestEnableAlreadyRunningKeepsPersistentConfiguration(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	old := []byte("previous-configuration")
+	if _, err := h.store.WriteAtomicOutcome(ConfigFile, old, storage.FileMode); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	h.runner.startErr = vmerrors.New(vmerrors.CodeConflict, "xray.start", "xray is already running")
+	_, err := h.engine.Enable(context.Background(), "", "")
+	if !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("expected a conflict, got %v", err)
+	}
+	body, readErr := h.store.Read(ConfigFile)
+	if readErr != nil || string(body) != string(old) {
+		t.Fatalf("persistent configuration changed on a start conflict: %q, %v", body, readErr)
+	}
+	if state, _ := h.engine.Selection(context.Background()); state.Applied != nil || state.PendingReconnect {
+		t.Fatalf("no configuration may be reported as applied: %+v", state)
+	}
+}
+
+func TestEnableStartFailureKeepsPersistentConfiguration(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	old := []byte("previous-configuration")
+	if _, err := h.store.WriteAtomicOutcome(ConfigFile, old, storage.FileMode); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	h.runner.startErr = vmerrors.New(vmerrors.CodeInternal, "xray.start", "xray exited during startup")
+	if _, err := h.engine.Enable(context.Background(), "", ""); err == nil {
+		t.Fatal("expected a start failure")
+	}
+	body, _ := h.store.Read(ConfigFile)
+	if string(body) != string(old) {
+		t.Fatalf("persistent configuration changed after a start failure: %q", body)
+	}
+}
+
+func TestEnableValidationFailureDoesNotStartOrPublish(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	h.runner.validate = vmerrors.New(vmerrors.CodeValidation, "xray.validate", "xray -test failed")
+	if _, err := h.engine.Enable(context.Background(), "", ""); err == nil {
+		t.Fatal("expected a validation failure")
+	}
+	if h.runner.started != 0 {
+		t.Fatal("no process may start after a validation failure")
+	}
+	if exists, _ := h.store.Exists(ConfigFile); exists {
+		t.Fatal("nothing may be published after a validation failure")
+	}
+}
+
+func TestEnablePublicationFailureStopsTheStartedProcess(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	// A regular file at "xray" makes the managed directory unusable, so the
+	// persistent configuration cannot be published.
+	if err := os.WriteFile(filepath.Join(h.root, "xray"), []byte("not a directory"), 0o600); err != nil {
+		t.Fatalf("prepare failing path: %v", err)
+	}
+	_, err := h.engine.Enable(context.Background(), "", "")
+	if !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("expected a storage error, got %v", err)
+	}
+	if h.runner.started != 1 || h.runner.stopped != 1 {
+		t.Fatalf("the started process must be rolled back: started=%d stopped=%d", h.runner.started, h.runner.stopped)
+	}
+	view, _ := h.engine.Selection(context.Background())
+	if view.Applied != nil || view.ApplicationState != ApplicationNotActive {
+		t.Fatalf("a failed publication must not be reported as applied: %+v", view)
+	}
+}
+
+func TestStrategyAndOverrideStatesAreTruthful(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	ctx := context.Background()
+
+	// Saved while stopped: nothing is applied.
+	if err := h.engine.SetStrategy(ctx, "roundRobin"); err != nil {
+		t.Fatalf("SetStrategy: %v", err)
+	}
+	view, err := h.engine.Selection(ctx)
+	if err != nil {
+		t.Fatalf("Selection: %v", err)
+	}
+	if view.Strategy != "roundRobin" || view.ApplicationState != ApplicationNotActive || view.Applied != nil {
+		t.Fatalf("saved settings must not be reported as applied: %+v", view)
+	}
+
+	// Start with the saved strategy.
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.ApplicationState != ApplicationApplied || view.Applied == nil || view.Applied.Strategy != "roundRobin" {
+		t.Fatalf("expected the applied state: %+v", view)
+	}
+
+	// Save a new strategy while the process runs: pending, not applied.
+	if err := h.engine.SetStrategy(ctx, "leastPing"); err != nil {
+		t.Fatalf("SetStrategy: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.Strategy != "leastPing" || view.Applied.Strategy != "roundRobin" ||
+		!view.PendingReconnect || view.ApplicationState != ApplicationPending {
+		t.Fatalf("saved strategy must be pending, not applied: %+v", view)
+	}
+
+	// A manual override is pending in the same way.
+	if err := h.engine.SetOverride(ctx, "srv_2"); err != nil {
+		t.Fatalf("SetOverride: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.OverrideServerID != "srv_2" || view.Applied.ManualServer != "" || !view.PendingReconnect {
+		t.Fatalf("override must be pending: %+v", view)
+	}
+
+	// A missing server is refused and the saved selection is unchanged.
+	if err := h.engine.SetOverride(ctx, "srv_missing"); !vmerrors.Is(err, vmerrors.CodeNotFound) {
+		t.Fatalf("SetOverride missing: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.OverrideServerID != "srv_2" {
+		t.Fatalf("a failed override changed settings: %+v", view)
+	}
+
+	// Explicit stop clears the applied values.
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	view, _ = h.engine.Selection(ctx)
+	if view.Applied != nil || view.PendingReconnect || view.ApplicationState != ApplicationNotActive {
+		t.Fatalf("a stopped process has no applied settings: %+v", view)
+	}
+}
+
+func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	p := customProfile(t, h, "Geo", profiles.Rule{Type: profiles.RuleGeoSite, Value: "netflix"})
+	ctx := context.Background()
+	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
+		t.Fatalf("assign: %v", err)
+	}
+
+	// The default asset directory of this host does not hold the test asset.
+	h.engine.assetsDir = t.TempDir()
+	if _, err := h.engine.Enable(ctx, "", p.ID); !vmerrors.Is(err, vmerrors.CodeNotFound) {
+		t.Fatalf("expected a missing-asset error, got %v", err)
+	}
+	if h.runner.started != 0 {
+		t.Fatal("a configuration without its geo asset must not start")
+	}
+	if exists, _ := h.store.Exists(ConfigFile); exists {
+		t.Fatal("a configuration without its geo asset must not be published")
+	}
+
+	// With the asset present the same profile is accepted.
+	if err := os.WriteFile(filepath.Join(h.engine.assetsDir, "geosite.dat"), []byte("test"), 0o600); err != nil {
+		t.Fatalf("write asset: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+		t.Fatalf("Enable with asset: %v", err)
+	}
+}
+
+func TestCompilerOutputIsDeterministicThroughTheEngine(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_2", false))
+	ctx := context.Background()
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	first := append([]byte(nil), h.runner.lastJSON...)
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if string(first) != string(h.runner.lastJSON) {
+		t.Fatal("identical input produced different configuration bytes")
+	}
+	applied, _ := h.engine.Selection(ctx)
+	if applied.Applied == nil || len(first) == 0 {
+		t.Fatal("applied configuration was not recorded")
+	}
+}

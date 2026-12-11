@@ -3,6 +3,10 @@
 Date: 2026-12-10.
 Base: `main` = `work` = `4652df690ad83a3323c0f4e9ad917ddf88a85d6f` (accepted Phase 3).
 Task: Phase 4, one vertical slice in the single `work` branch.
+**Corrective task 106 (2026-12-11).** The publication order (§1.6), the profile
+removal ordering (§1.2) and limitations 2–3 of §5 are corrected in
+`analysis/106`; read that report together with this one.
+
 Status: `Implemented` and `verified in test environment` on the host for the
 listed scope. Target-router and real-provider stages are **pending explicit owner
 authorization**; Phase 4 is not accepted and is not merged into `main`.

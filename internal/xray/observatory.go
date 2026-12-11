@@ -56,11 +56,20 @@ type OutboundStatus struct {
 }
 
 // Fresh reports whether the record is inside the approved TTL at now.
+//
+// The pinned source reports last_try_time in Unix seconds. A value that is
+// clearly in milliseconds is accepted too, so a future unit change cannot make
+// every observation look stale.
 func (s OutboundStatus) Fresh(now time.Time) bool {
 	if s.LastTry <= 0 {
 		return false
 	}
-	tried := time.Unix(0, s.LastTry*int64(time.Millisecond))
+	var tried time.Time
+	if s.LastTry > 1e12 {
+		tried = time.UnixMilli(s.LastTry)
+	} else {
+		tried = time.Unix(s.LastTry, 0)
+	}
 	if tried.After(now) {
 		return true
 	}

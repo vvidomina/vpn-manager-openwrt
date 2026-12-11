@@ -129,11 +129,17 @@ Auto-update is disabled by default; the scheduler is the standard `crond`. The f
 
 | Method | Request | Response |
 |---|---|---|
-| `list` | `{}` | `{items[]}` |
+| `list` | `{}` | `{items[], assignments[]}` |
 | `get` | `{id}` | `{profile}` |
 | `save` | `{profile, expected_revision?, client_token?}` | `{id, revision}` |
 | `remove` | `{id, confirm:true}` | `{ok}` |
 | `assign` | `{server_id, profile_id}` | `{ok}` |
+
+**Task 106 correction.** `list` also returns the saved assignments
+(`server_id`, `profile_id`) so the UI can show which profile each server uses.
+`assign` saves the assignment; it becomes active only after an explicit stop and
+`enable`, and `status.selection.application_state` reports that truthfully. A
+saved assignment to a missing profile is refused at enable time.
 
 ### 3.6 `vpnmanager.devices`
 

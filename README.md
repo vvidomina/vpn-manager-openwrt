@@ -57,7 +57,8 @@ delivery, not a built artifact.
 ### Implemented on the host in the Phase 4 `work` branch, not merged
 
 - The profile model, persistence and assignments, server/profile assignment
-  reconciliation, profile API and LuCI pages.
+  reconciliation, profile API and LuCI pages, including the server/profile
+  assignment workflow and truthful saved/applied/pending states.
 - Deterministic Xray configuration generation for VLESS, VMess and Trojan,
   static routing invariants, exact `xray run -test` validation and atomic
   last-known-good publication. The generated configuration has no inbound:
@@ -68,7 +69,10 @@ delivery, not a built artifact.
 Host evidence: all Go tests pass, the ARM64 static build succeeds, 3/3 protocol
 configurations are accepted by the pinned Xray binary, 3/3 loopback transfers
 match SHA-256, and the Observatory answers from a real process
-(`analysis/105`). These items are not merged into `main` and are not
+(`analysis/105`). The corrective task also verifies the complete
+`Engine.Enable` path with real storage, a real child process and a real
+loopback transfer, and confirms that the balancer contains only servers of the
+active profile (`analysis/106`). These items are not merged into `main` and are not
 target-verified. The LuCI pages were not browser-tested.
 
 ### Planned, not implemented or not verified

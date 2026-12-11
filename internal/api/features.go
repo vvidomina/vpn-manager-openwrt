@@ -104,10 +104,29 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 	// Observability is an observation of the native service, never proof that
 	// system traffic is routed through the tunnel.
 	res["observability"] = s.runtime.Observe(ctx)
-	if strategy, mode, override, err := s.runtime.GetStrategy(ctx); err == nil {
-		selection := map[string]any{"strategy": strategy, "mode": mode}
-		if override != "" {
-			selection["override_server_id"] = override
+	if view, err := s.runtime.Selection(ctx); err == nil {
+		selection := map[string]any{
+			"strategy":          view.Strategy,
+			"mode":              view.Mode,
+			"pending_reconnect": view.PendingReconnect,
+			"application_state": view.ApplicationState,
+		}
+		if view.OverrideServerID != "" {
+			selection["override_server_id"] = view.OverrideServerID
+		}
+		if view.Applied != nil {
+			applied := map[string]any{
+				"strategy":       view.Applied.Strategy,
+				"selection_mode": view.Applied.SelectionMode,
+				"profile_id":     view.Applied.ProfileID,
+				"servers":        int64(view.Applied.Servers),
+				"applied_at":     view.Applied.AppliedAt,
+				"durable":        view.Applied.Durable,
+			}
+			if view.Applied.ManualServer != "" {
+				applied["manual_server_id"] = view.Applied.ManualServer
+			}
+			selection["applied"] = applied
 		}
 		res["selection"] = selection
 	}
@@ -335,6 +354,20 @@ func (s *Service) serverCall(ctx context.Context, method string, args map[string
 		res := map[string]any{"strategy": strategy, "mode": mode}
 		if override != "" {
 			res["override_server_id"] = override
+		}
+		// Saved values are not applied values: report the application state so
+		// a caller never reads a saved change as active.
+		if view, selErr := s.runtime.Selection(ctx); selErr == nil {
+			res["pending_reconnect"] = view.PendingReconnect
+			res["application_state"] = view.ApplicationState
+			if view.Applied != nil {
+				res["applied"] = map[string]any{
+					"strategy":       view.Applied.Strategy,
+					"selection_mode": view.Applied.SelectionMode,
+					"profile_id":     view.Applied.ProfileID,
+					"servers":        int64(view.Applied.Servers),
+				}
+			}
 		}
 		return res, nil
 

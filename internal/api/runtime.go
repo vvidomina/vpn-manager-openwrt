@@ -16,6 +16,7 @@ type Runtime interface {
 	Process(ctx context.Context) (xray.Status, error)
 	Observe(ctx context.Context) engine.ObservatoryView
 	GetStrategy(ctx context.Context) (strategy, mode, override string, err error)
+	Selection(ctx context.Context) (engine.SelectionView, error)
 	SetStrategy(ctx context.Context, strategy string) error
 	SetOverride(ctx context.Context, serverID string) error
 }

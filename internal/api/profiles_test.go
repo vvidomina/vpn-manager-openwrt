@@ -45,6 +45,10 @@ func (f *fakeProfiles) RemoveProfile(ctx context.Context, id string) error {
 	return vmerrors.New(vmerrors.CodeNotFound, "profiles.remove", "profile not found")
 }
 
+func (f *fakeProfiles) ListAssignments(context.Context) ([]profiles.Assignment, error) {
+	return []profiles.Assignment{}, nil
+}
+
 func (f *fakeProfiles) AssignProfile(ctx context.Context, serverID, profileID string) error {
 	for _, p := range f.items {
 		if p.ID == profileID {

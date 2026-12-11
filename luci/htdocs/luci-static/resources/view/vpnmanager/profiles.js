@@ -27,6 +27,18 @@ var callRemove = rpc.declare({
 	params: [ 'id', 'confirm' ]
 });
 
+var callAssign = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'assign',
+	params: [ 'server_id', 'profile_id' ]
+});
+
+var callServers = rpc.declare({
+	object: 'vpnmanager.servers',
+	method: 'list',
+	expect: { items: [] }
+});
+
 function errorText(err) {
 	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
 }
@@ -67,11 +79,18 @@ function rulesText(list) {
 
 return view.extend({
 	load: function() {
-		return L.resolveDefault(callList(), { items: [] });
+		return Promise.all([
+			L.resolveDefault(callList(), { items: [], assignments: [] }),
+			L.resolveDefault(callServers(), { items: [] })
+		]).then(function(res) {
+			return { profiles: res[0], servers: res[1] };
+		});
 	},
 
 	render: function(data) {
-		var items = (data && data.items) || [];
+		var items = (data && data.profiles && data.profiles.items) || [];
+		var assignments = (data && data.profiles && data.profiles.assignments) || [];
+		var servers = (data && data.servers && data.servers.items) || [];
 
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text' });
 		var orderSelect = E('select', { 'class': 'cbi-input-select' }, [
@@ -143,6 +162,69 @@ return view.extend({
 			}).catch(notifyError);
 		}
 
+		function assignmentOf(serverID) {
+			for (var i = 0; i < assignments.length; i++)
+				if (assignments[i].server_id === serverID)
+					return assignments[i].profile_id;
+			return '';
+		}
+
+		function profileName(id) {
+			for (var i = 0; i < items.length; i++)
+				if (items[i].id === id)
+					return items[i].name;
+			return id;
+		}
+
+		function assign(server, select) {
+			if (!select.value) {
+				ui.addNotification(null, E('p', {}, _('Выберите профиль.')), 'warning');
+				return;
+			}
+			callAssign(server.id, select.value).then(function() {
+				ui.addNotification(null, E('p', {}, _('Назначение сохранено. Оно начнёт действовать после явного запуска.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		var assignRows = servers.map(function(s) {
+			var current = assignmentOf(s.id);
+			var select = E('select', { 'class': 'cbi-input-select', 'disabled': s.restricted ? 'disabled' : null });
+			items.filter(function(p) {
+				// A restricted subscription uses only the restricted profile, and
+				// a custom subscription never uses it.
+				return s.restricted ? !!p.restricted : !p.restricted;
+			}).forEach(function(p) {
+				select.appendChild(E('option', { 'value': p.id, 'selected': p.id === current ? 'selected' : null }, p.name));
+			});
+			var action = s.restricted
+				? E('span', { 'class': 'cbi-value-description' }, _('ограниченный провайдером профиль назначен автоматически'))
+				: E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { assign(s, select); } }, _('Назначить'));
+			return E('tr', { 'class': 'tr' }, [
+				cell(s.name + ' (' + s.id + ')'),
+				cell(s.host + ':' + s.port),
+				cell(current || _('не назначен')),
+				E('td', { 'class': 'td' }, select),
+				E('td', { 'class': 'td' }, action)
+			]);
+		});
+
+		// An assignment that references a server not in the current set is shown,
+		// not hidden: it is stale and the daemon refuses to use it.
+		var knownServers = {};
+		servers.forEach(function(s) { knownServers[s.id] = true; });
+		var staleRows = assignments.filter(function(a) {
+			return !knownServers[a.server_id];
+		}).map(function(a) {
+			return E('tr', { 'class': 'tr' }, [
+				cell(a.server_id),
+				cell('—'),
+				cell(profileName(a.profile_id)),
+				E('td', { 'class': 'td' }, _('устаревшее назначение')),
+				E('td', { 'class': 'td' }, _('сервер отсутствует в текущем наборе; запуск будет отклонён'))
+			]);
+		});
+
 		var rows = items.map(function(p) {
 			var actions = [];
 			if (!p.restricted)
@@ -167,6 +249,20 @@ return view.extend({
 			E('h2', {}, _('VPN Manager: профили')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Профиль задаёт правила маршрутизации. Сервер выбирается отдельно на странице состояния.')),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Серверы и профили')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Назначение связывает сервер с правилами профиля. Один запущенный балансировщик содержит только серверы одного профиля. Изменение вступает в силу после явного запуска.')),
+				E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Сервер')),
+						E('th', { 'class': 'th' }, _('Адрес')),
+						E('th', { 'class': 'th' }, _('Назначенный профиль')),
+						E('th', { 'class': 'th' }, _('Профиль')),
+						E('th', { 'class': 'th' }, '')
+					])
+				].concat(assignRows).concat(staleRows))
+			]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Сохранённые профили')),
 				E('table', { 'class': 'table' }, [

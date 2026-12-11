@@ -16,6 +16,7 @@ type ProfileFeatures interface {
 	SaveProfile(ctx context.Context, p profiles.Profile, expectedRevision int) (profiles.Profile, error)
 	RemoveProfile(ctx context.Context, id string) error
 	AssignProfile(ctx context.Context, serverID, profileID string) error
+	ListAssignments(ctx context.Context) ([]profiles.Assignment, error)
 }
 
 // SetProfiles registers the profile implementation.
@@ -51,6 +52,10 @@ func (a profileAdapter) AssignProfile(ctx context.Context, serverID, profileID s
 	return a.m.Assign(ctx, serverID, profileID)
 }
 
+func (a profileAdapter) ListAssignments(ctx context.Context) ([]profiles.Assignment, error) {
+	return a.m.Assignments(ctx)
+}
+
 func (s *Service) profileCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
 	if s.profiles == nil {
 		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles."+method,
@@ -66,7 +71,18 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		for _, p := range items {
 			out = append(out, profileMap(p))
 		}
-		return map[string]any{"items": out}, nil
+		// Saved server-to-profile assignments are part of the profile view:
+		// the UI must show which profile each server uses.
+		assignments := make([]any, 0)
+		if list, aErr := s.profiles.ListAssignments(ctx); aErr == nil {
+			for _, a := range list {
+				assignments = append(assignments, map[string]any{
+					"server_id":  a.ServerID,
+					"profile_id": a.ProfileID,
+				})
+			}
+		}
+		return map[string]any{"items": out, "assignments": assignments}, nil
 
 	case "get":
 		id := strArg(args, "id")
