@@ -5,13 +5,13 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-12 (Task 115 Test Build lifecycle and release APK corrections) |
+| Date of this revision | 2026-12-12 (Task 116 overnight integration-test runner and AX3000T installation) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
-| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work and the Task 113–114 audits; `main` is not changed by them |
-| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle. Task 115 added the inventory regression test, preserved the autostart state on APK upgrade and replaced the ineffective `CONFLICTS` metadata with the apk-native `!xray-core` dependency, verified with SDK 25.12.6. The Test Build decision is READY FOR INSTALLED-ROUTER VALIDATION; the release APK decision is READY FOR RELEASE SDK VALIDATION. Not merged to `main`. |
+| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work, the Task 113–115 audits and the Task 116 overnight runner; `main` is not changed by them |
+| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle. Task 115 added the inventory regression test, preserved the autostart state on APK upgrade and replaced the ineffective `CONFLICTS` metadata with the apk-native `!xray-core` dependency, verified with SDK 25.12.6. The Test Build decision is READY FOR INSTALLED-ROUTER VALIDATION; the release APK decision is READY FOR RELEASE SDK VALIDATION. Task 116 added the WSL2 overnight integration-test runner (`tools/overnight/`, 77 host tests) and installed the current Test Build on the AX3000T with the authorized checks passing; the overnight real-server run is PENDING OWNER RUN and blocked by the missing test-only inbound (116-M1). Not merged to `main`. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
 Task 104 Phase 3 started from `main` at
@@ -117,6 +117,15 @@ state.
   (`385/385`). `tools/luci/test-artifacts.js` proves that the artifact checker
   detects an inventory omission. `Implemented` and `verified in test environment`
   on the host only.
+- **Overnight integration-test runner (Task 116, `work`).** `tools/overnight/`
+  observes the installed application through ten read-only ubus methods, probes
+  real HTTPS through a loopback SOCKS5h endpoint, records sanitized subscription
+  snapshots and writes a scanned evidence package on Ctrl+C. 77 host tests pass.
+  The current Test Build is installed and validated on the AX3000T for the
+  authorized scope. The overnight run is PENDING OWNER RUN: the production
+  compiler has no inbound, so the test-only probe path needs an owner decision
+  (116-M1). `Implemented` and `verified in test environment`; installation
+  `verified on target router` for the listed checks.
 - **Packaging.** The APK definition, payload and hooks exist. Task 115 built
   `vpnmanager-0.2.0-r3.apk` with SDK 25.12.6: the metadata carries
   `depends: libc, !xray-core`, `apk add` refuses co-installation before any
@@ -196,6 +205,7 @@ than restating its values.
 | Phase 4 second polish and independent audit (Task 113) | `113-phase4-second-polish-audit-report.md` | Coverage map, two Major fixes in `work` (`ConfigPath`, no-op crontab write), focused verification and the readiness decision |
 | Phase 4 installation lifecycle and LuCI Services integration (Task 114) | `114-phase4-installation-lifecycle-report.md` | Installed-artifact inventory (also Appendix A.1 of `71`), missing-view and ucode-controller fixes, lifecycle and LuCI checks, readiness decision |
 | Test Build lifecycle and release APK corrections (Task 115) | `115-test-build-and-apk-lifecycle-report.md` | Inventory regression, APK upgrade service state, apk-native `xray-core` conflict, SDK evidence and two readiness decisions |
+| Overnight VPN tunnel integration test (Task 116) | `116-overnight-vpn-integration-test-report.md` | WSL2 runner, probe and sanitization design, 77 host tests, AX3000T installation evidence, the missing test-inbound decision and four readiness decisions |
 | Phase 4 target integration evidence (Tasks 109, 111, 112) | `109-phase4-tmp-integration-preflight-report.md` | Isolated `/tmp` runtime run, Xray compatibility matrix, two Major fixes in `work`, post-reboot storage and residual-state audit |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
@@ -279,6 +289,7 @@ normative force.
 | 95 | Verification plan (C-1 reconciliation) | `current` | Classification of the C-1 evidence and the rollback fix |
 | 114 | Implementation and verification report | `current` | Task 114 lifecycle, artifact inventory and LuCI integration evidence; host-side only |
 | 115 | Implementation and verification report | `current` | Task 115 Test Build inventory regression, APK upgrade service state and apk-native conflict; host and SDK tool evidence only |
+| 116 | Implementation and verification report | `current` | Task 116 overnight runner, host tests, AX3000T installation evidence and the open test-inbound decision |
 
 ## 4. Where the constraints are defined
 

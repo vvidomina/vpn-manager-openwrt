@@ -277,6 +277,20 @@ The Test Build decision is **READY FOR INSTALLED-ROUTER VALIDATION**; the releas
 APK decision is **READY FOR RELEASE SDK VALIDATION**. Phase 4 remains not
 accepted, not merged and not target-verified.
 
+**Status change, 2026-12-12 (Task 116):** the overnight integration-test runner
+is implemented in `tools/overnight/` and host-verified with 77 tests
+(`analysis/116`). The current Test Build (`20261212T194412Z-8e8d5ce`, 12 payload
+files, pinned Xray `26.11.9`) is installed on the AX3000T; the authorized
+installation checks pass: payload inventory, LuCI artifacts over HTTP, read-only
+API/ACL behaviour, `vpnmand` lifecycle, no autostart and no side effects. The
+runner uses only read methods and refuses to start without a test-only loopback
+SOCKS inbound owned by the managed Xray process. The production compiler emits
+`"inbounds": []`, so that inbound needs an owner decision (finding 116-M1); the
+overnight real-server test is **PENDING OWNER RUN** and currently blocked. The
+runner decision is **PASS** for host validation, the installation decision is
+**PASS** for the authorized scope, and Phase 4 remains not accepted, not merged
+and not target-verified.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
