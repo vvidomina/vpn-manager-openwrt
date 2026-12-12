@@ -132,3 +132,7 @@ touches the host `/etc`, `/usr`, `/var` or `/tmp` state it does not own.
 This decision covers the host-verified installation lifecycle and LuCI
 integration only. It is not Phase 4 owner acceptance, not a target verification
 and not an authorization to install on the AX3000T.
+
+**Follow-up.** Task 115 completed the Test Build inventory regression and the
+release APK corrections (upgrade service state and the apk-native `xray-core`
+conflict); see `analysis/115-test-build-and-apk-lifecycle-report.md`.

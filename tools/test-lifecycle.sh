@@ -285,6 +285,16 @@ BAD=$(fresh_src)
 mkdir -p "$BAD/root/opt"
 reject_install "root: неожиданный каталог" 3 "$BAD"
 
+# A manifest entry whose payload file is missing, and a payload file that the
+# manifest does not list, are both refused before any change.
+BAD=$(fresh_src)
+rm -f "$BAD/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
+reject_install "manifest: отсутствующий payload" 3 "$BAD"
+
+BAD=$(fresh_src)
+printf 'extra\n' > "$BAD/root/usr/sbin/extra"
+reject_install "root: файл вне manifest" 3 "$BAD"
+
 BAD=$(fresh_src)
 if mkfifo "$BAD/root/unexpected-fifo" 2>/dev/null; then
 	reject_install "root: неподдерживаемый тип файла" 3 "$BAD"
@@ -663,6 +673,58 @@ expect "ordinary removal preserves a changed view" 8 run_remove
 assert_present /www/luci-static/resources/view/vpnmanager/profiles.js "changed view preserved"
 expect "all removes the changed view" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after LuCI artifact removal"
+
+# 13. Inventory regression: one allowlist drives install and removal. A new
+# artifact is added to a copy of the tools. The unmodified tools must refuse it,
+# and the extended tools must install and remove it. This proves that a payload
+# file cannot be installed or orphaned without an allowlist entry, and that the
+# allowlist is the single source of the installed inventory.
+EXTRA_REL=usr/share/vpnmanager/extra/inventory-probe.txt
+EXTRA_TARGET=/usr/share/vpnmanager/extra/inventory-probe.txt
+cp -R tools "$T/tools-ext"
+awk -v rel="$EXTRA_REL" -v target="$EXTRA_TARGET" '
+	/^testbuild_target_for\(\) \{/ { in_target = 1 }
+	in_target && /^\t\t\*\) return 1 ;;/ {
+		printf "\t\t%s) printf '\''%%s'\'' %s ;;\n", rel, target
+		in_target = 0
+	}
+	{ print }
+' "$T/tools-ext/lib/common.sh" > "$T/tools-ext/lib/common.sh.new"
+mv "$T/tools-ext/lib/common.sh.new" "$T/tools-ext/lib/common.sh"
+awk -v rel="$EXTRA_REL" '
+	/^testbuild_sources\(\) \{/ { in_sources = 1 }
+	in_sources && /^EOF$/ { print rel; in_sources = 0 }
+	{ print }
+' "$T/tools-ext/lib/common.sh" > "$T/tools-ext/lib/common.sh.new"
+mv "$T/tools-ext/lib/common.sh.new" "$T/tools-ext/lib/common.sh"
+EXT_SRC="$T/src-ext"
+rm -rf "$EXT_SRC"
+cp -R "$SRC" "$EXT_SRC"
+mkdir -p "$EXT_SRC/root/$(dirname "$EXTRA_REL")"
+printf 'inventory-probe\n' > "$EXT_SRC/root/$EXTRA_REL"
+printf '/%s|0644|0|0|%s|%s\n' "$EXTRA_REL" "$(sha256sum "$EXT_SRC/root/$EXTRA_REL" | awk '{print $1}')" "$EXTRA_REL" >> "$EXT_SRC/install-manifest.txt"
+LC_ALL=C sort -t'|' -k1,1 "$EXT_SRC/install-manifest.txt" -o "$EXT_SRC/install-manifest.txt"
+run_install_ext() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$EXT_SRC" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" "$T/tools-ext/test-install.sh" "$@"; }
+run_remove_ext() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" "$T/tools-ext/test-remove.sh" "$@"; }
+
+reject_install "inventory: unmodified installer refuses a new artifact" 3 "$EXT_SRC"
+assert_absent "/$EXTRA_REL" "inventory: refused artifact not installed"
+expect "inventory: extended installer installs the new artifact" 0 run_install_ext
+assert_present "/$EXTRA_REL" "inventory: new artifact installed"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep\n' > "$R/etc/vpnmanager/keep"
+expect "inventory: unmodified remover refuses the new artifact" 6 run_remove
+assert_present "/$EXTRA_REL" "inventory: refused removal kept the new artifact"
+expect "inventory: extended remover removes the new artifact" 0 run_remove_ext
+assert_absent "/$EXTRA_REL" "inventory: new artifact removed"
+assert_content "$R/etc/vpnmanager/keep" keep "inventory: user data preserved"
+assert_absent /etc/vpnmanager-test/manifest.json "inventory: manifest removed last"
+# Normal removal keeps user data and removes the manifest, so a later --all
+# without a manifest must refuse (spec section 7.10). The fixture removes its
+# own data instead of expecting --all to accept an unowned directory.
+expect "inventory: --all without a manifest refuses" 6 run_remove --all --confirm-delete-data
+rm -rf "$R/etc/vpnmanager"
+assert_roots_absent "after inventory regression"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

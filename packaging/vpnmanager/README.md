@@ -1,8 +1,9 @@
 # APK packaging
 
 `packaging/vpnmanager/Makefile` is the OpenWrt package definition for
-`vpnmanager` (release 2). It declares `CONFLICTS:=xray-core`, installs the
-Test Build payload and adds the install/upgrade/remove hooks.
+`vpnmanager` (release 3). It declares `CONFLICTS:=xray-core`, adds the
+apk-native conflict dependency, installs the Test Build payload and adds the
+install/upgrade/remove hooks.
 
 ## Payload
 
@@ -39,9 +40,37 @@ it added a duplicate top-level menu node.
 ## Hooks
 
 The generated `post-install` runs `default_postinst` first (enable and start),
-then the package hook. The hook does not create or overwrite user data. On
-upgrade it restarts the service so the new binary replaces the running one.
+then the package hook. The hook does not create or overwrite user data.
+
+On upgrade the hook reads the autostart state with
+`/etc/init.d/vpnmanager enabled`, which still describes the state before the
+upgrade because `default_postinst` does not change autostart on upgrade:
+
+- enabled: `restart`, so the new binary replaces the running one;
+- disabled: `stop`, so a disabled service stays disabled and stopped;
+- restart failure: `stop`, then a nonzero exit, so no unintended process is
+  left running.
+
+On a fresh installation the hook only warns when the service is not running.
 `prerm` verifies that `vpnmand` stopped and does not delete data.
+
+## Conflict with `xray-core`
+
+`CONFLICTS:=xray-core` is kept for the ipk path. OpenWrt 25.12.6 does not
+translate it into apk metadata: `include/package-pack.mk` passes no conflict
+field to `apk mkpkg`, and `apk-tools 3.0.5` rejects a `conflicts` info field.
+The apk-native conflict is a negative dependency, so the Makefile appends
+`!xray-core` to the generated dependency list:
+
+```make
+Package/vpnmanager/DEPENDS += $(comma)!xray-core
+```
+
+Verified with the SDK 25.12.6 tool: the built APK carries
+`depends: libc, !xray-core`; with `xray-core` installed, `apk add` refuses the
+transaction (`breaks: vpnmanager-0.2.0-r3[!xray-core]`) and installs no
+vpnmanager file. The refusal happens before any package script, so no service
+starts before the conflict is detected.
 
 ## Line endings
 
@@ -51,15 +80,12 @@ in the hook body reaches the generated hook script and breaks its shebang.
 
 ## Known limits
 
-OpenWrt 25.12.6's SDK does not yet translate `CONFLICTS` into apk metadata (the
-upstream backport landed after this SDK). `postinst` reports an error when
-`apk info -e xray-core` succeeds, but apk 3.0.5 still leaves the package and its
-payload installed after that error. A `pre-install` guard was tested and did not
-prevent extraction; it was removed. Native conflict is therefore **BLOCKED** on
-this SDK, not provided by `postinst`. Build with an SDK containing the backport
-to obtain the real apk dependency.
-
-Hook order and upgrade behaviour on a router were not exercised. The package was
-built with the OpenWrt 25.12.6 mediatek/filogic SDK as
-`vpnmanager-0.2.0-r1.apk`; release 2 adds the three Phase 4 view files and the
-English hooks and has not been built in the SDK yet.
+The package was built with the OpenWrt 25.12.6 mediatek/filogic SDK as
+`vpnmanager-0.2.0-r3.apk` (release 3). The build used a payload without
+`/usr/bin/xray` because no pinned Xray binary was passed through `XRAY_BIN`; the
+release build must include it. The APK metadata, the conflict refusal, a clean
+`apk add` and `apk del` were exercised in an isolated apk root on the host. The
+upgrade hook logic was exercised in a chroot with a stub `functions.sh` and a
+stub init script. Hook order and service state on a real router, the LuCI pages
+in a browser, rpcd ACL for a non-root login and `sysupgrade` retention were not
+exercised.

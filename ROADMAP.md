@@ -263,6 +263,20 @@ inventory is Appendix A.1 of `analysis/71`. Host evidence: lifecycle harness
 **READY FOR INSTALLED-ROUTER VALIDATION**. The APK was not built or installed in
 this task; Phase 4 remains not accepted, not merged and not target-verified.
 
+**Status change, 2026-12-12 (Task 115):** the Test Build and release APK paths
+were completed and audited separately (`analysis/115`). The Test Build keeps one
+inventory; a new regression test proves that a new artifact is installed and
+removed only with an allowlist entry, and `tools/luci/test-artifacts.js` proves
+that the checker detects an inventory omission. The lifecycle harness passes
+`385/385`. On the release path, the upgrade hook no longer restarts a disabled
+service: it reads the autostart state and restarts or stops. `CONFLICTS` is not
+translated into apk metadata by SDK 25.12.6, so the package now carries the
+apk-native `!xray-core` dependency; the built `vpnmanager-0.2.0-r3.apk` refuses
+co-installation before any script. The APK was built without `/usr/bin/xray`.
+The Test Build decision is **READY FOR INSTALLED-ROUTER VALIDATION**; the release
+APK decision is **READY FOR RELEASE SDK VALIDATION**. Phase 4 remains not
+accepted, not merged and not target-verified.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

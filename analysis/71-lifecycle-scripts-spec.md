@@ -850,13 +850,19 @@ Exact order and actual execution on 25.12.6 is `[Т]`; the contract must not dep
 
 **Expected result:** package files updated; `/etc/vpnmanager/` preserved; `settings.json` not overwritten; autostart preserved; service works in consistent state.
 
-**Role of APK hooks.** On upgrade `default_postinst` does not perform `enable` (autostart state preserved), but performs `start`. User `postinst-pkg` receives `PKG_UPGRADE=1` and runs after `start`. Proposed `[П]`: in `postinst-pkg` when `PKG_UPGRADE=1` perform `restart` to guarantee the new binary starts, and check `running`; on failure — diagnostics and nonzero exit (package already updated, but service not working).
+**Role of APK hooks.** On upgrade `default_postinst` does not perform `enable` (autostart state preserved), but performs `start`. User `postinst-pkg` receives `PKG_UPGRADE=1` and runs after `start`. Implemented in Task 115: when `PKG_UPGRADE=1` the hook reads the autostart state with the platform-native `/etc/init.d/vpnmanager enabled` (the rc.d link, which `default_postinst` did not change on upgrade):
+
+- enabled before the upgrade: `restart`, so the new binary replaces the running one;
+- disabled before the upgrade: `stop`, so a disabled service stays disabled and stopped;
+- restart failure: `stop`, then a diagnostic and a nonzero exit, so no unintended process is left running.
+
+On a fresh installation the hook keeps the approved behaviour: `default_postinst` enables and starts the service, and the hook only warns when the service is not running.
 
 **Role of init.d.** `start` does not overwrite existing `settings.json`; if file is damaged — does not replace defaults, daemon reports `ConfigInvalid`. Settings schema is versioned; data migration is a separate task, not No. 71.
 
 **Running service.** During APK unpacking the old `vpnmand` and its child Xray continue running on old inodes; replacing files on disk does not change already running processes. `start` during upgrade may see an already running instance and not replace the process. Therefore explicit `restart` in `post-upgrade`/`postinst-pkg` is mandatory to apply the new binary. Exact procd behavior of `start` over a running instance is `[Т]`.
 
-**If service was disabled for autostart.** `default_postinst` still performs `start` (that is how OpenWrt works), so after upgrade the service will run until reboot, but autostart remains disabled. This is not "enabling autostart"; it is standard package behavior. If the owner wants otherwise, a separate solution is needed; No. 71 does not change `default_postinst`.
+**If service was disabled for autostart.** `default_postinst` still performs `start` (that is how OpenWrt works), so the service is briefly started during the transaction. The hook then stops it, because the rc.d link is absent. After the upgrade the service is disabled and stopped, and autostart remains disabled. This is not "enabling autostart"; it is standard package behavior plus one `stop` in the package hook. No. 71 does not change `default_postinst`.
 
 ### 8.4. Normal APK removal
 
@@ -888,7 +894,7 @@ User `prerm-pkg` runs after this; proposed `[П]`: verify that `vpnmand` has ter
 | `pre-install` | only if `preinst` exists | not needed | `[Т]` |
 | `post-install` | `default_postinst` + `postinst-pkg` | `postinst-pkg`: check/restart on upgrade; do not create data | `[П]` |
 | `pre-upgrade` | only if `preinst` exists | not needed | `[Т]` |
-| `post-upgrade` | `PKG_UPGRADE=1` + `post-install` | restart the new binary, check `running` | `[П]` |
+| `post-upgrade` | `PKG_UPGRADE=1` + `post-install` | restart when enabled; stop when disabled; stop on restart failure | `[П]` |
 | `pre-deinstall` | `default_prerm` + `prerm-pkg` | check stop, refuse on a live process | `[П]` |
 | `post-deinstall` | `postrm` | delete nothing | `[П]` |
 
@@ -903,7 +909,7 @@ Actual order and behaviour of APK on 25.12.6 is `[Т]`. The safe contract does n
 | Scenario | Role of APK hooks | Role of init.d |
 |---|---|---|
 | First installation | `post-install`/`default_postinst`: `enable` + `start`; `postinst-pkg` checks | Prepares runtime directories, starts `vpnmand`; `/etc/vpnmanager` and `settings.json` created by Bootstrap/Storage |
-| Upgrade | `post-upgrade`/`default_postinst`: `start` without `enable`; `postinst-pkg` performs `restart` | Does not overwrite settings, starts the new binary after restart |
+| Upgrade | `post-upgrade`/`default_postinst`: `start` without `enable`; `postinst-pkg` performs `restart` when enabled and `stop` when disabled | Does not overwrite settings, starts the new binary after restart |
 | Normal removal | `pre-deinstall`/`default_prerm`: `disable` + `stop`; `prerm-pkg` checks | `stop` terminates `vpnmand`; after removal init is absent |
 | Reinstallation | As first: `enable` + `start`; data untouched | Uses existing settings, does not replace defaults |
 
@@ -913,10 +919,34 @@ In No. 72 the actual order is verified on the target system: `apk add`, `apk upg
 
 - `postinst-pkg`/`prerm-pkg` are shell fragments embedded into the generated script; do not rely on `return` outside a function or on arguments that do not exist.
 - Do not use `eval`, do not read user JSON in a hook, do not perform network operations.
-- Do not call `apk` from a hook.
+- Do not call `apk` from a hook. The `xray-core` conflict is package metadata, not a hook: see section 8.8.
 - Do not delete data and do not perform `sysupgrade`.
 - A hook error must not be masked; but it must not lead to data deletion either.
 - The exact mechanism of `PKG_UPGRADE` and availability of `default_postinst`/`default_prerm` functions — `[Т]`.
+
+### 8.8. Conflict with the external `xray-core` package
+
+`CONFLICTS:=xray-core` is kept for the ipk path, but OpenWrt 25.12.6 does not
+translate it into apk metadata: `include/package-pack.mk` passes only name,
+version, tags, description, arch, license, origin, url, maintainer, provides,
+provider-priority, scripts and depends to `apk mkpkg`, and apk-tools 3.0.5
+rejects a `conflicts` info field. The apk-native conflict is a negative
+dependency, so the package appends `!xray-core` to the generated dependency
+list after the package definition:
+
+```make
+Package/vpnmanager/DEPENDS += $(comma)!xray-core
+```
+
+Verified with the SDK 25.12.6 tool `apk-tools 3.0.5`: the built APK carries
+`depends: libc, !xray-core`; with `xray-core` installed, `apk add` refuses the
+transaction (`breaks: vpnmanager-0.2.0-r3[!xray-core]`) and installs no
+vpnmanager file. The refusal happens before any package script, so no service
+starts before the conflict is detected. The package hook does not call `apk`.
+
+Status: `build passed` and `verified in test environment` with the exact SDK
+tool; the transaction was not repeated on the target router.
+
 ## 9. `sysupgrade` and persistent data
 
 ### 9.1. Approved decision
@@ -1411,7 +1441,10 @@ Findings fixed in `work`:
    `packaging/vpnmanager/Makefile` now carries English hook comments and error
    messages, keeps the fail-closed `xray-core` check, restarts the service on
    upgrade and refuses removal while `vpnmand` is alive. `PKG_RELEASE` is `2` so
-   an upgrade from release 1 can be distinguished.
+   an upgrade from release 1 can be distinguished. **Superseded by Task 115:**
+   the unconditional restart and the late `apk` check were replaced by the
+   autostart-aware hook and the apk-native `!xray-core` dependency (section 8.3,
+   section 8.8); `PKG_RELEASE` is now `3`.
 4. **Major — no check tied the repository to the installed payload.**
    `tools/luci/check-artifacts.js` now compares the menu view paths, the view
    files, the copy steps, the Test Build allowlist, the removal mapping and the
