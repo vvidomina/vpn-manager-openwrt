@@ -86,6 +86,45 @@ func writeFeed(t *testing.T, body string) string {
 	return path
 }
 
+// A daemon start with auto-update disabled must leave an already consistent
+// crontab untouched: no flash write, no mtime change.
+func TestStartDoesNotRewriteUnchangedCrontab(t *testing.T) {
+	f := newFixture(t, nil)
+	body := []byte("*/5 * * * * /usr/bin/true\n")
+	if err := os.WriteFile(f.cron, body, 0o600); err != nil {
+		t.Fatalf("write crontab: %v", err)
+	}
+	past := time.Unix(1_700_000_000, 0)
+	if err := os.Chtimes(f.cron, past, past); err != nil {
+		t.Fatalf("chtimes: %v", err)
+	}
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	info, err := os.Stat(f.cron)
+	if err != nil {
+		t.Fatalf("stat crontab: %v", err)
+	}
+	if !info.ModTime().Equal(past) {
+		t.Fatalf("the crontab was rewritten on start: mtime %v", info.ModTime())
+	}
+	got, err := os.ReadFile(f.cron)
+	if err != nil || string(got) != string(body) {
+		t.Fatalf("crontab content changed: %q %v", got, err)
+	}
+}
+
+// An absent crontab is not created when there is nothing to schedule.
+func TestStartDoesNotCreateCrontabWhenDisabled(t *testing.T) {
+	f := newFixture(t, nil)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := os.Stat(f.cron); !os.IsNotExist(err) {
+		t.Fatalf("an empty crontab was created: %v", err)
+	}
+}
+
 func TestAddFromLocalFile(t *testing.T) {
 	f := newFixture(t, nil)
 	path := writeFeed(t, feedVLESS+"\n"+feedTrojan)

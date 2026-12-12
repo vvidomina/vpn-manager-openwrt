@@ -401,6 +401,10 @@ func TestPathFlagsOverrideDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	cronFile := filepath.Join(cronDir, "root")
+	const foreign = "*/5 * * * * /usr/bin/true\n"
+	if err := os.WriteFile(cronFile, []byte(foreign), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	lockDir := filepath.Join(root, "lock")
 	logDir := filepath.Join(root, "log")
 
@@ -416,8 +420,8 @@ func TestPathFlagsOverrideDefaults(t *testing.T) {
 			t.Fatalf("startup log does not report %q: %s", want, out)
 		}
 	}
-	if info, err := os.Stat(cronFile); err != nil || info.IsDir() {
-		t.Fatalf("crontab not created at the override path: %v", err)
+	if body, err := os.ReadFile(cronFile); err != nil || string(body) != foreign {
+		t.Fatalf("the override crontab was not preserved: %q %v", body, err)
 	}
 	for _, dir := range []string{lockDir, logDir} {
 		if info, err := os.Stat(dir); err != nil || !info.IsDir() {
@@ -428,6 +432,22 @@ func TestPathFlagsOverrideDefaults(t *testing.T) {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Fatalf("the environment default %s was used despite the override: %v", path, err)
 		}
+	}
+}
+
+// The startup configuration path follows -config: the daemon must read the
+// same generated file the engine publishes, not a fixed package path.
+func TestProcessOptionsConfigFollowsSettingsRoot(t *testing.T) {
+	env := testEnvironment(t)
+	root := t.TempDir()
+	cfgRoot := filepath.Join(root, "etc")
+	opts := processOptions(env, cfgRoot, filepath.Join(root, "run"), "/usr/bin/xray")
+	want := filepath.Join(cfgRoot, "xray", "config.json")
+	if opts.ConfigPath != want {
+		t.Fatalf("ConfigPath = %q, expected %q", opts.ConfigPath, want)
+	}
+	if opts.RuntimeDir != filepath.Join(root, "run") {
+		t.Fatalf("RuntimeDir = %q", opts.RuntimeDir)
 	}
 }
 
@@ -460,10 +480,11 @@ func TestProcessOptionsUsesOverrides(t *testing.T) {
 	}
 	binary := filepath.Join("root", "bin", "xray")
 	runtimeDir := filepath.Join("root", "run")
-	opts := processOptions(env, runtimeDir, binary)
+	opts := processOptions(env, "root", runtimeDir, binary)
 
 	checks := map[string]struct{ got, want string }{
 		"binary":      {opts.BinaryPath, binary},
+		"config path": {opts.ConfigPath, filepath.Join("root", "xray", "config.json")},
 		"runtime dir": {opts.RuntimeDir, runtimeDir},
 		"lock path":   {opts.LockPath, filepath.Join("root", "lock", xray.LockFileName)},
 		"pid path":    {opts.PIDPath, filepath.Join("root", "lock", xray.PIDFileName)},

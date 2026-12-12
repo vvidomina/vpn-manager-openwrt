@@ -225,7 +225,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	// The daemon owns the single Xray child process; procd owns only vpnmand.
 	// The lock and the PID file live in the resolved lock directory, and nothing
 	// starts Xray except the manager's launcher.
-	procOpts := processOptions(env, *runtimeDir, *xrayBinary)
+	procOpts := processOptions(env, cfgDir, *runtimeDir, *xrayBinary)
 	procOpts.Output = os.Stderr
 	procOpts.Log = log
 	xrayMgr := xray.NewProcessManager(procOpts)
@@ -390,10 +390,16 @@ func pathsFor(env environment) derivedPaths {
 
 // processOptions returns the ProcessManager options for the resolved paths.
 // Output and Log are set by the caller, so the helper performs no I/O.
-func processOptions(env environment, runtimeDir, binary string) xray.ProcessOptions {
+//
+// ConfigPath is the same file the engine publishes: the generated
+// configuration under the storage root of the settings file. A fixed package
+// path would make a daemon started with -config read a different file than the
+// one it publishes, so the path follows the selected settings root.
+func processOptions(env environment, cfgRoot, runtimeDir, binary string) xray.ProcessOptions {
 	paths := pathsFor(env)
 	return xray.ProcessOptions{
 		BinaryPath: binary,
+		ConfigPath: filepath.Join(cfgRoot, engine.ConfigFile),
 		RuntimeDir: runtimeDir,
 		LockPath:   paths.xrayLock,
 		PIDPath:    paths.xrayPID,

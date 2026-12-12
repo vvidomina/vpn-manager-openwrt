@@ -238,6 +238,16 @@ corrected; the full `Engine.Enable` path is verified on the host with real
 storage, a real child process and the pinned Xray binary. See `analysis/106`.
 Status is unchanged: host-verified, not target-verified, not merged.
 
+**Status change, 2026-12-12 (Task 113):** the second polish and independent
+final audit completed (`analysis/113`). Two Major defects were found and fixed
+in `work`: `ProcessManager` did not follow the `-config` settings root for the
+startup configuration, and a daemon start with auto-update disabled rewrote the
+OpenWrt crontab without a content change. Focused Go, race, exact pinned
+`xray run -test` (all four strategies) and LuCI checks pass. The recorded
+decision is **READY FOR REAL-SERVER INTEGRATION TESTING**. Phase 4 remains not
+accepted, not merged and not target-verified; real-server and router work need
+a separate owner approval.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

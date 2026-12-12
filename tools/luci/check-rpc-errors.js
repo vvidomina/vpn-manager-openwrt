@@ -128,6 +128,20 @@ const SERVERS_OK = {
 
 const STRATEGY_OK = { strategy: 'random', mode: 'auto' };
 
+// findSelect returns the select control that offers a specific option value.
+function findSelect(tree, optionValue) {
+	let found = null;
+	(function visit(node) {
+		if (!node || typeof node !== 'object' || found) return;
+		if (node.tag === 'select' && (node.children || []).some(
+			(child) => child && child.attrs && child.attrs.value === optionValue)) {
+			found = node;
+		}
+		(node.children || []).forEach(visit);
+	})(tree);
+	return found;
+}
+
 function profilesHandlers(overrides) {
 	return Object.assign({
 		'vpnmanager.profiles.list': () => LIST_OK,
@@ -200,6 +214,12 @@ async function main() {
 	assert.ok(applied.text.indexOf('применена') >= 0, 'applied must be presented');
 	assert.ok(applied.text.indexOf('запущен') >= 0, 'a running process must be presented');
 	assert.ok(applied.text.indexOf('недоступно') < 0, 'no error on success');
+	const appliedStrategy = findSelect(applied.tree, 'roundRobin');
+	assert.ok(appliedStrategy, 'the strategy selector must render');
+	assert.ok(!appliedStrategy.attrs.disabled, 'the strategy selector must be enabled with loaded state');
+	const appliedOverride = findSelect(applied.tree, '');
+	assert.ok(appliedOverride, 'the override selector must render');
+	assert.ok(!appliedOverride.attrs.disabled, 'the override selector must be enabled with loaded state');
 
 	const pending = await renderView('overview', overviewHandlers({
 		'vpnmanager.status': () => ({
@@ -244,6 +264,12 @@ async function main() {
 		'a failed status must not claim an applied configuration');
 	assert.ok(overviewFailed.text.indexOf('Сохранённые настройки не действуют') < 0,
 		'a failed status must not claim pending changes');
+	const failedStrategy = findSelect(overviewFailed.tree, 'leastPing');
+	assert.ok(!failedStrategy || failedStrategy.attrs.disabled,
+		'the strategy selector must be disabled when the state is unavailable');
+	const failedOverride = findSelect(overviewFailed.tree, '');
+	assert.ok(!failedOverride || failedOverride.attrs.disabled,
+		'the override selector must be disabled when the state is unavailable');
 
 	// 11. status success without process and selection blocks: no data.
 	const noRuntime = await renderView('overview', overviewHandlers({

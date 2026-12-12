@@ -1,6 +1,7 @@
 package subscriptions
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -113,6 +114,7 @@ func updateCrontab(path, binaryPath string, policy config.Autoupdate, anchor tim
 
 	var lines []string
 	data, err := os.ReadFile(path)
+	exists := err == nil
 	switch {
 	case err == nil:
 		for _, line := range strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n") {
@@ -137,6 +139,15 @@ func updateCrontab(path, binaryPath string, policy config.Autoupdate, anchor tim
 	body := ""
 	if len(lines) > 0 {
 		body = strings.Join(lines, "\n") + "\n"
+	}
+	// An unchanged file is not rewritten. A daemon start with auto-update
+	// disabled must not touch the OpenWrt crontab, and an installation without
+	// a crontab file must not gain an empty one.
+	if !exists && body == "" {
+		return nil
+	}
+	if exists && bytes.Equal(data, []byte(body)) {
+		return nil
 	}
 	if err := writeCrontab(path, []byte(body)); err != nil {
 		return err
