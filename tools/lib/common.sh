@@ -277,8 +277,10 @@ testbuild_target_for() {
 		lib/upgrade/keep.d/vpnmanager) printf '%s' /lib/upgrade/keep.d/vpnmanager ;;
 		usr/share/rpcd/acl.d/luci-app-vpnmanager.json) printf '%s' /usr/share/rpcd/acl.d/luci-app-vpnmanager.json ;;
 		usr/share/luci/menu.d/luci-app-vpnmanager.json) printf '%s' /usr/share/luci/menu.d/luci-app-vpnmanager.json ;;
-		usr/share/ucode/luci/controller/vpnmanager.uc) printf '%s' /usr/share/ucode/luci/controller/vpnmanager.uc ;;
 		www/luci-static/resources/view/vpnmanager/overview.js) printf '%s' /www/luci-static/resources/view/vpnmanager/overview.js ;;
+		www/luci-static/resources/view/vpnmanager/profiles.js) printf '%s' /www/luci-static/resources/view/vpnmanager/profiles.js ;;
+		www/luci-static/resources/view/vpnmanager/subscriptions.js) printf '%s' /www/luci-static/resources/view/vpnmanager/subscriptions.js ;;
+		www/luci-static/resources/view/vpnmanager/server.js) printf '%s' /www/luci-static/resources/view/vpnmanager/server.js ;;
 		*) return 1 ;;
 	esac
 }
@@ -296,8 +298,10 @@ usr/share/vpnmanager/defaults/settings.json
 lib/upgrade/keep.d/vpnmanager
 usr/share/rpcd/acl.d/luci-app-vpnmanager.json
 usr/share/luci/menu.d/luci-app-vpnmanager.json
-usr/share/ucode/luci/controller/vpnmanager.uc
 www/luci-static/resources/view/vpnmanager/overview.js
+www/luci-static/resources/view/vpnmanager/profiles.js
+www/luci-static/resources/view/vpnmanager/subscriptions.js
+www/luci-static/resources/view/vpnmanager/server.js
 EOF
 }
 

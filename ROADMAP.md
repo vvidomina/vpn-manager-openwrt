@@ -248,6 +248,21 @@ decision is **READY FOR REAL-SERVER INTEGRATION TESTING**. Phase 4 remains not
 accepted, not merged and not target-verified; real-server and router work need
 a separate owner approval.
 
+**Status change, 2026-12-12 (Task 114):** the installation lifecycle and the
+LuCI Services integration are complete on the host (`analysis/114`). A Critical
+defect was fixed: the package did not contain `profiles.js`, `subscriptions.js`
+and `server.js`, although the menu pointed to the first two, so an installed
+package had dead menu entries, and the server detail link rendered the parent
+page because the menu had no node for its route. The stage 1 `controller.uc`
+duplicate menu node was removed, the server detail page got a hidden `wildcard`
+menu node, the package hooks are English, the payload refuses CRLF, the
+init script refuses a symlinked runtime directory, and `tools/luci/check-artifacts.js`
+now ties the menu, views, ACL and Test Build allowlist together. The complete
+inventory is Appendix A.1 of `analysis/71`. Host evidence: lifecycle harness
+`363/363`, build guards `61/61`, four LuCI checks PASS. The decision is
+**READY FOR INSTALLED-ROUTER VALIDATION**. The APK was not built or installed in
+this task; Phase 4 remains not accepted, not merged and not target-verified.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

@@ -13,7 +13,12 @@ LOG_DIR=/var/log/vpnmanager
 # Runtime, lock and log directories are created here so the daemon starts with
 # the approved modes. The persistent /etc/vpnmanager tree and settings.json are
 # created by the daemon's Storage layer, not by this script.
+# A symlink at any of these paths is refused before mkdir/chmod: following it
+# would change the mode of a directory outside the approved runtime tree.
 prepare_runtime_dirs() {
+	for dir in "$RUNTIME_DIR" "$RUNTIME_DIR/tx" "$LOCK_DIR" "$LOG_DIR"; do
+		[ -L "$dir" ] && return 1
+	done
 	mkdir -p "$RUNTIME_DIR" "$RUNTIME_DIR/tx" "$LOCK_DIR" "$LOG_DIR" || return 1
 	chmod 0700 "$RUNTIME_DIR" "$RUNTIME_DIR/tx" "$LOCK_DIR" || return 1
 	chmod 0755 "$LOG_DIR" || return 1

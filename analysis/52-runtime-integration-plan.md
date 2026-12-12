@@ -821,7 +821,7 @@ Reproducibility: a static build without cgo is reproducible outside the SDK as f
 | `/etc/init.d/vpnmanager` | procd script | 0755 | package |
 | `/etc/config/vpnmanager` | **not created and not shipped** (O-3, §9.5) | — | — |
 | `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | three ACL groups | 0644 | package |
-| `/usr/share/luci/menu.d/`, `/www/luci-static/resources/view/vpnmanager/` | UI | 0644 | package (or luci-app-*) |
+| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` and `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,server}.js` | UI: three visible nodes under `admin/services/vpnmanager` plus one hidden `wildcard` node for the server detail page, and the four view files; no ucode controller (removed in Task 114) | 0644 | package `vpnmanager` |
 | `/etc/logrotate.d/vpnmanager` | rotation of two logs | 0644 | package (after W-15) |
 | `/usr/share/vpnmanager/defaults/settings.json` | built-in defaults (template without secrets) | 0644 | package |
 | `/lib/upgrade/keep.d/vpnmanager` | preservation list for `sysupgrade` (`/etc/vpnmanager/`) | 0644 | package |
@@ -834,6 +834,7 @@ Update and removal rules `[П]`:
 2. For `sysupgrade` the package includes `/lib/upgrade/keep.d/vpnmanager` with contents `/etc/vpnmanager/` (target mechanism, O-5): OpenWrt `sysupgrade` uses `/etc/sysupgrade.conf` and `/lib/upgrade/keep.d/*`, in APK mode conffiles and package-owned files are also taken into account. Presence of the file in `/etc` by itself does not prove preservation; applicability to 25.12.6 is verified during implementation.
 3. `/tmp/vpnmanager` and lock files are removed on stop; orphaned nft rules are removed by Policy Manager by table tag.
 4. Downgrade of schema version is not supported (No. 13 §9): an old daemon does not read a new file.
+5. Package removal removes only package-owned payload, and the LuCI menu, ACL and view files are part of that payload. Removal therefore deletes the Services entry together with the package and leaves `/etc/vpnmanager/` untouched. The complete installed-artifact inventory is Appendix A.1 of No. 71, and `tools/luci/check-artifacts.js` keeps the menu, the views, the ACL and the Test Build allowlist consistent.
 
 ### 11.5. Size and memory
 

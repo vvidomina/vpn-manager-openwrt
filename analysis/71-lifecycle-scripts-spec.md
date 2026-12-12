@@ -802,15 +802,23 @@ Re-running `--all` after successful cleanup: if manifest and data are absent, th
 
 ### 8.1. General model
 
-APK `vpnmanager` ships:
+APK `vpnmanager` ships (the complete and maintained list is Appendix A.1):
 
 - `/usr/sbin/vpnmand`, `/usr/bin/xray`;
 - `/etc/init.d/vpnmanager`;
 - `/usr/share/vpnmanager/defaults/settings.json`;
-- ACL and LuCI files;
+- `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
+- `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
+- the four LuCI views under `/www/luci-static/resources/view/vpnmanager/`
+  (`overview.js`, `profiles.js`, `subscriptions.js`, `server.js`);
 - `/lib/upgrade/keep.d/vpnmanager`;
 - `/etc/logrotate.d/vpnmanager`, if the W-15 decision is accepted for implementation;
 - package hooks, if needed.
+
+There is no ucode controller in the package. The LuCI menu model of OpenWrt 25
+resolves each menu entry of type `view` directly to a JavaScript file; a second
+controller would add a duplicate menu node. The stage 1 placeholder
+`luci/ucode/controller.uc` was removed in Task 114 for that reason.
 
 APK **does not** ship `/etc/vpnmanager/settings.json`, `/etc/vpnmanager/xray/config.json`, subscriptions, audit, backup, logs and runtime. These files are created by the application.
 
@@ -1107,6 +1115,10 @@ Each scenario must be executed in No. 72 on the target system or in a controlled
 | 30 | Interrupted full cleanup and re-run | Break after `removing`/part of data | Re-run `--all` | Continue only on allowed paths; no symlink escalation; exit 0/8; report | Manifest state; snapshot; log |
 | 31 | Unexpected Xray child termination while `vpnmand` alive (D-16) | `vpnmand` running, API/ubus available, Xray running and managed by Xray Manager, VPN policy applied, initial PIDs, state and network rules recorded | Terminate only the child Xray, not `vpnmand` | 1) `vpnmand` continues with same PID. 2) procd instance `vpnmanager` remains running. 3) API/ubus responds. 4) Xray Manager records the unexpected termination. 5) Core shows `DEGRADED`/`ENGINE_DOWN`. 6) Reason and exit code available for diagnostics in the contract-defined scope. 7) No automatic new Xray appears. 8) No hidden retry, timer-based restart or recovery-triggered Start. 9) Protective routing policy preserved. 10) VPN-intended traffic not automatically moved to DIRECT. 11) `intent` not changed to `disabled`. 12) After explicit administrative action, new start passes normal checks. 13) No second Xray created; singleton/lock observed. | `vpnmand` PID; procd log; API snapshot; lock; `pgrep`; network rules |
 
+| 32 | LuCI artifacts installed completely | Test Build source with the four views; no legacy controller in the payload | `test-install.sh`; read the menu and ACL files | Menu, ACL and four views installed; every menu view path resolves to an installed file; the server detail page is reachable from the subscriptions page | Installed file list; JSON parse; host check `tools/luci/check-artifacts.js` |
+| 33 | Normal removal of LuCI artifacts | Test Build installed; user data present | `test-remove.sh` | Menu, ACL and views removed; `/etc/vpnmanager/` preserved; a changed view is preserved and reported | Exit code; file list; data SHA |
+| 34 | Menu, RPC and ACL consistency | Repository state after a Phase 4 UI change | `tools/luci/check-artifacts.js` | Every view is shipped and reachable, every view RPC is in an ACL group, the read group grants no mutation | Script output |
+
 ### 11.1. Additional checks mandatory for acceptance
 
 - Scenarios 1–13 and 21–31 on a system copy/controlled stand; 14–18 on target OpenWrt 25.12.6/AX3000T or SDK-compatible environment.
@@ -1273,6 +1285,55 @@ Any of the following is FAIL, not “partial success”:
 
 `/etc/config/vpnmanager` and `/var/lib/vpnmanager` are intentionally absent from this table: they are forbidden.
 
+### A.1. Installed payload inventory (Task 114)
+
+This table is the maintained inventory of the installed artifacts. It is the
+basis of the Test Build allowlist in `tools/lib/common.sh` and of the copy steps
+in `tools/build-test.sh`. `tools/luci/check-artifacts.js` fails when the
+repository files, the copy steps, the allowlist, the menu view paths and the ACL
+file disagree, so a new Phase 4 file cannot be added to the repository and
+forgotten in the package.
+
+Class: `immutable` — package content, identical for every installation;
+`generated` — produced by the build; `user data` — created and owned by the
+application; `runtime` — recreated on start; `test` — Test Build only.
+
+| Installed path | Source / built from | Purpose | Owner | Mode | Class | Installed by | Normal removal | Upgrade / sysupgrade |
+|---|---|---|---|---|---|---|---|---|
+| `/usr/sbin/vpnmand` | `./cmd/vpnmand` | daemon, API, Xray manager | package `vpnmanager` | 0755 | generated | APK / Test Build payload | removed | replaced on upgrade |
+| `/usr/bin/xray` | project build, `XRAY_BIN` | VPN engine | package `vpnmanager` | 0755 | generated | APK payload; Test Build only when `XRAY_BIN` is set | removed | replaced on upgrade |
+| `/etc/init.d/vpnmanager` | `files/init.d/vpnmanager` | procd service | package `vpnmanager` | 0755 | immutable | payload | removed | replaced on upgrade |
+| `/usr/share/vpnmanager/defaults/settings.json` | `files/usr/share/vpnmanager/defaults/settings.json` | defaults template; never copied over user settings | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/lib/upgrade/keep.d/vpnmanager` | `files/lib/upgrade/keep.d/vpnmanager` | keeps `/etc/vpnmanager/` on `sysupgrade` | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | `luci/acl.d/luci-app-vpnmanager.json` | three rpcd ACL groups | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` | `luci/menu.d/luci-app-vpnmanager.json` | LuCI Services menu nodes | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/overview.js` | `luci/htdocs/.../overview.js` | overview page, menu target | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/profiles.js` | `luci/htdocs/.../profiles.js` | profiles page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/subscriptions.js` | `luci/htdocs/.../subscriptions.js` | subscriptions and server list page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/server.js` | `luci/htdocs/.../server.js` | server detail page, opened from the server list through a hidden `wildcard` menu node (not shown in the menu) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/usr/libexec/vpnmanager/vpmtestctl` | `./cmd/vpmtestctl` | E-05 harness | Test Build | 0755 | test | Test Build payload only; removed from the APK payload by `Package/vpnmanager/install` | removed | not in the APK |
+| `/etc/vpnmanager/` | application | user data: settings, subscriptions, servers, profiles, assignments, devices, audit, `last-good/`, `backup/`, `xray/config.json` | application (Storage) | 0700 | user data | Bootstrap/Storage on first start | preserved | preserved by `keep.d` |
+| `/tmp/vpnmanager/`, `/var/run/vpn-manager/` | init script | runtime and lock directories | application | 0700 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes them | recreated on start |
+| `/var/log/vpnmanager/` | init script / application | application logs | application | 0755 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes it | recreated on start |
+| `/etc/vpnmanager-test/manifest.json` | `tools/test-install.sh` | Test Build ownership record | Test Build | 0600 | test | `test-install.sh` | removed last | not in the APK |
+
+Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
+stage 1 placeholder, duplicated the Services menu with a top-level node and
+reported that the ubus backend was not implemented. The view files and the menu
+file replace it.
+
+Ownership model:
+
+- The APK owns its files through the apk database. The package does not keep a
+  second file list; `apk del` removes exactly the package payload.
+- The Test Build owns its files through `/etc/vpnmanager-test/manifest.json`,
+  because it is installed without apk. The manifest is not trusted: every path
+  is re-checked against the allowlist and the SHA before removal.
+- `/etc/vpnmanager/` is user data in both cases. It is not conffiles, not
+  payload and not removed by package removal.
+- `tools/test-remove.sh --all` is the only documented operation that deletes
+  user data, and it requires the confirmation phrase.
+
 ## Appendix B. References
 
 - [AGENTS.md](../AGENTS.md)
@@ -1324,3 +1385,71 @@ the current `main`, and which corrections the adaptation required.
 
 - The produced layout has no `etc/logrotate.d/vpnmanager`: section 5.3 lists it as a proposed path and U9-17 keeps the standard `logrotate` as a build dependency, but no rotation file exists while W-15 is open, so the allowlist omits it deliberately. Adding the path means adding the file to the build, not widening the allowlist.
 - Independent audit of 07.12.2026 (Task 83) re-ran every host check and found no code defect; the audit and the pinned ARM64 artifact are recorded in No. 82 section 12.
+
+## Appendix E. Implementation note (Task 114, 12.12.2026)
+
+This appendix is not part of the normative text above. It records the Task 114
+installation-lifecycle and LuCI integration work and the evidence behind it.
+
+Findings fixed in `work`:
+
+1. **Critical — the package did not contain the Phase 4 pages.**
+   `tools/build-test.sh` copied only `overview.js`, and the allowlist in
+   `tools/lib/common.sh` listed only that file. Since commit `85cd171` the
+   repository has also held `profiles.js`, `subscriptions.js` and `server.js`,
+   and the menu points to `vpnmanager/profiles` and
+   `vpnmanager/subscriptions`. An installed package therefore showed two menu
+   entries that led to a missing page, and the server detail page was
+   unreachable. The build and the allowlist now install all four views; the
+   removal rules and modes match the same list (Appendix A.1).
+2. **Major — a legacy ucode controller duplicated the menu.**
+   `/usr/share/ucode/luci/controller/vpnmanager.uc` was installed with a
+   top-level `VPN Manager` node and a stage 1 message that the ubus backend did
+   not exist. The menu file and the view files are the only UI model; the
+   controller and its source file were removed.
+3. **Major — the package hooks contained Russian text and no inventory.**
+   `packaging/vpnmanager/Makefile` now carries English hook comments and error
+   messages, keeps the fail-closed `xray-core` check, restarts the service on
+   upgrade and refuses removal while `vpnmand` is alive. `PKG_RELEASE` is `2` so
+   an upgrade from release 1 can be distinguished.
+4. **Major — no check tied the repository to the installed payload.**
+   `tools/luci/check-artifacts.js` now compares the menu view paths, the view
+   files, the copy steps, the Test Build allowlist, the removal mapping and the
+   ACL groups, and fails when one of them drifts. It also checks that the read
+   ACL group and the write ACL groups do not overlap.
+5. **Major — a CRLF working tree produced a broken payload.**
+   `files/init.d/vpnmanager` was CRLF in this Windows working tree while the
+   repository stores LF, so a Test Build built from the tree installed a script
+   with `#!/bin/sh\r`. `tools/build-test.sh` now refuses a payload that contains
+   CR (exit 8, the offending files are listed), `.gitattributes` covers
+   `Makefile` and `packaging/**`, and the working tree was normalized to LF.
+6. **Major — the server detail page was unreachable.**
+   `subscriptions.js` links to `admin/services/vpnmanager/server/<id>`, but the
+   menu had no node for `server`. The LuCI dispatcher without a `wildcard` node
+   stops at the parent and renders the parent view, so the link opened the
+   subscriptions page and `server.js` was dead code. The menu now has a hidden
+   node (`wildcard: true`, no `title`) for that page. The check script now
+   requires an exact menu node for every `L.url` target, a `wildcard` flag on
+   every hidden route, and exactly one hidden route.
+7. **Minor — init did not refuse a symlinked runtime path.**
+   `prepare_runtime_dirs` now refuses `/tmp/vpnmanager`, `/tmp/vpnmanager/tx`,
+   `/var/run/vpn-manager` or `/var/log/vpnmanager` when the final component is a
+   symlink, before `mkdir`/`chmod` can follow it. This matches section 4.3.
+
+Host evidence (Linux WSL2, Go 1.27.4, Node 26.13.1):
+
+| Check | Command | Result |
+|---|---|---|
+| Artifact, menu, ACL and allowlist consistency | `node tools/luci/check-artifacts.js` | PASS |
+| LuCI RPC failure behaviour | `node tools/luci/check-rpc-errors.js` | PASS |
+| Profile application state | `node tools/luci/check-profile-state.js` | PASS |
+| Assignment workflow | `node tools/luci/check-profiles-assign.js` | PASS |
+| Test Build build and payload | `OUT=/tmp/vpm-testbuild/audit114 sh tools/build-test.sh` | exit 0; 11 files; four views; no ucode controller |
+| Lifecycle harness | `sh tools/test-lifecycle.sh` | `RESULT pass=363 fail=0 blocked=0` |
+| Build OUT guards | `sh tools/test-build-guard.sh` | `PASS=61 FAIL=0 BLOCKED=0` |
+| Shell syntax | `sh -n` on the init script and the changed tools | exit 0 |
+
+Not verified by these checks: an APK build in the OpenWrt 25.12.6 SDK, hook
+order on the router, `apk add`/`apk upgrade`/`apk del`, LuCI in a browser, rpcd
+ACL enforcement for a non-root login, and sysupgrade retention. They remain
+target-router work.

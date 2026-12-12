@@ -5,13 +5,13 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-12 (Task 113 Phase 4 second polish and independent audit) |
+| Date of this revision | 2026-12-12 (Task 114 Phase 4 installation lifecycle and LuCI Services integration) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
-| Working branch | `work` carries Phase 4 (Reports 105–107) and the Task 109–111 isolated runtime work; `main` is not changed by them |
-| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and records READY FOR REAL-SERVER INTEGRATION TESTING. Not merged to `main`. |
+| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work and the Task 113–114 audits; `main` is not changed by them |
+| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle; the decision is READY FOR INSTALLED-ROUTER VALIDATION. Not merged to `main`. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
 Task 104 Phase 3 started from `main` at
@@ -102,10 +102,18 @@ state.
 - **Release lifecycle.** The Test Build installer, remover, install manifest and
   the E-05 harness (`cmd/vpmtestctl`) are merged into `main` (`56f385c`, source
   `3b16e83`): `Implemented` and host-verified. The Test Build was installed and
-  removed on the target in Task 103 (`analysis/103` §5.1, §7). APK install,
-  remove and upgrade remain unimplemented.
-- **Packaging.** OpenWrt SDK 25.12.6 build, APK metadata, conflict with external
-  `xray-core`, `sysupgrade` retention: not tested.
+  removed on the target in Task 103 (`analysis/103` §5.1, §7).
+- **Installation lifecycle and LuCI Services integration (Task 114, `work`).**
+  The package now installs every Phase 4 artifact: the four view files, the
+  Services menu, the ACL file, the init script, the defaults and the `keep.d`
+  list. The stale ucode controller is gone. The installed-artifact inventory is
+  Appendix A.1 of `analysis/71`; `tools/luci/check-artifacts.js` keeps the menu,
+  views, ACL and Test Build allowlist consistent; the lifecycle harness passes
+  `363/363` on an isolated root. `Implemented` and `verified in test environment`
+  on the host only.
+- **Packaging.** The APK definition, payload and hooks exist; the SDK build
+  (release 2), hook order, `apk add`/`apk upgrade`/`apk del`, the conflict with
+  external `xray-core` and `sysupgrade` retention are not verified on the target.
 - **Target operation.** The Test Build and the procd Integration Test (E-05) were
   performed on the target in Task 103, Task 103-Final and Task 103-Final-2; E-05
   is accepted. Trial operation and Release Candidate were not performed.
@@ -137,8 +145,10 @@ The order is the repository's dependency order, not a schedule.
    PARTIAL because the product configuration has no inbound.
 2. Observatory/gRPC client and honest observability states.
 3. Network policy implementation and its target test windows.
-4. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
-   operation, Release Candidate. Real OpenWrt `crond` behaviour for the Phase 3
+4. Installed-router validation of the Task 114 lifecycle: APK build and hook
+   order, `apk add`/`apk upgrade`/`apk del`, the LuCI pages in a browser, rpcd ACL
+   enforcement for a non-root login, conflict validation, `sysupgrade`
+   retention, trial operation, Release Candidate. Real OpenWrt `crond` behaviour for the Phase 3
    auto-update remains unverified (W-15).
 
 ## 3. Document ownership, type and currency
@@ -173,6 +183,7 @@ than restating its values.
 | Phase 4 corrective task (host, `work`) | `106-phase4-corrective-report.md` | Corrected assignment scope, truthful saved/applied state, start-before-publish, safe profile removal, end-to-end Engine.Enable test, LuCI assignment workflow, Observatory freshness and geo asset checks |
 | Phase 4 delivery (host, `work`) | `105-phase4-delivery-report.md` | Profile manager and assignments, deterministic compiler, invariants, exact `xray run -test`, last-good publication, Observatory client, LuCI pages, host evidence and pending target/provider stages |
 | Phase 4 second polish and independent audit (Task 113) | `113-phase4-second-polish-audit-report.md` | Coverage map, two Major fixes in `work` (`ConfigPath`, no-op crontab write), focused verification and the readiness decision |
+| Phase 4 installation lifecycle and LuCI Services integration (Task 114) | `114-phase4-installation-lifecycle-report.md` | Installed-artifact inventory (also Appendix A.1 of `71`), missing-view and ucode-controller fixes, lifecycle and LuCI checks, readiness decision |
 | Phase 4 target integration evidence (Tasks 109, 111, 112) | `109-phase4-tmp-integration-preflight-report.md` | Isolated `/tmp` runtime run, Xray compatibility matrix, two Major fixes in `work`, post-reboot storage and residual-state audit |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
@@ -216,7 +227,7 @@ document is current.
 |---|---|
 | Normative specification | 10–13, 17, 18, 20–23, 52, 71 |
 | Decision register | 14, 16; 07 is a partly superseded predecessor |
-| Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75, 98 (Git consolidation) |
+| Implementation report | 08, 44, 48–51, 53, 60–64, 67, 68, 70, 71-report, 75, 98 (Git consolidation), 114 |
 | Verification report | 46, 49, 50, 54–56, 61–66, 69, 69-w11, 76 (build audit), 77 (governance audit), 90 (PF-03 artifact identity), 94 (C-1 executed, not accepted), 103 (E-05 completion) |
 | Verification plan | 80 (E-05 target integration), 93 (C-1 task), 95 (C-1 audit reconciliation), 103 (E-05 completion) |
 | Preflight and readiness evidence | 88 (read-only target preflight), 89 (frozen artifact readiness) |
@@ -254,6 +265,7 @@ normative force.
 | 90 | Verification report (PF-03) | `current` for B-7 | PF-03 PASS on the target; repeats each window |
 | 94 | Verification report (C-1) | `historical`, with `partially current` status | Execution record; acceptance status is `95` |
 | 95 | Verification plan (C-1 reconciliation) | `current` | Classification of the C-1 evidence and the rollback fix |
+| 114 | Implementation and verification report | `current` | Task 114 lifecycle, artifact inventory and LuCI integration evidence; host-side only |
 
 ## 4. Where the constraints are defined
 

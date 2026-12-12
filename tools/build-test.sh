@@ -133,7 +133,6 @@ fi
 mkdir -p -- "$OUT/root/usr/sbin" "$OUT/root/usr/bin" "$OUT/root/usr/libexec/vpnmanager" "$OUT/root/etc/init.d" \
 	"$OUT/root/usr/share/vpnmanager/defaults" "$OUT/root/lib/upgrade/keep.d" \
 	"$OUT/root/usr/share/rpcd/acl.d" "$OUT/root/usr/share/luci/menu.d" \
-	"$OUT/root/usr/share/ucode/luci/controller" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager"
 
 LD_FLAGS="-s -w"
@@ -146,8 +145,12 @@ cp files/usr/share/vpnmanager/defaults/settings.json "$OUT/root/usr/share/vpnman
 cp files/lib/upgrade/keep.d/vpnmanager "$OUT/root/lib/upgrade/keep.d/vpnmanager"
 cp luci/acl.d/luci-app-vpnmanager.json "$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
-cp luci/ucode/controller.uc "$OUT/root/usr/share/ucode/luci/controller/vpnmanager.uc"
+# LuCI pages. The menu model resolves each entry to a view file below
+# /www/luci-static/resources/view/vpnmanager/; there is no ucode controller.
 cp luci/htdocs/luci-static/resources/view/vpnmanager/overview.js "$OUT/root/www/luci-static/resources/view/vpnmanager/overview.js"
+cp luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js "$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js"
+cp luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js "$OUT/root/www/luci-static/resources/view/vpnmanager/subscriptions.js"
+cp luci/htdocs/luci-static/resources/view/vpnmanager/server.js "$OUT/root/www/luci-static/resources/view/vpnmanager/server.js"
 if [ -n "${XRAY_BIN:-}" ]; then
 	[ -f "$XRAY_BIN" ] || { echo "XRAY_BIN не найден" >&2; exit 3; }
 	cp "$XRAY_BIN" "$OUT/root/usr/bin/xray"
@@ -157,7 +160,22 @@ chmod 0755 "$OUT/root/usr/sbin/vpnmand" "$OUT/root/usr/libexec/vpnmanager/vpmtes
 [ -f "$OUT/root/usr/bin/xray" ] && chmod 0755 "$OUT/root/usr/bin/xray"
 chmod 0644 "$OUT/root/usr/share/vpnmanager/defaults/settings.json" "$OUT/root/lib/upgrade/keep.d/vpnmanager" \
 	"$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json" \
-	"$OUT/root/usr/share/ucode/luci/controller/vpnmanager.uc" "$OUT/root/www/luci-static/resources/view/vpnmanager/overview.js"
+	"$OUT/root/www/luci-static/resources/view/vpnmanager/overview.js" \
+	"$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js" \
+	"$OUT/root/www/luci-static/resources/view/vpnmanager/subscriptions.js" \
+	"$OUT/root/www/luci-static/resources/view/vpnmanager/server.js"
+
+# A payload file that carries CR is not installable: the init script and the
+# APK hooks are executed by sh, and a CRLF shebang fails. The repository stores
+# these files with LF (.gitattributes); a Windows checkout that still has CRLF
+# is refused instead of producing a silently broken layout.
+# Only text files are checked: a compiled Go binary contains 0x0D bytes.
+cr_files=$(LC_ALL=C grep -rIl "$(printf '\r')" "$OUT/root" 2>/dev/null || true)
+if [ -n "$cr_files" ]; then
+	echo "payload contains CR line endings; convert these files to LF:" >&2
+	printf '%s\n' "$cr_files" >&2
+	exit 8
+fi
 
 # Test Build не должен содержать symlink: установщик ставит только обычные файлы.
 if [ -n "$(find "$OUT/root" -type l -print -quit)" ]; then

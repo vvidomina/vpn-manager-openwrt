@@ -2,7 +2,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=vpnmanager
 PKG_VERSION:=0.2.0
-PKG_RELEASE:=1
+PKG_RELEASE:=2
 PKG_LICENSE:=MIT
 
 include $(INCLUDE_DIR)/package.mk
@@ -21,7 +21,7 @@ endef
 
 define Build/Prepare
 	mkdir -p $(PKG_BUILD_DIR)/payload
-	@test -d $(CURDIR)/root || (echo "packaging/vpnmanager/root отсутствует; заполните из build/test/root" >&2; false)
+	@test -d $(CURDIR)/root || (echo "packaging/vpnmanager/root is missing; generate it from build/test/root" >&2; false)
 	$(CP) $(CURDIR)/root/. $(PKG_BUILD_DIR)/payload/
 endef
 
@@ -36,32 +36,36 @@ endef
 
 define Package/vpnmanager/postinst
 #!/bin/sh
-# default_postinst уже выполнил enable/start. Не создаём данные и не
-# перезаписываем settings. На upgrade гарантируем новый бинарник.
-# OpenWrt 25.12.6 SDK не передаёт CONFLICTS в apk metadata; fail-closed
-# проверка не даёт считать установку успешной при внешнем xray-core.
+# The generated post-install script runs default_postinst first: it enables and
+# starts the init script (see analysis/71 section 8). This hook therefore does
+# not create data and does not overwrite settings. On upgrade it restarts the
+# service so the new binary replaces the running one.
+# The OpenWrt 25.12.6 SDK does not pass CONFLICTS into the apk metadata; this
+# check keeps a co-installed external xray-core from being reported as a
+# successful installation.
 if command -v apk >/dev/null 2>&1 && apk info -e xray-core >/dev/null 2>&1; then
-	echo "vpnmanager: пакет xray-core установлен; используйте только встроенный Xray" >&2
+	echo "vpnmanager: the xray-core package is installed; use only the bundled Xray" >&2
 	exit 1
 fi
 if [ -n "$${PKG_UPGRADE:-}" ]; then
 	/etc/init.d/vpnmanager restart >/dev/null 2>&1 || {
-		echo "vpnmanager: сервис не перезапущен после upgrade" >&2
+		echo "vpnmanager: the service did not restart after the upgrade" >&2
 		exit 1
 	}
 fi
 if ! /etc/init.d/vpnmanager running >/dev/null 2>&1; then
-	echo "vpnmanager: пакет установлен, но сервис не запущен; проверьте logread" >&2
+	echo "vpnmanager: the package is installed but the service is not running; check logread" >&2
 fi
 exit 0
 endef
 
 define Package/vpnmanager/prerm
 #!/bin/sh
-# default_prerm уже выполнил disable/stop. Проверяем фактическое завершение;
-# пользовательские данные не удаляем.
+# The generated pre-deinstall script runs default_prerm first: it disables and
+# stops the init script. This hook verifies that the daemon really stopped and
+# never deletes user data.
 if pidof vpnmand >/dev/null 2>&1; then
-	echo "vpnmanager: vpnmand всё ещё запущен; удаление остановлено" >&2
+	echo "vpnmanager: vpnmand is still running; removal stopped" >&2
 	exit 1
 fi
 exit 0

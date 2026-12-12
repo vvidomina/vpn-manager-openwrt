@@ -31,5 +31,15 @@
 		"depends": {
 			"acl": ["luci-app-vpnmanager"]
 		}
+	},
+	"admin/services/vpnmanager/server": {
+		"action": {
+			"type": "view",
+			"path": "vpnmanager/server"
+		},
+		"wildcard": true,
+		"depends": {
+			"acl": ["luci-app-vpnmanager"]
+		}
 	}
 }

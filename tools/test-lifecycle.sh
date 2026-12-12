@@ -28,15 +28,27 @@ assert_roots_absent() { for root in $ROOTS; do assert_absent "$root" "$1: $root"
 ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
 
 go build -o "$HELPER" ./cmd/vpmtestctl
-mkdir -p "$R" "$SRC/root/usr/sbin" "$SRC/root/usr/libexec/vpnmanager" "$SRC/root/etc/init.d" "$SRC/root/usr/share/vpnmanager/defaults" "$SRC/root/lib/upgrade/keep.d"
+mkdir -p "$R" "$SRC/root/usr/sbin" "$SRC/root/usr/libexec/vpnmanager" "$SRC/root/etc/init.d" \
+	"$SRC/root/usr/share/vpnmanager/defaults" "$SRC/root/lib/upgrade/keep.d" \
+	"$SRC/root/usr/share/rpcd/acl.d" "$SRC/root/usr/share/luci/menu.d" \
+	"$SRC/root/www/luci-static/resources/view/vpnmanager"
 printf '#!/bin/sh\nexit 0\n' > "$SRC/root/usr/sbin/vpnmand"
 cp files/init.d/vpnmanager "$SRC/root/etc/init.d/vpnmanager"
 cp files/usr/share/vpnmanager/defaults/settings.json "$SRC/root/usr/share/vpnmanager/defaults/settings.json"
 cp files/lib/upgrade/keep.d/vpnmanager "$SRC/root/lib/upgrade/keep.d/vpnmanager"
+cp luci/acl.d/luci-app-vpnmanager.json "$SRC/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
+cp luci/menu.d/luci-app-vpnmanager.json "$SRC/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
+for luci_view in overview profiles subscriptions server; do
+	cp "luci/htdocs/luci-static/resources/view/vpnmanager/$luci_view.js" \
+		"$SRC/root/www/luci-static/resources/view/vpnmanager/$luci_view.js"
+done
 cp "$HELPER" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 chmod 0755 "$SRC/root/usr/sbin/vpnmand" "$SRC/root/etc/init.d/vpnmanager" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 : > "$SRC/install-manifest.txt"
-for p in usr/sbin/vpnmand etc/init.d/vpnmanager usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl; do
+for p in usr/sbin/vpnmand etc/init.d/vpnmanager usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl \
+	usr/share/rpcd/acl.d/luci-app-vpnmanager.json usr/share/luci/menu.d/luci-app-vpnmanager.json \
+	www/luci-static/resources/view/vpnmanager/overview.js www/luci-static/resources/view/vpnmanager/profiles.js \
+	www/luci-static/resources/view/vpnmanager/subscriptions.js www/luci-static/resources/view/vpnmanager/server.js; do
 	case "$p" in usr/sbin/vpnmand|etc/init.d/vpnmanager|usr/libexec/vpnmanager/vpmtestctl) m=0755;; *) m=0644;; esac
 	printf '/%s|%s|0|0|%s|%s\n' "$p" "$m" "$(sha256sum "$SRC/root/$p" | awk '{print $1}')" "$p" >> "$SRC/install-manifest.txt"
 done
@@ -624,6 +636,33 @@ rejls_out=$(uid_probe "$U/lsnonzero" "$T/uid-target" 2>/dev/null) && rejls_rc=0 
 [ "$rejls_rc" -ne 0 ] && ok "uid printed by a failing ls is rejected" || bad "failing ls output was accepted (value=$rejls_out)"
 
 expect "non-numeric uid from successful commands fails" 1 uid_probe "$U/garbage" "$T/uid-target"
+
+# 12. LuCI artifacts belong to the payload: every page, the menu entry and the
+# ACL file are installed at the menu routes, removed with the package, and
+# preserved when their content changed.
+install_ok "LuCI artifacts"
+for luci_view in overview profiles subscriptions server; do
+	assert_present "/www/luci-static/resources/view/vpnmanager/$luci_view.js" "view installed: $luci_view.js"
+done
+assert_present /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry installed"
+assert_present /usr/share/rpcd/acl.d/luci-app-vpnmanager.json "ACL installed"
+assert_absent /usr/share/ucode/luci/controller/vpnmanager.uc "legacy ucode controller not installed"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep-me\n' > "$R/etc/vpnmanager/settings.json"
+expect "ordinary removal of LuCI artifacts" 0 run_remove
+for luci_view in overview profiles subscriptions server; do
+	assert_absent "/www/luci-static/resources/view/vpnmanager/$luci_view.js" "view removed: $luci_view.js"
+done
+assert_absent /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry removed"
+assert_absent /usr/share/rpcd/acl.d/luci-app-vpnmanager.json "ACL removed"
+assert_content "$R/etc/vpnmanager/settings.json" keep-me "user data preserved by ordinary removal"
+
+install_ok "changed LuCI view"
+printf '\n// changed\n' >> "$R/www/luci-static/resources/view/vpnmanager/profiles.js"
+expect "ordinary removal preserves a changed view" 8 run_remove
+assert_present /www/luci-static/resources/view/vpnmanager/profiles.js "changed view preserved"
+expect "all removes the changed view" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after LuCI artifact removal"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

@@ -7,3 +7,7 @@
 *.go text eol=lf
 files/** text eol=lf
 luci/** text eol=lf
+# APK hook bodies and package recipes are copied into generated scripts; a CR
+# in the Makefile would reach the postinst/prerm shebang.
+Makefile text eol=lf
+packaging/** text eol=lf
