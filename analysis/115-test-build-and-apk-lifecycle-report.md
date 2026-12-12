@@ -122,7 +122,7 @@ Host: Windows 11, Node 26.13.1. Linux checks: WSL2 Ubuntu 24.04, Go 1.27.4.
 | `make package/vpnmanager/compile` in SDK 25.12.6 | exit 0; `vpnmanager-0.2.0-r3.apk` |
 | `apk adbdump vpnmanager-0.2.0-r3.apk` | `depends: libc, !xray-core`; 24 paths |
 | `apk add` with `xray-core` installed | exit 3; `breaks: vpnmanager-0.2.0-r3[!xray-core]`; no vpnmanager file |
-| `apk add` without `xray-core` | exit 0; nine payload files, four views, no `vpmtestctl` |
+| `apk add` without `xray-core` | exit 0; ten payload files, four views, no `vpmtestctl` |
 | `apk del vpnmanager` | exit 0; payload removed, `/etc/vpnmanager/settings.json` kept |
 | post-upgrade hook in a chroot with stub `functions.sh` and init | enabled → `restart`; disabled → `stop`; restart failure → `stop`, exit 1; fresh → no upgrade branch |
 
