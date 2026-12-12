@@ -5,13 +5,13 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-10 (Task 104, Phase 3 accepted and merged) |
+| Date of this revision | 2026-12-12 (Task 112 post-reboot storage and residual-state audit) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
-| Working branch | `work` was fast-forwarded to the updated `main` after the merge; it was not deleted |
-| Product stage | Phase 3 accepted and merged; Phase 4 is the next implementation phase. Phase 2 is accepted. |
+| Working branch | `work` carries Phase 4 (Reports 105–107) and the Task 109–111 isolated runtime work; `main` is not changed by them |
+| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. Not merged to `main`. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
 Task 104 Phase 3 started from `main` at
@@ -93,8 +93,9 @@ state.
   configuration (`/etc/vpnmanager/xray/config.json`) and launches the child. It is
   `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2):
   start, stop, singleton, failure semantics, D-16 and the seven protocol and
-  transport rows. **Not implemented:** Xray configuration generation, `xray
-  run -test` validation and the Observatory/gRPC client. Reboot and autostart
+  transport rows. **Implemented later (Reports 105, 106):** Xray configuration
+  generation, `xray run -test` validation and the Observatory/gRPC client;
+  host-verified on `work`. Reboot and autostart
   were not tested; they remain a separate owner-approved window (B-9).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
@@ -127,12 +128,12 @@ procd, Xray, gRPC or routing.
 Outstanding work only: finished items are removed rather than kept as context.
 The order is the repository's dependency order, not a schedule.
 
-1. Phase 4 — profile model and Xray configuration compiler: configuration
-   generation (`Build`), `xray run -test` validation (`Validate`) and the apply
-   step that supplies the configuration. The start path exists:
-   `Component.Start` launches the engine from
-   `/etc/vpnmanager/xray/config.json`, so `procd → vpnmand → Xray` is implemented
-   and target-verified for the executed rows.
+1. Phase 4 target verification — the profile model, the deterministic compiler,
+   `xray run -test` validation and the apply step are implemented and
+   host-verified (Reports 105, 106). The isolated target run (Task 109/111) has
+   criteria 1–6, 8 and 9 as PASS; criterion 7 stays PARTIAL because the
+   product configuration has no inbound, so payload transfer needs a separate
+   target test with an approved injection path.
 2. Observatory/gRPC client and honest observability states.
 3. Network policy implementation and its target test windows.
 4. SDK/APK packaging, conflict validation, `sysupgrade` retention, trial
@@ -170,6 +171,7 @@ than restating its values.
 | Profile application state and assignment read correction (Task 107) | `107-profile-application-state-report.md` | Full compiler-input snapshot comparison, derived profile states, assignment read errors, LuCI pending/applied presentation |
 | Phase 4 corrective task (host, `work`) | `106-phase4-corrective-report.md` | Corrected assignment scope, truthful saved/applied state, start-before-publish, safe profile removal, end-to-end Engine.Enable test, LuCI assignment workflow, Observatory freshness and geo asset checks |
 | Phase 4 delivery (host, `work`) | `105-phase4-delivery-report.md` | Profile manager and assignments, deterministic compiler, invariants, exact `xray run -test`, last-good publication, Observatory client, LuCI pages, host evidence and pending target/provider stages |
+| Phase 4 target integration evidence (Tasks 109, 111, 112) | `109-phase4-tmp-integration-preflight-report.md` | Isolated `/tmp` runtime run, Xray compatibility matrix, two Major fixes in `work`, post-reboot storage and residual-state audit |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
 | E-05 PF-03 artifact verification | `90-e05-pf03-verification.md` | PF-03 PASS on the device; closes B-7; not a C-claim |

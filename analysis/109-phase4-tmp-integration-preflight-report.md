@@ -10,7 +10,9 @@ on the Xiaomi AX3000T.
 (sections 1-9). Task 111 continued the test: Stages 2-6 ran in an isolated
 runtime under `/tmp/task109` and in a dedicated WSL2 directory (section 10).
 Two Major defects were found and fixed in `work`; the test artifacts were
-removed and the router state was verified after cleanup.
+removed and the router state was verified after cleanup. Section 11 is the
+post-reboot storage and residual-state audit that supersedes 10.11 for storage
+claims.
 **Evidence level:** sections 1-9 are source inspection and read-only target
 commands. Section 10 separates static validation, host tests, Xray `run -test`,
 real WSL2 transfers, router reachability and the router-side managed run. No
@@ -521,7 +523,7 @@ verified on the device. No Critical finding was found.
 | 5. Compiler JSON and pinned `run -test` | PASS: 4933-byte config, empty inbounds, validation before publish |
 | 6. Xray started by ProcessManager | PASS: managed PID and PID file, no manual start |
 | 7. Real tunnel traffic with server-side evidence | PASS at host level (262144-byte payload, server log); PARTIAL at router level (REALITY probe connections only, no payload) |
-| 8. Clean exit and removal | PASS: see 10.11 |
+| 8. Clean exit and removal | PASS: see 10.11; re-verified with measurements after the reboot in 11.6 |
 | 9. No Critical or Major defect in scope | PASS after `52aeec6`; no unresolved Critical or Major finding |
 
 ### 10.14. Remaining limitations and blockers
@@ -540,3 +542,171 @@ verified on the device. No Critical finding was found.
 6. L-2 remains: ACL groups were verified through a temporary session, not through
    a login that loads the application ACL file.
 7. No merge to `main`; owner acceptance is still required.
+
+## 11. Addendum: post-reboot storage and residual-state audit
+
+**Date:** 2026-12-12.
+**Task:** post-reboot audit after the owner observed that restarting the AX3000T
+did not restore the expected free storage.
+**Base:** `work` at `1027ec241e0b18bbe43c2a84f7e6a0a5a2ee767e`.
+**Router state at the start of the audit:** OpenWrt 25.12.6
+`r33311-981c978eff`, up 12 minutes, clock `Sat Dec 12 05:54 MSK 2026`.
+**Access:** read-only SSH, no change to UCI, firewall, DNS, routing, services,
+cron or packages, and no second reboot.
+
+### 11.1. Status of the earlier cleanup claim
+
+Section 10.11 recorded that the Task 111 artifacts were removed. That statement
+described only the checks it listed: the task directory, the processes, the ubus
+objects, the session and the named persistent paths. It did **not** measure
+overlay or `/tmp` usage, so it could not show that storage was free. The owner's
+observation after the reboot supersedes 10.11 as evidence about storage. This
+section re-establishes the cleanup status from measurements and from a full
+inventory; 10.11 is kept unchanged as the execution-time record.
+
+### 11.2. Measured storage state
+
+| Filesystem | Mount | Size | Used | Available | Use |
+| --- | --- | --- | --- | --- | --- |
+| `overlayfs:/overlay` | `/` | 58948 KiB | 208 KiB | 55688 KiB | 0% |
+| `/dev/ubi0_1` (ubifs) | `/overlay` | 58948 KiB | 208 KiB | 55688 KiB | 0% |
+| `tmpfs` (volatile) | `/tmp` | 119512 KiB | 292 KiB | 119220 KiB | 0% |
+| `/dev/root` (squashfs, read-only) | `/rom` | 8448 KiB | 8448 KiB | 0 | 100% |
+
+`/var` is a symlink to `tmp`; the two paths therefore share the tmpfs and are
+not counted twice.
+
+Memory: total 239024 KiB, used 71892 KiB, free 137128 KiB, available
+127412 KiB, no swap. `df -i` is unsupported on this BusyBox build, so inode
+exhaustion cannot be measured directly; with 208 KiB used across a filesystem
+that holds a few hundred files, it is not a plausible constraint.
+
+ubifs device: 624 logical eraseblocks of 124 KiB (75.5 MiB of logical space),
+0 bad physical eraseblocks, maximum erase counter 16. The reported "available
+logical eraseblocks: 0" is at device level: all eraseblocks are assigned to
+volumes. The `rootfs_data` volume itself has 55688 KiB free.
+
+**What actually consumes the 208 KiB of persistent storage.** `du` of
+`/overlay/upper` gives 340 KiB including directories; the files are:
+
+| Path | Size | Owner |
+| --- | --- | --- |
+| `/overlay/upper/lib/apk/db/installed` | 136075 B | `apk` package database |
+| `/overlay/upper/etc/config` (uhttpd, wireless, dhcp, luci, network, firewall, system) | 76 KiB | OpenWrt base configuration |
+| `/overlay/upper/etc/dropbear`, `passwd`, `shadow`, `group`, `hosts`, `profile*`, `uhttpd.crt`, `uhttpd.key` | 12 KiB and smaller | OpenWrt base configuration |
+| `/overlay/upper/lib/apk/db` (rest) | 20 KiB | `apk` package database |
+
+No other file on the overlay is larger than 64 KiB. After the reboot the
+overlay use is the base system plus the `apk` database only. There is no
+Task109 or Task111 file on the persistent filesystem, and there is no
+allocation that deletion of task data could release.
+
+`/rom` at 100% is normal: it is the read-only squashfs image. It is not
+writable storage and it never changes.
+
+**What consumes `/tmp` (292 KiB in `df`, 112 KiB by `du`).** Base runtime
+state only: `dhcp.leases`, `odhcpd.leases`, `resolv.conf*`, `run/` (dnsmasq,
+dropbear, pppd, fw4, hostapd state), `lock/` procd locks, `state/`, `sysinfo/`,
+`uci`, `log/`, `spool/` and the LuCI index cache. `/tmp/task109`,
+`/tmp/vpnmanager` and `/tmp/vpnmanager-test` do not exist.
+
+**Deleted-but-open files.** Six file descriptors point to deleted files, all of
+the form `/tmp/shm/udebug.*`: one in `procd` (`/proc/1/fd/7`), three in `logd`
+and two in `netifd`. All three are base-system processes, and the objects are
+`ubus` debug shared memory, not Task109 artifacts. Because `/tmp` is tmpfs, these descriptors hold RAM,
+not flash; the sizes are negligible against 116.4 MiB free.
+
+### 11.3. Residual-state inventory
+
+Every candidate was checked by exact path. The daemon was started in Task 111
+with `-crontab-path`, `-lock-dir`, `-log-dir`, `-config`, `-runtime-dir` and
+`-xray-binary`, so no product default path was written.
+
+| Candidate | Present | Size / result | Ownership evidence | Disposition |
+| --- | --- | --- | --- | --- |
+| `/tmp/task109` | no | - | Task111 task root | nothing to remove |
+| `/tmp/vpnmanager`, `/tmp/vpnmanager-test` | no | - | product/test names | nothing to remove |
+| `/etc/vpnmanager`, `/etc/vpnmanager-test` | no | - | product persistent root | nothing to remove |
+| `/var/run/vpn-manager` | no | - | symlink to `/tmp`; product runtime root | nothing to remove |
+| `/var/log/vpnmanager` | no | - | symlink to `/tmp`; product log root | nothing to remove |
+| `/usr/share/vpnmanager`, `/usr/bin/vpnmand`, `/usr/sbin/vpnmand` | no | - | product payload | nothing to remove |
+| `/etc/init.d/vpnmanager`, `/etc/rc.d/*vpn*` | no | 33 `rc.d` entries, none VPN | OpenWrt base | untouched |
+| `vpnmand` / `xray` processes | no | `ps` empty for both | - | nothing to kill |
+| PID, lock and socket files under `/tmp` | no | only procd `*.lock` for base services | OpenWrt base | untouched |
+| Listening sockets | none for the test | no `1080`, no `244xx`; only dnsmasq, uhttpd, dropbear, odhcpd, odhcp6c | OpenWrt base | untouched |
+| ubus `vpnmanager.*` objects | no | `ubus list` empty | - | nothing to remove |
+| rpcd sessions | post-reboot only the unauthenticated session object | `ubus call session list` shows no Task109 SID | - | nothing to remove; the reboot cleared in-memory sessions |
+| `/usr/share/rpcd/acl.d` | 9 files | all dated Oct 18 00:45, no `vpnmanager.json`; hashes recorded in 11.5 | base packages | untouched |
+| `/etc/crontabs/root` | yes, 0 bytes | SHA-256 `e3b0c442...b855`, mtime `Nov 28 12:20`, directory mtime `Nov 28 12:20` | base file, rewritten by no task | untouched |
+| UCI `vpnmanager` sections | no | `uci show` matches: 0 | - | untouched |
+| `/etc/config` VPN entries | no | base files only (`network`, `firewall`, `dhcp`, `system`, `wireless`, `rpcd`, `uhttpd`, `luci`, `dropbear`, `attendedsysupgrade`, `ubihealthd`, `ubootenv`) | base | untouched |
+| Installed packages | 182 packages | none matching `vpn` or `xray` | `apk list -I` | untouched |
+| `/etc/rc.local` | yes | base text, `exit 0` | base | untouched |
+| Kernel log lines for `vpnmanager` | 0 | - | - | nothing to remove |
+
+Traditional `opkg` is not present on this release; the package database is
+`apk` (`/lib/apk/db`). The 136 KiB `installed` file is the `apk` database
+itself, not task data.
+
+### 11.4. Removals
+
+**No file, process, service, session or ACL entry was removed.** The inventory
+found no artifact that satisfies the removal conditions: every candidate path
+was either absent or owned by OpenWrt, an installed package or the base system.
+No broad delete, wildcard delete or process kill was used.
+
+### 11.5. Post-audit verification (repeated read-only checks)
+
+| Check | Result |
+| --- | --- |
+| `df -Pk / /tmp /overlay /rom` | unchanged: `/` 208 KiB used, 55688 KiB free; `/tmp` 292 KiB used, 119220 KiB free |
+| `du -sk /overlay/upper /tmp` | unchanged: 340 KiB and 112 KiB |
+| `free` | unchanged: 127412 KiB available |
+| `ps` for `vpnmand`/`xray` | no process |
+| `ubus list` for `vpnmanager` | no object |
+| `ss -lntup` | no test listener |
+| `ip rule` | `0`, `32766`, `32767` only; no fwmark rule |
+| `ip route` | default via `95.55.24.1 dev pppoe-wan`, link routes for `br-lan` and the gateway |
+| `nft list ruleset` | 157 lines, base ruleset, no vpnmanager chain |
+| `/tmp/resolv.conf` | `search lan`, `nameserver 127.0.0.1`, `nameserver ::1` |
+| LAN reachability | `ping 192.168.1.1`: 2/2 packets, 0% loss, 0.181 ms average |
+| WAN and DNS | default route present; `nslookup openwrt.org` answered |
+| ACL hashes | `a9df4afe...99ca`, `6ccca3e3...1c08`, `f9fe6040...ea49`, `1e571671...f4c3`, `38ba28ad...426b`, `38fefe76...bb61`, `be044152...6851`, `16a24f38...7924`, `f9ffec05...2a67` |
+
+The router was read-only for this audit. The only new objects are the temporary
+`/tmp` state that every SSH login and every `ubus` call creates; they are not
+task artifacts and disappear at the next reboot.
+
+**Conclusion about the owner's observation.** The reboot did free the volatile
+`/tmp` data: the Task 109 preflight recorded 80.6 MiB available there, and the
+post-reboot value is 119220 KiB (116.4 MiB) free. Persistent storage holds
+208 KiB of base-system data, 136 KiB of which is the `apk` database. No measurement supports a
+Task109/Task111 leak on either filesystem. If the owner compares against
+`/rom`, that figure is 100% by design for a read-only squashfs image and cannot
+be freed. Further deletion would remove base-system data and is outside this
+task.
+
+### 11.6. Task 109 criterion 8, reconciled
+
+Criterion 8 ("clean exit and removal") is **PASS, re-verified after the reboot**
+on measured evidence: no Task109 path, process, session or ACL entry exists on
+the target; `/etc/crontabs/root` is unchanged; the ACL directory holds only base
+files; and persistent storage contains no task data.
+
+One limitation is recorded: `/tmp` is volatile, so its empty state after the
+reboot is guaranteed by the reboot and does not by itself prove that the
+pre-reboot cleanup removed every `/tmp` file. The persistent-filesystem
+evidence and the Task 111 record do support that removal. The earlier wording
+in 10.11 is superseded for storage claims by this section.
+
+### 11.7. Findings
+
+| ID | Severity | Finding | Result |
+| --- | --- | --- | --- |
+| 112-m1 | Minor | Section 10.11 recorded a cleanup PASS without measuring overlay or `/tmp` usage, so it could not answer the owner's storage question. | Corrected by this section; criterion 8 now rests on measurements. |
+| 112-m2 | Minor | `analysis/00-README.md` still described Phase 4 as future work and did not list the Phase 4 and Task 109 reports. | Corrected in the same commit. |
+| - | Critical | none | - |
+| - | Major | none | - |
+
+No configuration, package or network change was made, and no evidence of a
+storage leak was found.
