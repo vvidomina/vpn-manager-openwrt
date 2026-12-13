@@ -248,6 +248,8 @@ Rules:
 
 `uhttpd-mod-ubus` implements JSON-RPC `list` and `call`; `LuCI.rpc` (`rpc.js`) provides `list`, `declare`, `getSessionID`, interceptors — **there is no method for subscribing to ubus events in the browser API**. `ubus listen` works only from a local socket.
 
+The exact OpenWrt 25.12.6 `rpc.js` also defines the response contract: with `expect: { items: [] }` it returns the `items` array itself, and a consumer that reads `result.items` gets `undefined`. A view that needs the whole response declares `expect: { '': { items: [] } }`; the empty key keeps `result` unchanged and still checks its type. `expect` never proves success: a failed ubus call rejects the promise, and a view must not replace that rejection with an empty list or a default object. The verified contract, the affected views and the host regression test are in `analysis/117`.
+
 Consequence: the UI **cannot** receive `vpnmanager.event` directly. Options:
 
 | Option | Assessment |

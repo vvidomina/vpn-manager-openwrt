@@ -291,6 +291,25 @@ runner decision is **PASS** for host validation, the installation decision is
 **PASS** for the authorized scope, and Phase 4 remains not accepted, not merged
 and not target-verified.
 
+**Status change, 2026-12-13 (Task 117):** the Test Build
+`20261212T194412Z-8e8d5ce` and all VPN Manager persistent data were removed from
+the AX3000T with `test-remove.sh --all`. A post-removal audit found no payload,
+process, procd instance, ubus object, listener, ACL, menu entry, runtime or
+application data; unrelated OpenWrt configuration and network operation were
+unchanged. The complete LuCI RPC contract was audited against the installed
+OpenWrt 25.12.6 `rpc.js`: `expect: { items: [] }` returns the array, not the
+response, and the mistake affected the subscriptions page, the profiles page and
+the overview server list. All four list declarations now keep the whole response
+with `expect: { '': { items: [] } }`, failed reads are explicit errors instead of
+empty lists, and the server detail page separates a failed read from a missing
+server. The host sandbox now applies the real `expect` transformation, and
+`tools/luci/check-rpc-contract.js` fails against each previous view and passes
+against the corrected views. The corrected Test Build
+`20261213T045604Z-dfe93bf` (12 payload files, source `dfe93bf`) is built but not
+installed. The removal is `verified on target router`; the UI fix is verified in
+the host test environment only. Phase 4 remains not accepted, not merged and not
+target-verified. Report: `analysis/117`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
