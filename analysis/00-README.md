@@ -123,10 +123,11 @@ state.
   change to unrelated configuration. Against the installed OpenWrt 25.12.6
   `rpc.js`, `expect: { items: [] }` returns the array, so all four list
   declarations now use `expect: { '': { items: [] } }`; failed reads are explicit
-  errors, not empty lists. `tools/luci/rpc-sandbox.js` applies the real
+  errors, not empty lists, including the daemon's `{code, message}` error
+  envelope in a successful reply. `tools/luci/rpc-sandbox.js` applies the real
   transformation and `tools/luci/check-rpc-contract.js` fails against every
   previous view. Removal `verified on target router`; UI fix `verified in test
-  environment`; corrected Test Build `20261213T045604Z-dfe93bf` built, not
+  environment`; corrected Test Build `20261213T050223Z-ef2b70c` built, not
   installed. Report: `analysis/117`.
 - **Overnight integration-test runner (Task 116, `work`).** `tools/overnight/`
   observes the installed application through ten read-only ubus methods, probes

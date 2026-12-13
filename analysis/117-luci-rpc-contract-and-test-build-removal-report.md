@@ -3,8 +3,8 @@
 **Date:** 2026-12-13
 **Branch:** `work` (not merged)
 **Base:** `e4c85ad37460d75020724769e308792ae34afecb`
-**Code and test head:** `dfe93bfb23819864f34de573d4df91dbfdf65efb`
-**Corrected Test Build:** `20261213T045604Z-dfe93bf` (not installed)
+**Code and test head:** `ef2b70c726c00680372209a6884b149682292c50`
+**Corrected Test Build:** `20261213T050223Z-ef2b70c` (not installed)
 **Router:** Xiaomi AX3000T, OpenWrt 25.12.6 `r33311-981c978eff`, `aarch64_cortex-a53`
 
 Status vocabulary: the removal is `verified on target router`; the LuCI fix is
@@ -25,7 +25,9 @@ browser check are not performed.
    profiles page and the overview server list.
 3. All affected declaration-consumer pairs are corrected. A failed RPC is no
    longer presented as a valid empty list, and a failed server read is no longer
-   presented as a missing server.
+   presented as a missing server. The daemon delivers application errors as
+   `{code, message}` in a successful ubus reply, so the views check that
+   envelope; a promise rejection alone would not detect them.
 4. The host sandbox now applies the real `expect` transformation, and a new
    regression test covers every affected pair. The new test fails against each
    previous view file and passes against the corrected views.
@@ -137,7 +139,18 @@ The empty key is therefore the correct form when the consumer needs the complete
 response. A consumer of `expect: { items: [] }` must use the returned array
 directly; the previous views did neither.
 
-### 3.1 Audited declaration-consumer pairs
+### 3.1 Application errors are not promise rejections
+
+The dispatcher returns an application error as a normal ubus data reply whose
+payload is `{code, message}` (`internal/ubus/blobmsg.go` `errorTable`,
+`analysis/12` §1); the ubus status stays `0`. `rpc.js` therefore resolves the
+promise, and a view that only has a rejection handler would read `items` from an
+error object and render an empty state. The corrected views check for a string
+`code` that starts with `VM_ERR_`, keep the code in the visible message, and
+treat the reply as a failure. Transport failures still arrive as a rejected
+promise and stay handled.
+
+### 3.2 Audited declaration-consumer pairs
 
 | View | Declaration | Previous result | Consumer expectation |
 |---|---|---|---|
@@ -158,6 +171,7 @@ directly; the previous views did neither.
 | 117-M1 | Major | `expect: { items: [] }` returned the array, so every list view rendered a successful response as empty. The subscriptions page was only the visible symptom. | All four list declarations use `expect: { '': { items: [] } }`. |
 | 117-M2 | Major | `L.resolveDefault(callList(), { items: [] })`, `L.resolveDefault(callGetAuto(), {})` and `L.resolveDefault(callGet(id), null)` converted an RPC failure into a valid empty or "not found" state. | `settle()` keeps the failure; the view shows an explicit error, hides or disables dependent controls. |
 | 117-M3 | Major | The test mock returned the handler result directly and bypassed `expect`; no test covered subscriptions or the server detail page. | Shared `tools/luci/rpc-sandbox.js` applies the real transformation; `check-rpc-contract.js` covers every pair. |
+| 117-M4 | Major | Application errors arrive as `{code, message}` in a successful reply, so `settle`, list rendering and mutations treated a failed read as data and a failed mutation as success. Found during the task audit. | Every view checks the envelope, keeps the `VM_ERR_*` code and shows an error; mutations use the same check; the regression test covers the envelope. |
 | 117-m1 | Minor | `status` carried a no-op `expect: {}`. | Removed; the contract table records the behaviour. |
 | 117-m2 | Minor | The server detail page used one message for "not found" and "read failed", and one for a missing id. | Four distinct states: missing id, RPC failure, not found, loaded. |
 
@@ -165,12 +179,12 @@ directly; the previous views did neither.
 
 | File | Change |
 |---|---|
-| `luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js` | Whole-response `expect` for both lists; `settle` for the list and autoupdate reads; error page for a failed list; disabled autoupdate controls with an explicit warning; safe `res.items`. |
-| `luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js` | Whole-response `expect` for profiles and servers lists. Existing error, empty and disabled-control behaviour preserved. |
-| `luci/htdocs/luci-static/resources/view/vpnmanager/overview.js` | Whole-response `expect` for the server list; no-op `expect: {}` removed. Existing disabled-control behaviour preserved. |
-| `luci/htdocs/luci-static/resources/view/vpnmanager/server.js` | `settle` for the server read; distinct missing-id, failure, not-found and loaded states. |
+| `luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js` | Whole-response `expect` for both lists; envelope check and `settle` for reads and operations; error page for a failed list; disabled autoupdate controls with an explicit warning; checked mutations; safe `res.items`. |
+| `luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js` | Whole-response `expect` for profiles and servers lists; envelope check; checked save, remove and assign. Existing error, empty and disabled-control behaviour preserved. |
+| `luci/htdocs/luci-static/resources/view/vpnmanager/overview.js` | Whole-response `expect` for the server list; no-op `expect: {}` removed; envelope check for status, reads, operations and engine actions. Existing disabled-control behaviour preserved. |
+| `luci/htdocs/luci-static/resources/view/vpnmanager/server.js` | Envelope check and `settle` for the server read; distinct missing-id, failure, not-found and loaded states. |
 | `tools/luci/rpc-sandbox.js` | New shared sandbox; copies the target `expect` transformation and documents its consequences. `VPNM_LUCI_VIEW_DIR` exists only for the old-versus-new demonstration. |
-| `tools/luci/check-rpc-contract.js` | New regression test: 20 numbered scenarios across subscriptions, servers, profiles, overview and server detail, including empty, non-empty and failed results and control state. |
+| `tools/luci/check-rpc-contract.js` | New regression test: numbered scenarios across subscriptions, servers, profiles, overview and server detail, including empty, non-empty, rejected and error-envelope results, mutation failure and control state. |
 | `tools/luci/check-rpc-errors.js`, `check-profile-state.js`, `check-profiles-assign.js` | Mocks now pass the handler result through the real `expect` transformation. |
 
 No generic error framework, new dependency or new page was added. The existing
@@ -188,7 +202,7 @@ SSH path.
 | Old subscriptions view | `VPNM_LUCI_VIEW_DIR=/tmp/vpm117/old node tools/luci/check-rpc-contract.js` | FAIL `a returned subscription must be rendered` |
 | Old profiles view | same test with only the previous `profiles.js` | FAIL `every returned profile must be rendered` |
 | Old overview view | same test with only the previous `overview.js` | FAIL `every returned server must be offered` |
-| Old server detail view | same test with only the previous `server.js` | FAIL `an empty response is a not-found state` |
+| Old server detail view | same test with only the previous `server.js` | FAIL `a server error envelope must show an error` |
 | RPC error behaviour | `node tools/luci/check-rpc-errors.js` | PASS |
 | Profile application state | `node tools/luci/check-profile-state.js` | PASS |
 | Assignment workflow | `node tools/luci/check-profiles-assign.js` | PASS |
@@ -205,6 +219,8 @@ SSH path.
 
 The lifecycle harness installs and removes the LuCI artifacts in an isolated
 root; it proves the allowlist and removal mapping, not browser behaviour.
+The contract test covers both failure deliveries: a rejected promise (transport
+or `reject: true`) and the `{code, message}` envelope of the daemon.
 
 ## 7. Corrected Test Build
 
@@ -217,18 +233,18 @@ OUT=/tmp/vpm-testbuild/vpm117 XRAY_BIN=/home/user/work/task78-work/build/openwrt
 
 | Field | Value |
 |---|---|
-| Build ID | `20261213T045604Z-dfe93bf` |
-| Source commit | `dfe93bfb23819864f34de573d4df91dbfdf65efb` |
+| Build ID | `20261213T050223Z-ef2b70c` |
+| Source commit | `ef2b70c726c00680372209a6884b149682292c50` |
 | Version | `0.2.0-lifecycle` |
 | GOOS/GOARCH/CGO | `linux` / `arm64` / `0` |
 | Payload | 12 files |
-| `BUILD` SHA-256 | `f592567354bdd53b6aa2d4a255fc042fd9c808d91d9e1dd1ba7481ba59487ab3` |
-| `install-manifest.txt` SHA-256 | `cd7be323e56574baaf193f0835e2fb96a3bcbba9e4aac5355ab148e6583728af` |
+| `BUILD` SHA-256 | `b7e815fc92db3f0d1c13e28385d74fe0f6a6db80a2dc506f76e867d273f209a7` |
+| `install-manifest.txt` SHA-256 | `7269b2e584b68194935fdf7538cd5d9063ea40256c2227016591c18f29c89d9b` |
 | Xray (`usr/bin/xray`) | 30 015 648 B, SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
-| `overview.js` | `0bf28802d1b1d6a552e2bc230dca9d6fb0e47ae90b72f6799ebff0395fe35d48` |
-| `profiles.js` | `bcd2152117c9b9e5ef53041fa8ad780fd0e23adb6de637cc06d352edf603104c` |
-| `server.js` | `5f52b721cf977112ead04728168c8500c76c620c7364ccf58afed03533434925` |
-| `subscriptions.js` | `92ac8e60510351a4c1f65049ae11bcc48c1b7f9d6f0f8bafbfa959a3b8162320` |
+| `overview.js` | `1231a51a49f515aa9806b5150d1b59a6d4de82533afca258a0cbce36472cdb12` |
+| `profiles.js` | `2b928e2a0b6450ec7e34caea9f0acb2b231fdf9ab345506588a93d1164da4b8c` |
+| `server.js` | `48d0f45f53ac3ab17aeb68e50f7243a26a0696c0e119fbba2a1848b98a25e068` |
+| `subscriptions.js` | `e7693398506f1b997df1a5ef24d8c4162cc5b2f596455e7804a71de692aca72a` |
 
 Every installed view hash equals the repository file. The artifact inventory,
 installation rules and removal mapping are unchanged. This task does not install
@@ -242,10 +258,10 @@ diff, the protected untracked patch and the build inventory.
 
 | Area | Result |
 |---|---|
-| RPC declarations and consumers | No remaining `expect: { items: [] }`; no consumer reads a property from an array |
-| Error versus empty state | No `resolveDefault` left in a view; failed list, autoupdate, status, strategy and server reads are explicit |
+| RPC declarations and consumers | No remaining declaration uses `expect: { items: [] }`; no consumer reads a property from an array |
+| Error versus empty state | No `resolveDefault` left in a view; rejected promises and `{code, message}` envelopes are both explicit for lists, autoupdate, status, strategy, server detail and mutations |
 | Dependent controls | Subscription list failure hides the editing page; autoupdate failure disables its controls; assignment and selection controls follow their required reads |
-| Test fidelity | The sandbox applies the exact target transformation; old views fail the new test on every affected page |
+| Test fidelity | The sandbox applies the exact target transformation; old views fail the new test on every affected page, including the server error envelope |
 | Regression coverage | All required cases present, including control enable/disable |
 | Build and inventory | 12 files, allowlist and removal mapping pass; view hashes match |
 | Lifecycle safety | Removal used the documented `--all` path; unexpected objects were investigated, not bypassed |

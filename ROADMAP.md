@@ -300,13 +300,14 @@ unchanged. The complete LuCI RPC contract was audited against the installed
 OpenWrt 25.12.6 `rpc.js`: `expect: { items: [] }` returns the array, not the
 response, and the mistake affected the subscriptions page, the profiles page and
 the overview server list. All four list declarations now keep the whole response
-with `expect: { '': { items: [] } }`, failed reads are explicit errors instead of
-empty lists, and the server detail page separates a failed read from a missing
-server. The host sandbox now applies the real `expect` transformation, and
-`tools/luci/check-rpc-contract.js` fails against each previous view and passes
-against the corrected views. The corrected Test Build
-`20261213T045604Z-dfe93bf` (12 payload files, source `dfe93bf`) is built but not
-installed. The removal is `verified on target router`; the UI fix is verified in
+with `expect: { '': { items: [] } }`; failed reads are explicit errors instead
+of empty lists, including the daemon's `{code, message}` error envelope, which
+arrives as a successful ubus reply; and the server detail page separates a
+failed read from a missing server. The host sandbox now applies the real
+`expect` transformation, and `tools/luci/check-rpc-contract.js` fails against
+each previous view and passes against the corrected views. The corrected Test
+Build `20261213T050223Z-ef2b70c` (12 payload files, source `ef2b70c`) is built
+but not installed. The removal is `verified on target router`; the UI fix is verified in
 the host test environment only. Phase 4 remains not accepted, not merged and not
 target-verified. Report: `analysis/117`.
 
