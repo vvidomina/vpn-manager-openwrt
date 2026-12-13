@@ -322,7 +322,9 @@ class SanitizationGateTest(unittest.TestCase):
                                 config_dict(config))
             package = finalize_package(Path(tmp), summary, config_dict(config), text)
             self.assertFalse(package["ok"])
-            self.assertFalse((Path(tmp) / "evidence.tar.gz").exists())
+            # Previously completed evidence is preserved on a failed scan.
+            self.assertTrue((Path(tmp) / "evidence.tar.gz").exists())
+            self.assertTrue((Path(tmp) / "PACKAGE-READY.json").exists())
             self.assertTrue((Path(tmp) / "SANITIZATION-FAILED.json").exists())
             failed = json.loads((Path(tmp) / "SANITIZATION-FAILED.json").read_text())
             self.assertFalse(failed["ready"])

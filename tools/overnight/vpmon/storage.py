@@ -61,11 +61,16 @@ def create_timestamped_dir(base) -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     candidate = base_path / stamp
     counter = 1
-    while candidate.exists():
-        candidate = base_path / f"{stamp}-{counter}"
-        counter += 1
-    candidate.mkdir(parents=True, exist_ok=True)
-    return candidate
+    while True:
+        try:
+            candidate.mkdir(parents=False, exist_ok=False)
+            return candidate
+        except FileExistsError:
+            candidate = base_path / f"{stamp}-{counter}"
+            counter += 1
+            # Guard against an unexpectedly large collision run; keep trying.
+            if counter > 100000:
+                raise RuntimeError("unable to create a unique run directory")
 
 
 def create_run_dir(base):

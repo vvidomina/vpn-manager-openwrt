@@ -40,6 +40,30 @@ class StorageTests(unittest.TestCase):
             self.assertTrue((d1 / "marker.txt").exists())
             self.assertNotEqual(d1, d2)
 
+    def test_create_timestamped_dir_collision_is_atomic(self):
+        from datetime import datetime as _dt, timezone as _tz
+        import vpmon.storage as storage_mod
+        fixed = _dt(2026, 1, 1, 12, 0, 0, tzinfo=_tz.utc)
+
+        class FixedDateTime:
+            @staticmethod
+            def now(tz=None):
+                return fixed
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            stamp = fixed.strftime("%Y%m%dT%H%M%SZ")
+            (base / stamp).mkdir()
+            (base / (stamp + "-1")).mkdir()
+            orig = storage_mod.datetime
+            storage_mod.datetime = FixedDateTime
+            try:
+                created = create_timestamped_dir(tmp)
+            finally:
+                storage_mod.datetime = orig
+            self.assertEqual(created.name, stamp + "-2")
+            self.assertTrue(created.is_dir())
+
     def test_ensure_storage_ok(self):
         with tempfile.TemporaryDirectory() as tmp:
             resolved, err = ensure_storage(tmp)

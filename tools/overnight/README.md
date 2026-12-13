@@ -311,6 +311,41 @@ Important limitation: the harness uses a static Xray configuration. Changes to
 servers, profiles, routing or subscriptions during the test do not
 automatically change the running Xray configuration.
 
+### Harness mode (complete WSL2 example)
+
+The harness must already be running on the router before the runner starts.
+The runner never starts, stops or signals the harness, Xray or `vpnmand`.
+
+```sh
+# On the router, start the test-only harness first (one loopback SOCKS inbound):
+/usr/libexec/vpnmanager/vpmtestctl serve \
+    --binary /usr/bin/xray \
+    --config /tmp/vpm119/test-config.json \
+    --runtime-dir /tmp/vpm119/runtime \
+    --lock /tmp/vpm119/xray.lock \
+    --pid /tmp/vpm119/xray.pid \
+    --state /tmp/vpm119/state.json
+
+# In WSL2, with the SSH local forward already open for the SOCKS port:
+python3 tools/overnight/vpmon.py run \
+    --process-mode harness \
+    --harness-state /tmp/vpm119/state.json \
+    --harness-pid /tmp/vpm119/xray.pid \
+    --harness-lock /tmp/vpm119/xray.lock \
+    --harness-config /tmp/vpm119/test-config.json \
+    --harness-runtime /tmp/vpm119/runtime \
+    --xray-binary /usr/bin/xray \
+    --duration 10h \
+    --ssh-target ax3000t \
+    --socks 127.0.0.1:10808 \
+    --out 'D:\\VPN-Manager-Test-Results' \
+    --yes
+```
+
+All six `--harness-*` paths plus `--process-mode harness` are required in
+harness mode. The runner validates harness identity and ownership before any
+duration or confirmation error is reported.
+
 ## 12. Host tests
 
 ```sh

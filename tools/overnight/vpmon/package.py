@@ -112,10 +112,8 @@ def finalize_package(out_dir: Path, summary: dict, config: dict, report_text: st
             },
         )
     else:
-        # A stale archive from an earlier run must not survive a failed scan.
-        for stale in (out_dir / "evidence.tar.gz", out_dir / "PACKAGE-READY.json"):
-            if stale.exists():
-                stale.unlink()
+        # Preserve any previously completed evidence: a failed scan must not
+        # delete or overwrite an existing archive or package marker.
         _write_json(
             out_dir / "SANITIZATION-FAILED.json",
             {

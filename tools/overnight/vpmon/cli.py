@@ -137,15 +137,12 @@ def _config_from_args(args: argparse.Namespace) -> Config:
             runtime=args.harness_runtime,
             xray_binary=args.xray_binary,
         )
-    duration_seconds = 0.0
-    if getattr(args, "duration", None):
-        try:
-            duration_seconds = float(parse_duration(args.duration))
-        except (DurationError, ValueError) as exc:
-            raise OptionError(str(exc))
+    # Duration is validated later, in _command_run, after mandatory harness
+    # safety checks. Keep it out of config construction so an invalid duration
+    # cannot mask or precede those checks.
     return Config(
         out_dir=windows_to_wsl(args.out),
-        duration=duration_seconds,
+        duration=0.0,
         socks=SocksEndpoint.parse(args.socks),
         endpoints=endpoints,
         status_interval=args.status_interval,
@@ -369,6 +366,14 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     # Timestamped run directory.
     if getattr(args, "no_timestamp", False):
         run_dir = resolved_base
+        # Refuse to reuse a non-empty directory: previously collected evidence
+        # must never be overwritten, appended to, mixed or deleted.
+        if run_dir.exists() and any(run_dir.iterdir()):
+            print(
+                f"vpmon: refusing to start: output directory is not empty: {run_dir}",
+                file=sys.stderr,
+            )
+            return 3
         run_dir.mkdir(parents=True, exist_ok=True)
     else:
         run_dir = create_timestamped_dir(resolved_base)
@@ -441,36 +446,6 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     config.out_dir = run_dir
     config.duration = float(duration_seconds)
     config.out_dir.mkdir(parents=True, exist_ok=True)
-
-    recorder = EventRecorder(config.out_dir / "events.jsonl")
-    runner = Runner(config, router, recorder)
-    runner.summary.identity = result.get("identity") or {}
-    runner.summary.build = result.get("build") or {}
-    if storage_error:
-        runner.summary.storage_error = storage_error
-    _install_signals(runner)
-    try:
-        summary = runner.run()
-    finally:
-        recorder.close()
-
-    summary_dict = summary.as_dict()
-    write_json(config.out_dir / "summary.json", summary_dict)
-    events = read_events(config.out_dir / "events.jsonl")
-    probes = read_probes(config.out_dir / "probes.csv")
-    pre_scan = scan_package(config.out_dir)
-    manifest = build_manifest(config.out_dir, summary_dict, _config_dict(config))
-    report_text = build_report(
-        summary_dict, events, probes, pre_scan, manifest, _config_dict(config)
-    )
-    package = finalize_package(config.out_dir, summary_dict, _config_dict(config), report_text)
-    cleanup_work_dir(config.out_dir)
-    print(json.dumps(sanitize_obj({"summary": summary_dict, "package": package,
-                                 "output_dir": str(config.out_dir)}),
-                     indent=2, sort_keys=True))
-    ok = package["ok"] and not summary_dict.get("harness_failures")
-    return 0 if ok else 1
-    write_json(config.out_dir / "baseline.json", baseline)
 
     recorder = EventRecorder(config.out_dir / "events.jsonl")
     runner = Runner(config, router, recorder)

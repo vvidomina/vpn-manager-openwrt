@@ -11,10 +11,11 @@ from vpmon.cli import (
     _config_from_args,
     _preflight,
     build_parser,
+    main,
 )
 from vpmon.events import EventRecorder, read_events
 from vpmon.harness import HarnessError, HarnessPaths
-from vpmon.probes import SocksEndpoint
+from vpmon.probes import ProbeOutcome, SocksEndpoint
 from vpmon.router import RouterUnavailable
 from vpmon.runner import Config, Runner
 
@@ -432,6 +433,84 @@ class HarnessRunnerTest(unittest.TestCase):
             events = read_events(Path(tmp) / "events.jsonl")
             lost = [e for e in events if e["event"] == "harness_lost"]
             self.assertEqual(lost[0]["data"]["kind"], "lock_not_held")
+
+
+class PublicCliPathTests(unittest.TestCase):
+    def _run_main(self, argv, router):
+        with patch("vpmon.cli.Ssh"), patch("vpmon.cli.Ubus"), \
+             patch("vpmon.cli.ReadSession") as read_session, \
+             patch("vpmon.cli.Router", return_value=router), \
+             patch("vpmon.cli.check_endpoint_reachable", return_value=True), \
+             patch("vpmon.cli.run_probe",
+                   return_value=ProbeOutcome("https://example", True, "ok", 200, 10, 1,
+                                            "203.0.113.9")):
+            session = read_session.return_value
+            session.open = lambda: None
+            session.close = lambda: None
+            return main(argv)
+
+    def _harness_argv(self, tmp, duration=None, skip=False, identity_ok=True):
+        argv = ["run", "--process-mode", "harness",
+                "--harness-state", PATHS.state, "--harness-pid", PATHS.pid_file,
+                "--harness-lock", PATHS.lock, "--harness-config", PATHS.config,
+                "--harness-runtime", PATHS.runtime, "--socks", "127.0.0.1:10808", "--out", tmp, "--yes"]
+        if skip:
+            argv.insert(1, "--skip-preflight")
+        if duration is not None:
+            argv[1:1] = ["--duration", duration]
+        return argv
+
+    def test_harness_invalid_duration_and_invalid_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            router.alive.discard(XRAY_PID)
+            code = self._run_main(self._harness_argv(tmp, duration="-5"), router)
+            self.assertEqual(code, 3)
+
+    def test_harness_invalid_duration_and_valid_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            code = self._run_main(self._harness_argv(tmp, duration="-5"), router)
+            self.assertEqual(code, 2)
+
+    def test_harness_missing_duration_and_invalid_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            router.alive.discard(XRAY_PID)
+            code = self._run_main(self._harness_argv(tmp), router)
+            self.assertEqual(code, 3)
+
+    def test_harness_missing_duration_and_valid_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            code = self._run_main(self._harness_argv(tmp), router)
+            self.assertEqual(code, 2)
+
+    def test_skip_preflight_does_not_bypass_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            router.alive.discard(XRAY_PID)
+            code = self._run_main(self._harness_argv(tmp, skip=True), router)
+            self.assertEqual(code, 3)
+
+    def test_vpnmand_mode_retains_behavior(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            router = FakeHarnessRouter()
+            argv = ["run", "--process-mode", "vpnmand", "--out", tmp,
+                    "--skip-preflight", "--yes"]
+            code = self._run_main(argv, router)
+            self.assertEqual(code, 2)
+
+    def test_no_timestamp_refuses_non_empty_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            marker = Path(tmp) / "marker.txt"
+            marker.write_text("keep", encoding="utf-8")
+            router = FakeHarnessRouter()
+            argv = ["run", "--no-timestamp", "--process-mode", "vpnmand",
+                    "--out", tmp, "--yes"]
+            code = self._run_main(argv, router)
+            self.assertEqual(code, 3)
+            self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
 
 
 if __name__ == "__main__":
