@@ -279,6 +279,38 @@ Cleanup is separate and never runs on Ctrl+C.
 - No system-wide interception exists in Phase 4; the probes use the test inbound,
   not the device traffic path.
 
+## 12a. Configurable long-running test (Task 124)
+
+The runner now supports an owner-selected bounded duration. The default is
+10 hours. No long test starts automatically; the owner must confirm.
+
+Supported durations: `5m`, `30m`, `1h`, `3h`, `6h`, `10h`, `12h`, `24h`,
+or a custom value such as `90m`, `2h30m` or `5400` (seconds).
+
+```sh
+# Interactive selection
+python3 tools/overnight/vpmon.py run --ssh-target ax3000t --socks 127.0.0.1:1080 --yes
+
+# Explicit duration
+python3 tools/overnight/vpmon.py run --duration 10h \
+    --ssh-target ax3000t --socks 127.0.0.1:1080 --yes
+
+# Custom duration, custom Windows output directory
+python3 tools/overnight/vpmon.py run --duration 3h \
+    --out 'E:\\VPN-Results' --ssh-target ax3000t --socks 127.0.0.1:1080 --yes
+```
+
+Each run creates a separate timestamped directory under the output base
+(default `D:\VPN-Manager-Test-Results\`). Previous results are never
+overwritten or deleted. Artifacts are written incrementally, so an
+interruption preserves collected results. If the Windows destination cannot be
+written, the runner reports the storage failure and falls back to a safe local
+directory.
+
+Important limitation: the harness uses a static Xray configuration. Changes to
+servers, profiles, routing or subscriptions during the test do not
+automatically change the running Xray configuration.
+
 ## 12. Host tests
 
 ```sh

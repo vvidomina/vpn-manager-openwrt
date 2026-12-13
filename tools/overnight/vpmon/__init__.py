@@ -9,3 +9,11 @@ and never starts, stops or restarts VPN Manager or Xray.
 __version__ = "1.0.0"
 
 EVIDENCE_SCHEMA = 1
+
+# Convenience re-exports for Task 124 duration/storage helpers.
+try:
+    from . import duration as duration
+    from . import storage as storage
+except Exception:  # pragma: no cover
+    duration = None
+    storage = None

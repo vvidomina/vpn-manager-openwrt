@@ -62,6 +62,8 @@ class Config:
     process_mode: str = "vpnmand"
     harness: HarnessPaths | None = None
     idle_wait: float = 0.5
+    duration: float = 0.0
+    duration_seconds: float = 0.0
     version: str = __version__
 
 
@@ -88,6 +90,8 @@ class Summary:
     harness: dict = field(default_factory=dict)
     harness_failures: int = 0
     stopped_by: str = ""
+    duration_seconds: float = 0.0
+    storage_error: str = ""
 
     def as_dict(self) -> dict:
         data = {
@@ -112,6 +116,8 @@ class Summary:
             "harness": self.harness,
             "harness_failures": self.harness_failures,
             "stopped_by": self.stopped_by,
+            "duration_seconds": self.duration_seconds,
+            "storage_error": self.storage_error,
         }
         return sanitize_obj(data)
 
@@ -176,11 +182,14 @@ class Runner:
 
     def run(self) -> Summary:
         self.prepare()
+        self._run_started = self.clock()
         self.summary.started_at = iso(self.wall())
+        self.summary.duration_seconds = self._duration_value()
         self.recorder.record(
             "run_started",
             version=self.config.version,
             schema=EVIDENCE_SCHEMA,
+            duration=self._duration_value(),
             socks=self.config.socks.label(),
             endpoints=list(self.config.endpoints),
             intervals={
@@ -202,6 +211,9 @@ class Runner:
         self.summary.wan_baseline_known = self._wan_label is not None
         while not self._stop:
             now = self.clock()
+            if self._duration_value() > 0 and (now - self._run_started) >= self._duration_value():
+                self.request_stop("duration_elapsed")
+                break
             if now >= self._backoff_until:
                 if now >= self._next_status:
                     healthy = self.poll()
@@ -581,6 +593,13 @@ class Runner:
         if not address:
             return None
         return self.ip_policy.label(address)
+
+    def _duration_value(self) -> float:
+        value = self.config.duration or self.config.duration_seconds
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            return 0.0
 
     # -- finalization -------------------------------------------------------
     def finalize(self) -> None:

@@ -10,6 +10,10 @@ from pathlib import Path
 
 from . import __version__
 from .cleanup import execute_cleanup, plan_cleanup
+from .duration import (DEFAULT_DURATION_SECONDS, DURATION_PRESETS, DurationError,
+                       format_duration, parse_duration)
+from .storage import (DEFAULT_BASE_DIR, create_timestamped_dir, ensure_storage,
+                      windows_to_wsl)
 from .events import EventRecorder, iso, read_events, utc_now
 from .harness import HarnessError, HarnessPaths, verify as verify_harness
 from .package import build_manifest, finalize_package, scan_package
@@ -42,7 +46,7 @@ def _common(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--xray-binary", default="/usr/bin/xray",
                     help="expected managed Xray binary path")
     sp.add_argument("--ssh", default="ssh", help="SSH client binary")
-    sp.add_argument("--out", default="overnight-evidence", help="evidence directory")
+    sp.add_argument("--out", default=DEFAULT_BASE_DIR, help="evidence base/output directory")
     sp.add_argument("--socks", default="127.0.0.1:1080",
                     help="loopback SOCKS5 endpoint of the test overlay (HOST:PORT)")
     sp.add_argument("--endpoint", action="append", dest="endpoints",
@@ -72,6 +76,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     run = sub.add_parser("run", help="run the overnight test")
     _common(run)
+    run.add_argument("--duration", help="test duration, e.g. 5m, 30m, 1h, 3h, 6h, 10h, 12h, 24h, or seconds")
+    run.add_argument("--no-timestamp", action="store_true",
+                     help="use --out directly instead of creating a timestamped run directory")
+    run.add_argument("--yes", action="store_true", help="skip the interactive confirmation")
     run.add_argument("--skip-preflight", action="store_true")
 
     clean = sub.add_parser("cleanup", help="remove only marked test-created objects")
@@ -129,8 +137,15 @@ def _config_from_args(args: argparse.Namespace) -> Config:
             runtime=args.harness_runtime,
             xray_binary=args.xray_binary,
         )
+    duration_seconds = 0.0
+    if getattr(args, "duration", None):
+        try:
+            duration_seconds = float(parse_duration(args.duration))
+        except (DurationError, ValueError) as exc:
+            raise OptionError(str(exc))
     return Config(
-        out_dir=Path(args.out),
+        out_dir=windows_to_wsl(args.out),
+        duration=duration_seconds,
         socks=SocksEndpoint.parse(args.socks),
         endpoints=endpoints,
         status_interval=args.status_interval,
@@ -156,6 +171,7 @@ def _config_dict(config: Config) -> dict:
         "status_interval": config.status_interval,
         "probe_interval": config.probe_interval,
         "snapshot_interval": config.snapshot_interval,
+        "duration": config.duration,
     }
 
 
@@ -317,11 +333,96 @@ def _command_preflight(args: argparse.Namespace, router: Router) -> int:
     return 0 if result["ok"] else 3
 
 
+def _select_duration_interactive() -> int:
+    print("Select test duration:")
+    presets = list(DURATION_PRESETS.items())
+    for index, (label, seconds) in enumerate(presets, 1):
+        print(f"  {index}. {label} ({format_duration(seconds)})")
+    print(f"  {len(presets) + 1}. custom (e.g. 90m, 2h30m, 5400)")
+    print(f"Default: 10h ({format_duration(DEFAULT_DURATION_SECONDS)})")
+    try:
+        choice = input("Choice or duration: ").strip()
+    except EOFError:
+        choice = ""
+    if not choice:
+        return DEFAULT_DURATION_SECONDS
+    if choice.isdigit() and 1 <= int(choice) <= len(presets) + 1:
+        idx = int(choice)
+        if idx <= len(presets):
+            return presets[idx - 1][1]
+        # custom: ask again
+        try:
+            custom = input("Custom duration: ").strip()
+        except EOFError:
+            custom = ""
+        return parse_duration(custom or "10h")
+    return parse_duration(choice)
+
+
 def _command_run(args: argparse.Namespace, router: Router) -> int:
+    # Duration selection.
+    if getattr(args, "duration", None):
+        try:
+            duration_seconds = parse_duration(args.duration)
+        except (DurationError, ValueError) as exc:
+            print(f"vpmon: invalid duration: {exc}", file=sys.stderr)
+            return 2
+    elif sys.stdin.isatty():
+        try:
+            duration_seconds = _select_duration_interactive()
+        except (DurationError, ValueError) as exc:
+            print(f"vpmon: invalid duration: {exc}", file=sys.stderr)
+            return 2
+    else:
+        print("vpmon: --duration is required in non-interactive mode", file=sys.stderr)
+        return 2
+
+    args.duration = format_duration(duration_seconds)  # keep for display
+
+    # Storage handling.
+    base_out = getattr(args, "out", DEFAULT_BASE_DIR)
+    resolved_base, storage_error = ensure_storage(base_out)
+    if storage_error:
+        print(f"vpmon: WARNING: {storage_error}", file=sys.stderr)
+
+    # Timestamped run directory.
+    if getattr(args, "no_timestamp", False):
+        run_dir = resolved_base
+        run_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        run_dir = create_timestamped_dir(resolved_base)
+
+    print("vpmon: starting long-running VPN tunnel test", file=sys.stderr)
+    print(f"  duration: {format_duration(duration_seconds)} ({duration_seconds}s)", file=sys.stderr)
+    print(f"  router: {args.ssh_target}", file=sys.stderr)
+    print(f"  mode: {args.process_mode}", file=sys.stderr)
+    print(f"  output directory: {run_dir}", file=sys.stderr)
+    print("  harness limitation: static Xray config; changes to servers/profiles/",
+          file=sys.stderr)
+    print("  subscriptions during the test do not change the running config.", file=sys.stderr)
+
+    if not getattr(args, "yes", False):
+        if not sys.stdin.isatty():
+            print("vpmon: confirmation required; pass --yes in non-interactive mode",
+                  file=sys.stderr)
+            return 2
+        try:
+            answer = input("Start the test now? [y/N] ").strip().lower()
+        except EOFError:
+            answer = ""
+        if answer not in ("y", "yes"):
+            print("vpmon: test not started", file=sys.stderr)
+            return 0
+
+    # Build config with resolved run dir and duration.
+    args.out = str(run_dir)
+    args.duration = str(duration_seconds)
     config = _config_from_args(args)
+    config.out_dir = run_dir
+    config.duration = float(duration_seconds)
     config.out_dir.mkdir(parents=True, exist_ok=True)
-    # Harness identity is mandatory even with --skip-preflight: the owner is not
-    # the product daemon, so accepting the state file alone would be unsafe.
+
+    # Harness identity is mandatory even with --skip-preflight.
     if not args.skip_preflight or config.process_mode == "harness":
         result = _preflight(router, config)
         write_json(config.out_dir / "preflight.json", result)
@@ -338,6 +439,8 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     runner = Runner(config, router, recorder)
     runner.summary.identity = result.get("identity") or {}
     runner.summary.build = result.get("build") or {}
+    if storage_error:
+        runner.summary.storage_error = storage_error
     _install_signals(runner)
     try:
         summary = runner.run()
@@ -355,10 +458,9 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     )
     package = finalize_package(config.out_dir, summary_dict, _config_dict(config), report_text)
     cleanup_work_dir(config.out_dir)
-    print(json.dumps(sanitize_obj({"summary": summary_dict, "package": package}),
+    print(json.dumps(sanitize_obj({"summary": summary_dict, "package": package,
+                                 "output_dir": str(config.out_dir)}),
                      indent=2, sort_keys=True))
-    # A harness identity loss is a failed run even when the evidence package was
-    # written successfully.
     ok = package["ok"] and not summary_dict.get("harness_failures")
     return 0 if ok else 1
 
