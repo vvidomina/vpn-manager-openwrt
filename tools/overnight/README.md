@@ -98,6 +98,154 @@ intentionally does not own the test child. Stop the harness through its normal
 `SIGTERM` handling after monitoring. Send the signal to the `vpmtestctl` process,
 not to the PID in the ProcessManager PID file; that PID belongs to Xray.
 
+## 3a. Reproducible harness preparation
+
+This procedure uses only existing repository capabilities. It does not change
+product configuration, autostart, or the production compiler. The harness uses a
+static Xray configuration: it does not validate live server switching,
+balancing, or subscription updates.
+
+### 3a.1 Preconditions
+
+1. Install and verify the Test Build with `tools/test-install.sh`.
+2. Confirm that `vpnmand` is running and Xray is stopped.
+3. Choose one dedicated temporary directory on the router, for example
+   `/tmp/vpm-overnight`. Use the same directory for every path below.
+4. Choose a loopback port that is free on the router, for example `10808`.
+   The product API remains `127.0.0.1:18085`.
+
+### 3a.2 Obtain the applied configuration
+
+The product path that produces the applied bytes is `vpnmanager.enable`.
+Run it once for the selected server and profile, then disable it:
+
+```sh
+# On the router, through an authenticated ubus session:
+ubus call vpnmanager enable '{"server_id":"<server-id>","profile_id":"<profile-id>"}'
+ubus call vpnmanager disable
+```
+
+The persistent generated file is `/etc/vpnmanager/xray/config.json`. Copy it to
+the temporary test configuration:
+
+```sh
+mkdir -p /tmp/vpm-overnight
+cp /etc/vpnmanager/xray/config.json /tmp/vpm-overnight/test-config.json
+chmod 600 /tmp/vpm-overnight/test-config.json
+```
+
+### 3a.3 Create the test configuration
+
+Edit only the test copy:
+
+1. Add one `socks` inbound with tag `test-socks`, `listen: 127.0.0.1`, the
+   chosen port, and `udp: false`.
+2. Change the balancer `fallbackTag` from `direct` to `blackhole`.
+3. Do not change outbounds, routing, observatory, or the product API listener.
+
+Validate the test configuration with the installed Xray binary:
+
+```sh
+/usr/bin/xray run -test -config /tmp/vpm-overnight/test-config.json
+```
+
+The command must print `Configuration OK.` and exit with status 0.
+
+### 3a.4 Create the runtime directory
+
+```sh
+mkdir -p /tmp/vpm-overnight/runtime
+chmod 700 /tmp/vpm-overnight/runtime
+```
+
+### 3a.5 Start the harness
+
+Start `vpmtestctl serve` in a way that keeps it running after the shell exits.
+Use the exact paths from the steps above:
+
+```sh
+nohup /usr/libexec/vpnmanager/vpmtestctl serve \
+    --binary /usr/bin/xray \
+    --config /tmp/vpm-overnight/test-config.json \
+    --runtime-dir /tmp/vpm-overnight/runtime \
+    --lock /tmp/vpm-overnight/xray.lock \
+    --pid /tmp/vpm-overnight/xray.pid \
+    --state /tmp/vpm-overnight/state.json \
+    >/tmp/vpm-overnight/harness.log 2>&1 &
+```
+
+The harness owns the Xray child through the repository's `ProcessManager`. It
+never launches Xray by another path.
+
+### 3a.6 Establish the SSH local forward
+
+In WSL2, keep this command running in its own terminal:
+
+```sh
+ssh -N -L 127.0.0.1:10808:127.0.0.1:10808 <ssh-target>
+```
+
+Use the same port in the SOCKS inbound, the router listener, the local forward,
+and `--socks`.
+
+### 3a.7 Run the overnight runner
+
+```sh
+python3 tools/overnight/vpmon.py run \
+    --process-mode harness \
+    --harness-state /tmp/vpm-overnight/state.json \
+    --harness-pid /tmp/vpm-overnight/xray.pid \
+    --harness-lock /tmp/vpm-overnight/xray.lock \
+    --harness-config /tmp/vpm-overnight/test-config.json \
+    --harness-runtime /tmp/vpm-overnight/runtime \
+    --xray-binary /usr/bin/xray \
+    --duration 10h \
+    --ssh-target <ssh-target> \
+    --socks 127.0.0.1:10808 \
+    --out "$HOME/VPN-Manager-Test-Results" \
+    --yes
+```
+
+### 3a.8 Stop the harness safely
+
+Stop only the `vpmtestctl` parent process. Never signal the PID stored in
+`xray.pid`; that PID belongs to the Xray child.
+
+```sh
+# On the router:
+HARNESS_PID=$(awk '/^PPid:/{print $2}' /proc/$(cat /tmp/vpm-overnight/xray.pid)/status)
+kill -TERM "$HARNESS_PID"
+```
+
+The harness calls `ProcessManager.Stop` and writes `STOPPED` to the state file.
+
+### 3a.9 Post-test verification and cleanup
+
+After the runner finishes and the harness is stopped:
+
+```sh
+# On the router:
+rm -rf /tmp/vpm-overnight
+```
+
+Verify that no test process remains:
+
+```sh
+pidof xray
+pidof vpmtestctl
+find /tmp/vpm-overnight -type f 2>/dev/null
+```
+
+The runner output under `$HOME/VPN-Manager-Test-Results` is preserved. It is
+not removed by cleanup.
+
+### 3a.10 Recovery after an interrupted test
+
+If the runner is interrupted, the harness may still be running. Do not signal the
+Xray child. Stop the harness with the parent PID as shown above, then remove the
+dedicated temporary directory. If stale files remain, remove only that directory;
+do not remove `/etc/vpnmanager`, the package, or runner output.
+
 ## 4. Commands
 
 ```sh
@@ -140,7 +288,7 @@ Options (all commands accept the common ones):
 | `--xray-binary` | `/usr/bin/xray` | expected managed Xray binary |
 | `--ssh-target` | `ax3000t` | SSH host or alias |
 | `--ssh` | `ssh` | SSH client binary |
-| `--out` | `overnight-evidence` | evidence directory |
+| `--out` | `~/VPN-Manager-Test-Results` for `run` and `preflight`; `overnight-evidence` for `verify` | evidence directory |
 | `--socks` | `127.0.0.1:1080` | loopback SOCKS5 endpoint; a non-loopback host is refused |
 | `--endpoint` | `https://api.ipify.org`, `https://ifconfig.me/ip` | HTTPS control endpoint, repeatable |
 | `--timeout` | `20` | probe timeout in seconds |
