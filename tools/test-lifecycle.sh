@@ -70,6 +70,27 @@ assert_present /usr/sbin/vpnmand "payload установлен"
 assert_absent /etc/rc.d "autostart не создан"
 expect "repeat install" 0 run_install
 
+# BusyBox 1.37 sort has no -o option. Four views share one newly created
+# directory, so a BusyBox-like sort must not leave duplicate created_dirs and
+# the manifest must stay valid (found on the AX3000T in Task 118).
+SORT_REAL=$(command -v sort)
+mkdir -p "$T/busybox-sort"
+{
+	printf '#!/bin/sh\n'
+	printf 'for arg in "$@"; do [ "$arg" = "-o" ] && { echo "sort: unrecognized option: o" >&2; exit 1; }; done\n'
+	printf 'exec %s "$@"\n' "$SORT_REAL"
+} > "$T/busybox-sort/sort"
+chmod 0755 "$T/busybox-sort/sort"
+R2="$T/root2"
+mkdir -p "$R2"
+PATH="$T/busybox-sort:$PATH" VPNM_TEST_ROOT="$R2" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-install.sh >/dev/null 2>&1 && rc=0 || rc=$?
+[ "$rc" -eq 0 ] && ok "install with BusyBox-like sort" || bad "install with BusyBox-like sort (exit $rc)"
+expect "manifest valid after BusyBox-like sort" 0 "$HELPER" validate-manifest "$R2/etc/vpnmanager-test/manifest.json"
+dup_dirs=$("$HELPER" dirs "$R2/etc/vpnmanager-test/manifest.json" | LC_ALL=C sort | uniq -d)
+[ -z "$dup_dirs" ] && ok "created_dirs уникальны" || bad "повторяющиеся created_dirs: $dup_dirs"
+[ "$(grep -o '"/www/luci-static/resources/view/vpnmanager"' "$R2/etc/vpnmanager-test/manifest.json" | wc -l | tr -d ' ')" = "1" ] && ok "общий каталог views записан один раз" || bad "общий каталог views записан более одного раза"
+expect "remove after BusyBox-like sort" 0 env VPNM_TEST_ROOT="$R2" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data
+
 mkdir -p "$R/etc/vpnmanager" "$R/var/log/vpnmanager" "$R/tmp/vpnmanager" "$R/var/run/vpn-manager"
 printf 'user-data\n' > "$R/etc/vpnmanager/settings.json"
 printf 'new-data\n' > "$R/etc/vpnmanager/new-unknown.json"

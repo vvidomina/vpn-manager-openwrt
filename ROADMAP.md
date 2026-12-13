@@ -311,6 +311,24 @@ but not installed. The removal is `verified on target router`; the UI fix is ver
 the host test environment only. Phase 4 remains not accepted, not merged and not
 target-verified. Report: `analysis/117`.
 
+**Status change, 2026-12-13 (Task 118):** the corrected Test Build
+`20261213T050223Z-ef2b70c` (source `ef2b70c`, 12 files, `build_sha256`
+`12bd0b48…`) was installed on the AX3000T through `tools/test-install.sh`; the
+installed manifest validates and every payload hash matches. The installation
+exposed a BusyBox `sort -o` defect that duplicated `created_dirs`; the installer
+now sorts into a temporary file, `tools/test-lifecycle.sh` covers the BusyBox
+case (390 checks pass), and the build was removed and reinstalled cleanly. The
+service starts and stops under procd (13 ubus objects, no Xray process, no
+listener, no route, autostart disabled). All four views were checked in an
+authenticated browser session: honest empty states, two built-in profiles, no
+subscriptions or servers, and RPC failures shown as errors. Three UI defects
+remain (one Major: `/server` without an ID is sent as ID `server`, so a missing
+parameter and an unknown ID look identical; two Minor: literal `null` text on
+overview/subscriptions and stack traces in error text). The service is stopped,
+the Test Build remains installed and no application data was added. The daemon
+start removed one stale marked autoupdate line from the system crontab, as the
+documented `syncCron` contract requires. Report: `analysis/118`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

@@ -234,7 +234,11 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 		dir=$(dirname "$dir")
 	done
 done < "$WORK/files.txt"
-sort -u "$WORK/dirs.txt" -o "$WORK/dirs.txt"
+# BusyBox 1.37 sort has no -o option: sort to a separate file and move it
+# back. Several payload files can share one newly created directory, so the
+# manifest must not contain duplicate created_dirs.
+sort -u "$WORK/dirs.txt" > "$WORK/dirs.sorted" || fail 3 "cannot sort created_dirs"
+mv "$WORK/dirs.sorted" "$WORK/dirs.txt" || fail 3 "cannot write created_dirs"
 
 note "Test Build: $BUILD_ID ($VERSION), build_sha256=$BUILD_SHA"
 note "Payload: $(wc -l < "$WORK/files.txt") файл(ов)"
