@@ -24,11 +24,19 @@ function row(label, value) {
 	]);
 }
 
+/*
+ * rpc.js appends a JavaScript stack trace to the message of a transport
+ * failure. Only the first line is user-facing: internal paths and frames must
+ * not reach the page. The stable VM_ERR_* code stays visible.
+ */
 function errorText(err) {
 	if (!err)
 		return _('Неизвестная ошибка');
-	var text = err.message || err.toString();
-	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	var text = String(err.message || err);
+	var newline = text.indexOf('\n');
+	if (newline >= 0)
+		text = text.slice(0, newline);
+	text = text.trim();
 	if (err.code && text.indexOf(err.code) < 0)
 		text = err.code + ': ' + text;
 	return text;
@@ -47,10 +55,27 @@ function rpcFailure(value) {
 	return null;
 }
 
+/*
+ * The hidden menu node is admin/services/vpnmanager/server. LuCI puts the whole
+ * request path into L.env.requestpath, so the node name is the last segment of
+ * /server and the first segment after the node is the ID of /server/<id>. The
+ * node name is never an ID. A trailing slash produces either the same path or
+ * one empty segment, and both mean "no ID".
+ */
+var ROUTE = [ 'admin', 'services', 'vpnmanager', 'server' ];
+
+function routeServerId(path) {
+	if (!Array.isArray(path) || path.length <= ROUTE.length)
+		return '';
+	for (var i = 0; i < ROUTE.length; i++)
+		if (path[i] !== ROUTE[i])
+			return '';
+	return path.slice(ROUTE.length).join('/');
+}
+
 return view.extend({
 	load: function() {
-		var path = (L.env.requestpath || []);
-		var id = path.length ? path[path.length - 1] : '';
+		var id = routeServerId(L.env.requestpath);
 		if (!id)
 			return Promise.resolve({ ok: false, missing_id: true });
 		return callGet(id).then(function(value) {

@@ -50,11 +50,19 @@ var callStatus = rpc.declare({
 	method: 'status'
 });
 
+/*
+ * rpc.js appends a JavaScript stack trace to the message of a transport
+ * failure. Only the first line is user-facing: internal paths and frames must
+ * not reach the page. The stable VM_ERR_* code stays visible.
+ */
 function errorText(err) {
 	if (!err)
 		return _('Неизвестная ошибка');
-	var text = err.message || err.toString();
-	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	var text = String(err.message || err);
+	var newline = text.indexOf('\n');
+	if (newline >= 0)
+		text = text.slice(0, newline);
+	text = text.trim();
 	if (err.code && text.indexOf(err.code) < 0)
 		text = err.code + ': ' + text;
 	return text;

@@ -50,7 +50,14 @@ function viewPath(name) {
 function element(tag, attrs, children) {
 	const el = { tag, attrs: attrs || {}, children: [], parent: null };
 	el.appendChild = (child) => {
-		if (child == null) return child;
+		// LuCI's E() creates a text node from a null or undefined child, so the
+		// page shows the literal word "null". The sandbox must do the same,
+		// otherwise it cannot catch that defect. Numbers and booleans keep
+		// their own text form, and 0/false are not dropped.
+		if (child == null) {
+			el.children.push(String(child));
+			return child;
+		}
 		el.children.push(child);
 		if (child && typeof child === 'object') child.parent = el;
 		return child;

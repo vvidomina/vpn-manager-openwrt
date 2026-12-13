@@ -68,14 +68,27 @@ function row(label, value) {
 	]);
 }
 
+/*
+ * rpc.js appends a JavaScript stack trace to the message of a transport
+ * failure. Only the first line is user-facing: internal paths and frames must
+ * not reach the page. The stable VM_ERR_* code stays visible.
+ */
 function errorText(err) {
 	if (!err)
 		return _('Неизвестная ошибка');
-	var text = err.message || err.toString();
-	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	var text = String(err.message || err);
+	var newline = text.indexOf('\n');
+	if (newline >= 0)
+		text = text.slice(0, newline);
+	text = text.trim();
 	if (err.code && text.indexOf(err.code) < 0)
 		text = err.code + ': ' + text;
 	return text;
+}
+
+/* E() renders a null child as the text "null"; optional notes are omitted. */
+function isPresent(node) {
+	return node != null;
 }
 
 function notifyError(err) {
@@ -359,7 +372,7 @@ return view.extend({
 						'disabled': selectionControls ? null : 'disabled',
 						'click': saveSelection
 					}, _('Сохранить выбор')))
-			]),
+			].filter(isPresent)),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Наблюдение за серверами (Xray Observatory)')),
 				fallbackNote,
@@ -373,8 +386,8 @@ return view.extend({
 						])
 					].concat(observationRows))
 					: E('p', {}, observabilityText(obs))
-			])
-		]);
+			].filter(isPresent))
+		].filter(isPresent));
 	},
 
 	handleSaveApply: null,

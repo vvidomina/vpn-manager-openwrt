@@ -437,9 +437,48 @@ async function main() {
 	assert.ok(detailFailed.text.indexOf('Сервер не найден.') < 0,
 		'a failed read must not be presented as not found');
 
-	const noId = await renderView('server', {}, { env: { requestpath: [] } });
+	// The hidden node is admin/services/vpnmanager/server. LuCI supplies the
+	// whole request path in L.env.requestpath (observed on the target in Task
+	// 118), so the node name is the last segment of /server and the ID follows
+	// it. The node name must never be sent as an ID.
+	const ROUTE = ['admin', 'services', 'vpnmanager', 'server'];
+	const noId = await renderView('server', {}, { env: { requestpath: ROUTE } });
 	assert.ok(noId.text.indexOf('Сервер не указан.') >= 0, 'a missing id must be stated');
 	assert.strictEqual(noId.calls.length, 0, 'a missing id must not issue an RPC call');
+
+	// /server/ is the same route with a trailing slash. LuCI either drops the
+	// empty segment or keeps it; both forms must mean "no ID".
+	const trailing = await renderView('server', {}, {
+		env: { requestpath: ROUTE.concat(['']) }
+	});
+	assert.ok(trailing.text.indexOf('Сервер не указан.') >= 0,
+		'a trailing slash must be a missing id');
+	assert.strictEqual(trailing.calls.length, 0,
+		'a trailing slash must not issue an RPC call');
+
+	// An unknown ID is a request for that ID, not a missing parameter.
+	const unknownId = await renderView('server', {
+		'vpnmanager.servers.get': () => ({
+			code: 'VM_ERR_NOT_FOUND',
+			message: 'unknown server'
+		})
+	}, { env: { requestpath: ROUTE.concat(['srv_missing']) } });
+	assert.strictEqual(unknownId.calls.length, 1, 'an unknown id must be requested');
+	assert.strictEqual(unknownId.calls[0].args[0], 'srv_missing',
+		'the id after the node must be sent unchanged');
+	assert.ok(unknownId.text.indexOf('Не удалось загрузить сервер') >= 0,
+		'an unknown id must show the application error');
+	assert.ok(unknownId.text.indexOf('Сервер не указан.') < 0,
+		'an unknown id is not a missing parameter');
+
+	// A path that does not match the node is not a server route.
+	const wrongNode = await renderView('server', {}, {
+		env: { requestpath: ['admin', 'services', 'vpnmanager', 'servers', 'srv_1'] }
+	});
+	assert.ok(wrongNode.text.indexOf('Сервер не указан.') >= 0,
+		'a path outside the node must be a missing id');
+	assert.strictEqual(wrongNode.calls.length, 0,
+		'a path outside the node must not issue an RPC call');
 
 	console.log('PASS LuCI RPC contract (' + [
 		'subscriptions list/add/autoupdate',
