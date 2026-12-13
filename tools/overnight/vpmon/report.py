@@ -77,6 +77,7 @@ def build_report(
     add(f"| Test Build | {build.get('build_id') or 'not recorded'} |")
     add(f"| vpnmand version | {build.get('vpnmand_version') or 'not recorded'} |")
     add(f"| Xray version | {build.get('xray_version') or 'not recorded'} |")
+    add(f"| Observation mode | {summary.get('observation_mode') or 'vpnmand'} |")
     add(f"| Test SOCKS endpoint | `{config.get('socks')}` (loopback only) |")
     add(f"| Control endpoints | {', '.join(config.get('endpoints') or [])} |")
     add(f"| Status interval | {config.get('status_interval')} s |")
@@ -118,7 +119,38 @@ def build_report(
     add("Observatory probe are not.")
     add("")
 
-    add("## 3. VPN Manager and Xray")
+    add("## 3. Harness-managed Xray")
+    add("")
+    harness = summary.get("harness") or {}
+    if summary.get("observation_mode") == "harness":
+        add("| Item | Value |")
+        add("|---|---|")
+        add(f"| Harness PID | {harness.get('harness_pid')} |")
+        add(f"| Xray PID | {harness.get('xray_pid')} |")
+        add(f"| Harness state | `{harness.get('state')}` (running flag checked separately) |")
+        add(f"| Config SHA-256 | `{harness.get('config_sha256')}` |")
+        add(f"| Lock | `{config.get('harness', {}).get('lock') if config.get('harness') else 'not recorded'}` |")
+        add(f"| SOCKS listener | `{harness.get('listener_address')}:{harness.get('listener_port')}` |")
+        add(f"| Observed Xray PIDs | {harness.get('xray_pids')} |")
+        add(f"| Identity failures | {summary.get('harness_failures', 0)} |")
+        lost = _events(events, "harness_lost")
+        if lost:
+            add("")
+            add("| Time | Kind | Detail |")
+            add("|---|---|---|")
+            for event in lost:
+                data = event.get("data") or {}
+                add(f"| {event.get('ts')} | {data.get('kind')} | {data.get('detail') or '—'} |")
+        add("")
+        add("The harness state file, PID file, `/proc` command line, parent, lock")
+        add("descriptor, configuration hash and listener owner were checked. The API")
+        add("`process.running=false` is expected here: `vpnmand` does not own this")
+        add("test child. It is not a tunnel failure.")
+    else:
+        add("Harness mode was not used. The Xray PID came from the product API.")
+    add("")
+
+    add("## 4. VPN Manager and Xray")
     add("")
     add(f"- Status polls: {summary.get('status_polls', 0)}")
     add(f"- Failed polls: {summary.get('status_failures', 0)}")
@@ -145,7 +177,7 @@ def build_report(
             add(f"| {event.get('ts')} | {data.get('state')} | {data.get('reason') or '—'} |")
     add("")
 
-    add("## 4. Saved, applied and pending state")
+    add("## 5. Saved, applied and pending state")
     add("")
     selection_events = _events(events, "selection_changed")
     if selection_events:
@@ -165,7 +197,7 @@ def build_report(
     add("runs the configuration it accepted at start.")
     add("")
 
-    add("## 5. Observatory evidence")
+    add("## 6. Observatory evidence")
     add("")
     obs_events = _events(events, "observability_state")
     if obs_events:
@@ -200,7 +232,7 @@ def build_report(
     add("traffic uses the tunnel.")
     add("")
 
-    add("## 6. Subscriptions")
+    add("## 7. Subscriptions")
     add("")
     add(f"- Update attempts observed: {summary.get('updates_observed', 0)}")
     finished = _events(events, "subscription_update_finished")
@@ -222,7 +254,7 @@ def build_report(
     add("subscription state, the import report and the server-set comparison.")
     add("")
 
-    add("## 7. Failures and recoveries")
+    add("## 8. Failures and recoveries")
     add("")
     router_errors = _events(events, "router_error")
     if router_errors:
@@ -257,7 +289,7 @@ def build_report(
     add("WAN address would indicate that traffic left without the tunnel.")
     add("")
 
-    add("## 8. Sanitization and package")
+    add("## 9. Sanitization and package")
     add("")
     add(f"- Files in the package: {manifest.get('file_count', 0)}")
     add(f"- Secret-leak scan: {'PASS' if scan.get('ok') else 'FAIL'}")
@@ -271,10 +303,12 @@ def build_report(
     add("stable pseudonyms. Private and public addresses are never written.")
     add("")
 
-    add("## 9. Limitations")
+    add("## 10. Limitations")
     add("")
     add("- The test-only SOCKS inbound is instrumentation, not a product feature. It")
-    add("  must be provided by an approved test overlay; without it no probe can run.")
+    add("  must be provided by the operator's harness; without it no probe can run.")
+    add("- In harness mode the runner observes only. It does not start or stop the")
+    add("  harness, Xray or vpnmand.")
     add("- The runner observes the API. It cannot prove that the owner's click in LuCI")
     add("  produced the change; it records the resulting state only.")
     add("- One real server and one provider were used. This is not a compatibility")
@@ -284,7 +318,7 @@ def build_report(
     add("- The report distinguishes observed facts from inferred causes; an inferred")
     add("  cause is labelled as such.")
     add("")
-    add("## 10. Facts and inference")
+    add("## 11. Facts and inference")
     add("")
     add("Every table above is built from recorded events, probe rows or snapshots.")
     add("Statements about why a failure happened are inference and are limited to the")

@@ -195,7 +195,7 @@ class RunnerTest(unittest.TestCase):
             self.assertGreaterEqual(summary["probes_ok"], 1)
             report = (Path(tmp) / "report.md").read_text(encoding="utf-8")
             self.assertIn("## 2. Tunnel probes", report)
-            self.assertIn("## 9. Limitations", report)
+            self.assertIn("## 10. Limitations", report)
 
     def test_router_outage_is_recorded_and_run_continues(self):
         with tempfile.TemporaryDirectory() as tmp:

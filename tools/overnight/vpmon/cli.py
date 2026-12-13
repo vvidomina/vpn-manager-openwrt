@@ -11,6 +11,7 @@ from pathlib import Path
 from . import __version__
 from .cleanup import execute_cleanup, plan_cleanup
 from .events import EventRecorder, iso, read_events, utc_now
+from .harness import HarnessError, HarnessPaths, verify as verify_harness
 from .package import build_manifest, finalize_package, scan_package
 from .probes import ProbeError, SocksEndpoint, check_endpoint_reachable, run_probe
 from .redact import sanitize_obj
@@ -24,8 +25,21 @@ DEFAULT_ENDPOINTS = ("https://api.ipify.org", "https://ifconfig.me/ip")
 CLEANUP_METHODS = (("vpnmanager.subscriptions", "remove"),)
 
 
+class OptionError(Exception):
+    """A command option is missing or inconsistent."""
+
+
 def _common(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--ssh-target", default="ax3000t", help="SSH host or alias of the router")
+    sp.add_argument("--process-mode", choices=("vpnmand", "harness"), default="vpnmand",
+                    help="process owner to observe: product vpnmand (default) or vpmtestctl harness")
+    sp.add_argument("--harness-state", help="harness state file (required with --process-mode harness)")
+    sp.add_argument("--harness-pid", help="harness PID file (required with --process-mode harness)")
+    sp.add_argument("--harness-lock", help="ProcessManager lock path (required with harness mode)")
+    sp.add_argument("--harness-config", help="test configuration passed to the harness")
+    sp.add_argument("--harness-runtime", help="harness runtime directory")
+    sp.add_argument("--xray-binary", default="/usr/bin/xray",
+                    help="expected managed Xray binary path")
     sp.add_argument("--ssh", default="ssh", help="SSH client binary")
     sp.add_argument("--out", default="overnight-evidence", help="evidence directory")
     sp.add_argument("--socks", default="127.0.0.1:1080",
@@ -91,6 +105,29 @@ _CONFIG_DEFAULTS: dict = {}
 
 def _config_from_args(args: argparse.Namespace) -> Config:
     endpoints = list(args.endpoints or DEFAULT_ENDPOINTS)
+    harness = None
+    if args.process_mode == "harness":
+        missing = [
+            name for name, value in (
+                ("--harness-state", args.harness_state),
+                ("--harness-pid", args.harness_pid),
+                ("--harness-lock", args.harness_lock),
+                ("--harness-config", args.harness_config),
+                ("--harness-runtime", args.harness_runtime),
+            ) if not value
+        ]
+        if missing:
+            raise OptionError(
+                "harness mode requires " + ", ".join(missing)
+            )
+        harness = HarnessPaths(
+            state=args.harness_state,
+            pid_file=args.harness_pid,
+            lock=args.harness_lock,
+            config=args.harness_config,
+            runtime=args.harness_runtime,
+            xray_binary=args.xray_binary,
+        )
     return Config(
         out_dir=Path(args.out),
         socks=SocksEndpoint.parse(args.socks),
@@ -103,12 +140,16 @@ def _config_from_args(args: argparse.Namespace) -> Config:
         max_retries=args.retries,
         curl=args.curl,
         marker=args.marker,
+        process_mode=args.process_mode,
+        harness=harness,
     )
 
 
 def _config_dict(config: Config) -> dict:
     return {
         "version": config.version,
+        "process_mode": config.process_mode,
+        "harness": config.harness.as_dict() if config.harness else None,
         "socks": config.socks.label(),
         "endpoints": list(config.endpoints),
         "status_interval": config.status_interval,
@@ -161,15 +202,38 @@ def _preflight(router: Router, config: Config, probe: bool = True) -> dict:
                 "identity": identity, "build": build}
     checks["daemon_reachable"] = True
     checks["daemon_state"] = status.get("state")
+    checks["process_mode"] = config.process_mode
     process = status.get("process") or {}
-    checks["xray_running"] = bool(process.get("running"))
-    checks["xray_pid"] = process.get("pid")
+    checks["product_xray_running"] = bool(process.get("running"))
 
-    listener = router.listener_pid(config.socks.port)
-    checks["socks_listener"] = list(listener) if listener else None
-    checks["socks_owner_matches"] = bool(
-        listener and process.get("running") and int(listener[0]) == int(process.get("pid") or -1)
-    )
+    if config.process_mode == "vpnmand":
+        checks["xray_running"] = bool(process.get("running"))
+        checks["xray_pid"] = process.get("pid")
+        listener = router.listener_pid(config.socks.port)
+        checks["socks_listener"] = list(listener) if listener else None
+        checks["socks_owner_matches"] = bool(
+            listener and process.get("running")
+            and int(listener[0]) == int(process.get("pid") or -1)
+        )
+    else:
+        checks["xray_running"] = False
+        checks["xray_pid"] = 0
+        try:
+            harness_identity = verify_harness(
+                router, config.harness, config.socks.port, status
+            )
+            checks["harness_ok"] = True
+            checks["harness"] = harness_identity.as_dict()
+            checks["socks_listener"] = [
+                harness_identity.listener_address, harness_identity.xray_pid, "xray"
+            ]
+            checks["socks_owner_matches"] = True
+        except HarnessError as exc:
+            checks["harness_ok"] = False
+            checks["harness_error"] = {"kind": exc.kind, "detail": str(exc)[:200]}
+            checks["socks_owner_matches"] = False
+            checks["socks_listener"] = None
+
     checks["socks_reachable_from_wsl"] = check_endpoint_reachable(
         config.socks.host, config.socks.port
     )
@@ -201,10 +265,13 @@ def _preflight(router: Router, config: Config, probe: bool = True) -> dict:
 
     mandatory = [
         checks.get("daemon_reachable"),
-        checks.get("xray_running"),
         checks.get("socks_owner_matches"),
         checks.get("socks_reachable_from_wsl"),
     ]
+    if config.process_mode == "vpnmand":
+        mandatory.append(checks.get("xray_running"))
+    else:
+        mandatory.append(checks.get("harness_ok"))
     if probe:
         mandatory.append(any(item["ok"] for item in probes))
     return {
@@ -252,7 +319,9 @@ def _command_preflight(args: argparse.Namespace, router: Router) -> int:
 def _command_run(args: argparse.Namespace, router: Router) -> int:
     config = _config_from_args(args)
     config.out_dir.mkdir(parents=True, exist_ok=True)
-    if not args.skip_preflight:
+    # Harness identity is mandatory even with --skip-preflight: the owner is not
+    # the product daemon, so accepting the state file alone would be unsafe.
+    if not args.skip_preflight or config.process_mode == "harness":
         result = _preflight(router, config)
         write_json(config.out_dir / "preflight.json", result)
         if not result["ok"]:
@@ -287,7 +356,10 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     cleanup_work_dir(config.out_dir)
     print(json.dumps(sanitize_obj({"summary": summary_dict, "package": package}),
                      indent=2, sort_keys=True))
-    return 0 if package["ok"] else 1
+    # A harness identity loss is a failed run even when the evidence package was
+    # written successfully.
+    ok = package["ok"] and not summary_dict.get("harness_failures")
+    return 0 if ok else 1
 
 
 def _command_cleanup(args: argparse.Namespace, router: Router) -> int:
@@ -334,7 +406,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = _config_from_args(args)
-    except ProbeError as exc:
+    except (ProbeError, OptionError) as exc:
         print(f"vpmon: {exc}", file=sys.stderr)
         return 2
 

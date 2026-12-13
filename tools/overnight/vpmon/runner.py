@@ -19,6 +19,14 @@ from pathlib import Path
 
 from . import EVIDENCE_SCHEMA, __version__
 from .events import EventRecorder, iso, utc_now
+from .harness import (
+    HarnessError,
+    HarnessIdentity,
+    HarnessPaths,
+    final_state as harness_final_state,
+    recheck as recheck_harness,
+    verify as verify_harness,
+)
 from .probes import ProbeOutcome, SocksEndpoint, run_probe
 from .redact import IpPolicy, sanitize_obj, sanitize_text
 from .router import Router, RouterUnavailable
@@ -51,6 +59,8 @@ class Config:
     retry_backoff: float = 5.0
     curl: str = "curl"
     marker: str = "vpmon-"
+    process_mode: str = "vpnmand"
+    harness: HarnessPaths | None = None
     idle_wait: float = 0.5
     version: str = __version__
 
@@ -74,6 +84,9 @@ class Summary:
     endpoints: list[str] = field(default_factory=list)
     build: dict = field(default_factory=dict)
     identity: dict = field(default_factory=dict)
+    observation_mode: str = "vpnmand"
+    harness: dict = field(default_factory=dict)
+    harness_failures: int = 0
     stopped_by: str = ""
 
     def as_dict(self) -> dict:
@@ -95,6 +108,9 @@ class Summary:
             "endpoints": self.endpoints,
             "build": self.build,
             "identity": self.identity,
+            "observation_mode": self.observation_mode,
+            "harness": self.harness,
+            "harness_failures": self.harness_failures,
             "stopped_by": self.stopped_by,
         }
         return sanitize_obj(data)
@@ -140,6 +156,7 @@ class Runner:
         self._next_snapshot = 0.0
         self._next_heartbeat = 0.0
         self._csv_ready = False
+        self._harness_identity: HarnessIdentity | None = None
 
     # -- lifecycle ----------------------------------------------------------
     def request_stop(self, reason: str = "sigint") -> None:
@@ -172,6 +189,15 @@ class Runner:
                 "snapshot": self.config.snapshot_interval,
             },
         )
+        self.summary.observation_mode = self.config.process_mode
+        self.recorder.record(
+            "observation_mode",
+            mode=self.config.process_mode,
+            socks=self.config.socks.label(),
+            harness=self.config.harness.as_dict() if self.config.harness else None,
+        )
+        if self.config.process_mode == "harness":
+            self._start_harness()
         self._wan_label = self._wan_ip_label()
         self.summary.wan_baseline_known = self._wan_label is not None
         while not self._stop:
@@ -200,12 +226,59 @@ class Runner:
         self.finalize()
         return self.summary
 
+    # -- harness identity ---------------------------------------------------
+    def _start_harness(self) -> None:
+        try:
+            status = self.router.status()
+            identity = verify_harness(
+                self.router, self.config.harness, self.config.socks.port, status
+            )
+        except (RouterUnavailable, HarnessError) as exc:
+            kind = getattr(exc, "kind", "unreachable")
+            self.summary.harness_failures += 1
+            self.recorder.record("harness_preflight_failed", kind=kind, detail=str(exc)[:200])
+            self.request_stop("harness_preflight_failed")
+            return
+        self._harness_identity = identity
+        self.summary.harness = identity.as_dict()
+        self.recorder.record("harness_verified", **identity.as_dict())
+
+    def _recheck_harness(self, status: dict) -> bool:
+        if self._harness_identity is None:
+            self.recorder.record("harness_lost", kind="not_verified", detail="no identity")
+            self.summary.harness_failures += 1
+            self.request_stop("harness_lost")
+            return False
+        process = status.get("process") or {}
+        if process.get("running"):
+            self.summary.harness_failures += 1
+            self.recorder.record(
+                "harness_lost",
+                kind="product_xray_running",
+                product_pid=process.get("pid"),
+            )
+            self.request_stop("harness_lost")
+            return False
+        try:
+            recheck_harness(
+                self.router, self.config.harness, self.config.socks.port,
+                self._harness_identity,
+            )
+        except HarnessError as exc:
+            self.summary.harness_failures += 1
+            self.recorder.record("harness_lost", kind=exc.kind, detail=str(exc)[:200])
+            self.request_stop("harness_lost")
+            return False
+        return True
+
     # -- status polling -----------------------------------------------------
     def poll(self) -> bool:
         try:
             status = self.router.status()
         except RouterUnavailable as exc:
             self._on_router_error("status", exc)
+            return False
+        if self.config.process_mode == "harness" and not self._recheck_harness(status):
             return False
         self._failures = 0
         self.summary.status_polls += 1
@@ -517,6 +590,10 @@ class Runner:
         except RouterUnavailable as exc:
             self.recorder.record("final_status_failed", kind=exc.kind)
         final_snapshot = self.snapshot("final")
+        if self.config.process_mode == "harness":
+            self.recorder.record(
+                "harness_final", **harness_final_state(self.router, self.config.harness)
+            )
         self._collect_logs()
         self.summary.finished_at = iso(self.wall())
         self.recorder.record(

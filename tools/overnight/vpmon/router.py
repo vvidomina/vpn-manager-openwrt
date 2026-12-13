@@ -9,7 +9,6 @@ strategy changes and subscription settings belong to the owner in LuCI.
 from __future__ import annotations
 
 import json
-import re
 import shlex
 import subprocess
 from dataclasses import dataclass
@@ -263,16 +262,33 @@ class Router:
         return [str(item) for item in items]
 
     # -- listener ownership -------------------------------------------------
-    def listener_pid(self, port: int) -> tuple[int, str] | None:
-        """PID and process name of the listener on a loopback port.
+    def listeners(self, port: int) -> list[tuple[str, int, str]]:
+        """All TCP listeners on a port as (address, PID, process name).
 
-        This is the ownership check for the test-only SOCKS endpoint: the
-        listener must belong to the managed Xray process.
+        The address is kept so a wildcard or IPv6 listener cannot be mistaken
+        for the required loopback SOCKS endpoint.
         """
         output = self.shell("netstat -lntp 2>/dev/null || true", timeout=15)
-        pattern = re.compile(r":%d\s+\S+\s+\S+\s+(\d+)/(\S+)" % port)
+        found: list[tuple[str, int, str]] = []
         for line in output.splitlines():
-            match = pattern.search(line)
-            if match:
-                return int(match.group(1)), match.group(2)
-        return None
+            fields = line.split()
+            if len(fields) < 7 or fields[0] not in ("tcp", "tcp6"):
+                continue
+            local, state, owner = fields[3], fields[5], fields[6]
+            if state != "LISTEN" or "/" not in owner:
+                continue
+            address, _, text_port = local.rpartition(":")
+            try:
+                number = int(text_port)
+                pid = int(owner.split("/", 1)[0])
+            except ValueError:
+                continue
+            if number != port:
+                continue
+            found.append((address, pid, owner.split("/", 1)[1]))
+        return found
+
+    def listener_pid(self, port: int) -> tuple[int, str] | None:
+        """PID and process name of the first listener on a port."""
+        listeners = self.listeners(port)
+        return (listeners[0][1], listeners[0][2]) if listeners else None

@@ -15,46 +15,82 @@ changes router configuration.
 - SSH access to the router through the approved path. The runner calls the `ssh`
   binary; it does not store credentials.
 - An installed Test Build and a running `vpnmand`.
-- A test-only SOCKS5 inbound on the router loopback, owned by the managed Xray
-  process. See section 3.
+- Either a product-managed Xray process with a loopback SOCKS inbound, or an
+  existing `vpmtestctl serve` harness with a test configuration and a loopback
+  SOCKS inbound. See section 3.
 
 ## 2. Files
 
 | Path | Purpose |
 |---|---|
 | `tools/overnight/vpmon.py` | entry point |
-| `tools/overnight/vpmon/` | runner package |
+| `tools/overnight/vpmon/` | runner package (`harness.py` verifies a harness-managed child) |
 | `tools/overnight/tests/` | host tests (no router, no provider, no network) |
 | `tools/overnight/test.sh` | runs the host tests |
 | `tools/overnight/router-api-check.sh` | read-only API/ACL check, runs on the router |
 
-## 3. Test inbound architecture and the open decision
+## 3. Process observation modes
 
 The production compiler emits `"inbounds": []` by design: Phase 4 has no
-client entry point, and system-wide interception belongs to Phase 6. A running
-Xray process, an open port and an Observatory probe therefore prove nothing
-about tunnel egress.
+client entry point, and system-wide interception belongs to Phase 6. A real
+probe needs one loopback SOCKS inbound inside an Xray process owned by the
+repository's `xray.ProcessManager`.
 
-A real probe needs one loopback SOCKS inbound inside the managed Xray process.
-The only safe way to attach it is a test-only overlay that keeps
-`ProcessManager` as the single owner of the one Xray process. That needs a
-product seam and an owner decision; it is **not implemented** and the runner
-does not fake it.
+Two observation modes exist:
 
-Until the decision exists, `preflight` and `run` stop with `ok: false` and the
-exact failed checks. The runner never substitutes a host-side proxy, a second
-Xray process or an Observatory probe for the missing inbound.
+- **`vpnmand` (default).** The Xray PID comes from
+  `vpnmanager.status.process.pid`. The listener must belong to that PID. This is
+  the unchanged product path.
+- **`harness`.** The E-05 harness `vpmtestctl serve` owns the Xray child through
+  the same `ProcessManager`. The product daemon does not report that child, so
+  the runner verifies it from independent evidence: state file, PID file,
+  `/proc` command line, parent, lock descriptor, configuration hash and
+  listener owner.
 
-When the approved overlay exists, the operator creates the local forward in
-WSL2 and the runner verifies both ends:
+The operator starts the harness manually before monitoring, for example:
+
+```sh
+# On the router: one test-only loopback SOCKS inbound in the test copy.
+/usr/libexec/vpnmanager/vpmtestctl serve \
+    --binary /usr/bin/xray \
+    --config /tmp/vpm119/test-config.json \
+    --runtime-dir /tmp/vpm119/runtime \
+    --lock /tmp/vpm119/xray.lock \
+    --pid /tmp/vpm119/xray.pid \
+    --state /tmp/vpm119/state.json
+```
+
+The harness state uses `running:true` and the PID; its `state` field carries the
+core state (`DISABLED_BY_USER` in a test run), not a separate RUNNING label. The
+runner treats the `running` flag as authoritative and rejects terminal states.
+
+The runner verifies that:
+
+- the state is running and its PID matches the PID file;
+- the child command is `xray run -config <runtime>/.xray-*.json` with the
+  expected binary;
+- the runtime configuration hash equals the operator's test configuration;
+- the parent is `vpmtestctl serve` with the exact supplied paths;
+- both the child and the parent hold the ProcessManager lock descriptor;
+- the SOCKS listener is `127.0.0.1:<port>` and owned by exactly that child;
+- exactly one `xray` and one `vpmtestctl` process exist;
+- the product API reports no running Xray (`process.running=false`).
+
+Any missing or contradictory item fails preflight. On a later poll, a stopped
+harness, dead or reused PID, lost lock, changed configuration or changed
+listener records `harness_lost` and ends monitoring. The runner never starts,
+stops or signals the harness, Xray or `vpnmand`.
+
+Create the local forward in WSL2 for the probes:
 
 ```sh
 ssh -N -L 127.0.0.1:1080:127.0.0.1:1080 root@192.168.1.1
 ```
 
-The runner then checks that the router listener on that port belongs to the PID
-reported by `vpnmanager.status.process.pid`. A listener with another owner is
-refused.
+The product API remains read independently for subscriptions, servers, profiles,
+strategy and Observatory state. `vpnmanager.status.process.running=false` in
+harness mode is expected: `vpnmand` intentionally does not own the test child.
+Stop the harness through its normal `SIGTERM` handling after monitoring.
 
 ## 4. Commands
 
@@ -67,6 +103,17 @@ python3 tools/overnight/vpmon.py preflight \
 python3 tools/overnight/vpmon.py run \
     --ssh-target ax3000t --socks 127.0.0.1:1080 --out ~/vpm-overnight
 
+# Harness mode: the same commands with explicit harness paths
+python3 tools/overnight/vpmon.py preflight \
+    --process-mode harness \
+    --harness-state /tmp/vpm119/state.json \
+    --harness-pid /tmp/vpm119/xray.pid \
+    --harness-lock /tmp/vpm119/xray.lock \
+    --harness-config /tmp/vpm119/test-config.json \
+    --harness-runtime /tmp/vpm119/runtime \
+    --xray-binary /usr/bin/xray \
+    --ssh-target ax3000t --socks 127.0.0.1:1080 --out ~/vpm-harness
+
 # 3. Scan an existing evidence directory again
 python3 tools/overnight/vpmon.py verify --out ~/vpm-overnight
 
@@ -78,6 +125,13 @@ Options (all commands accept the common ones):
 
 | Option | Default | Meaning |
 |---|---|---|
+| `--process-mode` | `vpnmand` | `vpnmand` (product) or `harness` (`vpmtestctl serve`) |
+| `--harness-state` | — | harness state file; required in harness mode |
+| `--harness-pid` | — | harness PID file; required in harness mode |
+| `--harness-lock` | — | ProcessManager lock path; required in harness mode |
+| `--harness-config` | — | test configuration passed to the harness |
+| `--harness-runtime` | — | harness runtime directory |
+| `--xray-binary` | `/usr/bin/xray` | expected managed Xray binary |
 | `--ssh-target` | `ax3000t` | SSH host or alias |
 | `--ssh` | `ssh` | SSH client binary |
 | `--out` | `overnight-evidence` | evidence directory |
@@ -94,24 +148,29 @@ Options (all commands accept the common ones):
 | `--config` | — | JSON file with defaults for the options above |
 
 `run` performs `preflight` first and refuses to start when it fails. There is no
-option that skips the tunnel probe.
+option that skips the tunnel probe. In harness mode, identity validation runs
+even with `--skip-preflight`; that flag cannot bypass ownership checks.
 
 ## 5. Manual overnight sequence
 
 1. Install and verify the Test Build (`tools/test-install.sh`).
 2. Confirm the VPN Manager entry in LuCI **Services**.
 3. Add one real server in LuCI.
-4. Start the runner in WSL2 (`run`).
-5. Select that server in LuCI.
-6. The runner records the selection and waits for saved/applied confirmation.
-7. Change the strategy to `random`; the runner records the transition.
-8. Change the strategy to `leastPing`; the runner records the transition and the
-   Observatory freshness.
-9. Configure a subscription update interval (for example three hours).
-10. Leave the runner active overnight.
-11. In the morning press Ctrl+C once.
-12. The runner finishes the current operation, collects the final state and logs,
+4. Create the test configuration and start `vpmtestctl serve` with the loopback
+   SOCKS inbound and dedicated `/tmp` paths.
+5. Open the SSH local forward for the SOCKS port.
+6. Start the runner in WSL2 (`run`) with the same explicit paths.
+7. Select that server in LuCI.
+8. The runner records the selection and waits for saved/applied confirmation.
+9. Change the strategy to `random`; the runner records the transition.
+10. Change the strategy to `leastPing`; the runner records the transition and the
+    Observatory freshness.
+11. Configure a subscription update interval (for example three hours).
+12. Leave the runner active overnight.
+13. In the morning press Ctrl+C once.
+14. The runner finishes the current operation, collects the final state and logs,
     sanitizes, scans and writes the package.
+15. Stop the harness through its normal signal handling. Do not kill Xray.
 
 The runner never changes the strategy, selects a server, adds a subscription or
 modifies router configuration. A missing server switch under `random` is not a
@@ -201,8 +260,10 @@ Cleanup is separate and never runs on Ctrl+C.
 
 ## 11. Known limitations
 
-- The test inbound does not exist yet; the overnight run is blocked on the owner
-  decision in section 3.
+- The production compiler still has no inbound. Harness mode uses the operator's
+  test-only configuration and does not close the product seam decision.
+- Harness mode was host-tested only; no target-router overnight run was performed
+  in Task 122.
 - The runner observes the API. It cannot prove that a LuCI click caused a change;
   it records the resulting state.
 - `vpnmanager.logs.tail` returns `VM_ERR_UNSUPPORTED` in this build, so logs are
@@ -220,4 +281,6 @@ sh tools/overnight/test.sh
 The suite covers probe classification, SOCKS5h command construction, loopback
 enforcement, malformed API replies, router outages, Ctrl+C finalization,
 subscription outcomes, sanitization and the leak scan, IP pseudonyms, cleanup
-safety and the read-only method allowlist.
+safety, the read-only method allowlist and the harness identity checks (state,
+PID file, command line, parent, lock, configuration hash, listener owner,
+second process, product-owned Xray, stop and unexpected exit).

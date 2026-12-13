@@ -376,6 +376,19 @@ used. Data hashes, settings, assigned servers and profile are unchanged; the
 service was left running and Xray stopped. **Task 119 decision: PASS.** Phase 4
 remains not accepted. Report: `analysis/119`.
 
+**Status change, 2026-12-13 (Task 122):** the overnight runner can now observe an
+existing harness-managed Xray process without changing the product compiler, API,
+ACL or lifecycle. The default `vpnmand` mode is unchanged; the explicit harness
+mode reads the E-05 state and PID files and cross-checks the live process against
+`/proc` command line, parent, configuration SHA-256, ProcessManager lock,
+loopback listener owner and the full Xray process set. A stale PID, PID reuse,
+second Xray, product-owned Xray, lost lock, changed listener or stopped harness
+fails closed and stops monitoring. The runner remains read-only and never starts
+or stops the harness. `--skip-preflight` cannot bypass harness identity checks.
+The host suite is 98 tests, OK; no router action or overnight run was performed,
+so target-router validation remains separate. **Task 122 decision: PASS** for the
+host implementation. Phase 4 remains not accepted. Report: `analysis/122`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

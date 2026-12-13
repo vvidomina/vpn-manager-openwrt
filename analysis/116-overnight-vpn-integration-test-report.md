@@ -6,9 +6,10 @@
 **Status.** The WSL2 Python runner is `Implemented` and `verified in test
 environment` on the host (77 host tests). The current Test Build is installed on
 the AX3000T and the authorized installation checks pass. The overnight
-real-server test is **PENDING OWNER RUN** and is **blocked** by one product
-decision: the production compiler has no inbound, so no safe test-only tunnel
-probe path exists yet. Phase 4 is not accepted by this task.
+real-server test is **PENDING OWNER RUN**. Task 122 added the read-only harness
+observation mode that removes the runner-side blocker; the production compiler
+still has no inbound, so the test still uses the operator's test-only harness.
+Phase 4 is not accepted by this task.
 
 ## 1. Scope and result
 
@@ -230,7 +231,7 @@ it with `/etc/init.d/vpnmanager start` after adding a server.
 
 | ID | Severity | Finding | Disposition |
 |---|---|---|---|
-| 116-M1 | Major | The production compiler emits `"inbounds": []`, so the managed Xray process has no client entry point. A real tunnel probe needs a test-only loopback SOCKS inbound inside that process. Attaching it requires a product seam; a second Xray process or a host-side proxy would bypass `ProcessManager` ownership and is excluded. | **Open, owner decision required.** The runner implements the probe and refuses to run without the inbound. No production change was made. |
+| 116-M1 | Major | The production compiler emits `"inbounds": []`, so the managed Xray process has no client entry point. A real tunnel probe needs a test-only loopback SOCKS inbound inside that process. Attaching it requires a product seam; a second Xray process or a host-side proxy would bypass `ProcessManager` ownership and is excluded. | **Runner observation blocker resolved by Task 122.** The runner can verify an existing `vpmtestctl serve` child without trusting its state file. The production seam remains open; no production change was made. |
 | 116-m1 | Minor | The Test Build installer stages the complete payload in `/tmp` and copies it to the target, so a 52 MB payload needs about 104 MB of tmpfs. The first installation failed with `ENOSPC`. | Documented in this report and the runner README. No tooling change in this task. |
 | 116-m2 | Minor | `vpnmanager.logs.tail` returns `VM_ERR_UNSUPPORTED` in this build, although the method is registered. | The runner collects bounded logs with SSH `tail` and `logread` instead. Documented. |
 | 116-m3 | Minor | The Test Build manifest has no `source_commit` field; the commit is part of `build_id`. | The runner reports `build_id` and leaves `source_commit` empty. Documented. |
@@ -248,8 +249,9 @@ No Critical finding was found. 116-M1 is the only blocker for the overnight run.
    lifecycle, no autostart and no side effects. **Limitation:** Xray start and
    stop through `ProcessManager` were not exercised, because the task forbids
    adding a server and the product has no other way to start Xray.
-3. **Overnight real-server test: PENDING OWNER RUN**, and currently **BLOCKED**
-   by 116-M1. The owner must decide the test-inbound seam before the run.
+3. **Overnight real-server test: PENDING OWNER RUN.** Task 122 removed the
+   runner-side observation blocker. The owner still starts the test harness
+   manually; the production inbound seam remains a separate decision.
 4. **Phase 4: NOT ACCEPTED** by this task. Installation and host tests do not
    prove overnight reliability or real-server behaviour.
 
