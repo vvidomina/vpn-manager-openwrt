@@ -2,7 +2,7 @@
 
 Date: 2026-12-13. Branch: `work`. Starting HEAD:
 `f3eb553a07c244ed9ed41b617de8fe1123d0a11e` (Task 125 commit). Final HEAD:
-`FINAL_HEAD_PLACEHOLDER` (recorded after commit; see Git completion). No merge
+`5f82c130737d37601047ba345fe93de02978bad0` (recorded after commit; see Git completion). No merge
 into `main` performed. No product code, tests, router state or overnight runner
 changes.
 
