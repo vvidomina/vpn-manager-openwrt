@@ -125,9 +125,11 @@ Documentation is part of the task, not a follow-up.
 - Git preflight before a new task: verify that `work` exists, its working tree is clean apart from known and explicitly preserved unrelated files, it has no unexpected commits or divergence, and it can be synchronized with the latest `origin/main` safely. If `work` is dirty, carries unexpected changes or commits, has diverged, or cannot be fast-forwarded, stop and report the exact state to the owner. Never reset, overwrite, discard, force-update or delete anything to make the branch appear ready.
 - Open a pull request only when the task, the owner or a mandatory repository workflow requires it; a pull request is not a completion condition.
 - After implementation, audit the result independently and fix the findings in `work`. Then report the result and wait for the owner's explicit acceptance.
+- After completing the task and its independent audit, commit the task changes to work. Before pushing, verify the remote branch state. Push only with a normal fast-forward git push origin work. Never force-push.
 - Passing review, with or without a pull request, does **not** authorize a merge. Merging into `main` requires a successful audit and the owner's explicit acceptance of that task. Acceptance authorizes merging that reviewed task only.
 - Merge with history preserved (`--no-ff`), push `main`, and verify that local `main` equals `origin/main`.
 - After a successful merge, align `work` with the updated `main` by fast-forward only. If `work` cannot be fast-forwarded safely or its state is ambiguous, stop and ask the owner; never reset, force-update, overwrite or delete `work` automatically.
 - Deleting or recreating `work`, removing worktrees and any other destructive cleanup require separate explicit owner authorization.
+- If a task is interrupted or rejected, preserve work, all task changes and unrelated untracked files. Do not reset, discard or clean them without explicit owner authorization.
 
 - Never force push, force delete, rewrite history, bypass branch protection, or use a `reset` that loses user changes without explicit authorization. Never delete `main`, tags or commits. Never perform a destructive Git operation automatically.

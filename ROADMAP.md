@@ -135,7 +135,7 @@ Keep the UI incremental: add the real screen and user flow alongside the feature
 
 ## 4. Development phases
 
-Phases are ordered dependencies, not fixed task numbers. Each phase may be split into several small tasks/branches. Later work must not start by assuming an earlier phase passed its exit gate.
+Phases are ordered dependencies, not fixed task numbers. Each phase may be split into several small tasks. Later work must not start by assuming an earlier phase passed its exit gate.
 
 ### Phase 0 — Baseline and integration contracts
 
