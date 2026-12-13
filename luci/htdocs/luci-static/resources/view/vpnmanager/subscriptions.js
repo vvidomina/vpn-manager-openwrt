@@ -9,10 +9,16 @@
  * Secrets (URLs, UUIDs, passwords) are never returned by the API.
  */
 
+/*
+ * The empty key keeps the whole response object. With `expect: { items: [] }`
+ * LuCI 25.12 rpc.js returns the `items` array itself, so `result.items` below
+ * would be undefined and a successful response would render as "no
+ * subscriptions". See analysis/117 and tools/luci/rpc-sandbox.js.
+ */
 var callList = rpc.declare({
 	object: 'vpnmanager.subscriptions',
 	method: 'list',
-	expect: { items: [] }
+	expect: { '': { items: [] } }
 });
 
 var callAdd = rpc.declare({
@@ -49,7 +55,7 @@ var callServers = rpc.declare({
 	object: 'vpnmanager.servers',
 	method: 'list',
 	params: [ 'subscription_id' ],
-	expect: { items: [] }
+	expect: { '': { items: [] } }
 });
 
 var callGetAuto = rpc.declare({
@@ -71,6 +77,15 @@ function errorText(err) {
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+/* Keep a failed RPC result as a failure; never substitute a valid default. */
+function settle(promise) {
+	return promise.then(function(value) {
+		return { ok: true, data: value };
+	}, function(err) {
+		return { ok: false, error: err };
+	});
 }
 
 /*
@@ -126,14 +141,29 @@ function reportBox(report) {
 return view.extend({
 	load: function() {
 		return Promise.all([
-			L.resolveDefault(callList(), { items: [] }),
-			L.resolveDefault(callGetAuto(), {})
-		]);
+			settle(callList()),
+			settle(callGetAuto())
+		]).then(function(res) {
+			return { list: res[0], auto: res[1] };
+		});
 	},
 
 	render: function(data) {
-		var subs = data[0].items || [];
-		var auto = data[1] || {};
+		var listResult = (data && data.list) || { ok: false, error: null };
+		if (!listResult.ok) {
+			// The subscription list is the page's primary data. A failed read is
+			// not an empty registry, and it must not leave editing controls that
+			// suggest the stored state is known.
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: подписки')),
+				E('p', { 'class': 'alert-message danger' },
+					_('Не удалось загрузить подписки: %s').format(errorText(listResult.error)))
+			]);
+		}
+		var subs = (listResult.data && listResult.data.items) || [];
+		var autoResult = (data && data.auto) || { ok: false, error: null };
+		var auto = autoResult.ok ? (autoResult.data || {}) : {};
+		var autoEditable = autoResult.ok;
 		var self = this;
 
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': _('Название') });
@@ -210,7 +240,7 @@ return view.extend({
 
 		function showServers(id) {
 			callServers(id).then(function(res) {
-				var items = res.items || [];
+				var items = (res && res.items) || [];
 				if (!items.length) {
 					serversArea.replaceChildren(E('p', {}, _('Серверы не найдены.')));
 					return;
@@ -257,12 +287,16 @@ return view.extend({
 			]);
 		});
 
-		var intervalSelect = E('select', { 'class': 'cbi-input-select' }, [ 6, 12, 24 ].map(function(hours) {
+		var intervalSelect = E('select', { 'class': 'cbi-input-select', 'disabled': autoEditable ? null : 'disabled' }, [ 6, 12, 24 ].map(function(hours) {
 			return E('option', { 'value': String(hours), 'selected': (auto.interval_hours || 24) === hours }, _('%d часов').format(hours));
 		}));
-		var autoCheckbox = E('input', { 'type': 'checkbox', 'checked': !!auto.enabled });
+		var autoCheckbox = E('input', { 'type': 'checkbox', 'checked': !!auto.enabled, 'disabled': autoEditable ? null : 'disabled' });
 
 		function saveAuto() {
+			if (!autoEditable) {
+				ui.addNotification(null, E('p', {}, _('Настройка автообновления недоступна.')), 'warning');
+				return;
+			}
 			callSetAuto(autoCheckbox.checked, parseInt(intervalSelect.value, 10)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Настройка сохранена.')), 'info');
 			}).catch(notifyError);
@@ -295,9 +329,13 @@ return view.extend({
 			serversArea,
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Автообновление')),
+				!autoResult.ok
+					? E('p', { 'class': 'alert-message warning' },
+						_('Настройка автообновления недоступна: %s').format(errorText(autoResult.error)))
+					: null,
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Включено')), autoCheckbox ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Интервал')), intervalSelect ]),
-				E('div', { 'class': 'cbi-page-actions' }, E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': saveAuto }, _('Сохранить')))
+				E('div', { 'class': 'cbi-page-actions' }, E('button', { 'class': 'btn cbi-button cbi-button-save', 'disabled': autoEditable ? null : 'disabled', 'click': saveAuto }, _('Сохранить')))
 			])
 		]);
 	},

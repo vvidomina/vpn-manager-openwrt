@@ -1,0 +1,360 @@
+#!/usr/bin/env node
+'use strict';
+
+/*
+ * Regression tests for the LuCI RPC response contract of every view.
+ *
+ * The views run in the shared sandbox, which applies the real LuCI 25.12
+ * `expect` transformation to the handler result before the view sees it. A
+ * test therefore fails when a declaration and its consumer disagree about the
+ * response shape; returning the expected object directly would hide exactly the
+ * defect this file must catch.
+ *
+ * Covered declaration-consumer pairs:
+ *   - vpnmanager.subscriptions.list: one, several and no subscriptions;
+ *     an RPC failure is an explicit error, not an empty registry;
+ *   - vpnmanager.subscriptions.get_autoupdate: a failure disables the controls;
+ *   - vpnmanager.servers.list (subscriptions page): several servers, no
+ *     servers and an RPC failure;
+ *   - vpnmanager.profiles.list: data, valid empty result and RPC failure;
+ *   - vpnmanager.servers.list (profiles page): failure removes assignment;
+ *   - vpnmanager.status, servers.list and servers.get_strategy (overview):
+ *     loaded controls, and a failed RPC keeps them disabled;
+ *   - vpnmanager.servers.get (server detail): success, no such server, RPC
+ *     failure and a missing id are four different states.
+ *
+ * It does not run a browser, uhttpd or rpcd.
+ */
+
+const assert = require('assert');
+const {
+	collect,
+	findButton,
+	findSelect,
+	hasButton,
+	renderView,
+	text
+} = require('./rpc-sandbox');
+
+function tick() {
+	return new Promise((resolve) => setImmediate(resolve));
+}
+
+function inputsOfType(tree, type) {
+	return collect(tree, (n) => n.tag === 'input' && n.attrs && n.attrs.type === type);
+}
+
+function sub(id, name) {
+	return {
+		id,
+		name,
+		state: 'saved',
+		servers: 2,
+		updated_at: '2026-12-12T23:03:00Z',
+		last_error: ''
+	};
+}
+
+function server(id, name, host) {
+	return {
+		id,
+		name,
+		protocol: 'vless',
+		host,
+		port: 443,
+		transport: 'tcp',
+		security: 'reality',
+		restricted: false
+	};
+}
+
+function subscriptionHandlers(overrides) {
+	return Object.assign({
+		'vpnmanager.subscriptions.list': () => ({ items: [sub('sub_1', 'Main')] }),
+		'vpnmanager.subscriptions.get_autoupdate': () => ({ enabled: true, interval_hours: 12 })
+	}, overrides || {});
+}
+
+const PROFILE_ITEMS = [
+	{
+		id: 'prf_default', name: 'Default', route_order: ['direct', 'proxy'],
+		lists: { direct: [], proxy: [] }, revision: 1, state: 'saved',
+		restricted: false, builtin: true
+	},
+	{
+		id: 'prf_work', name: 'Work', route_order: ['proxy', 'direct'],
+		lists: { direct: [], proxy: [] }, revision: 1, state: 'saved',
+		restricted: false, builtin: false
+	}
+];
+
+function profilesHandlers(overrides) {
+	return Object.assign({
+		'vpnmanager.profiles.list': () => ({
+			items: PROFILE_ITEMS,
+			assignments: [{ server_id: 'srv_1', profile_id: 'prf_default' }]
+		}),
+		'vpnmanager.servers.list': () => ({
+			total: 2,
+			items: [server('srv_1', 'Node A', 'a.example'), server('srv_2', 'Node B', 'b.example')]
+		}),
+		'vpnmanager.status': () => ({ selection: { application_state: 'not_applied' } })
+	}, overrides || {});
+}
+
+function overviewHandlers(overrides) {
+	return Object.assign({
+		'vpnmanager.status': () => ({
+			state: 'ACTIVE',
+			process: { running: true, pid: 4211 },
+			selection: {
+				application_state: 'applied',
+				strategy: 'random',
+				mode: 'auto',
+				applied: { profile_id: 'prf_default', servers: 2 }
+			}
+		}),
+		'vpnmanager.servers.list': () => ({
+			total: 2,
+			items: [server('srv_1', 'Node A', 'a.example'), server('srv_2', 'Node B', 'b.example')]
+		}),
+		'vpnmanager.servers.get_strategy': () => ({ strategy: 'random', mode: 'auto' })
+	}, overrides || {});
+}
+
+const SERVER_DETAIL = {
+	server: {
+		id: 'srv_1',
+		name: 'Node A',
+		protocol: 'vless',
+		host: 'a.example',
+		port: 443,
+		transport: 'tcp',
+		security: 'reality',
+		order: 1,
+		enabled: true,
+		restricted: false,
+		has_credentials: true
+	}
+};
+
+async function main() {
+	// 1. One subscription: the returned subscription is rendered.
+	const one = await renderView('subscriptions', subscriptionHandlers());
+	assert.ok(one.calls.some((c) => c.key === 'vpnmanager.subscriptions.list'),
+		'the page must read the subscription list');
+	assert.ok(one.text.indexOf('Main') >= 0, 'a returned subscription must be rendered');
+	assert.ok(one.text.indexOf('Подписок нет') < 0, 'a non-empty result must not render the empty state');
+	assert.ok(hasButton(one.tree, 'Обновить'), 'a subscription row must offer its actions');
+
+	// 2. Several subscriptions: every one is rendered.
+	const many = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.list': () => ({
+			items: [sub('sub_1', 'Main'), sub('sub_2', 'Backup')]
+		})
+	}));
+	assert.ok(many.text.indexOf('Main') >= 0 && many.text.indexOf('Backup') >= 0,
+		'every returned subscription must be rendered');
+
+	// 3. Empty subscription list: a genuine empty state, not an error.
+	const emptySubs = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.list': () => ({ items: [] })
+	}));
+	assert.ok(emptySubs.text.indexOf('Подписок нет') >= 0, 'an empty list must render the empty state');
+	assert.ok(emptySubs.text.indexOf('Не удалось загрузить') < 0,
+		'a valid empty result is not an error');
+
+	// 4. Subscription list failure: explicit error, no empty state, no editing.
+	const listFailed = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.list': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: subscriptions cannot be read'))
+	}));
+	assert.ok(listFailed.text.indexOf('Не удалось загрузить подписки') >= 0,
+		'a failed subscription list must show an error');
+	assert.ok(listFailed.text.indexOf('VM_ERR_STORAGE') >= 0, 'the RPC error must be preserved');
+	assert.ok(listFailed.text.indexOf('Подписок нет') < 0,
+		'a failed list must not render the empty state');
+	assert.ok(!hasButton(listFailed.tree, 'Добавить'),
+		'adding a subscription must be unavailable while the stored state is unknown');
+	assert.ok(!hasButton(listFailed.tree, 'Сохранить'),
+		'the autoupdate control must be unavailable while the stored state is unknown');
+
+	// 5. Autoupdate failure: explicit error, controls disabled.
+	const autoFailed = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.get_autoupdate': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: settings cannot be read'))
+	}));
+	assert.ok(autoFailed.text.indexOf('Настройка автообновления недоступна') >= 0,
+		'a failed autoupdate read must show an error');
+	assert.ok(autoFailed.text.indexOf('VM_ERR_STORAGE') >= 0, 'the RPC error must be preserved');
+	const autoCheckboxes = inputsOfType(autoFailed.tree, 'checkbox');
+	assert.ok(autoCheckboxes.some((input) => input.attrs.disabled === 'disabled'),
+		'the autoupdate checkbox must be disabled');
+	assert.strictEqual(findButton(autoFailed.tree, 'Сохранить').attrs.disabled, 'disabled',
+		'the autoupdate save button must be disabled');
+
+	// 6. Several servers on the subscriptions page.
+	const withServers = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.servers.list': () => ({
+			total: 2,
+			items: [server('srv_1', 'Node A', 'a.example'), server('srv_2', 'Node B', 'b.example')]
+		})
+	}));
+	findButton(withServers.tree, 'Серверы').attrs.click();
+	await tick();
+	assert.ok(text(withServers.tree).indexOf('Node A') >= 0 &&
+		text(withServers.tree).indexOf('Node B') >= 0,
+		'every server returned for a subscription must be rendered');
+	assert.ok(text(withServers.tree).indexOf('a.example:443') >= 0,
+		'the server address must come from the response');
+
+	// 7. Empty server list for a subscription.
+	const noServers = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.servers.list': () => ({ total: 0, items: [] })
+	}));
+	findButton(noServers.tree, 'Серверы').attrs.click();
+	await tick();
+	assert.ok(text(noServers.tree).indexOf('Серверы не найдены.') >= 0,
+		'an empty server list must render the empty state');
+
+	// 8. Server list failure for a subscription.
+	const serversFailed = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.servers.list': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: servers cannot be read'))
+	}));
+	findButton(serversFailed.tree, 'Серверы').attrs.click();
+	await tick();
+	assert.ok(serversFailed.notifications.some((n) => n.kind === 'danger' &&
+		n.text.indexOf('VM_ERR_STORAGE') >= 0), 'a failed server list must show an error');
+	assert.ok(text(serversFailed.tree).indexOf('Серверы не найдены.') < 0,
+		'a failed server list must not render the empty state');
+
+	// 9. Profiles with data: rows, editing and assignment are available.
+	const profiles = await renderView('profiles', profilesHandlers());
+	assert.ok(profiles.text.indexOf('Default') >= 0 && profiles.text.indexOf('Work') >= 0,
+		'every returned profile must be rendered');
+	assert.ok(hasButton(profiles.tree, 'Изменить'), 'profile editing must be available');
+	assert.ok(hasButton(profiles.tree, 'Назначить'), 'assignment editing must be available');
+	const assignSelect = findSelect(profiles.tree, 'prf_work');
+	assert.ok(assignSelect, 'the assignment select must offer the returned profiles');
+	assert.ok(!assignSelect.attrs.disabled, 'the assignment select must be enabled');
+	assert.ok(profiles.text.indexOf('srv_1') >= 0 && profiles.text.indexOf('prf_default') >= 0,
+		'the returned assignment must be shown');
+
+	// 10. Profiles with a valid empty result: a real empty state.
+	const noProfiles = await renderView('profiles', profilesHandlers({
+		'vpnmanager.profiles.list': () => ({ items: [], assignments: [] })
+	}));
+	assert.ok(noProfiles.text.indexOf('Не удалось загрузить') < 0,
+		'a valid empty result is not an error');
+	assert.ok(hasButton(noProfiles.tree, 'Сохранить'),
+		'creating the first profile must stay possible');
+
+	// 11. Profiles list failure: no data and no editing.
+	const profilesFailed = await renderView('profiles', profilesHandlers({
+		'vpnmanager.profiles.list': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: profiles cannot be read'))
+	}));
+	assert.ok(profilesFailed.text.indexOf('Не удалось загрузить профили и назначения') >= 0,
+		'a failed profiles list must show an error');
+	assert.ok(!hasButton(profilesFailed.tree, 'Сохранить'), 'profile editing must be disabled');
+	assert.ok(!hasButton(profilesFailed.tree, 'Изменить'), 'profile editing must be disabled');
+	assert.ok(!hasButton(profilesFailed.tree, 'Назначить'), 'assignment editing must be disabled');
+
+	// 12. Profiles page: a failed server list removes assignment only.
+	const profilesNoServers = await renderView('profiles', profilesHandlers({
+		'vpnmanager.servers.list': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: server list unavailable'))
+	}));
+	assert.ok(profilesNoServers.text.indexOf('Не удалось загрузить серверы') >= 0,
+		'a failed server list must show an error');
+	assert.ok(!hasButton(profilesNoServers.tree, 'Назначить'), 'assignment editing must be disabled');
+	assert.ok(hasButton(profilesNoServers.tree, 'Сохранить'),
+		'profile editing is independent of the server list');
+
+	// 13. Overview with data: both servers and the controls are available.
+	const overview = await renderView('overview', overviewHandlers());
+	assert.ok(overview.text.indexOf('Node A') >= 0 && overview.text.indexOf('Node B') >= 0,
+		'every returned server must be offered');
+	const strategySelect = findSelect(overview.tree, 'leastPing');
+	assert.ok(strategySelect && !strategySelect.attrs.disabled,
+		'the strategy selector must be enabled with loaded state');
+	const saveSelection = findButton(overview.tree, 'Сохранить выбор');
+	assert.ok(saveSelection && !saveSelection.attrs.disabled,
+		'the selection save button must be enabled with loaded state');
+
+	// 14. Overview: a failed server list disables the selection controls.
+	const overviewNoServers = await renderView('overview', overviewHandlers({
+		'vpnmanager.servers.list': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: server list unavailable'))
+	}));
+	assert.ok(overviewNoServers.text.indexOf('Список серверов недоступен') >= 0,
+		'a failed server list must be reported');
+	assert.strictEqual(findButton(overviewNoServers.tree, 'Сохранить выбор').attrs.disabled,
+		'disabled', 'the selection save button must be disabled without servers');
+
+	// 15. Overview: a failed strategy read disables the selection controls.
+	const overviewNoStrategy = await renderView('overview', overviewHandlers({
+		'vpnmanager.servers.get_strategy': () => Promise.reject(
+			new Error('VM_ERR_STORAGE: strategy unavailable'))
+	}));
+	assert.ok(overviewNoStrategy.text.indexOf('Настройки выбора сервера недоступны') >= 0,
+		'a failed strategy read must be reported');
+	assert.strictEqual(findButton(overviewNoStrategy.tree, 'Сохранить выбор').attrs.disabled,
+		'disabled', 'the selection save button must be disabled without the strategy');
+
+	// 16. Overview: a failed status is an explicit error, never a stopped engine.
+	const overviewNoStatus = await renderView('overview', overviewHandlers({
+		'vpnmanager.status': () => Promise.reject(new Error('ubus request failed'))
+	}));
+	assert.ok(overviewNoStatus.text.indexOf('Состояние VPN Manager недоступно') >= 0,
+		'a failed status must be reported');
+	assert.ok(overviewNoStatus.text.indexOf('остановлен') < 0,
+		'a failed status must not claim that Xray is stopped');
+	assert.ok(!hasButton(overviewNoStatus.tree, 'Запустить Xray'),
+		'a failed status must not leave engine controls available');
+
+	// 17-20. Server detail: four distinct states.
+	const env = { requestpath: ['admin', 'services', 'vpnmanager', 'server', 'srv_1'] };
+	const detail = await renderView('server', {
+		'vpnmanager.servers.get': () => SERVER_DETAIL
+	}, { env });
+	assert.ok(detail.text.indexOf('Node A') >= 0 && detail.text.indexOf('a.example:443') >= 0,
+		'a returned server must be rendered');
+	assert.ok(detail.text.indexOf('сохранены') >= 0, 'the credential presence must be shown');
+
+	const missing = await renderView('server', {
+		'vpnmanager.servers.get': () => ({ server: null })
+	}, { env });
+	assert.ok(missing.text.indexOf('Сервер не найден.') >= 0,
+		'an empty response is a not-found state');
+	assert.ok(missing.text.indexOf('Не удалось загрузить') < 0,
+		'a not-found response is not an RPC error');
+
+	const detailFailed = await renderView('server', {
+		'vpnmanager.servers.get': () => Promise.reject(new Error('ubus request failed'))
+	}, { env });
+	assert.ok(detailFailed.text.indexOf('Не удалось загрузить сервер') >= 0,
+		'a failed server read must show an error');
+	assert.ok(detailFailed.text.indexOf('ubus request failed') >= 0,
+		'the RPC error must be preserved');
+	assert.ok(detailFailed.text.indexOf('Сервер не найден.') < 0,
+		'a failed read must not be presented as not found');
+
+	const noId = await renderView('server', {}, { env: { requestpath: [] } });
+	assert.ok(noId.text.indexOf('Сервер не указан.') >= 0, 'a missing id must be stated');
+	assert.strictEqual(noId.calls.length, 0, 'a missing id must not issue an RPC call');
+
+	console.log('PASS LuCI RPC contract (' + [
+		'subscriptions list/add/autoupdate',
+		'subscription servers list',
+		'profiles list and assignment',
+		'overview status/servers/strategy',
+		'server detail'
+	].join(', ') + ')');
+}
+
+main().catch((err) => {
+	console.error('FAIL LuCI RPC contract:', err && err.message ? err.message : err);
+	process.exit(1);
+});

@@ -6,6 +6,9 @@
 /*
  * Server detail. Only approved display fields are shown; credentials are
  * reported as present or absent and are never displayed.
+ *
+ * The page keeps a failed RPC apart from a server that does not exist: an
+ * error is not a successful "not found" state and must stay visible.
  */
 
 var callGet = rpc.declare({
@@ -21,21 +24,45 @@ function row(label, value) {
 	]);
 }
 
+function errorText(err) {
+	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
+}
+
 return view.extend({
 	load: function() {
 		var path = (L.env.requestpath || []);
 		var id = path.length ? path[path.length - 1] : '';
 		if (!id)
-			return Promise.resolve(null);
-		return L.resolveDefault(callGet(id), null);
+			return Promise.resolve({ ok: false, missing_id: true });
+		return callGet(id).then(function(value) {
+			return { ok: true, data: value };
+		}, function(err) {
+			return { ok: false, error: err };
+		});
 	},
 
 	render: function(data) {
-		if (!data || !data.server) {
-			return E('p', { 'class': 'alert-message warning' },
-				_('Сервер не найден или недоступен.'));
+		var result = data || { ok: false, error: null };
+		if (result.missing_id) {
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: сервер')),
+				E('p', { 'class': 'alert-message warning' }, _('Сервер не указан.'))
+			]);
 		}
-		var s = data.server;
+		if (!result.ok) {
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: сервер')),
+				E('p', { 'class': 'alert-message danger' },
+					_('Не удалось загрузить сервер: %s').format(errorText(result.error)))
+			]);
+		}
+		var s = result.data && result.data.server;
+		if (!s) {
+			return E('div', { 'class': 'cbi-map' }, [
+				E('h2', {}, _('VPN Manager: сервер')),
+				E('p', { 'class': 'alert-message warning' }, _('Сервер не найден.'))
+			]);
+		}
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('VPN Manager: сервер')),
 			E('table', { 'class': 'table' }, [

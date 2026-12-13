@@ -20,6 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
+const { applyExpect } = require('./rpc-sandbox');
 
 function element(tag, attrs, children) {
 	const el = { tag, attrs: attrs || {}, children: [], parent: null };
@@ -66,12 +67,15 @@ async function renderWith(status) {
 		'vpnmanager.status': status.body
 	};
 
+	// The response passes through the target LuCI 25.12 `expect`
+	// transformation before the view reads it (see analysis/117).
 	const rpc = {
 		declare(cfg) {
 			return function () {
 				const key = cfg.object + '.' + cfg.method;
 				calls.push(key);
-				return Promise.resolve(responses[key] || {});
+				return Promise.resolve(responses[key] || {})
+					.then((value) => applyExpect(value, cfg.expect));
 			};
 		}
 	};

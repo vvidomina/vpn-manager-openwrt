@@ -9,10 +9,16 @@
  * The built-in Restricted profile is read-only and cannot be removed.
  */
 
+/*
+ * The empty key keeps the whole response object. With `expect: { items: [] }`
+ * LuCI 25.12 rpc.js returns the `items` array itself, so the consumer would
+ * read `items` and `assignments` from the array and show an empty page for a
+ * successful response. See analysis/117 and tools/luci/rpc-sandbox.js.
+ */
 var callList = rpc.declare({
 	object: 'vpnmanager.profiles',
 	method: 'list',
-	expect: { items: [] }
+	expect: { '': { items: [] } }
 });
 
 var callSave = rpc.declare({
@@ -36,7 +42,7 @@ var callAssign = rpc.declare({
 var callServers = rpc.declare({
 	object: 'vpnmanager.servers',
 	method: 'list',
-	expect: { items: [] }
+	expect: { '': { items: [] } }
 });
 
 var callStatus = rpc.declare({

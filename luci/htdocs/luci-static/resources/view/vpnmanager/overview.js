@@ -12,14 +12,19 @@
 
 var callStatus = rpc.declare({
 	object: 'vpnmanager',
-	method: 'status',
-	expect: { }
+	method: 'status'
 });
 
+/*
+ * The empty key keeps the whole response object. With `expect: { items: [] }`
+ * LuCI 25.12 rpc.js returns the `items` array itself, and the consumer below
+ * would read `result.items` as undefined. The declaration still validates the
+ * response type. See analysis/117 and tools/luci/rpc-sandbox.js.
+ */
 var callServers = rpc.declare({
 	object: 'vpnmanager.servers',
 	method: 'list',
-	expect: { items: [] }
+	expect: { '': { items: [] } }
 });
 
 var callStrategy = rpc.declare({

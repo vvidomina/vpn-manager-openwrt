@@ -23,6 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
+const { applyExpect } = require('./rpc-sandbox');
 
 const VIEWS = {
 	profiles: path.join(__dirname, '..', '..', 'luci', 'htdocs', 'luci-static',
@@ -71,19 +72,17 @@ async function renderView(kind, handlers) {
 	const src = fs.readFileSync(srcPath, 'utf8');
 	const calls = [];
 
+	// The handler result is passed through the same `expect` transformation
+	// as the target LuCI 25.12 rpc.js. Returning it directly would hide a
+	// declaration/consumer mismatch (see analysis/117).
 	const rpc = {
 		declare(cfg) {
 			return function () {
 				const key = cfg.object + '.' + cfg.method;
 				calls.push(key);
 				const handler = handlers[key];
-				let result;
-				try {
-					result = handler ? handler() : Promise.resolve({});
-				} catch (err) {
-					return Promise.reject(err);
-				}
-				return Promise.resolve(result);
+				return Promise.resolve().then(() => (handler ? handler() : {}))
+					.then((value) => applyExpect(value, cfg.expect));
 			};
 		}
 	};
