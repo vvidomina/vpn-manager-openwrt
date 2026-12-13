@@ -359,6 +359,23 @@ RPC-unavailable message, and a restart restored the status page. No Critical,
 Major or Minor defect was found. The service is stopped, the Test Build remains
 installed and no application data was added. Report: `analysis/121`.
 
+**Status change, 2026-12-13 (Task 119):** a real VPN tunnel through the user's
+imported subscription was validated on the AX3000T. Both servers assigned to
+`Default` were used unchanged. The applied configuration was produced by the
+product's own enable path, then copied to `/tmp/vpm119` with exactly one
+loopback SOCKS inbound (`127.0.0.1:10808` and `:10809`) and a `blackhole`
+balancer fallback; the production configuration path and compiler output were
+not changed. Both test configurations passed `xray run -test` with the installed
+Xray 26.11.9. Xray ran as PID 19865 and 20010 under the existing `ProcessManager`
+harness, with the listener owned by the managed PID and bound only to
+`127.0.0.1`. Three HTTPS endpoints and a 1 709 616-byte jq payload with a
+published SHA-256 succeeded through each tunnel; the digest matched. Egress was
+`5.181.22.124` (Finland) while the router WAN address was `178.66.70.101`, and
+the Xray access log named the selected outbound tags, so no DIRECT fallback was
+used. Data hashes, settings, assigned servers and profile are unchanged; the
+service was left running and Xray stopped. **Task 119 decision: PASS.** Phase 4
+remains not accepted. Report: `analysis/119`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
