@@ -179,11 +179,13 @@ or credential is recorded in this report.
 | Observatory | `нет данных` |
 | Console errors from the view | none |
 
-Defect: four literal `null` text nodes are rendered — one after the status table
+Defect: five literal `null` text nodes are rendered — one after the status table
 (pending-reconnect note when null), three in the server-selection section (the
-three conditional warnings when absent). Cause: `E()` appends a `null` child as
-the string `null`; the view passes `null` ternaries directly in children arrays.
-Minor (§7).
+three conditional warnings when absent) and one in the observatory section
+(fallback note when absent). Cause: `E()` appends a `null` child as the string
+`null`; the view passes `null` ternaries directly in children arrays. Minor
+(§7). Task 120 corrected the count: this report first said four and missed the
+observatory note.
 
 ### 6.3 Profiles
 
@@ -237,12 +239,18 @@ documented limitation of the empty dataset.
 | ID | Severity | Finding | Smallest corrective step |
 |---|---|---|---|
 | 118-M1 | **Major** | `/server` without an ID is treated as server ID `server`, so “missing parameter” and “unknown server” render the same `VM_ERR_NOT_FOUND` error. The `missing_id` render branch cannot be reached. Requirement 6.4 is not met. | In `luci/.../view/vpnmanager/server.js`, treat the last path segment equal to the node name (`server`) as missing, or take the ID only from a path segment after `server`; add a sandbox test for `/server` and `/server/<id>`; rebuild and reinstall. |
-| 118-m1 | Minor | Literal `null` text nodes on overview (4) and subscriptions (1), because `E()` stringifies `null` children. | Filter null children (`.filter(Boolean)`) or use empty arrays in the conditional slots. |
+| 118-m1 | Minor | Literal `null` text nodes on overview (5) and subscriptions (1), because `E()` stringifies `null` children. | Filter null children (`.filter(Boolean)`) or use empty arrays in the conditional slots. |
 | 118-m2 | Minor | RPC error text includes the JS stack trace in the page. | Use `err.message` only in `errorText()` for transport errors. |
 
+**Task 120 follow-up (2026-12-13):** all three findings are fixed on `work` in
+commit `4f97c676b4cb680b204b534ea6da8334b1f998e0`. The new Test Build
+`20261213T055101Z-4f97c67` (`build_sha256` `ef3f9960…`) is built and host-tested
+but not installed. See `analysis/120`.
+
 The Major defect is a display/classification defect; it does not expose data,
-write data or start anything. It is unresolved in the installed build, so
-acceptance criterion 11 (“no unresolved Critical or Major defects”) is not met.
+write data or start anything. It was unresolved in the installed build at the
+time of Task 118, so acceptance criterion 11 (“no unresolved Critical or Major
+defects”) was not met then; Task 120 resolves it.
 
 ## 8. Stage E — final router state
 
@@ -342,7 +350,8 @@ is part of the result.
 - Independent audit by a separate agent was not available in this environment.
   A self-review of the installer diff, the four views and the final router state
   found the three findings above and no additional Critical defect. Acceptance
-  criterion 11 is not met because 118-M1 is unresolved.
+  criterion 11 was not met at the time of Task 118 because 118-M1 was
+  unresolved; Task 120 fixes it.
 - No real server connectivity or tunnel operation is claimed.
 
 ## 11. Git

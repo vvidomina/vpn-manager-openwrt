@@ -329,6 +329,20 @@ the Test Build remains installed and no application data was added. The daemon
 start removed one stale marked autoupdate line from the system crontab, as the
 documented `syncCron` contract requires. Report: `analysis/118`.
 
+**Status change, 2026-12-13 (Task 120):** all three Task 118 findings are fixed
+on `work`. The server page now derives the ID only from segments after the
+`admin/services/vpnmanager/server` node, so `/server` and `/server/` show the
+missing-ID state without an RPC, while valid and unknown IDs still reach
+`servers.get`. Overview and subscriptions filter `null` optional children, so no
+literal `null` is rendered; `0` and `false` keep their meaning. All four views
+reduce a transport error to its first line, so no stack trace or source path
+reaches the user, and the `VM_ERR_*` code is preserved. The sandbox now models
+the LuCI `E()` null-child behaviour, and new tests cover the route states, null
+children, falsy values and error text; they fail against the previous views. The
+new Test Build `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files,
+`build_sha256` `ef3f9960…`) is built and host-tested but not installed. The
+AX3000T and its installed build were not touched. Report: `analysis/120`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
