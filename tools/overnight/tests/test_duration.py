@@ -37,6 +37,11 @@ class DurationParseTests(unittest.TestCase):
             with self.assertRaises((DurationError, ValueError)):
                 parse_duration(value)
 
+    def test_negative_rejected(self):
+        for value in ("-5", "-1", "-1h", "-1h30m", "-30m", -5, -1.0):
+            with self.assertRaises((DurationError, ValueError)):
+                parse_duration(value)
+
     def test_format(self):
         self.assertEqual(format_duration(3600), "1h")
         self.assertEqual(format_duration(600), "10m")

@@ -360,7 +360,42 @@ def _select_duration_interactive() -> int:
 
 
 def _command_run(args: argparse.Namespace, router: Router) -> int:
-    # Duration selection.
+    # Storage handling.
+    base_out = getattr(args, "out", DEFAULT_BASE_DIR)
+    resolved_base, storage_error = ensure_storage(base_out)
+    if storage_error:
+        print(f"vpmon: WARNING: {storage_error}", file=sys.stderr)
+
+    # Timestamped run directory.
+    if getattr(args, "no_timestamp", False):
+        run_dir = resolved_base
+        run_dir.mkdir(parents=True, exist_ok=True)
+    else:
+        run_dir = create_timestamped_dir(resolved_base)
+
+    print("vpmon: starting long-running VPN tunnel test", file=sys.stderr)
+
+    # Build an initial config (duration defaults to 0) so that mandatory harness
+    # safety checks run before duration validation. A missing duration must not
+    # mask or bypass those checks.
+    args.out = str(run_dir)
+    config = _config_from_args(args)
+    config.out_dir = run_dir
+
+    # Harness identity is mandatory even with --skip-preflight.
+    if not getattr(args, "skip_preflight", False) or config.process_mode == "harness":
+        result = _preflight(router, config)
+        write_json(config.out_dir / "preflight.json", result)
+        if not result["ok"]:
+            print(json.dumps(sanitize_obj(result), indent=2, sort_keys=True))
+            print("vpmon: BLOCKED — preflight failed; no test was started", file=sys.stderr)
+            return 3
+    else:
+        result = {"identity": {}, "build": {}}
+    baseline = _baseline(router)
+    write_json(config.out_dir / "baseline.json", baseline)
+
+    # Duration selection (after harness safety checks).
     if getattr(args, "duration", None):
         try:
             duration_seconds = parse_duration(args.duration)
@@ -379,23 +414,9 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
 
     args.duration = format_duration(duration_seconds)  # keep for display
 
-    # Storage handling.
-    base_out = getattr(args, "out", DEFAULT_BASE_DIR)
-    resolved_base, storage_error = ensure_storage(base_out)
-    if storage_error:
-        print(f"vpmon: WARNING: {storage_error}", file=sys.stderr)
-
-    # Timestamped run directory.
-    if getattr(args, "no_timestamp", False):
-        run_dir = resolved_base
-        run_dir.mkdir(parents=True, exist_ok=True)
-    else:
-        run_dir = create_timestamped_dir(resolved_base)
-
-    print("vpmon: starting long-running VPN tunnel test", file=sys.stderr)
     print(f"  duration: {format_duration(duration_seconds)} ({duration_seconds}s)", file=sys.stderr)
     print(f"  router: {args.ssh_target}", file=sys.stderr)
-    print(f"  mode: {args.process_mode}", file=sys.stderr)
+    print(f"  mode: {config.process_mode}", file=sys.stderr)
     print(f"  output directory: {run_dir}", file=sys.stderr)
     print("  harness limitation: static Xray config; changes to servers/profiles/",
           file=sys.stderr)
@@ -414,25 +435,41 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
             print("vpmon: test not started", file=sys.stderr)
             return 0
 
-    # Build config with resolved run dir and duration.
+    # Finalize config with resolved run dir and duration.
     args.out = str(run_dir)
     args.duration = str(duration_seconds)
-    config = _config_from_args(args)
     config.out_dir = run_dir
     config.duration = float(duration_seconds)
     config.out_dir.mkdir(parents=True, exist_ok=True)
 
-    # Harness identity is mandatory even with --skip-preflight.
-    if not args.skip_preflight or config.process_mode == "harness":
-        result = _preflight(router, config)
-        write_json(config.out_dir / "preflight.json", result)
-        if not result["ok"]:
-            print(json.dumps(sanitize_obj(result), indent=2, sort_keys=True))
-            print("vpmon: BLOCKED — preflight failed; no test was started", file=sys.stderr)
-            return 3
-    else:
-        result = {"identity": {}, "build": {}}
-    baseline = _baseline(router)
+    recorder = EventRecorder(config.out_dir / "events.jsonl")
+    runner = Runner(config, router, recorder)
+    runner.summary.identity = result.get("identity") or {}
+    runner.summary.build = result.get("build") or {}
+    if storage_error:
+        runner.summary.storage_error = storage_error
+    _install_signals(runner)
+    try:
+        summary = runner.run()
+    finally:
+        recorder.close()
+
+    summary_dict = summary.as_dict()
+    write_json(config.out_dir / "summary.json", summary_dict)
+    events = read_events(config.out_dir / "events.jsonl")
+    probes = read_probes(config.out_dir / "probes.csv")
+    pre_scan = scan_package(config.out_dir)
+    manifest = build_manifest(config.out_dir, summary_dict, _config_dict(config))
+    report_text = build_report(
+        summary_dict, events, probes, pre_scan, manifest, _config_dict(config)
+    )
+    package = finalize_package(config.out_dir, summary_dict, _config_dict(config), report_text)
+    cleanup_work_dir(config.out_dir)
+    print(json.dumps(sanitize_obj({"summary": summary_dict, "package": package,
+                                 "output_dir": str(config.out_dir)}),
+                     indent=2, sort_keys=True))
+    ok = package["ok"] and not summary_dict.get("harness_failures")
+    return 0 if ok else 1
     write_json(config.out_dir / "baseline.json", baseline)
 
     recorder = EventRecorder(config.out_dir / "events.jsonl")

@@ -68,6 +68,8 @@ def parse_duration(value) -> int:
     text = str(value).strip().lower()
     if not text:
         raise DurationError("duration is required")
+    if "-" in text:
+        raise DurationError("duration must be positive")
     if text in DURATION_PRESETS:
         return DURATION_PRESETS[text]
 

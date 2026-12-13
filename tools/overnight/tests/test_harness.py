@@ -326,6 +326,34 @@ class VpnmandCompatibilityTest(unittest.TestCase):
             self.assertEqual(code, 3)
             called.assert_called_once()
 
+    def test_missing_duration_returns_two_after_preflight(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = build_parser().parse_args([
+                "run", "--skip-preflight", "--process-mode", "harness",
+                "--harness-state", PATHS.state, "--harness-pid", PATHS.pid_file,
+                "--harness-lock", PATHS.lock, "--harness-config", PATHS.config,
+                "--harness-runtime", PATHS.runtime, "--out", tmp,
+                "--yes",
+            ])
+            router = FakeHarnessRouter()
+            with patch("vpmon.cli._preflight",
+                       return_value={"ok": True, "checks": {}, "identity": {}, "build": {}}) as called:
+                code = _command_run(args, router)
+            self.assertEqual(code, 2)
+            called.assert_called_once()
+
+    def test_skip_preflight_skips_preflight_in_vpnmand_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            args = build_parser().parse_args([
+                "run", "--skip-preflight", "--process-mode", "vpnmand",
+                "--out", tmp, "--yes",
+            ])
+            router = FakeHarnessRouter()
+            with patch("vpmon.cli._preflight") as called:
+                code = _command_run(args, router)
+            self.assertEqual(code, 2)
+            called.assert_not_called()
+
     def test_vpnmand_preflight_unchanged(self):
         router = FakeHarnessRouter()
         router.status_doc = status_doc(running=True, pid=XRAY_PID)
