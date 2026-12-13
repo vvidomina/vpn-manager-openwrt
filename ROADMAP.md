@@ -389,6 +389,22 @@ The host suite is 98 tests, OK; no router action or overnight run was performed,
 so target-router validation remains separate. **Task 122 decision: PASS** for the
 host implementation. Phase 4 remains not accepted. Report: `analysis/122`.
 
+**Status change, 2026-12-13 (Task 123):** the Task 122 harness observer was
+validated on the real AX3000T with a real Xray child (PID 22100, harness PID
+22092), a real VLESS TCP REALITY tunnel and a bounded 330-second observation.
+The real harness preflight passed; process identity, parent, configuration
+SHA-256, ProcessManager lock, loopback listener ownership and the complete
+Xray process set were independently verified. All 10 HTTPS probes in the
+monitoring window succeeded through the tunnel with proxy-side DNS and no
+suspected DIRECT bypass. Normal harness shutdown was detected as
+`harness_stopped: STOPPED` with final state `STOPPED`, not a healthy tunnel.
+One Minor documentation defect was fixed (123-M1): `--harness-pid` now clearly
+names the ProcessManager PID file, and the README says to signal the
+`vpmtestctl` parent. Cleanup was verified; persistent product data and router
+configuration are byte-identical. **Task 123 decision: PASS** for short target
+validation only. The full overnight run remains a separate owner decision.
+Phase 4 remains not accepted. Report: `analysis/123`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

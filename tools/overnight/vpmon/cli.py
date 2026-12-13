@@ -34,7 +34,8 @@ def _common(sp: argparse.ArgumentParser) -> None:
     sp.add_argument("--process-mode", choices=("vpnmand", "harness"), default="vpnmand",
                     help="process owner to observe: product vpnmand (default) or vpmtestctl harness")
     sp.add_argument("--harness-state", help="harness state file (required with --process-mode harness)")
-    sp.add_argument("--harness-pid", help="harness PID file (required with --process-mode harness)")
+    sp.add_argument("--harness-pid",
+                    help="ProcessManager PID file with the Xray child PID (required with harness mode)")
     sp.add_argument("--harness-lock", help="ProcessManager lock path (required with harness mode)")
     sp.add_argument("--harness-config", help="test configuration passed to the harness")
     sp.add_argument("--harness-runtime", help="harness runtime directory")

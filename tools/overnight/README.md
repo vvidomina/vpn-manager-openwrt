@@ -43,9 +43,9 @@ Two observation modes exist:
   the unchanged product path.
 - **`harness`.** The E-05 harness `vpmtestctl serve` owns the Xray child through
   the same `ProcessManager`. The product daemon does not report that child, so
-  the runner verifies it from independent evidence: state file, PID file,
-  `/proc` command line, parent, lock descriptor, configuration hash and
-  listener owner.
+  the runner verifies it from independent evidence: state file, ProcessManager
+  PID file (it contains the Xray child PID), `/proc` command line, parent,
+  lock descriptor, configuration hash and listener owner.
 
 The operator starts the harness manually before monitoring, for example:
 
@@ -60,9 +60,12 @@ The operator starts the harness manually before monitoring, for example:
     --state /tmp/vpm119/state.json
 ```
 
-The harness state uses `running:true` and the PID; its `state` field carries the
-core state (`DISABLED_BY_USER` in a test run), not a separate RUNNING label. The
-runner treats the `running` flag as authoritative and rejects terminal states.
+The harness state uses `running:true` and the Xray child PID; its `state` field
+carries the core state (`DISABLED_BY_USER` in a test run), not a separate RUNNING
+label. The runner treats the `running` flag as authoritative and rejects terminal
+states. `--pid` names the ProcessManager PID file, not the harness PID. Find the
+harness PID as the parent of that child, for example with `pidof vpmtestctl` or
+`/proc/<child>/status`.
 
 The runner verifies that:
 
@@ -84,13 +87,16 @@ stops or signals the harness, Xray or `vpnmand`.
 Create the local forward in WSL2 for the probes:
 
 ```sh
-ssh -N -L 127.0.0.1:1080:127.0.0.1:1080 root@192.168.1.1
+ssh -N -L 127.0.0.1:<port>:127.0.0.1:<port> root@192.168.1.1
 ```
 
-The product API remains read independently for subscriptions, servers, profiles,
-strategy and Observatory state. `vpnmanager.status.process.running=false` in
-harness mode is expected: `vpnmand` intentionally does not own the test child.
-Stop the harness through its normal `SIGTERM` handling after monitoring.
+Use the same free loopback port in the SOCKS inbound, the router listener, the
+local forward and `--socks`. The product API remains read independently for
+subscriptions, servers, profiles, strategy and Observatory state.
+`vpnmanager.status.process.running=false` in harness mode is expected: `vpnmand`
+intentionally does not own the test child. Stop the harness through its normal
+`SIGTERM` handling after monitoring. Send the signal to the `vpmtestctl` process,
+not to the PID in the ProcessManager PID file; that PID belongs to Xray.
 
 ## 4. Commands
 
@@ -127,7 +133,7 @@ Options (all commands accept the common ones):
 |---|---|---|
 | `--process-mode` | `vpnmand` | `vpnmand` (product) or `harness` (`vpmtestctl serve`) |
 | `--harness-state` | — | harness state file; required in harness mode |
-| `--harness-pid` | — | harness PID file; required in harness mode |
+| `--harness-pid` | — | ProcessManager PID file containing the Xray child PID; required in harness mode |
 | `--harness-lock` | — | ProcessManager lock path; required in harness mode |
 | `--harness-config` | — | test configuration passed to the harness |
 | `--harness-runtime` | — | harness runtime directory |
@@ -170,7 +176,8 @@ even with `--skip-preflight`; that flag cannot bypass ownership checks.
 13. In the morning press Ctrl+C once.
 14. The runner finishes the current operation, collects the final state and logs,
     sanitizes, scans and writes the package.
-15. Stop the harness through its normal signal handling. Do not kill Xray.
+15. Stop the harness through its normal signal handling: send `SIGTERM` to the
+    `vpmtestctl` parent, not to the Xray PID in the ProcessManager PID file.
 
 The runner never changes the strategy, selects a server, adds a subscription or
 modifies router configuration. A missing server switch under `random` is not a
