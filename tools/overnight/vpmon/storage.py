@@ -1,9 +1,10 @@
-"""Storage helpers for preserving test artifacts on the Windows host PC.
+"""Storage helpers for preserving test artifacts in the WSL2 execution environment.
 
-The runner executes inside WSL2. Windows drives are mounted under ``/mnt``.
-These helpers convert Windows paths, create a fresh timestamped directory per
-run, and fall back to a safe local location when the requested destination
-cannot be written.
+The runner executes inside WSL2. Windows drives may be mounted under ``/mnt``
+when an explicit Windows path is supplied. These helpers resolve and validate
+the requested destination, convert explicitly supplied Windows paths, and create
+a fresh timestamped directory per run. A storage failure is reported to the
+caller; no alternative directory is selected automatically.
 """
 
 from __future__ import annotations
@@ -78,9 +79,10 @@ def create_run_dir(base):
 
 
 def ensure_storage(base) -> tuple[Path, str | None]:
-    """Ensure *base* is writable; fall back to a safe local dir on failure.
+    """Ensure *base* is writable and return its resolved path.
 
-    Returns ``(resolved_path, error_message_or_None)``.
+    Returns ``(resolved_path, error_message_or_None)``. On failure the error
+    describes the requested destination; no fallback directory is used.
     """
     base_path = windows_to_wsl(base)
     try:

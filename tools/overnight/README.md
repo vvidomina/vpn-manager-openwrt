@@ -303,9 +303,9 @@ python3 tools/overnight/vpmon.py run --duration 3h \
 Each run creates a separate timestamped directory under the output base
 (default `~/VPN-Manager-Test-Results`, resolved from the current WSL2 user's home directory). Previous results are never
 overwritten or deleted. Artifacts are written incrementally, so an
-interruption preserves collected results. If the Windows destination cannot be
-written, the runner reports the storage failure and falls back to a safe local
-directory.
+interruption preserves collected results. If storage cannot be initialized for
+the requested directory, the runner reports the storage failure and stops before
+probes or the long-running test begin. It does not select another directory.
 
 Important limitation: the harness uses a static Xray configuration. Changes to
 servers, profiles, routing or subscriptions during the test do not
