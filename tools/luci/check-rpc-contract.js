@@ -179,6 +179,21 @@ async function main() {
 	assert.ok(!hasButton(listFailed.tree, 'Сохранить'),
 		'the autoupdate control must be unavailable while the stored state is unknown');
 
+	// 4a. Application errors arrive as {code, message} in a successful ubus
+	// reply, not as a rejected promise. They must not render an empty list.
+	const listEnvelope = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.list': () => ({
+			code: 'VM_ERR_STORAGE',
+			message: 'saved subscriptions cannot be read'
+		})
+	}));
+	assert.ok(listEnvelope.text.indexOf('Не удалось загрузить подписки') >= 0,
+		'an application error envelope must show an error');
+	assert.ok(listEnvelope.text.indexOf('VM_ERR_STORAGE') >= 0,
+		'the application error code must be preserved');
+	assert.ok(listEnvelope.text.indexOf('Подписок нет') < 0,
+		'an application error envelope must not render the empty state');
+
 	// 5. Autoupdate failure: explicit error, controls disabled.
 	const autoFailed = await renderView('subscriptions', subscriptionHandlers({
 		'vpnmanager.subscriptions.get_autoupdate': () => Promise.reject(
@@ -192,6 +207,39 @@ async function main() {
 		'the autoupdate checkbox must be disabled');
 	assert.strictEqual(findButton(autoFailed.tree, 'Сохранить').attrs.disabled, 'disabled',
 		'the autoupdate save button must be disabled');
+
+	// 5a. Autoupdate application error envelope disables the controls.
+	const autoEnvelope = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.get_autoupdate': () => ({
+			code: 'VM_ERR_STORAGE',
+			message: 'settings cannot be read'
+		})
+	}));
+	assert.ok(autoEnvelope.text.indexOf('Настройка автообновления недоступна') >= 0,
+		'an autoupdate error envelope must show an error');
+	assert.strictEqual(findButton(autoEnvelope.tree, 'Сохранить').attrs.disabled, 'disabled',
+		'the autoupdate save button must be disabled on an error envelope');
+
+	// 5b. A mutation error envelope must not be reported as success.
+	const addFailed = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.add': () => ({
+			code: 'VM_ERR_VALIDATION',
+			message: 'subscription is invalid'
+		})
+	}));
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.type === 'text')
+		.forEach((input) => { input.value = ''; });
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'Название')
+		.forEach((input) => { input.value = 'Main'; });
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'https://…')
+		.forEach((input) => { input.value = 'https://example.invalid/sub'; });
+	findButton(addFailed.tree, 'Добавить').attrs.click();
+	await tick();
+	assert.ok(addFailed.notifications.some((n) => n.kind === 'danger' &&
+		n.text.indexOf('VM_ERR_VALIDATION') >= 0),
+		'a mutation error envelope must show an error');
+	assert.ok(!addFailed.notifications.some((n) => n.kind === 'info'),
+		'a mutation error envelope must not show a success notification');
 
 	// 6. Several servers on the subscriptions page.
 	const withServers = await renderView('subscriptions', subscriptionHandlers({
@@ -250,6 +298,18 @@ async function main() {
 	assert.ok(hasButton(noProfiles.tree, 'Сохранить'),
 		'creating the first profile must stay possible');
 
+	// 10a. Profiles list application error envelope: no data, no editing.
+	const profilesEnvelope = await renderView('profiles', profilesHandlers({
+		'vpnmanager.profiles.list': () => ({
+			code: 'VM_ERR_STORAGE',
+			message: 'profiles cannot be read'
+		})
+	}));
+	assert.ok(profilesEnvelope.text.indexOf('Не удалось загрузить профили и назначения') >= 0,
+		'a profiles error envelope must show an error');
+	assert.ok(!hasButton(profilesEnvelope.tree, 'Сохранить'),
+		'profile editing must be disabled on an error envelope');
+
 	// 11. Profiles list failure: no data and no editing.
 	const profilesFailed = await renderView('profiles', profilesHandlers({
 		'vpnmanager.profiles.list': () => Promise.reject(
@@ -293,6 +353,30 @@ async function main() {
 	assert.strictEqual(findButton(overviewNoServers.tree, 'Сохранить выбор').attrs.disabled,
 		'disabled', 'the selection save button must be disabled without servers');
 
+	// 14a. Overview: a server-list error envelope disables the controls.
+	const overviewEnvelope = await renderView('overview', overviewHandlers({
+		'vpnmanager.servers.list': () => ({
+			code: 'VM_ERR_STORAGE',
+			message: 'servers cannot be read'
+		})
+	}));
+	assert.ok(overviewEnvelope.text.indexOf('Список серверов недоступен') >= 0,
+		'a server-list error envelope must be reported');
+	assert.strictEqual(findButton(overviewEnvelope.tree, 'Сохранить выбор').attrs.disabled,
+		'disabled', 'the selection save button must be disabled on an error envelope');
+
+	// 14b. Overview: a status error envelope is an explicit error.
+	const overviewStatusEnvelope = await renderView('overview', overviewHandlers({
+		'vpnmanager.status': () => ({
+			code: 'VM_ERR_INTERNAL',
+			message: 'state is unavailable'
+		})
+	}));
+	assert.ok(overviewStatusEnvelope.text.indexOf('Состояние VPN Manager недоступно') >= 0,
+		'a status error envelope must be reported');
+	assert.ok(overviewStatusEnvelope.text.indexOf('VM_ERR_INTERNAL') >= 0,
+		'the application error code must be preserved');
+
 	// 15. Overview: a failed strategy read disables the selection controls.
 	const overviewNoStrategy = await renderView('overview', overviewHandlers({
 		'vpnmanager.servers.get_strategy': () => Promise.reject(
@@ -313,6 +397,18 @@ async function main() {
 		'a failed status must not claim that Xray is stopped');
 	assert.ok(!hasButton(overviewNoStatus.tree, 'Запустить Xray'),
 		'a failed status must not leave engine controls available');
+
+	// 16a. Server detail: an application error envelope is not "not found".
+	const detailEnvelope = await renderView('server', {
+		'vpnmanager.servers.get': () => ({
+			code: 'VM_ERR_NOT_FOUND',
+			message: 'unknown server'
+		})
+	}, { env: { requestpath: ['admin', 'services', 'vpnmanager', 'server', 'srv_1'] } });
+	assert.ok(detailEnvelope.text.indexOf('Не удалось загрузить сервер') >= 0,
+		'a server error envelope must show an error');
+	assert.ok(detailEnvelope.text.indexOf('Сервер не найден.') < 0,
+		'a server error envelope must not be presented as not found');
 
 	// 17-20. Server detail: four distinct states.
 	const env = { requestpath: ['admin', 'services', 'vpnmanager', 'server', 'srv_1'] };

@@ -72,16 +72,47 @@ var callSetAuto = rpc.declare({
 function errorText(err) {
 	if (!err)
 		return _('Неизвестная ошибка');
-	return err.message || err.toString();
+	var text = err.message || err.toString();
+	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	if (err.code && text.indexOf(err.code) < 0)
+		text = err.code + ': ' + text;
+	return text;
 }
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
 }
 
+/*
+ * The daemon reports an application error as a successful ubus reply whose
+ * payload is {code, message} (analysis/12 §1). LuCI does not reject such a
+ * reply, so every consumer must inspect the envelope itself; a failed read is
+ * never a valid empty value.
+ */
+function rpcFailure(value) {
+	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
+		var err = new Error(value.message || value.code);
+		err.code = value.code;
+		return err;
+	}
+	return null;
+}
+
+function checked(promise) {
+	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			throw err;
+		return value;
+	});
+}
+
 /* Keep a failed RPC result as a failure; never substitute a valid default. */
 function settle(promise) {
 	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			return { ok: false, error: err };
 		return { ok: true, data: value };
 	}, function(err) {
 		return { ok: false, error: err };
@@ -99,6 +130,11 @@ function pollOperation(opId, done) {
 
 	function step() {
 		callOpStatus(opId).then(function(st) {
+			var opError = rpcFailure(st);
+			if (opError) {
+				done(opError);
+				return;
+			}
 			if (st && st.state === 'running') {
 				tries++;
 				if (tries > MAX_TRIES) {
@@ -182,7 +218,7 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL или файл.')), 'warning');
 				return;
 			}
-			callAdd(url, file, name, restrictedInput.checked).then(function(res) {
+			checked(callAdd(url, file, name, restrictedInput.checked)).then(function(res) {
 				reportArea.replaceChildren(reportBox(res.report || {}));
 				ui.addNotification(null, E('p', {}, _('Подписка добавлена.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 800);
@@ -194,7 +230,7 @@ return view.extend({
 				return;
 			updating = true;
 			reportArea.replaceChildren(E('p', {}, _('Обновление подписки…')));
-			callUpdate(id).then(function(res) {
+			checked(callUpdate(id)).then(function(res) {
 				if (!res || !res.op_id) {
 					updating = false;
 					notifyError(new Error(_('Операция обновления не создана.')));
@@ -207,7 +243,7 @@ return view.extend({
 						notifyError(err);
 						return;
 					}
-					callReport(id).then(function(report) {
+					checked(callReport(id)).then(function(report) {
 						updating = false;
 						reportArea.replaceChildren(reportBox(report || {}));
 						ui.addNotification(null, E('p', {}, _('Подписка обновлена.')), 'info');
@@ -226,20 +262,20 @@ return view.extend({
 		function removeSubscription(id, name) {
 			if (!window.confirm(_('Удалить подписку «%s» и её серверы?').format(name)))
 				return;
-			callRemove(id, true).then(function() {
+			checked(callRemove(id, true)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Подписка удалена.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
 		}
 
 		function showReport(id) {
-			callReport(id).then(function(res) {
+			checked(callReport(id)).then(function(res) {
 				reportArea.replaceChildren(reportBox(res || {}));
 			}).catch(notifyError);
 		}
 
 		function showServers(id) {
-			callServers(id).then(function(res) {
+			checked(callServers(id)).then(function(res) {
 				var items = (res && res.items) || [];
 				if (!items.length) {
 					serversArea.replaceChildren(E('p', {}, _('Серверы не найдены.')));
@@ -297,7 +333,7 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, _('Настройка автообновления недоступна.')), 'warning');
 				return;
 			}
-			callSetAuto(autoCheckbox.checked, parseInt(intervalSelect.value, 10)).then(function() {
+			checked(callSetAuto(autoCheckbox.checked, parseInt(intervalSelect.value, 10))).then(function() {
 				ui.addNotification(null, E('p', {}, _('Настройка сохранена.')), 'info');
 			}).catch(notifyError);
 		}

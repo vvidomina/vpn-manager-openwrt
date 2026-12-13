@@ -69,16 +69,48 @@ function row(label, value) {
 }
 
 function errorText(err) {
-	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
+	if (!err)
+		return _('Неизвестная ошибка');
+	var text = err.message || err.toString();
+	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	if (err.code && text.indexOf(err.code) < 0)
+		text = err.code + ': ' + text;
+	return text;
 }
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
 }
 
+/*
+ * The daemon reports an application error as a successful ubus reply whose
+ * payload is {code, message} (analysis/12 §1). LuCI does not reject such a
+ * reply, so every consumer must inspect the envelope itself.
+ */
+function rpcFailure(value) {
+	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
+		var err = new Error(value.message || value.code);
+		err.code = value.code;
+		return err;
+	}
+	return null;
+}
+
+function checked(promise) {
+	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			throw err;
+		return value;
+	});
+}
+
 /* Keep a failed RPC result as a failure; never substitute a valid default. */
 function settle(promise) {
 	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			return { ok: false, error: err };
 		return { ok: true, data: value };
 	}, function(err) {
 		return { ok: false, error: err };
@@ -90,6 +122,11 @@ function pollOperation(opId, done) {
 
 	function step() {
 		callOpStatus(opId).then(function(st) {
+			var opError = rpcFailure(st);
+			if (opError) {
+				done(opError);
+				return;
+			}
 			if (st && st.state === 'running') {
 				if (++tries > 120) {
 					done(new Error(_('Превышено время ожидания операции.')));
@@ -230,12 +267,12 @@ return view.extend({
 				return;
 			}
 			var override = overrideSelect.value;
-			callSetStrategy(strategySelect.value).then(function(res) {
+			checked(callSetStrategy(strategySelect.value)).then(function(res) {
 				return res && res.op_id ? new Promise(function(resolve, reject) {
 					pollOperation(res.op_id, function(err) { err ? reject(err) : resolve(); });
 				}) : null;
 			}).then(function() {
-				return callSetOverride(override);
+				return checked(callSetOverride(override));
 			}).then(function(res) {
 				if (res && res.op_id) {
 					return new Promise(function(resolve, reject) {
@@ -251,7 +288,7 @@ return view.extend({
 
 		function engineAction(action) {
 			var call = action === 'enable' ? callEnable() : callDisable();
-			call.then(function(res) {
+			checked(call).then(function(res) {
 				if (!res || !res.op_id) {
 					notifyError(new Error(_('Операция не создана.')));
 					return;

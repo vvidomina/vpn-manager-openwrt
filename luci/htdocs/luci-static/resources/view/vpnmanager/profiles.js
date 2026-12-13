@@ -51,11 +51,40 @@ var callStatus = rpc.declare({
 });
 
 function errorText(err) {
-	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
+	if (!err)
+		return _('Неизвестная ошибка');
+	var text = err.message || err.toString();
+	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	if (err.code && text.indexOf(err.code) < 0)
+		text = err.code + ': ' + text;
+	return text;
 }
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+/*
+ * The daemon reports an application error as a successful ubus reply whose
+ * payload is {code, message} (analysis/12 §1). LuCI does not reject such a
+ * reply, so every consumer must inspect the envelope itself.
+ */
+function rpcFailure(value) {
+	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
+		var err = new Error(value.message || value.code);
+		err.code = value.code;
+		return err;
+	}
+	return null;
+}
+
+function checked(promise) {
+	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			throw err;
+		return value;
+	});
 }
 
 /*
@@ -65,6 +94,9 @@ function notifyError(err) {
  */
 function settle(promise) {
 	return promise.then(function(value) {
+		var err = rpcFailure(value);
+		if (err)
+			return { ok: false, error: err };
 		return { ok: true, data: value };
 	}, function(err) {
 		return { ok: false, error: err };
@@ -211,7 +243,7 @@ return view.extend({
 				notifyError(err);
 				return;
 			}
-			callSave(profile, editing ? editing.revision : 0).then(function() {
+			checked(callSave(profile, editing ? editing.revision : 0)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Профиль сохранён.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
@@ -220,7 +252,7 @@ return view.extend({
 		function remove(profile) {
 			if (!window.confirm(_('Удалить профиль «%s»?').format(profile.name)))
 				return;
-			callRemove(profile.id, true).then(function() {
+			checked(callRemove(profile.id, true)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Профиль удалён.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
@@ -245,7 +277,7 @@ return view.extend({
 				ui.addNotification(null, E('p', {}, _('Выберите профиль.')), 'warning');
 				return;
 			}
-			callAssign(server.id, select.value).then(function() {
+			checked(callAssign(server.id, select.value)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Назначение сохранено. Оно начнёт действовать после явного запуска.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);

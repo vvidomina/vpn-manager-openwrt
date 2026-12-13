@@ -25,7 +25,26 @@ function row(label, value) {
 }
 
 function errorText(err) {
-	return err && (err.message || err.toString()) || _('Неизвестная ошибка');
+	if (!err)
+		return _('Неизвестная ошибка');
+	var text = err.message || err.toString();
+	/* Keep the stable VM_ERR_* code visible next to the human message. */
+	if (err.code && text.indexOf(err.code) < 0)
+		text = err.code + ': ' + text;
+	return text;
+}
+
+/*
+ * The daemon reports an application error as a successful ubus reply whose
+ * payload is {code, message} (analysis/12 §1); LuCI does not reject it.
+ */
+function rpcFailure(value) {
+	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
+		var err = new Error(value.message || value.code);
+		err.code = value.code;
+		return err;
+	}
+	return null;
 }
 
 return view.extend({
@@ -35,6 +54,9 @@ return view.extend({
 		if (!id)
 			return Promise.resolve({ ok: false, missing_id: true });
 		return callGet(id).then(function(value) {
+			var err = rpcFailure(value);
+			if (err)
+				return { ok: false, error: err };
 			return { ok: true, data: value };
 		}, function(err) {
 			return { ok: false, error: err };
