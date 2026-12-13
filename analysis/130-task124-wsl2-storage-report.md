@@ -60,7 +60,8 @@ Changes:
 
 ## 7. Commit hash and push status
 
-- Commit and push status recorded after the commit and push step.
+- Commit hash: `2ef932ceb524c6e48b262254ae967976a6f9db46`
+- Push status: pushed to `origin/work` by normal fast-forward after verification.
 
 ## 8. Remaining limitations
 
