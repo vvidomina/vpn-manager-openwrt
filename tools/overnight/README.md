@@ -117,22 +117,62 @@ balancing, or subscription updates.
 ### 3a.2 Obtain the applied configuration
 
 The product path that produces the applied bytes is `vpnmanager.enable`.
-Run it once for the selected server and profile, then disable it:
+`enable` returns an `op_id` immediately. Poll `vpnmanager.operation status`
+until the operation reaches `completed` or `failed`. On failure, abort
+preparation and do not start the harness.
 
 ```sh
 # On the router, through an authenticated ubus session:
-ubus call vpnmanager enable '{"server_id":"<server-id>","profile_id":"<profile-id>"}'
-ubus call vpnmanager disable
+ENABLE_OP=$(ubus call vpnmanager enable \
+    '{"server_id":"<server-id>","profile_id":"<profile-id>"}' | \
+    sed -n 's/.*"op_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+while :; do
+    STATE=$(ubus call vpnmanager.operation status \
+        "{\"op_id\":\"$ENABLE_OP\"}" | \
+        sed -n 's/.*"state"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$STATE" in
+        completed) break ;;
+        failed) echo "enable failed: $ENABLE_OP"; exit 1 ;;
+    esac
+    sleep 1
+done
 ```
 
-The persistent generated file is `/etc/vpnmanager/xray/config.json`. Copy it to
-the temporary test configuration:
+After successful enable, verify and copy the generated file:
 
 ```sh
+test -f /etc/vpnmanager/xray/config.json
 mkdir -p /tmp/vpm-overnight
 cp /etc/vpnmanager/xray/config.json /tmp/vpm-overnight/test-config.json
 chmod 600 /tmp/vpm-overnight/test-config.json
+test -f /tmp/vpm-overnight/test-config.json
 ```
+
+Then disable and wait for completion:
+
+```sh
+DISABLE_OP=$(ubus call vpnmanager disable | \
+    sed -n 's/.*"op_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+while :; do
+    STATE=$(ubus call vpnmanager.operation status \
+        "{\"op_id\":\"$DISABLE_OP\"}" | \
+        sed -n 's/.*"state"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p')
+    case "$STATE" in
+        completed) break ;;
+        failed) echo "disable failed: $DISABLE_OP"; exit 1 ;;
+    esac
+    sleep 1
+done
+```
+
+Verify that Xray is stopped before starting `vpmtestctl serve`:
+
+```sh
+ubus call vpnmanager status | grep -q '"running": false'
+```
+
+If disable fails or Xray remains running, stop and report the blocker. Do not
+start the harness.
 
 ### 3a.3 Create the test configuration
 
