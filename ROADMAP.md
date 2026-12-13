@@ -87,13 +87,32 @@ The historical baseline of this roadmap is `main` `77f72d8`; the latest accepted
 
 ### 3.1. Work-unit discipline
 
-- Every implementation task starts in a new branch from the latest `main`.
-- One task should deliver one coherent, testable increment. Avoid combining independent subsystems.
-- All code, tests, and directly relevant documentation changes belong in that task branch.
-- ChatGPT independently audits the actual diff, code, tests, security implications, regressions, and requirement traceability. An agent report is evidence to inspect, not proof of correctness.
-- The owner explicitly accepts the task before it is merged into `main`. Only after the merge is confirmed is the task branch deleted.
-- No task may silently change an approved decision or expand scope. Raise a concrete decision request first.
-- The owner retains control of router test windows and all changes to the target device.
+- `main` is the only permanent branch and contains accepted changes only. `work`
+  is the only active task branch: exactly one task may be active at a time, and
+  no new task starts while the previous one is unaccepted or unresolved.
+- Every implementation task reuses the single `work` branch. Before starting a
+  task, run the Git preflight and synchronize `work` with the latest
+  `origin/main`; do not create a parallel task branch.
+- One task should deliver one coherent, testable increment. Avoid combining
+  independent subsystems.
+- All code, tests, and directly relevant documentation changes belong in `work`.
+- The independent audit reviews the actual diff, code, tests, security
+  implications, regressions, and requirement traceability. An agent report is
+  evidence to inspect, not proof of correctness.
+- The owner explicitly accepts the task before it is merged into `main`.
+  Merging requires a successful audit and the owner's explicit acceptance;
+  passing review alone does not authorize a merge.
+- Merge with history preserved (`--no-ff`), push `main`, and verify that local
+  `main` equals `origin/main`. After a successful merge, align `work` with the
+  updated `main` by fast-forward only.
+- Deleting or recreating `work`, removing worktrees, or any other destructive
+  cleanup requires separate explicit owner authorization. If `work` cannot be
+  fast-forwarded safely or its state is ambiguous, stop and ask the owner;
+  never reset, force-update, overwrite, or delete `work` automatically.
+- No task may silently change an approved decision or expand scope. Raise a
+  concrete decision request first.
+- The owner retains control of router test windows and all changes to the
+  target device.
 
 ### 3.2. Evidence levels
 
