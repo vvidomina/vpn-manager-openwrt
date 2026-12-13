@@ -5,13 +5,13 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-13 (Task 120 Task 118 LuCI findings fixed and Test Build rebuilt) |
+| Date of this revision | 2026-12-13 (Task 121 corrected Test Build installed and validated on the AX3000T) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
-| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work, the Task 113–115 audits, the Task 116 overnight runner, the Task 117 removal and LuCI RPC fix, the Task 118 installation and browser validation and the Task 120 LuCI fixes; `main` is not changed by them |
-| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle. Task 115 added the inventory regression test, preserved the autostart state on APK upgrade and replaced the ineffective `CONFLICTS` metadata with the apk-native `!xray-core` dependency, verified with SDK 25.12.6. The Test Build decision is READY FOR INSTALLED-ROUTER VALIDATION; the release APK decision is READY FOR RELEASE SDK VALIDATION. Task 116 added the WSL2 overnight integration-test runner (`tools/overnight/`, 77 host tests) and installed the current Test Build on the AX3000T with the authorized checks passing; the overnight real-server run is PENDING OWNER RUN and blocked by the missing test-only inbound (116-M1). Task 117 removed the installed Test Build and all VPN Manager data from the AX3000T, fixed the complete LuCI RPC response-contract defect in all four affected views and added the regression test that fails against the previous views; the corrected Test Build is built but not installed. Task 118 installed that build on the AX3000T, fixed the BusyBox `sort -o` installer defect (390 lifecycle checks), verified the procd lifecycle, all four views in an authenticated browser, the empty states and RPC error handling; one Major defect (`/server` without an ID is sent as ID `server`) and two Minor UI defects. Task 120 fixed all three findings, added regression tests that fail against the Task 118 views, and built the new Test Build `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files, `build_sha256` `ef3f9960…`); it is host-tested but not installed. The AX3000T still runs `20261213T050223Z-ef2b70c` with the service stopped. Not merged to `main`. |
+| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work, the Task 113–115 audits, the Task 116 overnight runner, the Task 117 removal and LuCI RPC fix, the Task 118 installation and browser validation, the Task 120 LuCI fixes and the Task 121 installation and browser validation; `main` is not changed by them |
+| Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle. Task 115 added the inventory regression test, preserved the autostart state on APK upgrade and replaced the ineffective `CONFLICTS` metadata with the apk-native `!xray-core` dependency, verified with SDK 25.12.6. The Test Build decision is READY FOR INSTALLED-ROUTER VALIDATION; the release APK decision is READY FOR RELEASE SDK VALIDATION. Task 116 added the WSL2 overnight integration-test runner (`tools/overnight/`, 77 host tests) and installed the current Test Build on the AX3000T with the authorized checks passing; the overnight real-server run is PENDING OWNER RUN and blocked by the missing test-only inbound (116-M1). Task 117 removed the installed Test Build and all VPN Manager data from the AX3000T, fixed the complete LuCI RPC response-contract defect in all four affected views and added the regression test that fails against the previous views; the corrected Test Build is built but not installed. Task 118 installed that build on the AX3000T, fixed the BusyBox `sort -o` installer defect (390 lifecycle checks), verified the procd lifecycle, all four views in an authenticated browser, the empty states and RPC error handling; one Major defect (`/server` without an ID is sent as ID `server`) and two Minor UI defects. Task 120 fixed all three findings, added regression tests that fail against the Task 118 views, and built the new Test Build `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files, `build_sha256` `ef3f9960…`); it is host-tested. Task 121 installed that build on the AX3000T, preserved the application data, verified the procd lifecycle, authenticated RPC and all four pages in a real Chromium session, including the missing-ID routes and the daemon-unavailable state; no Critical, Major or Minor defect was found. The service is stopped and the build remains installed. Not merged to `main`. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
 Task 104 Phase 3 started from `main` at
@@ -157,6 +157,19 @@ state.
   `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files, `build_sha256`
   `ef3f9960…`) is built and host-tested but not installed. The router was not
   touched. Report: `analysis/120`.
+- **Corrected Test Build installed and validated (Task 121, `work`).** Test Build
+  `20261213T055101Z-4f97c67` is installed on the AX3000T with 12 verified files
+  and `build_sha256` `ef3f9960…`. The previous build was removed with the normal
+  data-preserving removal path; `settings.json` and `profiles.json` are
+  unchanged. `vpnmand` starts under procd with 13 ubus objects, Xray stays
+  stopped, no listener or route is created and autostart stays disabled. All
+  four pages were loaded in a real authenticated Chromium with the real LuCI
+  mount: no JavaScript errors, no literal `null`/`undefined`, no stack traces.
+  `/server` and `/server/` show the missing-ID state without `servers.get`;
+  `/server/srv_missing` sends the ID unchanged and shows `VM_ERR_NOT_FOUND`. A
+  controlled daemon stop produced the expected concise RPC-unavailable message
+  and a restart restored the page. No Critical, Major or Minor defect was found.
+  Service stopped; Test Build installed; data unchanged. Report: `analysis/121`.
 - **Overnight integration-test runner (Task 116, `work`).** `tools/overnight/`
   observes the installed application through ten read-only ubus methods, probes
   real HTTPS through a loopback SOCKS5h endpoint, records sanitized subscription
@@ -249,6 +262,7 @@ than restating its values.
 | Test Build removal and LuCI RPC contract fix (Task 117) | `117-luci-rpc-contract-and-test-build-removal-report.md` | Complete AX3000T removal evidence, exact OpenWrt 25.12.6 `expect` semantics, the four affected views, error-versus-empty behaviour, regression tests and the corrected Test Build identity |
 | Corrected Test Build installation and LuCI validation (Task 118) | `118-test-build-install-and-luci-validation-report.md` | Installation of `20261213T050223Z-ef2b70c`, BusyBox `sort -o` installer fix, procd lifecycle, authenticated browser checks of all four views, empty and error states, final router state and the three UI findings |
 | Task 118 LuCI findings fixed and Test Build rebuilt (Task 120) | `120-luci-findings-fix-report.md` | Route parsing, null-child filtering, error-text sanitising, regression tests, the new Test Build identity and the audit |
+| Corrected Test Build installed and validated (Task 121) | `121-test-build-luci-validation-report.md` | Installation with data preservation, procd and RPC checks, authenticated Chromium validation of all four pages, route states, daemon-unavailable state and final router state |
 | Phase 4 target integration evidence (Tasks 109, 111, 112) | `109-phase4-tmp-integration-preflight-report.md` | Isolated `/tmp` runtime run, Xray compatibility matrix, two Major fixes in `work`, post-reboot storage and residual-state audit |
 | E-05 C-1 audit reconciliation | `95-e05-audit-reconciliation.md` | Respawn evidence status, rollback-tool compatibility fix, Russian log-message follow-up |
 | E-05 target preflight and artifact readiness | `88-e05-target-preflight.md`, `89-e05-artifact-readiness.md` | Read-only preflight and frozen-bundle readiness; evidence only, no installation |
@@ -335,7 +349,8 @@ normative force.
 | 116 | Implementation and verification report | `current` | Task 116 overnight runner, host tests, AX3000T installation evidence and the open test-inbound decision |
 | 117 | Implementation and verification report | `current` | Task 117 Test Build and data removal on the AX3000T, complete LuCI RPC contract fix, regression coverage and the corrected Test Build identity; host-side UI verification only |
 | 118 | Implementation and verification report | `current` | Task 118 installation of the corrected Test Build, procd lifecycle, authenticated browser checks of all four views, empty and error states, final router state and the three UI findings (all fixed in Task 120) |
-| 120 | Implementation and verification report | `current` | Task 120 fixes for 118-M1/m1/m2, regression tests, the new Test Build `20261213T055101Z-4f97c67` and the audit; host-side only, not installed |
+| 120 | Implementation and verification report | `current` | Task 120 fixes for 118-M1/m1/m2, regression tests, the new Test Build `20261213T055101Z-4f97c67` and the audit; host-side only |
+| 121 | Implementation and verification report | `current` | Task 121 installation of `20261213T055101Z-4f97c67`, data preservation, procd and RPC checks, authenticated Chromium validation of all four pages and the final router state |
 
 ## 4. Where the constraints are defined
 

@@ -200,6 +200,11 @@ The new Test Build is **READY FOR A SEPARATELY AUTHORIZED AX3000T
 INSTALLATION**. That installation must repeat the Task 118 checks, including the
 server route states and the absence of `null` text, in an authenticated browser.
 
+**Task 121 update:** the build was installed and validated on the AX3000T in an
+authenticated Chromium session. All three findings are `verified on target
+router`; the service is stopped and the build remains installed. See
+`analysis/121`.
+
 ## 9. Git
 
 - Base: `db524242e2ebd44ec1e31b8c092a1e363b53c5c0`.

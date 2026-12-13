@@ -343,6 +343,22 @@ new Test Build `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files,
 `build_sha256` `ef3f9960…`) is built and host-tested but not installed. The
 AX3000T and its installed build were not touched. Report: `analysis/120`.
 
+**Status change, 2026-12-13 (Task 121):** the Task 120 Test Build
+`20261213T055101Z-4f97c67` is installed on the AX3000T. The previous build was
+removed with the documented normal removal path, which preserved
+`/etc/vpnmanager`; the data hashes are unchanged. The installed manifest names
+12 files with `build_sha256` `ef3f9960…`, and every file hash and mode matches.
+`vpnmand` starts under procd, registers 13 ubus objects and serves authenticated
+RPC calls; Xray stays stopped, no listener or route is created, and autostart
+stays disabled. All four pages were loaded in a real authenticated Chromium with
+the real LuCI mount: no JavaScript errors, no literal `null`/`undefined`, no
+stack traces. `/server` and `/server/` show the missing-ID state without
+`servers.get`; `/server/srv_missing` sends the ID unchanged and shows
+`VM_ERR_NOT_FOUND`. A controlled daemon stop produced the expected concise
+RPC-unavailable message, and a restart restored the status page. No Critical,
+Major or Minor defect was found. The service is stopped, the Test Build remains
+installed and no application data was added. Report: `analysis/121`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.
