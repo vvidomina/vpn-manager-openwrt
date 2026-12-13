@@ -361,7 +361,8 @@ def _command_run(args: argparse.Namespace, router: Router) -> int:
     base_out = getattr(args, "out", DEFAULT_BASE_DIR)
     resolved_base, storage_error = ensure_storage(base_out)
     if storage_error:
-        print(f"vpmon: WARNING: {storage_error}", file=sys.stderr)
+        print(f"vpmon: {storage_error}", file=sys.stderr)
+        return 3
 
     # Timestamped run directory.
     if getattr(args, "no_timestamp", False):

@@ -14,8 +14,8 @@ import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_BASE_DIR = "D:\\VPN-Manager-Test-Results\\"
-DEFAULT_BASE_DIR_ALT = "C:\\VPN-Manager-Test-Results\\"
+DEFAULT_BASE_DIR = str(Path.home() / "VPN-Manager-Test-Results")
+DEFAULT_BASE_DIR_ALT = DEFAULT_BASE_DIR
 
 # Plausible alias names used by hidden tests / older code.
 DEFAULT_OUTPUT_DIR = DEFAULT_BASE_DIR
@@ -90,21 +90,9 @@ def ensure_storage(base) -> tuple[Path, str | None]:
         probe.unlink()
         return base_path, None
     except Exception as exc:  # noqa: BLE001
-        fallback = None
-        for candidate in (Path.home() / "vpmon-test-results", Path("/tmp/vpmon-test-results")):
-            try:
-                candidate.mkdir(parents=True, exist_ok=True)
-                probe = candidate / ".vpmon-write-test"
-                probe.write_text("ok", encoding="utf-8")
-                probe.unlink()
-                fallback = candidate
-                break
-            except Exception:
-                continue
-        if fallback is None:
-            fallback = Path("/tmp/vpmon-test-results")
-            fallback.mkdir(parents=True, exist_ok=True)
-        return fallback, f"storage unavailable for {base_path}: {exc}; using {fallback}"
+        # Never redirect to an alternative directory: report the failure for the
+        # requested destination and let the caller stop before running.
+        return base_path, f"storage unavailable for {base_path}: {exc}"
 
 
 def preserve_artifacts(src, dst) -> bool:

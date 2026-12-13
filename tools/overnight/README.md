@@ -301,7 +301,7 @@ python3 tools/overnight/vpmon.py run --duration 3h \
 ```
 
 Each run creates a separate timestamped directory under the output base
-(default `D:\VPN-Manager-Test-Results\`). Previous results are never
+(default `~/VPN-Manager-Test-Results`, resolved from the current WSL2 user's home directory). Previous results are never
 overwritten or deleted. Artifacts are written incrementally, so an
 interruption preserves collected results. If the Windows destination cannot be
 written, the runner reports the storage failure and falls back to a safe local
@@ -338,7 +338,7 @@ python3 tools/overnight/vpmon.py run \
     --duration 10h \
     --ssh-target ax3000t \
     --socks 127.0.0.1:10808 \
-    --out 'D:\\VPN-Manager-Test-Results' \
+    --out "$HOME/VPN-Manager-Test-Results" \
     --yes
 ```
 

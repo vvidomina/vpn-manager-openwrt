@@ -512,6 +512,13 @@ class PublicCliPathTests(unittest.TestCase):
             self.assertEqual(code, 3)
             self.assertEqual(marker.read_text(encoding="utf-8"), "keep")
 
+    def test_storage_failure_returns_before_probes(self):
+        router = FakeHarnessRouter()
+        argv = ["run", "--process-mode", "vpnmand", "--out", "/proc/cannot/create/here",
+                "--skip-preflight", "--yes"]
+        code = self._run_main(argv, router)
+        self.assertEqual(code, 3)
+
 
 if __name__ == "__main__":
     unittest.main()

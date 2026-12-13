@@ -19,7 +19,10 @@ class StorageTests(unittest.TestCase):
         self.assertEqual(str(windows_to_wsl("/tmp/x")), "/tmp/x")
 
     def test_default_base_dir(self):
-        self.assertTrue(DEFAULT_BASE_DIR.startswith("D:\\"))
+        from pathlib import Path
+        self.assertEqual(DEFAULT_BASE_DIR, str(Path.home() / "VPN-Manager-Test-Results"))
+        self.assertNotIn("/mnt/", DEFAULT_BASE_DIR)
+        self.assertNotIn("D:\\", DEFAULT_BASE_DIR)
 
     def test_create_timestamped_dir_separate(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -70,12 +73,12 @@ class StorageTests(unittest.TestCase):
             self.assertIsNone(err)
             self.assertTrue(resolved.is_dir())
 
-    def test_ensure_storage_failure_fallback(self):
-        # Point at an unwritable path; fallback should be used and error reported.
+    def test_ensure_storage_failure_no_fallback(self):
+        # Point at an unwritable path; no fallback directory is used.
         bad = "/proc/cannot/create/here"
         resolved, err = ensure_storage(bad)
         self.assertIsNotNone(err)
-        self.assertTrue(resolved.is_dir())
+        self.assertFalse(resolved.exists())
 
 
 if __name__ == "__main__":
