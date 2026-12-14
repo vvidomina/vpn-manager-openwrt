@@ -1098,9 +1098,10 @@ func validateServer(s Server) error {
 // canonicalKey is the normalized connection configuration used only for the
 // exact manual-override comparison inside one update (document 13 section
 // 3.1). Display name, order, timestamps and subscription are deliberately
-// excluded. Secret-bearing configuration values are included so a credential
-// or other secret change is detected; values are hashed only for identity and
-// are not logged.
+// excluded. Credentials (UUID, Trojan password and Hysteria2 auth) are
+// deliberately excluded so changing an access key does not make a server look
+// absent. Non-secret connection fields, including XHTTP extra, are included.
+// Values are hashed only for identity and are not logged.
 func canonicalKey(s Server) string {
 	parts := []string{
 		s.Protocol,
@@ -1264,37 +1265,37 @@ type xhttpXmuxConfig struct {
 }
 
 type xhttpExtraConfig struct {
-	Host                 string            `json:"host"`
-	Path                 string            `json:"path"`
-	Mode                 string            `json:"mode"`
-	Headers              map[string]string `json:"headers"`
-	XPaddingBytes        int32Range        `json:"xPaddingBytes"`
-	XPaddingObfsMode     bool              `json:"xPaddingObfsMode"`
-	XPaddingKey          string            `json:"xPaddingKey"`
-	XPaddingHeader       string            `json:"xPaddingHeader"`
-	XPaddingPlacement    string            `json:"xPaddingPlacement"`
-	XPaddingMethod       string            `json:"xPaddingMethod"`
-	UplinkHTTPMethod     string            `json:"uplinkHTTPMethod"`
-	SessionIDPlacement   string            `json:"sessionIDPlacement"`
-	SessionIDKey         string            `json:"sessionIDKey"`
-	SessionIDTable       string            `json:"sessionIDTable"`
-	SessionIDLength      int32Range        `json:"sessionIDLength"`
-	SeqPlacement         string            `json:"seqPlacement"`
-	SeqKey               string            `json:"seqKey"`
-	UplinkDataPlacement  string            `json:"uplinkDataPlacement"`
-	UplinkDataKey        string            `json:"uplinkDataKey"`
-	UplinkChunkSize      int32Range        `json:"uplinkChunkSize"`
-	NoGRPCHeader         bool              `json:"noGRPCHeader"`
-	NoSSEHeader          bool              `json:"noSSEHeader"`
-	ScMaxEachPostBytes   int32Range        `json:"scMaxEachPostBytes"`
-	ScMinPostsIntervalMs int32Range        `json:"scMinPostsIntervalMs"`
-	ScMaxBufferedPosts   int64             `json:"scMaxBufferedPosts"`
-	ScStreamUpServerSecs int32Range        `json:"scStreamUpServerSecs"`
-	ServerMaxHeaderBytes int32             `json:"serverMaxHeaderBytes"`
-	Xmux                 xhttpXmuxConfig   `json:"xmux"`
-	DownloadSettings     json.RawMessage   `json:"downloadSettings"`
-	H2Params             json.RawMessage   `json:"h2Params"`
-	Extra                json.RawMessage   `json:"extra"`
+	Host                 string             `json:"host"`
+	Path                 string             `json:"path"`
+	Mode                 string             `json:"mode"`
+	Headers              map[string]string  `json:"headers"`
+	XPaddingBytes        int32Range         `json:"xPaddingBytes"`
+	XPaddingObfsMode     bool               `json:"xPaddingObfsMode"`
+	XPaddingKey          string             `json:"xPaddingKey"`
+	XPaddingHeader       string             `json:"xPaddingHeader"`
+	XPaddingPlacement    string             `json:"xPaddingPlacement"`
+	XPaddingMethod       string             `json:"xPaddingMethod"`
+	UplinkHTTPMethod     string             `json:"uplinkHTTPMethod"`
+	SessionIDPlacement   string             `json:"sessionIDPlacement"`
+	SessionIDKey         string             `json:"sessionIDKey"`
+	SessionIDTable       string             `json:"sessionIDTable"`
+	SessionIDLength      int32Range         `json:"sessionIDLength"`
+	SeqPlacement         string             `json:"seqPlacement"`
+	SeqKey               string             `json:"seqKey"`
+	UplinkDataPlacement  string             `json:"uplinkDataPlacement"`
+	UplinkDataKey        string             `json:"uplinkDataKey"`
+	UplinkChunkSize      int32Range         `json:"uplinkChunkSize"`
+	NoGRPCHeader         bool               `json:"noGRPCHeader"`
+	NoSSEHeader          bool               `json:"noSSEHeader"`
+	ScMaxEachPostBytes   int32Range         `json:"scMaxEachPostBytes"`
+	ScMinPostsIntervalMs int32Range         `json:"scMinPostsIntervalMs"`
+	ScMaxBufferedPosts   int64              `json:"scMaxBufferedPosts"`
+	ScStreamUpServerSecs int32Range         `json:"scStreamUpServerSecs"`
+	ServerMaxHeaderBytes int32              `json:"serverMaxHeaderBytes"`
+	Xmux                 xhttpXmuxConfig    `json:"xmux"`
+	DownloadSettings     *xhttpStreamConfig `json:"downloadSettings"`
+	H2Params             json.RawMessage    `json:"h2Params"`
+	Extra                json.RawMessage    `json:"extra"`
 }
 
 func validateXHTTPExtra(raw string) error {
@@ -1306,12 +1307,9 @@ func validateXHTTPExtra(raw string) error {
 	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
 		return reject("vless: invalid xhttp extra")
 	}
-	if len(cfg.DownloadSettings) > 0 {
-		var tmp any
-		if err := json.Unmarshal(cfg.DownloadSettings, &tmp); err != nil {
-			return reject("vless: invalid xhttp extra")
-		}
-	}
+	// downloadSettings is unmarshalled into *xhttpStreamConfig above, so an
+	// incompatible shape (for example a number where Xray expects an object)
+	// is already rejected by json.Unmarshal before reaching this point.
 	if len(cfg.H2Params) > 0 {
 		var tmp any
 		if err := json.Unmarshal(cfg.H2Params, &tmp); err != nil {
@@ -1323,5 +1321,301 @@ func validateXHTTPExtra(raw string) error {
 			return err
 		}
 	}
+	// Recursively validate nested xhttp extras carried by downloadSettings.
+	if cfg.DownloadSettings != nil {
+		if cfg.DownloadSettings.XHTTPSettings != nil {
+			if len(cfg.DownloadSettings.XHTTPSettings.Extra) > 0 {
+				if err := validateXHTTPExtra(string(cfg.DownloadSettings.XHTTPSettings.Extra)); err != nil {
+					return err
+				}
+			}
+		}
+		if cfg.DownloadSettings.SplitHTTPSettings != nil {
+			if len(cfg.DownloadSettings.SplitHTTPSettings.Extra) > 0 {
+				if err := validateXHTTPExtra(string(cfg.DownloadSettings.SplitHTTPSettings.Extra)); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return nil
+}
+
+// xhttpStreamConfig mirrors the pinned Xray v26.11.9 StreamConfig structure used
+// for the nested downloadSettings field. Field names and types follow the
+// upstream source exactly so invalid JSON shapes are rejected by type
+// compatibility rather than by a shallow json.Valid check.
+type xhttpStringList []string
+
+func (v *xhttpStringList) UnmarshalJSON(data []byte) error {
+	var strarray []string
+	if err := json.Unmarshal(data, &strarray); err == nil {
+		*v = xhttpStringList(strarray)
+		return nil
+	}
+	var rawstr string
+	if err := json.Unmarshal(data, &rawstr); err == nil {
+		strlist := strings.Split(rawstr, ",")
+		*v = xhttpStringList(strlist)
+		return nil
+	}
+	return reject("invalid string list")
+}
+
+type xhttpCustomSockoptConfig struct {
+	System  string `json:"system"`
+	Network string `json:"network"`
+	Level   string `json:"level"`
+	Opt     string `json:"opt"`
+	Value   string `json:"value"`
+	Type    string `json:"type"`
+}
+
+type xhttpHappyEyeballsConfig struct {
+	PrioritizeIPv6   bool   `json:"prioritizeIPv6"`
+	TryDelayMs       uint64 `json:"tryDelayMs"`
+	Interleave       uint32 `json:"interleave"`
+	MaxConcurrentTry uint32 `json:"maxConcurrentTry"`
+}
+
+type xhttpTLSCertConfig struct {
+	CertFile       string   `json:"certificateFile"`
+	CertStr        []string `json:"certificate"`
+	KeyFile        string   `json:"keyFile"`
+	KeyStr         []string `json:"key"`
+	Usage          string   `json:"usage"`
+	OcspStapling   uint64   `json:"ocspStapling"`
+	OneTimeLoading bool     `json:"oneTimeLoading"`
+	BuildChain     bool     `json:"buildChain"`
+}
+
+type xhttpTLSConfig struct {
+	AllowInsecure           bool                  `json:"allowInsecure"`
+	Certs                   []*xhttpTLSCertConfig `json:"certificates"`
+	ServerName              string                `json:"serverName"`
+	ALPN                    *xhttpStringList      `json:"alpn"`
+	EnableSessionResumption bool                  `json:"enableSessionResumption"`
+	DisableSystemRoot       bool                  `json:"disableSystemRoot"`
+	MinVersion              string                `json:"minVersion"`
+	MaxVersion              string                `json:"maxVersion"`
+	CipherSuites            string                `json:"cipherSuites"`
+	Fingerprint             string                `json:"fingerprint"`
+	RejectUnknownSNI        bool                  `json:"rejectUnknownSni"`
+	CurvePreferences        *xhttpStringList      `json:"curvePreferences"`
+	MasterKeyLog            string                `json:"masterKeyLog"`
+	PinnedPeerCertSha256    string                `json:"pinnedPeerCertSha256"`
+	VerifyPeerCertByName    string                `json:"verifyPeerCertByName"`
+	ECHServerKeys           string                `json:"echServerKeys"`
+	ECHConfigList           string                `json:"echConfigList"`
+	ECHSocketSettings       *xhttpSocketConfig    `json:"echSockopt"`
+	UseSystemCA             bool                  `json:"useSystemCA"`
+}
+
+type xhttpLimitFallback struct {
+	AfterBytes       uint64 `json:"afterBytes"`
+	BytesPerSec      uint64 `json:"bytesPerSec"`
+	BurstBytesPerSec uint64 `json:"burstBytesPerSec"`
+}
+
+type xhttpREALITYConfig struct {
+	MasterKeyLog          string             `json:"masterKeyLog"`
+	Show                  bool               `json:"show"`
+	Target                json.RawMessage    `json:"target"`
+	Dest                  json.RawMessage    `json:"dest"`
+	Type                  string             `json:"type"`
+	Xver                  uint64             `json:"xver"`
+	ServerNames           []string           `json:"serverNames"`
+	PrivateKey            string             `json:"privateKey"`
+	MinClientVer          string             `json:"minClientVer"`
+	MaxClientVer          string             `json:"maxClientVer"`
+	MaxTimeDiff           uint64             `json:"maxTimeDiff"`
+	ShortIds              []string           `json:"shortIds"`
+	Mldsa65Seed           string             `json:"mldsa65Seed"`
+	LimitFallbackUpload   xhttpLimitFallback `json:"limitFallbackUpload"`
+	LimitFallbackDownload xhttpLimitFallback `json:"limitFallbackDownload"`
+	Fingerprint           string             `json:"fingerprint"`
+	ServerName            string             `json:"serverName"`
+	Password              string             `json:"password"`
+	PublicKey             string             `json:"publicKey"`
+	ShortId               string             `json:"shortId"`
+	Mldsa65Verify         string             `json:"mldsa65Verify"`
+	SpiderX               string             `json:"spiderX"`
+}
+
+type xhttpTCPConfig struct {
+	HeaderConfig        json.RawMessage `json:"header"`
+	AcceptProxyProtocol bool            `json:"acceptProxyProtocol"`
+}
+
+type xhttpKCPConfig struct {
+	Mtu              *uint32         `json:"mtu"`
+	Tti              *uint32         `json:"tti"`
+	UpCap            *uint32         `json:"uplinkCapacity"`
+	DownCap          *uint32         `json:"downlinkCapacity"`
+	CwndMultiplier   *uint32         `json:"cwndMultiplier"`
+	MaxSendingWindow *uint32         `json:"maxSendingWindow"`
+	HeaderConfig     json.RawMessage `json:"header"`
+	Seed             *string         `json:"seed"`
+}
+
+type xhttpGRPCConfig struct {
+	Authority           string `json:"authority"`
+	ServiceName         string `json:"serviceName"`
+	MultiMode           bool   `json:"multiMode"`
+	IdleTimeout         int32  `json:"idle_timeout"`
+	HealthCheckTimeout  int32  `json:"health_check_timeout"`
+	PermitWithoutStream bool   `json:"permit_without_stream"`
+	InitialWindowsSize  int32  `json:"initial_windows_size"`
+	UserAgent           string `json:"user_agent"`
+}
+
+type xhttpWSConfig struct {
+	Host                string            `json:"host"`
+	Path                string            `json:"path"`
+	Headers             map[string]string `json:"headers"`
+	AcceptProxyProtocol bool              `json:"acceptProxyProtocol"`
+	HeartbeatPeriod     uint32            `json:"heartbeatPeriod"`
+}
+
+type xhttpHTTPUpgradeConfig struct {
+	Host                string            `json:"host"`
+	Path                string            `json:"path"`
+	Headers             map[string]string `json:"headers"`
+	AcceptProxyProtocol bool              `json:"acceptProxyProtocol"`
+}
+
+type xhttpMasquerade struct {
+	Type        string            `json:"type"`
+	Dir         string            `json:"dir"`
+	Url         string            `json:"url"`
+	RewriteHost bool              `json:"rewriteHost"`
+	XForwarded  bool              `json:"xForwarded"`
+	Insecure    bool              `json:"insecure"`
+	Content     string            `json:"content"`
+	Headers     map[string]string `json:"headers"`
+	StatusCode  int32             `json:"statusCode"`
+}
+
+type xhttpHysteriaConfig struct {
+	Version        int32           `json:"version"`
+	Auth           string          `json:"auth"`
+	UdpIdleTimeout int64           `json:"udpIdleTimeout"`
+	Masquerade     xhttpMasquerade `json:"masquerade"`
+}
+
+type xhttpMasqueWarpConfig struct {
+	PrivateKey string   `json:"privateKey"`
+	PublicKey  string   `json:"publicKey"`
+	Address    []string `json:"address"`
+}
+
+type xhttpMasqueConfig struct {
+	Host    string                 `json:"host"`
+	Path    string                 `json:"path"`
+	User    string                 `json:"user"`
+	Pass    string                 `json:"pass"`
+	Headers map[string]string      `json:"headers"`
+	Warp    *xhttpMasqueWarpConfig `json:"warp"`
+	Xmux    xhttpXmuxConfig        `json:"xmux"`
+}
+
+type xhttpXDriveS3Config struct {
+	Endpoint  string `json:"endpoint"`
+	Region    string `json:"region"`
+	Bucket    string `json:"bucket"`
+	PathStyle *bool  `json:"pathStyle"`
+}
+
+type xhttpXDriveConfig struct {
+	RemoteFolder      string               `json:"remoteFolder"`
+	Service           string               `json:"service"`
+	Secrets           []string             `json:"secrets"`
+	SegmentBytes      uint32               `json:"segmentBytes"`
+	FlushIntervalMs   uint32               `json:"flushIntervalMs"`
+	PollIntervalMs    uint32               `json:"pollIntervalMs"`
+	MaxPollIntervalMs uint32               `json:"maxPollIntervalMs"`
+	SessionTTLSeconds uint32               `json:"sessionTtlSeconds"`
+	Concurrency       uint32               `json:"concurrency"`
+	EagerWindowMs     uint32               `json:"eagerWindowMs"`
+	HoleTimeoutMs     uint32               `json:"holeTimeoutMs"`
+	Template          json.RawMessage      `json:"template"`
+	S3                *xhttpXDriveS3Config `json:"s3"`
+	Xmux              xhttpXmuxConfig      `json:"xmux"`
+}
+
+type xhttpSocketConfig struct {
+	Mark                  int32                       `json:"mark"`
+	TFO                   interface{}                 `json:"tcpFastOpen"`
+	TProxy                string                      `json:"tproxy"`
+	AcceptProxyProtocol   bool                        `json:"acceptProxyProtocol"`
+	DomainStrategy        string                      `json:"domainStrategy"`
+	DialerProxy           string                      `json:"dialerProxy"`
+	TCPKeepAliveInterval  int32                       `json:"tcpKeepAliveInterval"`
+	TCPKeepAliveIdle      int32                       `json:"tcpKeepAliveIdle"`
+	TCPCongestion         string                      `json:"tcpCongestion"`
+	TCPWindowClamp        int32                       `json:"tcpWindowClamp"`
+	TCPMaxSeg             int32                       `json:"tcpMaxSeg"`
+	Penetrate             bool                        `json:"penetrate"`
+	TCPUserTimeout        int32                       `json:"tcpUserTimeout"`
+	V6only                bool                        `json:"v6only"`
+	Interface             string                      `json:"interface"`
+	TcpMptcp              bool                        `json:"tcpMptcp"`
+	CustomSockopt         []*xhttpCustomSockoptConfig `json:"customSockopt"`
+	AddressPortStrategy   string                      `json:"addressPortStrategy"`
+	HappyEyeballsSettings *xhttpHappyEyeballsConfig   `json:"happyEyeballs"`
+	TrustedXForwardedFor  []string                    `json:"trustedXForwardedFor"`
+}
+
+type xhttpMask struct {
+	Type     string           `json:"type"`
+	Settings *json.RawMessage `json:"settings"`
+}
+
+type xhttpFinalMask struct {
+	Tcp        []xhttpMask            `json:"tcp"`
+	Udp        []xhttpMask            `json:"udp"`
+	QuicParams *xhttpQuicParamsConfig `json:"quicParams"`
+}
+
+type xhttpQuicParamsConfig struct {
+	Congestion                    string `json:"congestion"`
+	Debug                         bool   `json:"debug"`
+	BbrProfile                    string `json:"bbrProfile"`
+	BrutalUp                      string `json:"brutalUp"`
+	BrutalDown                    string `json:"brutalDown"`
+	BrutalDisableLossCompensation bool   `json:"brutalDisableLossCompensation"`
+	InitStreamReceiveWindow       uint64 `json:"initStreamReceiveWindow"`
+	MaxStreamReceiveWindow        uint64 `json:"maxStreamReceiveWindow"`
+	InitConnectionReceiveWindow   uint64 `json:"initConnectionReceiveWindow"`
+	MaxConnectionReceiveWindow    uint64 `json:"maxConnectionReceiveWindow"`
+	MaxIdleTimeout                int64  `json:"maxIdleTimeout"`
+	KeepAlivePeriod               int64  `json:"keepAlivePeriod"`
+	DisablePathMTUDiscovery       bool   `json:"disablePathMTUDiscovery"`
+	DisableChromeParrot           bool   `json:"disableChromeParrot"`
+	DisableGSO                    bool   `json:"disableGSO"`
+	MaxIncomingStreams            int64  `json:"maxIncomingStreams"`
+	DisableStatelessReset         bool   `json:"disableStatelessReset"`
+}
+
+type xhttpStreamConfig struct {
+	Address             *string                 `json:"address"`
+	Port                uint16                  `json:"port"`
+	Method              *string                 `json:"method"`
+	Network             *string                 `json:"network"`
+	Security            string                  `json:"security"`
+	FinalMask           *xhttpFinalMask         `json:"finalmask"`
+	TLSSettings         *xhttpTLSConfig         `json:"tlsSettings"`
+	REALITYSettings     *xhttpREALITYConfig     `json:"realitySettings"`
+	RAWSettings         *xhttpTCPConfig         `json:"rawSettings"`
+	TCPSettings         *xhttpTCPConfig         `json:"tcpSettings"`
+	XHTTPSettings       *xhttpExtraConfig       `json:"xhttpSettings"`
+	SplitHTTPSettings   *xhttpExtraConfig       `json:"splithttpSettings"`
+	KCPSettings         *xhttpKCPConfig         `json:"kcpSettings"`
+	GRPCSettings        *xhttpGRPCConfig        `json:"grpcSettings"`
+	WSSettings          *xhttpWSConfig          `json:"wsSettings"`
+	HTTPUPGRADESettings *xhttpHTTPUpgradeConfig `json:"httpupgradeSettings"`
+	HysteriaSettings    *xhttpHysteriaConfig    `json:"hysteriaSettings"`
+	MASQUESettings      *xhttpMasqueConfig      `json:"masqueSettings"`
+	XDRIVESettings      *xhttpXDriveConfig      `json:"xdriveSettings"`
+	SocketSettings      *xhttpSocketConfig      `json:"sockopt"`
 }

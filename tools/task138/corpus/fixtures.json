@@ -516,6 +516,63 @@
           "alpn": "h3"
         }
       ]
+    },
+    {
+      "id": "U-HY2-04",
+      "protocol": "hysteria",
+      "input": "hysteria2://task138-auth:task138-pass@hy-security.example:443?security=tls#Hysteria2 Security TLS",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-security.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 Security TLS",
+          "has_credentials": true,
+          "sni": "hy-security.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
+    },
+    {
+      "id": "U-HY2-05",
+      "protocol": "hysteria",
+      "input": "hysteria2://task138-auth:task138-pass@hy-alpn.example:443?alpn=h3,h2#Hysteria2 ALPN",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-alpn.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 ALPN",
+          "has_credentials": true,
+          "sni": "hy-alpn.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3,h2"
+        }
+      ]
+    },
+    {
+      "id": "U-HY2-06",
+      "protocol": "hysteria",
+      "input": "hysteria2://task138-auth:task138-pass@hy-default.example:443#Hysteria2 Default ALPN",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-default.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 Default ALPN",
+          "has_credentials": true,
+          "sni": "hy-default.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
     }
   ],
   "invalid_uri": [
@@ -703,6 +760,24 @@
       "id": "N-URI-37",
       "input": "hysteria2://task138-auth:task138-pass@h.example:70000?#hy2",
       "reason": "port is out of range"
+    },
+    {
+      "id": "N-URI-38",
+      "protocol": "hysteria",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?security=reality#hy2",
+      "reason": "hysteria2: unsupported security"
+    },
+    {
+      "id": "N-URI-39",
+      "protocol": "hysteria",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?alpn=@@@#hy2",
+      "reason": "hysteria2: invalid alpn"
+    },
+    {
+      "id": "N-URI-40",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=xhttp&security=tls&path=/x&extra=not-json#bad",
+      "reason": "vless: invalid xhttp extra"
     }
   ],
   "valid_json": [
@@ -1482,6 +1557,191 @@
           "encryption": "none"
         }
       ]
+    },
+    {
+      "id": "J-VLESS-XHTTP-EXTRA-01",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-XHTTP-EXTRA-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp-extra.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up",
+            "extra": {
+              "host": "extra.example",
+              "downloadSettings": {
+                "network": "tcp",
+                "security": "tls",
+                "port": 443
+              }
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp-extra.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-XHTTP-EXTRA-01",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-HY2-SECURITY-01",
+      "protocol": "hysteria",
+      "doc": {
+        "tag": "J-HY2-SECURITY-01",
+        "protocol": "hysteria",
+        "settings": {
+          "version": 2,
+          "address": "json-hy-sec.example",
+          "port": 443
+        },
+        "streamSettings": {
+          "network": "hysteria",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "json-hy-sec.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "h3"
+            ]
+          },
+          "hysteriaSettings": {
+            "version": 2,
+            "auth": "task138-auth:task138-pass"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "json-hy-sec.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "J-HY2-SECURITY-01",
+          "has_credentials": true,
+          "sni": "json-hy-sec.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
+    },
+    {
+      "id": "J-HY2-ALPN-01",
+      "protocol": "hysteria",
+      "doc": {
+        "tag": "J-HY2-ALPN-01",
+        "protocol": "hysteria",
+        "settings": {
+          "version": 2,
+          "address": "json-hy-alpn.example",
+          "port": 443
+        },
+        "streamSettings": {
+          "network": "hysteria",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "json-hy-alpn.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "h3",
+              "h2"
+            ]
+          },
+          "hysteriaSettings": {
+            "version": 2,
+            "auth": "task138-auth:task138-pass"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "json-hy-alpn.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "J-HY2-ALPN-01",
+          "has_credentials": true,
+          "sni": "json-hy-alpn.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3,h2"
+        }
+      ]
+    },
+    {
+      "id": "J-HY2-ALPN-DEFAULT-01",
+      "protocol": "hysteria",
+      "doc": {
+        "tag": "J-HY2-ALPN-DEFAULT-01",
+        "protocol": "hysteria",
+        "settings": {
+          "version": 2,
+          "address": "json-hy-default.example",
+          "port": 443
+        },
+        "streamSettings": {
+          "network": "hysteria",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "json-hy-default.example",
+            "fingerprint": "chrome"
+          },
+          "hysteriaSettings": {
+            "version": 2,
+            "auth": "task138-auth:task138-pass"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "json-hy-default.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "J-HY2-ALPN-DEFAULT-01",
+          "has_credentials": true,
+          "sni": "json-hy-default.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
     }
   ],
   "invalid_json": [
@@ -2112,6 +2372,142 @@
         ]
       },
       "error_contains": "allowInsecure is not allowed"
+    },
+    {
+      "id": "N-JSON-XHTTP-EXTRA-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "xhttp-extra",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x",
+                "extra": {
+                  "host": "x",
+                  "downloadSettings": 123
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "invalid xhttp extra"
+    },
+    {
+      "id": "N-JSON-XHTTP-EXTRA-02",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "xhttp-extra",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x",
+                "extra": 42
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "invalid xhttp extra"
+    },
+    {
+      "id": "N-JSON-HY2-SECURITY-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "hy2-sec",
+            "protocol": "hysteria",
+            "settings": {
+              "version": 2,
+              "address": "x.example",
+              "port": 443
+            },
+            "streamSettings": {
+              "network": "hysteria",
+              "security": "foo",
+              "hysteriaSettings": {
+                "version": 2,
+                "auth": "a:b"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "unsupported security"
+    },
+    {
+      "id": "N-JSON-HY2-ALPN-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "hy2-alpn",
+            "protocol": "hysteria",
+            "settings": {
+              "version": 2,
+              "address": "x.example",
+              "port": 443
+            },
+            "streamSettings": {
+              "network": "hysteria",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome",
+                "alpn": [
+                  123
+                ]
+              },
+              "hysteriaSettings": {
+                "version": 2,
+                "auth": "a:b"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "alpn must be a string or string array"
     }
   ],
   "url_json_fixture": "J-HY2-01"
