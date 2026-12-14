@@ -399,14 +399,25 @@ func TestXHTTPLimitFallbackFieldNames(t *testing.T) {
 		t.Fatalf("fields = %+v", v)
 	}
 
-	// Incorrectly named lowercase fields are unknown to Xray and are ignored.
-	var zero xhttpLimitFallback
+	// Xray uses standard Go decoding, whose field matching is case-insensitive,
+	// so lowercase spellings are recognised and validated exactly like the
+	// canonical capitalized names.
+	var lower xhttpLimitFallback
 	data = []byte(`{"afterBytes":10,"bytesPerSec":20,"burstBytesPerSec":30}`)
-	if err := json.Unmarshal(data, &zero); err != nil {
+	if err := json.Unmarshal(data, &lower); err != nil {
 		t.Fatalf("UnmarshalJSON: %v", err)
 	}
-	if zero.AfterBytes != 0 || zero.BytesPerSec != 0 || zero.BurstBytesPerSec != 0 {
-		t.Fatalf("lowercase fields populated: %+v", zero)
+	if lower.AfterBytes != 10 || lower.BytesPerSec != 20 || lower.BurstBytesPerSec != 30 {
+		t.Fatalf("lowercase fields not populated: %+v", lower)
+	}
+
+	// Unknown fields are ignored, matching Xray's default decoder behaviour.
+	var unknown xhttpLimitFallback
+	if err := json.Unmarshal([]byte(`{"AfterBytes":1,"unexpected":2}`), &unknown); err != nil {
+		t.Fatalf("unknown field rejected: %v", err)
+	}
+	if unknown.AfterBytes != 1 {
+		t.Fatalf("fields = %+v", unknown)
 	}
 
 	// Omitted fields keep zero values.
@@ -424,6 +435,9 @@ func TestXHTTPLimitFallbackInvalidValues(t *testing.T) {
 		`{"AfterBytes":-1}`,
 		`{"BytesPerSec":"x"}`,
 		`{"BurstBytesPerSec":true}`,
+		`{"afterBytes":-1}`,
+		`{"bytesPerSec":"x"}`,
+		`{"burstBytesPerSec":true}`,
 	}
 	for _, data := range cases {
 		t.Run(data, func(t *testing.T) {
@@ -444,5 +458,15 @@ func TestValidateXHTTPExtraLimitFallback(t *testing.T) {
 	invalid := `{"downloadSettings":{"network":"tcp","security":"reality","realitySettings":{"limitFallbackUpload":{"BytesPerSec":"bad"}}}}`
 	if err := validateXHTTPExtra(invalid); err == nil {
 		t.Fatal("invalid LimitFallback accepted")
+	}
+
+	// Lowercase field names are recognised by Xray's case-insensitive decoder.
+	validLower := `{"downloadSettings":{"network":"tcp","security":"reality","realitySettings":{"limitFallbackUpload":{"afterBytes":1,"bytesPerSec":2,"burstBytesPerSec":3}}}}`
+	if err := validateXHTTPExtra(validLower); err != nil {
+		t.Fatalf("valid lowercase LimitFallback rejected: %v", err)
+	}
+	invalidLower := `{"downloadSettings":{"network":"tcp","security":"reality","realitySettings":{"limitFallbackUpload":{"bytesPerSec":"bad"}}}}`
+	if err := validateXHTTPExtra(invalidLower); err == nil {
+		t.Fatal("invalid lowercase LimitFallback accepted")
 	}
 }

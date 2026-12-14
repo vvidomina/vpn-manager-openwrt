@@ -1925,6 +1925,77 @@
           "encryption": "none"
         }
       ]
+    },
+    {
+      "id": "J-VLESS-XHTTP-LIMITFALLBACK-LOWER-01",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-XHTTP-LIMITFALLBACK-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp-extra.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up",
+            "extra": {
+              "downloadSettings": {
+                "network": "tcp",
+                "security": "reality",
+                "realitySettings": {
+                  "limitFallbackUpload": {
+                    "afterBytes": 1,
+                    "bytesPerSec": 2,
+                    "burstBytesPerSec": 3
+                  },
+                  "limitFallbackDownload": {
+                    "afterBytes": 4,
+                    "bytesPerSec": 5,
+                    "burstBytesPerSec": 6
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp-extra.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-XHTTP-LIMITFALLBACK-01",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
     }
   ],
   "invalid_json": [
@@ -2769,6 +2840,54 @@
                     "realitySettings": {
                       "limitFallbackUpload": {
                         "BytesPerSec": "bad"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "invalid xhttp extra"
+    },
+    {
+      "id": "N-JSON-XHTTP-LIMITFALLBACK-LOWER-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "n-json-xhttp-limitfallback-01",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x",
+                "extra": {
+                  "downloadSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {
+                      "limitFallbackUpload": {
+                        "bytesPerSec": "bad"
                       }
                     }
                   }

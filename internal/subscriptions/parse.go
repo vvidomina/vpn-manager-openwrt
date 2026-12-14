@@ -1444,42 +1444,10 @@ type xhttpLimitFallback struct {
 	BurstBytesPerSec uint64 `json:"BurstBytesPerSec"`
 }
 
-// UnmarshalJSON uses the exact capitalized field names expected by Xray. Go's
-// default case-insensitive matching would also accept lowercase spellings, so
-// the object is decoded manually to keep lowercase spellings from being treated
-// as the Xray fields.
-func (v *xhttpLimitFallback) UnmarshalJSON(data []byte) error {
-	data = bytes.TrimSpace(data)
-	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
-		return nil
-	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	if value, ok := raw["AfterBytes"]; ok {
-		var parsed uint64
-		if err := json.Unmarshal(value, &parsed); err != nil {
-			return err
-		}
-		v.AfterBytes = parsed
-	}
-	if value, ok := raw["BytesPerSec"]; ok {
-		var parsed uint64
-		if err := json.Unmarshal(value, &parsed); err != nil {
-			return err
-		}
-		v.BytesPerSec = parsed
-	}
-	if value, ok := raw["BurstBytesPerSec"]; ok {
-		var parsed uint64
-		if err := json.Unmarshal(value, &parsed); err != nil {
-			return err
-		}
-		v.BurstBytesPerSec = parsed
-	}
-	return nil
-}
+// xhttpLimitFallback uses standard encoding/json decoding. Xray v26.11.9 defines
+// LimitFallback with exported fields AfterBytes, BytesPerSec and
+// BurstBytesPerSec and no JSON tags, so Go's case-insensitive field matching
+// applies: lowercase and other casings are recognised just as by Xray.
 
 type xhttpREALITYConfig struct {
 	MasterKeyLog          string             `json:"masterKeyLog"`

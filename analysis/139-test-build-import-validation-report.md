@@ -178,10 +178,11 @@ Ready for independent review and owner acceptance.
   ranges with negative bounds are accepted; malformed syntax and out-of-range
   `int32` values are rejected without clamping or wrapping. Regression cases
   `-5-10` and `-1919--810` are covered.
-- M-02: `xhttpLimitFallback` now uses the capitalized Xray field names
-  `AfterBytes`, `BytesPerSec`, and `BurstBytesPerSec`. A manual unmarshaller
-  enforces those exact names; lowercase spellings are not treated as the Xray
-  fields. Invalid values in each field are rejected.
+- M-02 (superseded by the LimitFallback case-insensitive correction above):
+  `xhttpLimitFallback` initially used a manual, case-sensitive unmarshaller
+  for the capitalized Xray field names. That assumption was incorrect: Xray
+  uses ordinary `encoding/json` decoding, whose field matching is
+  case-insensitive. The correction removes the custom unmarshaller.
 - Regression tests added in `internal/subscriptions/parse_test.go` for range
   parsing, overflow/underflow, boundary values, LimitFallback field names and
   invalid values, and XHTTP Extra validation.
@@ -212,6 +213,65 @@ The value `bef856e1...` seen in the later audit summary is a transcription
 error. The installed binary and its manifest are no longer retained, so the hash
 cannot be independently recomputed from retained evidence; the report value above
 is the authoritative retained value.
+
+### Git
+
+- Branch: `work`.
+- No merge into `main` was performed.
+
+## Task139-C1 continuation (LimitFallback case-insensitive correction)
+
+### Root cause and correction
+
+- Xray v26.11.9 defines `LimitFallback` with exported fields `AfterBytes`,
+  `BytesPerSec`, and `BurstBytesPerSec` and no JSON tags. It decodes them with
+  ordinary `encoding/json`, whose field matching is case-insensitive.
+- VPN Manager's previous manual unmarshaller used exact, case-sensitive map
+  keys, so lowercase fields such as `afterBytes` were ignored during import
+  validation but recognised later by Xray. Invalid values could therefore pass
+  import validation and fail during Xray configuration processing.
+- Correction: removed the custom `xhttpLimitFallback.UnmarshalJSON`. The struct
+  now uses standard `encoding/json` decoding, so lowercase and canonical
+  spellings are recognised and validated consistently with Xray.
+- Unknown fields remain ignored, matching Xray's default decoder behaviour;
+  no stricter unknown-field rejection was introduced.
+
+### Changed files
+
+- `internal/subscriptions/parse.go`
+- `internal/subscriptions/parse_test.go`
+- `tools/task138/corpus/fixtures.json`
+- `analysis/139-test-build-import-validation-report.md`
+
+### Regression tests
+
+- Lowercase valid LimitFallback fields are recognised and validated.
+- Lowercase `afterBytes` with a negative value is rejected.
+- Lowercase `bytesPerSec` with an invalid type is rejected.
+- Lowercase `burstBytesPerSec` with an invalid value/type is rejected.
+- Canonical field names continue to work.
+- Unknown fields are ignored.
+- Corpus regression fixture `N-JSON-XHTTP-LIMITFALLBACK-LOWER-01` reproduces
+  the original defect: with the old code it was accepted; with the corrected
+  code it is rejected.
+
+### Host checks
+
+- `gofmt`: pass.
+- `go test ./internal/subscriptions/ ./internal/api/ ./internal/xray/`: pass.
+- `go vet ./...`: pass.
+- `go build ./...`: pass.
+- Task 138 corpus verifier: pass (valid_uri=27, invalid_uri=40,
+  valid_json=18, invalid_json=29, configs=45).
+- `go test ./cmd/vpnmand/`: three tests remain failing on Windows because
+  kernel `flock` is unavailable there (`TestFirstStartPublishesSettings`,
+  `TestRuntimeSnapshotDoesNotTouchSettings`,
+  `TestRestartRecomputesState`). Documented platform limitation, not caused by
+  this change.
+
+### Corpus totals
+
+- valid_uri=27, invalid_uri=40, valid_json=18, invalid_json=29, configs=45.
 
 ### Git
 
