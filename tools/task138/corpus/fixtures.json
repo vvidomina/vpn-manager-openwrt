@@ -1,0 +1,2118 @@
+{
+  "version": 1,
+  "note": "Generated non-production fixtures. Run generate_corpus.py to reproduce.",
+  "valid_uri": [
+    {
+      "id": "U-VLESS-01",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@reality-tcp.example:443?type=tcp&security=reality&sni=cdn.example&fp=chrome&pbk=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&sid=71e35fbfba1cad7a&spx=/spx&flow=xtls-rprx-vision#VLESS Reality TCP Vision",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "reality-tcp.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "reality",
+          "name": "VLESS Reality TCP Vision",
+          "has_credentials": true,
+          "sni": "cdn.example",
+          "fingerprint": "chrome",
+          "spider_x": "/spx",
+          "flow": "xtls-rprx-vision",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "short_id": "71e35fbfba1cad7a",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-02",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@reality-xhttp.example:443?type=xhttp&security=reality&sni=cdn.example&fp=firefox&pbk=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&sid=71e35fbfba1cad7a&spx=/&path=/rz&host=front.example&mode=stream-one#VLESS Reality XHTTP",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "reality-xhttp.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "reality",
+          "name": "VLESS Reality XHTTP",
+          "has_credentials": true,
+          "sni": "cdn.example",
+          "fingerprint": "firefox",
+          "spider_x": "/",
+          "path": "/rz",
+          "host_header": "front.example",
+          "xhttp_mode": "stream-one",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "short_id": "71e35fbfba1cad7a",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-03",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@tls-xhttp.example:443?type=xhttp&security=tls&sni=tls.example&fp=chrome&path=/tx&host=front.example&alpn=h2,http/1.1&mode=auto#VLESS TLS XHTTP",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "tls-xhttp.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "VLESS TLS XHTTP",
+          "has_credentials": true,
+          "sni": "tls.example",
+          "fingerprint": "chrome",
+          "path": "/tx",
+          "host_header": "front.example",
+          "xhttp_mode": "auto",
+          "alpn": "h2,http/1.1",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-04",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@grpc.example:443?type=grpc&security=tls&sni=grpc.example&fp=chrome&servicename=task138-svc&authority=grpc-auth.example&multimode=1&alpn=h2#VLESS gRPC TLS",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "grpc.example",
+          "port": 443,
+          "transport": "grpc",
+          "security": "tls",
+          "name": "VLESS gRPC TLS",
+          "has_credentials": true,
+          "sni": "grpc.example",
+          "fingerprint": "chrome",
+          "service_name": "task138-svc",
+          "grpc_authority": "grpc-auth.example",
+          "grpc_multi_mode": true,
+          "alpn": "h2",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-05",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@ws.example:443?type=ws&security=tls&sni=ws.example&fp=safari&path=/ws&host=ws-front.example&alpn=http/1.1#VLESS WebSocket TLS",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "ws.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "tls",
+          "name": "VLESS WebSocket TLS",
+          "has_credentials": true,
+          "sni": "ws.example",
+          "fingerprint": "safari",
+          "path": "/ws",
+          "host_header": "ws-front.example",
+          "alpn": "http/1.1",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-06",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@hu.example:443?type=httpupgrade&security=tls&sni=hu.example&fp=chrome&path=/up&host=hu-front.example#VLESS HTTPUpgrade TLS",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "hu.example",
+          "port": 443,
+          "transport": "httpupgrade",
+          "security": "tls",
+          "name": "VLESS HTTPUpgrade TLS",
+          "has_credentials": true,
+          "sni": "hu.example",
+          "fingerprint": "chrome",
+          "path": "/up",
+          "host_header": "hu-front.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-07",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@kcp.example:443?type=kcp&security=none&mtu=1200&tti=50&uplinkcapacity=5&downlinkcapacity=20&cwndmultiplier=2&maxsendingwindow=1300#VLESS mKCP",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "kcp.example",
+          "port": 443,
+          "transport": "kcp",
+          "security": "none",
+          "name": "VLESS mKCP",
+          "has_credentials": true,
+          "sni": "kcp.example",
+          "kcp_mtu": 1200,
+          "kcp_tti": 50,
+          "kcp_uplink_capacity": 5,
+          "kcp_downlink_capacity": 20,
+          "kcp_cwnd_multiplier": 2,
+          "kcp_max_sending_window": 1300,
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-08",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@minimal.example:443?type=tcp&security=none#VLESS Minimal",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "minimal.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "none",
+          "name": "VLESS Minimal",
+          "has_credentials": true,
+          "sni": "minimal.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-09",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@port.example:1?type=tcp&security=none#VLESS Port 1",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "port.example",
+          "port": 1,
+          "transport": "tcp",
+          "security": "none",
+          "name": "VLESS Port 1",
+          "has_credentials": true,
+          "sni": "port.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-10",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@port.example:65535?type=tcp&security=none#VLESS Port Max",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "port.example",
+          "port": 65535,
+          "transport": "tcp",
+          "security": "none",
+          "name": "VLESS Port Max",
+          "has_credentials": true,
+          "sni": "port.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "U-VLESS-11",
+      "protocol": "vless",
+      "input": "vless://11111111-1111-1111-1111-111111111111@mlkem.example:443?type=tcp&security=tls&sni=mlkem.example&fp=chrome&alpn=h2&encryption=mlkem768x25519plus.native.1rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8#VLESS ML-KEM TLS",
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "mlkem.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "VLESS ML-KEM TLS",
+          "has_credentials": true,
+          "sni": "mlkem.example",
+          "fingerprint": "chrome",
+          "alpn": "h2",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "mlkem768x25519plus.native.1rtt.AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
+        }
+      ]
+    },
+    {
+      "id": "U-VMESS-01",
+      "protocol": "vmess",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgV2ViU29ja2V0IFRMUyIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiJ2bS1mcm9udC5leGFtcGxlIiwicGF0aCI6Ii92bSIsInRscyI6InRscyIsInNuaSI6InZtLmV4YW1wbGUiLCJhbHBuIjoiaHR0cC8xLjEiLCJmcCI6ImNocm9tZSIsImV4cGVyaW1lbnRzIjoiIn0=",
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "tls",
+          "name": "VMess WebSocket TLS",
+          "has_credentials": true,
+          "sni": "vm.example",
+          "path": "/vm",
+          "host_header": "vm-front.example",
+          "alpn": "http/1.1",
+          "fingerprint": "chrome",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "auto"
+        }
+      ]
+    },
+    {
+      "id": "U-VMESS-02",
+      "protocol": "vmess",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgZ1JQQyBUTFMiLCJhZGQiOiJ2bWVzcy5leGFtcGxlIiwicG9ydCI6NDQzLCJpZCI6IjExMTExMTExLTExMTEtMTExMS0xMTExLTExMTExMTExMTExMSIsImFpZCI6MCwic2N5IjoiYXV0byIsIm5ldCI6ImdycGMiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoidGFzazEzOC12bWVzcy1zdmMiLCJ0bHMiOiJ0bHMiLCJzbmkiOiJncnBjLXZtZXNzLmV4YW1wbGUiLCJhbHBuIjoiaDIiLCJmcCI6IiIsImV4cGVyaW1lbnRzIjoiIn0=",
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "grpc",
+          "security": "tls",
+          "name": "VMess gRPC TLS",
+          "has_credentials": true,
+          "sni": "grpc-vmess.example",
+          "service_name": "task138-vmess-svc",
+          "alpn": "h2",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "auto"
+        }
+      ]
+    },
+    {
+      "id": "U-VMESS-03",
+      "protocol": "vmess",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgVENQIENpcGhlciIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0IjoiIiwiaWQiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJhaWQiOjAsInNjeSI6ImFlcy0xMjgtZ2NtIiwibmV0IjoidGNwIiwidHlwZSI6Im5vbmUiLCJob3N0IjoiIiwicGF0aCI6IiIsInRscyI6InRscyIsInNuaSI6InRjcC12bWVzcy5leGFtcGxlIiwiYWxwbiI6IiIsImZwIjoiIiwiZXhwZXJpbWVudHMiOiIifQ==",
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "VMess TCP Cipher",
+          "has_credentials": true,
+          "sni": "tcp-vmess.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "aes-128-gcm"
+        }
+      ]
+    },
+    {
+      "id": "U-VMESS-04",
+      "protocol": "vmess",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiVk1lc3MgV1MgTm9uZSIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiJub25lLmV4YW1wbGUiLCJwYXRoIjoiL24iLCJ0bHMiOiIiLCJzbmkiOiIiLCJhbHBuIjoiIiwiZnAiOiIiLCJleHBlcmltZW50cyI6IiJ9",
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "none",
+          "name": "VMess WS None",
+          "has_credentials": true,
+          "sni": "vmess.example",
+          "path": "/n",
+          "host_header": "none.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "auto"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-01",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-tls.example:443?type=tcp&security=tls&sni=trojan.example#Trojan TLS",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-tls.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "Trojan TLS",
+          "has_credentials": true,
+          "sni": "trojan.example",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-02",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-ws.example:443?type=ws&security=tls&sni=trojan.example&path=/tw&host=tw.example&alpn=http/1.1#Trojan WebSocket TLS",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-ws.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "tls",
+          "name": "Trojan WebSocket TLS",
+          "has_credentials": true,
+          "sni": "trojan.example",
+          "path": "/tw",
+          "host_header": "tw.example",
+          "alpn": "http/1.1",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-03",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-grpc.example:443?type=grpc&security=tls&sni=trojan.example&servicename=task138-trojan-svc&authority=tg.example&multimode=1&alpn=h2#Trojan gRPC TLS",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-grpc.example",
+          "port": 443,
+          "transport": "grpc",
+          "security": "tls",
+          "name": "Trojan gRPC TLS",
+          "has_credentials": true,
+          "sni": "trojan.example",
+          "service_name": "task138-trojan-svc",
+          "grpc_authority": "tg.example",
+          "grpc_multi_mode": true,
+          "alpn": "h2",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-04",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-xhttp.example:443?type=xhttp&security=tls&sni=trojan.example&path=/tx&host=tx.example&mode=stream-up#Trojan XHTTP TLS",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-xhttp.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "Trojan XHTTP TLS",
+          "has_credentials": true,
+          "sni": "trojan.example",
+          "path": "/tx",
+          "host_header": "tx.example",
+          "xhttp_mode": "stream-up",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-05",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-hu.example:443?type=httpupgrade&security=tls&sni=trojan.example&path=/tu&host=tu.example#Trojan HTTPUpgrade TLS",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-hu.example",
+          "port": 443,
+          "transport": "httpupgrade",
+          "security": "tls",
+          "name": "Trojan HTTPUpgrade TLS",
+          "has_credentials": true,
+          "sni": "trojan.example",
+          "path": "/tu",
+          "host_header": "tu.example",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-TROJAN-06",
+      "protocol": "trojan",
+      "input": "trojan://task138-trojan-password@trojan-kcp.example:443?type=kcp&security=none&mtu=576&tti=10&uplinkcapacity=1&downlinkcapacity=1&cwndmultiplier=1&maxsendingwindow=576#Trojan mKCP",
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "trojan-kcp.example",
+          "port": 443,
+          "transport": "kcp",
+          "security": "none",
+          "name": "Trojan mKCP",
+          "has_credentials": true,
+          "sni": "trojan-kcp.example",
+          "kcp_mtu": 576,
+          "kcp_tti": 10,
+          "kcp_uplink_capacity": 1,
+          "kcp_downlink_capacity": 1,
+          "kcp_cwnd_multiplier": 1,
+          "kcp_max_sending_window": 576,
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "U-HY2-01",
+      "protocol": "hysteria2",
+      "input": "hysteria2://task138-auth:task138-pass@hy-min.example:443?#Hysteria2 Minimal",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-min.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 Minimal",
+          "has_credentials": true,
+          "sni": "hy-min.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
+    },
+    {
+      "id": "U-HY2-02",
+      "protocol": "hy2",
+      "input": "hy2://task138-auth:task138-pass@hy-full.example:8443?sni=hy.example&pinSHA256=abababababababababababababababababababababababababababababababab&ech=/g0ABAECAwQ=#Hysteria2 Full",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-full.example",
+          "port": 8443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 Full",
+          "has_credentials": true,
+          "sni": "hy.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3",
+          "ech_config_list": "/g0ABAECAwQ=",
+          "pinned_peer_cert_sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ]
+    },
+    {
+      "id": "U-HY2-03",
+      "protocol": "hysteria2",
+      "input": "hysteria2://task138-auth:task138-pass@hy-insecure0.example:443?insecure=0#Hysteria2 Insecure 0",
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "hy-insecure0.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "Hysteria2 Insecure 0",
+          "has_credentials": true,
+          "sni": "hy-insecure0.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
+    }
+  ],
+  "invalid_uri": [
+    {
+      "id": "N-URI-01",
+      "input": "vless://not-a-uuid@x.example:443?type=tcp#bad",
+      "reason": "id is not a UUID"
+    },
+    {
+      "id": "N-URI-02",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:0?type=tcp&security=none#vless",
+      "reason": "port is out of range"
+    },
+    {
+      "id": "N-URI-03",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:65536?type=tcp&security=none#vless",
+      "reason": "port is out of range"
+    },
+    {
+      "id": "N-URI-04",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=tcp&type=ws#dup",
+      "reason": "duplicate parameter"
+    },
+    {
+      "id": "N-URI-05",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=tcp&x_padding_bytes=1#vless",
+      "reason": "unsupported parameter"
+    },
+    {
+      "id": "N-URI-06",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=tcp&security=reality&sni=x.example#vless",
+      "reason": "reality requires a public key"
+    },
+    {
+      "id": "N-URI-07",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=ws&security=tls&flow=xtls-rprx-vision&path=/x#vless",
+      "reason": "flow requires tcp"
+    },
+    {
+      "id": "N-URI-08",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=tcp&security=reality&pbk=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8&alpn=h2#vless",
+      "reason": "alpn is not supported with reality"
+    },
+    {
+      "id": "N-URI-09",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=tcp&security=tls&spx=/x#vless",
+      "reason": "spx is only valid for reality"
+    },
+    {
+      "id": "N-URI-10",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=grpc&security=tls#vless",
+      "reason": "grpc requires serviceName"
+    },
+    {
+      "id": "N-URI-11",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=ws&security=tls&path=/x&mode=auto#vless",
+      "reason": "mode is only valid for xhttp"
+    },
+    {
+      "id": "N-URI-12",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=xhttp&security=tls&path=/x&extra=abc#vless",
+      "reason": "xhttp extra is not supported"
+    },
+    {
+      "id": "N-URI-13",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=kcp&security=none&mtu=500#vless",
+      "reason": "kcp mtu is out of range"
+    },
+    {
+      "id": "N-URI-14",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=%zz#vless",
+      "reason": "malformed"
+    },
+    {
+      "id": "N-URI-15",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=h2&security=tls#vless",
+      "reason": "unsupported transport: h2"
+    },
+    {
+      "id": "N-URI-16",
+      "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=ws&security=reality&pbk=AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8#vless",
+      "reason": "reality supports only tcp or xhttp"
+    },
+    {
+      "id": "N-URI-17",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiYmFkIGFpZCIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjoxLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiIiwidGxzIjoidGxzIiwic25pIjoiIiwiYWxwbiI6IiIsImZwIjoiIiwiZXhwZXJpbWVudHMiOiIifQ==",
+      "reason": "alterId must be 0"
+    },
+    {
+      "id": "N-URI-18",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiYmFkIGNpcGhlciIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJub25lIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiIiwidGxzIjoidGxzIiwic25pIjoiIiwiYWxwbiI6IiIsImZwIjoiIiwiZXhwZXJpbWVudHMiOiIifQ==",
+      "reason": "scy=none is not a working cipher"
+    },
+    {
+      "id": "N-URI-19",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoidW5rbm93biIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiIiwidGxzIjoidGxzIiwic25pIjoiIiwiYWxwbiI6IiIsImZwIjoiIiwiZXhwZXJpbWVudHMiOiIiLCJ1bmtub3duIjoieCJ9",
+      "reason": "unknown field"
+    },
+    {
+      "id": "N-URI-20",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiZXhwZXJpbWVudHMiLCJhZGQiOiJ2bWVzcy5leGFtcGxlIiwicG9ydCI6NDQzLCJpZCI6IjExMTExMTExLTExMTEtMTExMS0xMTExLTExMTExMTExMTExMSIsImFpZCI6MCwic2N5IjoiYXV0byIsIm5ldCI6IndzIiwidHlwZSI6Im5vbmUiLCJob3N0IjoiIiwicGF0aCI6IiIsInRscyI6InRscyIsInNuaSI6IiIsImFscG4iOiIiLCJmcCI6IiIsImV4cGVyaW1lbnRzIjoieCJ9",
+      "reason": "experiments are not supported"
+    },
+    {
+      "id": "N-URI-21",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoicmVhbGl0eSIsImFkZCI6InZtZXNzLmV4YW1wbGUiLCJwb3J0Ijo0NDMsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiIiwidGxzIjoicmVhbGl0eSIsInNuaSI6IiIsImFscG4iOiIiLCJmcCI6IiIsImV4cGVyaW1lbnRzIjoiIn0=",
+      "reason": "reality is not supported"
+    },
+    {
+      "id": "N-URI-22",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiYmFkIHBvcnQiLCJhZGQiOiJ2bWVzcy5leGFtcGxlIiwicG9ydCI6NzAwMDAsImlkIjoiMTExMTExMTEtMTExMS0xMTExLTExMTEtMTExMTExMTExMTExIiwiYWlkIjowLCJzY3kiOiJhdXRvIiwibmV0Ijoid3MiLCJ0eXBlIjoibm9uZSIsImhvc3QiOiIiLCJwYXRoIjoiIiwidGxzIjoidGxzIiwic25pIjoiIiwiYWxwbiI6IiIsImZwIjoiIiwiZXhwZXJpbWVudHMiOiIifQ==",
+      "reason": "port is out of range"
+    },
+    {
+      "id": "N-URI-23",
+      "input": "vmess://eyJ2IjoiMiIsInBzIjoiZ3JwYyBubyBwYXRoIiwiYWRkIjoidm1lc3MuZXhhbXBsZSIsInBvcnQiOjQ0MywiaWQiOiIxMTExMTExMS0xMTExLTExMTEtMTExMS0xMTExMTExMTExMTEiLCJhaWQiOjAsInNjeSI6ImF1dG8iLCJuZXQiOiJncnBjIiwidHlwZSI6Im5vbmUiLCJob3N0IjoiIiwicGF0aCI6IiIsInRscyI6InRscyIsInNuaSI6IiIsImFscG4iOiIiLCJmcCI6IiIsImV4cGVyaW1lbnRzIjoiIn0=",
+      "reason": "grpc requires a service name"
+    },
+    {
+      "id": "N-URI-24",
+      "input": "vmess://%%%",
+      "reason": "payload is not base64"
+    },
+    {
+      "id": "N-URI-25",
+      "input": "trojan://@trojan.example:443?type=tcp#missing",
+      "reason": "missing password"
+    },
+    {
+      "id": "N-URI-26",
+      "input": "trojan://task138-trojan-password@t.example:443?type=ws&security=none&path=/x#trojan",
+      "reason": "tls is required for ws or grpc"
+    },
+    {
+      "id": "N-URI-27",
+      "input": "trojan://task138-trojan-password@t.example:443?type=tcp&security=reality#trojan",
+      "reason": "reality is not supported"
+    },
+    {
+      "id": "N-URI-28",
+      "input": "trojan://task138-trojan-password@t.example:443?type=tcp&security=tls&servicename=x#trojan",
+      "reason": "gRPC parameters require type=grpc"
+    },
+    {
+      "id": "N-URI-29",
+      "input": "trojan://task138-trojan-password@t.example:443?type=ws&security=tls&path=/x&mode=auto#trojan",
+      "reason": "mode is only valid for xhttp"
+    },
+    {
+      "id": "N-URI-30",
+      "input": "trojan://task138-trojan-password@t.example:443?type=tcp&security=tls&insecure=1#trojan",
+      "reason": "unsupported parameter"
+    },
+    {
+      "id": "N-URI-31",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?insecure=1#hy2",
+      "reason": "insecure=1 is not allowed"
+    },
+    {
+      "id": "N-URI-32",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?obfs=salamander#hy2",
+      "reason": "obfs is not supported"
+    },
+    {
+      "id": "N-URI-33",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?pinSHA256=abc#hy2",
+      "reason": "pinSHA256"
+    },
+    {
+      "id": "N-URI-34",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:443?ech=not-base64!#hy2",
+      "reason": "ech is not valid base64"
+    },
+    {
+      "id": "N-URI-35",
+      "input": "hysteria2://auth@a.example,b.example:443#multi",
+      "reason": "multi-port authorities are not supported"
+    },
+    {
+      "id": "N-URI-36",
+      "input": "hysteria2://@h.example:443#missing",
+      "reason": "missing authentication"
+    },
+    {
+      "id": "N-URI-37",
+      "input": "hysteria2://task138-auth:task138-pass@h.example:70000?#hy2",
+      "reason": "port is out of range"
+    }
+  ],
+  "valid_json": [
+    {
+      "id": "J-VLESS-01",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-reality.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none",
+                  "flow": "xtls-rprx-vision"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "reality",
+          "realitySettings": {
+            "serverName": "cdn.example",
+            "fingerprint": "chrome",
+            "publicKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+            "shortId": "71e35fbfba1cad7a",
+            "spiderX": "/"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-reality.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "reality",
+          "name": "J-VLESS-01",
+          "has_credentials": true,
+          "sni": "cdn.example",
+          "fingerprint": "chrome",
+          "spider_x": "/",
+          "flow": "xtls-rprx-vision",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "public_key": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+          "short_id": "71e35fbfba1cad7a",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-VLESS-02",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-02",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "h2",
+              "http/1.1"
+            ],
+            "echConfigList": "/g0ABAECAwQ=",
+            "pinnedPeerCertSha256": "abababababababababababababababababababababababababababababababab"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-02",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "alpn": "h2,http/1.1",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none",
+          "ech_config_list": "/g0ABAECAwQ=",
+          "pinned_peer_cert_sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ]
+    },
+    {
+      "id": "J-VLESS-03",
+      "protocol": "vless",
+      "doc": [
+        {
+          "tag": "J-GRPC",
+          "protocol": "vless",
+          "settings": {
+            "vnext": [
+              {
+                "address": "json-grpc.example",
+                "port": 443,
+                "users": [
+                  {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "encryption": "none"
+                  }
+                ]
+              }
+            ]
+          },
+          "streamSettings": {
+            "network": "grpc",
+            "security": "tls",
+            "tlsSettings": {
+              "serverName": "grpc-tls.example",
+              "fingerprint": "chrome",
+              "alpn": [
+                "h2"
+              ]
+            },
+            "grpcSettings": {
+              "serviceName": "task138-json-svc",
+              "authority": "json-auth.example",
+              "multiMode": true
+            }
+          }
+        },
+        {
+          "tag": "J-HU",
+          "protocol": "vless",
+          "settings": {
+            "vnext": [
+              {
+                "address": "json-hu.example",
+                "port": 443,
+                "users": [
+                  {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "encryption": "none"
+                  }
+                ]
+              }
+            ]
+          },
+          "streamSettings": {
+            "network": "httpupgrade",
+            "security": "tls",
+            "tlsSettings": {
+              "serverName": "hu-tls.example",
+              "fingerprint": "chrome"
+            },
+            "httpupgradeSettings": {
+              "path": "/jhu",
+              "host": "jhu.example"
+            }
+          }
+        }
+      ],
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-grpc.example",
+          "port": 443,
+          "transport": "grpc",
+          "security": "tls",
+          "name": "J-GRPC",
+          "has_credentials": true,
+          "sni": "grpc-tls.example",
+          "fingerprint": "chrome",
+          "service_name": "task138-json-svc",
+          "grpc_authority": "json-auth.example",
+          "grpc_multi_mode": true,
+          "alpn": "h2",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        },
+        {
+          "protocol": "vless",
+          "host": "json-hu.example",
+          "port": 443,
+          "transport": "httpupgrade",
+          "security": "tls",
+          "name": "J-HU",
+          "has_credentials": true,
+          "sni": "hu-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jhu",
+          "host_header": "jhu.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-VMESS-01",
+      "protocol": "vmess",
+      "doc": {
+        "tag": "J-VMESS-01",
+        "protocol": "vmess",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-vmess.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "alterId": 0,
+                  "security": "chacha20-poly1305"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "ws",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "vmess-tls.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "http/1.1"
+            ]
+          },
+          "wsSettings": {
+            "path": "/jv",
+            "headers": {
+              "Host": "jv.example"
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "json-vmess.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "tls",
+          "name": "J-VMESS-01",
+          "has_credentials": true,
+          "sni": "vmess-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jv",
+          "host_header": "jv.example",
+          "alpn": "http/1.1",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "chacha20-poly1305"
+        }
+      ]
+    },
+    {
+      "id": "J-TROJAN-01",
+      "protocol": "trojan",
+      "doc": {
+        "tag": "J-TROJAN-01",
+        "protocol": "trojan",
+        "settings": {
+          "servers": [
+            {
+              "address": "j-trojan-1.example",
+              "port": 443,
+              "password": "task138-trojan-password"
+            },
+            {
+              "address": "j-trojan-2.example",
+              "port": 8443,
+              "password": "task138-trojan-password"
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "trojan-tls.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "h2"
+            ]
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "trojan",
+          "host": "j-trojan-1.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-TROJAN-01 #1",
+          "has_credentials": true,
+          "sni": "trojan-tls.example",
+          "fingerprint": "chrome",
+          "alpn": "h2",
+          "password": "task138-trojan-password"
+        },
+        {
+          "protocol": "trojan",
+          "host": "j-trojan-2.example",
+          "port": 8443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-TROJAN-01 #2",
+          "has_credentials": true,
+          "sni": "trojan-tls.example",
+          "fingerprint": "chrome",
+          "alpn": "h2",
+          "password": "task138-trojan-password"
+        }
+      ]
+    },
+    {
+      "id": "J-HY2-01",
+      "protocol": "hysteria",
+      "doc": {
+        "tag": "J-HY2-01",
+        "protocol": "hysteria",
+        "settings": {
+          "version": 2,
+          "address": "json-hy.example",
+          "port": 443
+        },
+        "streamSettings": {
+          "network": "hysteria",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "json-hy.example",
+            "fingerprint": "chrome",
+            "alpn": [
+              "h3"
+            ],
+            "echConfigList": "/g0ABAECAwQ=",
+            "pinnedPeerCertSha256": "abababababababababababababababababababababababababababababababab"
+          },
+          "hysteriaSettings": {
+            "version": 2,
+            "auth": "task138-auth:task138-pass"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "hysteria",
+          "host": "json-hy.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "J-HY2-01",
+          "has_credentials": true,
+          "sni": "json-hy.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3",
+          "ech_config_list": "/g0ABAECAwQ=",
+          "pinned_peer_cert_sha256": "abababababababababababababababababababababababababababababababab"
+        }
+      ]
+    },
+    {
+      "id": "J-MULTI-01",
+      "protocol": "multi",
+      "doc": {
+        "log": {
+          "loglevel": "warning"
+        },
+        "dns": {
+          "servers": [
+            "1.1.1.1"
+          ]
+        },
+        "inbounds": [
+          {
+            "port": 1080,
+            "protocol": "socks"
+          }
+        ],
+        "routing": {
+          "rules": []
+        },
+        "task138_marker": "TASK138_RAW_DO_NOT_STORE",
+        "outbounds": [
+          {
+            "tag": "J-M-VLESS",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "multi-vless.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "mv.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/mv",
+                "host": "mv.example",
+                "mode": "stream-one"
+              }
+            }
+          },
+          {
+            "tag": "J-M-VMESS",
+            "protocol": "vmess",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "multi-vmess.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "alterId": 0,
+                      "security": "auto"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "mm.example",
+                "fingerprint": "chrome"
+              },
+              "wsSettings": {
+                "path": "/mm",
+                "headers": {
+                  "Host": "mm.example"
+                }
+              }
+            }
+          },
+          {
+            "tag": "J-M-TROJAN",
+            "protocol": "trojan",
+            "settings": {
+              "servers": [
+                {
+                  "address": "multi-trojan.example",
+                  "port": 443,
+                  "password": "task138-trojan-password"
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "mt.example",
+                "fingerprint": "chrome"
+              }
+            }
+          },
+          {
+            "tag": "J-M-HY2",
+            "protocol": "hysteria",
+            "settings": {
+              "version": 2,
+              "address": "multi-hy.example",
+              "port": 443
+            },
+            "streamSettings": {
+              "network": "hysteria",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "multi-hy.example",
+                "fingerprint": "chrome",
+                "alpn": [
+                  "h3"
+                ]
+              },
+              "hysteriaSettings": {
+                "version": 2,
+                "auth": "task138-auth:task138-pass"
+              }
+            }
+          },
+          {
+            "tag": "direct",
+            "protocol": "freedom"
+          },
+          {
+            "tag": "blackhole",
+            "protocol": "blackhole"
+          }
+        ]
+      },
+      "ignored_sections": [
+        "dns",
+        "inbounds",
+        "log",
+        "routing",
+        "task138_marker"
+      ],
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "multi-vless.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-M-VLESS",
+          "has_credentials": true,
+          "sni": "mv.example",
+          "fingerprint": "chrome",
+          "path": "/mv",
+          "host_header": "mv.example",
+          "xhttp_mode": "stream-one",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        },
+        {
+          "protocol": "vmess",
+          "host": "multi-vmess.example",
+          "port": 443,
+          "transport": "ws",
+          "security": "tls",
+          "name": "J-M-VMESS",
+          "has_credentials": true,
+          "sni": "mm.example",
+          "fingerprint": "chrome",
+          "path": "/mm",
+          "host_header": "mm.example",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "auto"
+        },
+        {
+          "protocol": "trojan",
+          "host": "multi-trojan.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-M-TROJAN",
+          "has_credentials": true,
+          "sni": "mt.example",
+          "fingerprint": "chrome",
+          "password": "task138-trojan-password"
+        },
+        {
+          "protocol": "hysteria",
+          "host": "multi-hy.example",
+          "port": 443,
+          "transport": "hysteria",
+          "security": "tls",
+          "name": "J-M-HY2",
+          "has_credentials": true,
+          "sni": "multi-hy.example",
+          "hysteria_auth": "task138-auth:task138-pass",
+          "alpn": "h3"
+        }
+      ]
+    },
+    {
+      "id": "J-VLESS-04",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-MULTIUSER",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "multi-user.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                },
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "encryption": "none",
+                  "flow": ""
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "mu.example",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "multi-user.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-MULTIUSER #1",
+          "has_credentials": true,
+          "sni": "mu.example",
+          "fingerprint": "chrome",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        },
+        {
+          "protocol": "vless",
+          "host": "multi-user.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-MULTIUSER #2",
+          "has_credentials": true,
+          "sni": "mu.example",
+          "fingerprint": "chrome",
+          "uuid": "22222222-2222-2222-2222-222222222222",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-VMESS-02",
+      "protocol": "vmess",
+      "doc": {
+        "tag": "J-VMESS-MULTI",
+        "protocol": "vmess",
+        "settings": {
+          "vnext": [
+            {
+              "address": "vmess.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "alterId": 0,
+                  "security": "auto"
+                },
+                {
+                  "id": "22222222-2222-2222-2222-222222222222",
+                  "alterId": 0,
+                  "security": "aes-128-gcm"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "tcp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "vm.example",
+            "fingerprint": "chrome"
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-VMESS-MULTI #1",
+          "has_credentials": true,
+          "sni": "vm.example",
+          "fingerprint": "chrome",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "auto"
+        },
+        {
+          "protocol": "vmess",
+          "host": "vmess.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-VMESS-MULTI #2",
+          "has_credentials": true,
+          "sni": "vm.example",
+          "fingerprint": "chrome",
+          "uuid": "22222222-2222-2222-2222-222222222222",
+          "encryption": "aes-128-gcm"
+        }
+      ]
+    },
+    {
+      "id": "J-MIXED",
+      "protocol": "mixed",
+      "doc": [
+        {
+          "tag": "direct",
+          "protocol": "freedom"
+        },
+        {
+          "tag": "J-MIXED-VLESS",
+          "protocol": "vless",
+          "settings": {
+            "vnext": [
+              {
+                "address": "mixed.example",
+                "port": 443,
+                "users": [
+                  {
+                    "id": "11111111-1111-1111-1111-111111111111",
+                    "encryption": "none"
+                  }
+                ]
+              }
+            ]
+          },
+          "streamSettings": {
+            "network": "tcp",
+            "security": "tls",
+            "tlsSettings": {
+              "serverName": "mixed.example",
+              "fingerprint": "chrome"
+            }
+          }
+        },
+        {
+          "tag": "foreign",
+          "protocol": "shadowsocks",
+          "settings": {
+            "servers": []
+          }
+        }
+      ],
+      "allow_rejected": 1,
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "mixed.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "J-MIXED-VLESS",
+          "has_credentials": true,
+          "sni": "mixed.example",
+          "fingerprint": "chrome",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    }
+  ],
+  "invalid_json": [
+    {
+      "id": "N-JSON-01",
+      "raw": "{\"protocol\":\"vless\",\"protocol\":\"vmess\"}",
+      "error_contains": "duplicate JSON object key"
+    },
+    {
+      "id": "N-JSON-02",
+      "raw_hex": "7b2270726f746f636f6c223a22766c657373222c2273657474696e6773223a7dff",
+      "error_contains": "not valid UTF-8"
+    },
+    {
+      "id": "N-JSON-03",
+      "raw": "{\"protocol\":\"vless\",\"settings\":{}} trailing",
+      "error_contains": "trailing JSON data"
+    },
+    {
+      "id": "N-JSON-04",
+      "deep": true,
+      "error_contains": "nesting is too deep"
+    },
+    {
+      "id": "N-JSON-05",
+      "oversize": true,
+      "error_contains": "input is too large"
+    },
+    {
+      "id": "N-JSON-06",
+      "raw": "{\"outbounds\":{}}",
+      "error_contains": "outbounds must be an array"
+    },
+    {
+      "id": "N-JSON-07",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "bad",
+            "protocol": "shadowsocks",
+            "settings": {}
+          },
+          {
+            "tag": "good",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "good.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "good.example",
+                "fingerprint": "chrome"
+              }
+            }
+          }
+        ]
+      },
+      "allow_rejected": 1,
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "good.example",
+          "port": 443,
+          "transport": "tcp",
+          "security": "tls",
+          "name": "good",
+          "has_credentials": true,
+          "sni": "good.example",
+          "fingerprint": "chrome"
+        }
+      ]
+    },
+    {
+      "id": "N-JSON-08",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "conflict",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x"
+              },
+              "splithttpSettings": {
+                "path": "/y"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "cannot be combined"
+    },
+    {
+      "id": "N-JSON-09",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "tlsmis",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "none",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "tlsSettings requires security=tls"
+    },
+    {
+      "id": "N-JSON-10",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "realmis",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "realitySettings": {
+                "serverName": "cdn.example",
+                "fingerprint": "chrome",
+                "publicKey": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+                "shortId": "71e35fbfba1cad7a",
+                "spiderX": "/"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "realitySettings requires security=reality"
+    },
+    {
+      "id": "N-JSON-11",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "mux",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            },
+            "mux": {
+              "enabled": true
+            }
+          }
+        ]
+      },
+      "extra_outbound": {
+        "mux": {
+          "enabled": true
+        }
+      },
+      "error_contains": "mux is not supported"
+    },
+    {
+      "id": "N-JSON-12",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "sockopt",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "sockopt": {
+                "mark": 1
+              }
+            }
+          }
+        ]
+      },
+      "extra_stream": {
+        "sockopt": {
+          "mark": 1
+        }
+      },
+      "error_contains": "sockopt or tcpSettings is not supported"
+    },
+    {
+      "id": "N-JSON-13",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "send",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            },
+            "sendThrough": "0.0.0.0"
+          }
+        ]
+      },
+      "extra_outbound": {
+        "sendThrough": "0.0.0.0"
+      },
+      "error_contains": "sendThrough is not supported"
+    },
+    {
+      "id": "N-JSON-14",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "proxy",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            },
+            "proxySettings": {
+              "tag": "x"
+            }
+          }
+        ]
+      },
+      "extra_outbound": {
+        "proxySettings": {
+          "tag": "x"
+        }
+      },
+      "error_contains": "proxySettings"
+    },
+    {
+      "id": "N-JSON-15",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "target",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            },
+            "targetStrategy": "x"
+          }
+        ]
+      },
+      "extra_outbound": {
+        "targetStrategy": "x"
+      },
+      "error_contains": "targetStrategy is not supported"
+    },
+    {
+      "id": "N-JSON-16",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "unknown",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            },
+            "unknown": true
+          }
+        ]
+      },
+      "extra_outbound": {
+        "unknown": true
+      },
+      "error_contains": "unknown field or invalid type"
+    },
+    {
+      "id": "N-JSON-17",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "aid",
+            "protocol": "vmess",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "vmess.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "alterId": 1,
+                      "security": "auto"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "ws",
+              "security": "tls"
+            }
+          }
+        ]
+      },
+      "error_contains": "alterId must be 0"
+    },
+    {
+      "id": "N-JSON-18",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "hy1",
+            "protocol": "hysteria",
+            "settings": {
+              "version": 1,
+              "address": "h.example",
+              "port": 443
+            },
+            "streamSettings": {
+              "network": "hysteria",
+              "security": "tls",
+              "hysteriaSettings": {
+                "version": 2,
+                "auth": "a"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "version must be 2"
+    },
+    {
+      "id": "N-JSON-19",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "port",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 0,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "port is out of range"
+    },
+    {
+      "id": "N-JSON-20",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "streamfield",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "unknownStream": true
+            }
+          }
+        ]
+      },
+      "extra_stream": {
+        "unknownStream": true
+      },
+      "error_contains": "unknown field or invalid type"
+    },
+    {
+      "id": "N-JSON-21",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "hyidle",
+            "protocol": "hysteria",
+            "settings": {
+              "version": 2,
+              "address": "h.example",
+              "port": 443
+            },
+            "streamSettings": {
+              "network": "hysteria",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "h.example",
+                "fingerprint": "chrome",
+                "alpn": [
+                  "h3"
+                ]
+              },
+              "hysteriaSettings": {
+                "version": 2,
+                "auth": "task138-auth:task138-pass",
+                "udpIdleTimeout": 30
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "udpIdleTimeout is not supported"
+    },
+    {
+      "id": "N-JSON-22",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "allow",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "tcp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "x.example",
+                "allowInsecure": true
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "allowInsecure is not allowed"
+    }
+  ],
+  "url_json_fixture": "J-HY2-01"
+}

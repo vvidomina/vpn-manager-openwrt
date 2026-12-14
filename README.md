@@ -53,7 +53,8 @@ delivery, not a built artifact.
   compensating handling and explicit storage errors for mixed or uncertain
   outcomes, the subscription and server ubus handlers, and the LuCI
   import/list/detail/update/remove flow.
-  Host and API tests pass; no target test was run.
+  Host tests and AX3000T target API tests pass; the four LuCI views and the
+  pasted-JSON import/update/remove flow are browser-tested (Task 138).
 
 ### Implemented on the host in the Phase 4 `work` branch, not merged
 
@@ -77,7 +78,8 @@ SHA-256, and the Observatory answers from a real process
 `Engine.Enable` path with real storage, a real child process and a real
 loopback transfer, and confirms that the balancer contains only servers of the
 active profile (`analysis/106`). These items are not merged into `main` and are not
-target-verified. The LuCI pages were not browser-tested.
+target-verified. The LuCI pages are browser-tested against the Test Build;
+real-provider traffic tests remain separate.
 
 ### Planned, not implemented or not verified
 

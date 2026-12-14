@@ -1,0 +1,402 @@
+{
+  "J-FILE": [
+    "PASS",
+    "file JSON preview/confirm"
+  ],
+  "J-HY2-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-MIXED": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-MULTI-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-TROJAN-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-URL": [
+    "PASS",
+    "URL JSON preview/confirm"
+  ],
+  "J-VLESS-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-VLESS-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-VLESS-03": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-VLESS-04": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-VMESS-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "J-VMESS-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "N-JSON-01": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.parse: duplicate JSON object key"
+  ],
+  "N-JSON-02": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.parse: input is not valid UTF-8"
+  ],
+  "N-JSON-03": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.parse: trailing JSON data"
+  ],
+  "N-JSON-04": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.parse: JSON nesting is too deep"
+  ],
+  "N-JSON-05": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.fetch: file is too large"
+  ],
+  "N-JSON-06": [
+    "REJECTED",
+    "VM_ERR_VALIDATION: VM_ERR_VALIDATION: subscriptions.parse: outbounds must be an array"
+  ],
+  "N-JSON-07": [
+    "PARTIAL",
+    "accepted=1 rejected=1"
+  ],
+  "N-JSON-08": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-09": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-10": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-11": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-12": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-13": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-14": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-15": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-16": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-17": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-18": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-19": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-20": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-21": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-JSON-22": [
+    "REJECTED",
+    "accepted=0 rejected=1"
+  ],
+  "N-URI-01": [
+    "REJECTED",
+    "vless: id is not a UUID"
+  ],
+  "N-URI-02": [
+    "REJECTED",
+    "port is out of range"
+  ],
+  "N-URI-03": [
+    "REJECTED",
+    "port is out of range"
+  ],
+  "N-URI-04": [
+    "REJECTED",
+    "duplicate parameter: type"
+  ],
+  "N-URI-05": [
+    "REJECTED",
+    "unsupported parameter: x_padding_bytes"
+  ],
+  "N-URI-06": [
+    "REJECTED",
+    "vless: reality requires a public key"
+  ],
+  "N-URI-07": [
+    "REJECTED",
+    "vless: flow requires tcp with tls or reality"
+  ],
+  "N-URI-08": [
+    "REJECTED",
+    "vless: alpn is not supported with reality"
+  ],
+  "N-URI-09": [
+    "REJECTED",
+    "vless: spx is only valid for reality"
+  ],
+  "N-URI-10": [
+    "REJECTED",
+    "vless: grpc requires serviceName"
+  ],
+  "N-URI-11": [
+    "REJECTED",
+    "vless: mode is only valid for xhttp"
+  ],
+  "N-URI-12": [
+    "REJECTED",
+    "vless: xhttp extra is not supported"
+  ],
+  "N-URI-13": [
+    "REJECTED",
+    "kcp mtu is out of range"
+  ],
+  "N-URI-14": [
+    "REJECTED",
+    "malformed query parameters"
+  ],
+  "N-URI-15": [
+    "REJECTED",
+    "unsupported transport: h2"
+  ],
+  "N-URI-16": [
+    "REJECTED",
+    "vless: reality supports only tcp or xhttp"
+  ],
+  "N-URI-17": [
+    "REJECTED",
+    "vmess: alterId must be 0"
+  ],
+  "N-URI-18": [
+    "REJECTED",
+    "vmess: scy=none is not a working cipher"
+  ],
+  "N-URI-19": [
+    "REJECTED",
+    "vmess: payload has an unknown field or invalid JSON type"
+  ],
+  "N-URI-20": [
+    "REJECTED",
+    "vmess: experiments are not supported"
+  ],
+  "N-URI-21": [
+    "REJECTED",
+    "vmess: reality is not supported"
+  ],
+  "N-URI-22": [
+    "REJECTED",
+    "vmess: port is out of range"
+  ],
+  "N-URI-23": [
+    "REJECTED",
+    "vmess: grpc requires a service name"
+  ],
+  "N-URI-24": [
+    "REJECTED",
+    "vmess: payload is not base64"
+  ],
+  "N-URI-25": [
+    "REJECTED",
+    "trojan: missing password"
+  ],
+  "N-URI-26": [
+    "REJECTED",
+    "trojan: tls is required for ws or grpc"
+  ],
+  "N-URI-27": [
+    "REJECTED",
+    "trojan: reality is not supported"
+  ],
+  "N-URI-28": [
+    "REJECTED",
+    "trojan: gRPC parameters require type=grpc"
+  ],
+  "N-URI-29": [
+    "REJECTED",
+    "trojan: mode is only valid for xhttp"
+  ],
+  "N-URI-30": [
+    "REJECTED",
+    "unsupported parameter: insecure"
+  ],
+  "N-URI-31": [
+    "REJECTED",
+    "hysteria2: insecure=1 is not allowed"
+  ],
+  "N-URI-32": [
+    "REJECTED",
+    "hysteria2: obfs is not supported by the pinned Xray transport"
+  ],
+  "N-URI-33": [
+    "REJECTED",
+    "hysteria2: pinSHA256 must be a 32-byte hexadecimal SHA-256"
+  ],
+  "N-URI-34": [
+    "REJECTED",
+    "ech is not valid base64"
+  ],
+  "N-URI-35": [
+    "REJECTED",
+    "hysteria2: multi-port authorities are not supported"
+  ],
+  "N-URI-36": [
+    "REJECTED",
+    "hysteria2: missing authentication"
+  ],
+  "N-URI-37": [
+    "REJECTED",
+    "port is out of range"
+  ],
+  "STATIC-FILE": [
+    "PASS",
+    "static file JSON"
+  ],
+  "STATIC-PASTE": [
+    "PASS",
+    "pasted JSON is static"
+  ],
+  "STATIC-URL": [
+    "PASS",
+    "static URL JSON"
+  ],
+  "U-HY2-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-HY2-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-HY2-03": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-03": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-04": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-05": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-TROJAN-06": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-03": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-04": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-05": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-06": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-07": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-08": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-09": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-10": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VLESS-11": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VMESS-01": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VMESS-02": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VMESS-03": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "U-VMESS-04": [
+    "PASS",
+    "typed model and API fields match"
+  ],
+  "URI-UPDATE-FILE": [
+    "PASS",
+    "file source retained"
+  ],
+  "URI-UPDATE-URL": [
+    "PASS",
+    "URL source retained"
+  ]
+}
