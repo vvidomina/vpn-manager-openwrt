@@ -130,8 +130,41 @@ completed. Code changes are locally verified.
 - `go vet ./...`: pass.
 - `gofmt`: pass (after formatting `internal/subscriptions/parse.go`).
 - `go test ./internal/subscriptions/ ./internal/api/ ./internal/xray/`: pass.
-- `go test ./...`: pass except `cmd/vpnmand` two tests (`TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`) which expect `STARTING` but report `DEGRADED` on the Windows host; treated as documented platform limitation, not caused by this change.
+- `go test ./...`: pass except `cmd/vpnmand` three tests (`TestFirstStartPublishesSettings`, `TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`) which fail on the Windows host because kernel `flock` is unavailable there; treated as documented platform limitation, not caused by this change.
 - LuCI hygiene (`tools/luci/check-ui-hygiene.js`): pass.
 - LuCI RPC contract (`tools/luci/check-rpc-contract.js`): pass.
 - LuCI artifacts (`tools/luci/check-artifacts.js`): pass.
-- Task 138 corpus verifier (`tools/task138/verify`): pass (valid_uri=24, invalid_uri=37, valid_json=10, invalid_json=22, configs=34).
+- Task 138 corpus verifier (`tools/task138/verify`): pass (valid_uri=27, invalid_uri=40, valid_json=14, invalid_json=26, configs=41).
+
+## Task139-C1 continuation (final verified state)
+
+### Corrections
+- M139-02: `validateXHTTPExtra()` now validates `downloadSettings` as `*xhttpStreamConfig` (mirror of Xray `StreamConfig`), including nested XHTTP extra; H2Params remains `json.RawMessage` with `json.Valid`. Xray source: `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`.
+- M139-04: existing Task138 corpus extended in place. Final totals: valid_uri=27, invalid_uri=40, valid_json=14, invalid_json=26, configs=41. Verifier passes.
+- M139-05: `canonicalKey()` keeps XHTTP extra; comment corrected to state credentials (UUID, Trojan password, Hysteria2 auth) are excluded. `analysis/13-stage2-data-models.md` §3.1 lists XHTTP `extra`.
+
+### Host checks
+- `gofmt`: pass.
+- `go test ./internal/subscriptions/ ./internal/api/ ./internal/xray/`: pass.
+- `go vet ./...`: pass.
+- `go build ./...`: pass.
+- LuCI hygiene/RPC/artifacts: pass.
+- `go test ./cmd/vpnmand/`: 3 tests fail on Windows due to unavailable kernel `flock` (platform limitation), not caused by this change.
+
+### AX3000T
+- Cleanup before install: `tools/test-remove.sh --all --confirm-delete-data` exit 0.
+- Build: `20261214T111948Z-db7669c`, version `0.2.0-task139`, source commit `db7669ca0c7dfe9ca114bb2e51e196c977d06859`, vpnmand sha256 `bef756e1ba41fa01feead68ff71b083865e07e1bc5c3123434ec8ed27c8f4166`.
+- Install: success, 11 payload files, manifest status `installed`.
+- Service: `/etc/init.d/vpnmanager` (runs `/usr/sbin/vpnmand`) started with `/etc/init.d/vpnmanager start` (exit 0); process PID 10877 confirmed; runtime API reachable via ubus `vpnmanager.subscriptions` preview/confirm.
+- Xray remained stopped; autostart disabled (enabled rc=1).
+- Target scenarios: valid XHTTP Extra import preview/confirm succeeded and server created; invalid nested `downloadSettings` (numeric) rejected with "vless: invalid xhttp extra"; valid Hysteria2 import succeeded.
+- Public server view does not expose XHTTP extra.
+- Final cleanup: stopped vpnmand (exit 0, process absent), ran `tools/test-remove.sh --all --confirm-delete-data` (exit 0); Xray absent; no manifest remains.
+
+### Git
+- Commit: `db7669ca0c7dfe9ca114bb2e51e196c977d06859` (work).
+- Pushed to `origin/work`; local and remote SHAs match.
+- `main` unchanged at `4652df690ad83a3323c0f4e9ad917ddf88a85d6f`.
+
+### Acceptance recommendation
+Ready for independent review and owner acceptance.
