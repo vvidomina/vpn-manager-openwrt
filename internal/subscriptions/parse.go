@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -1218,6 +1219,42 @@ type int32Range struct {
 	Left, Right, From, To int32
 }
 
+// splitFromSecondDash mirrors Xray's separator handling for negative ranges.
+// "-114-514"   -> ["-114","514"]
+// "-1919--810" -> ["-1919","-810"]
+func splitFromSecondDash(s string) []string {
+	parts := strings.SplitN(s, "-", 3)
+	if len(parts) < 3 {
+		return []string{s}
+	}
+	return []string{parts[0] + "-" + parts[1], parts[2]}
+}
+
+// parseRangeString mirrors Xray v26.11.9 ParseRangeString. It supports negative
+// bounds by distinguishing a leading minus sign from the range separator.
+func parseRangeString(str string) (int, int, error) {
+	if value, err := strconv.Atoi(str); err == nil {
+		return value, value, nil
+	}
+	if str == "" {
+		return 0, 0, nil
+	}
+	var pair []string
+	if strings.HasPrefix(str, "-") {
+		pair = splitFromSecondDash(str)
+	} else {
+		pair = strings.SplitN(str, "-", 2)
+	}
+	if len(pair) == 2 {
+		left, err := strconv.Atoi(pair[0])
+		right, err2 := strconv.Atoi(pair[1])
+		if err == nil && err2 == nil {
+			return left, right, nil
+		}
+	}
+	return 0, 0, fmt.Errorf("invalid range string: %s", str)
+}
+
 func (v *int32Range) UnmarshalJSON(data []byte) error {
 	defer func() {
 		v.From, v.To = v.Left, v.Right
@@ -1228,25 +1265,15 @@ func (v *int32Range) UnmarshalJSON(data []byte) error {
 	var str string
 	var rawint int32
 	if err := json.Unmarshal(data, &str); err == nil {
-		// Accept the simple "n" and "a-b" forms used by Xray.
-		if strings.TrimSpace(str) == "" {
-			v.Left, v.Right = 0, 0
-			return nil
+		left, right, err := parseRangeString(str)
+		if err != nil {
+			return reject("invalid integer range")
 		}
-		if val, err := strconv.Atoi(strings.TrimSpace(str)); err == nil {
-			v.Left, v.Right = int32(val), int32(val)
-			return nil
+		if left < math.MinInt32 || left > math.MaxInt32 || right < math.MinInt32 || right > math.MaxInt32 {
+			return reject("invalid integer range")
 		}
-		parts := strings.SplitN(strings.TrimSpace(str), "-", 2)
-		if len(parts) == 2 {
-			left, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
-			right, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
-			if err1 == nil && err2 == nil {
-				v.Left, v.Right = int32(left), int32(right)
-				return nil
-			}
-		}
-		return reject("invalid integer range")
+		v.Left, v.Right = int32(left), int32(right)
+		return nil
 	}
 	if err := json.Unmarshal(data, &rawint); err == nil {
 		v.Left, v.Right = rawint, rawint
@@ -1412,9 +1439,46 @@ type xhttpTLSConfig struct {
 }
 
 type xhttpLimitFallback struct {
-	AfterBytes       uint64 `json:"afterBytes"`
-	BytesPerSec      uint64 `json:"bytesPerSec"`
-	BurstBytesPerSec uint64 `json:"burstBytesPerSec"`
+	AfterBytes       uint64 `json:"AfterBytes"`
+	BytesPerSec      uint64 `json:"BytesPerSec"`
+	BurstBytesPerSec uint64 `json:"BurstBytesPerSec"`
+}
+
+// UnmarshalJSON uses the exact capitalized field names expected by Xray. Go's
+// default case-insensitive matching would also accept lowercase spellings, so
+// the object is decoded manually to keep lowercase spellings from being treated
+// as the Xray fields.
+func (v *xhttpLimitFallback) UnmarshalJSON(data []byte) error {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 || bytes.Equal(data, []byte("null")) {
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if value, ok := raw["AfterBytes"]; ok {
+		var parsed uint64
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return err
+		}
+		v.AfterBytes = parsed
+	}
+	if value, ok := raw["BytesPerSec"]; ok {
+		var parsed uint64
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return err
+		}
+		v.BytesPerSec = parsed
+	}
+	if value, ok := raw["BurstBytesPerSec"]; ok {
+		var parsed uint64
+		if err := json.Unmarshal(value, &parsed); err != nil {
+			return err
+		}
+		v.BurstBytesPerSec = parsed
+	}
+	return nil
 }
 
 type xhttpREALITYConfig struct {

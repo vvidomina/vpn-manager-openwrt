@@ -168,3 +168,52 @@ completed. Code changes are locally verified.
 
 ### Acceptance recommendation
 Ready for independent review and owner acceptance.
+
+## Task139-C1 continuation (M-01 and M-02 correction)
+
+### Corrections
+
+- M-01: `int32Range.UnmarshalJSON` now uses a direct adaptation of Xray v26.11.9
+  `ParseRangeString`, including `splitFromSecondDash`. Negative single values and
+  ranges with negative bounds are accepted; malformed syntax and out-of-range
+  `int32` values are rejected without clamping or wrapping. Regression cases
+  `-5-10` and `-1919--810` are covered.
+- M-02: `xhttpLimitFallback` now uses the capitalized Xray field names
+  `AfterBytes`, `BytesPerSec`, and `BurstBytesPerSec`. A manual unmarshaller
+  enforces those exact names; lowercase spellings are not treated as the Xray
+  fields. Invalid values in each field are rejected.
+- Regression tests added in `internal/subscriptions/parse_test.go` for range
+  parsing, overflow/underflow, boundary values, LimitFallback field names and
+  invalid values, and XHTTP Extra validation.
+- Task 138 corpus extended in place. Final totals: valid_uri=27,
+  invalid_uri=40, valid_json=17, invalid_json=28, configs=44. The verifier
+  passes.
+
+### Host checks
+
+- `gofmt`: pass.
+- `go test ./internal/subscriptions/ ./internal/api/ ./internal/xray/`: pass.
+- `go vet ./...`: pass.
+- `go build ./...`: pass.
+- Task 138 corpus verifier: pass (valid_uri=27, invalid_uri=40,
+  valid_json=17, invalid_json=28, configs=44).
+- LuCI hygiene, RPC contract, and artifact checks: pass.
+- `go test ./cmd/vpnmand/`: three tests remain failing on Windows because
+  kernel `flock` is unavailable there (`TestFirstStartPublishesSettings`,
+  `TestRuntimeSnapshotDoesNotTouchSettings`,
+  `TestRestartRecomputesState`). This is a documented platform limitation and
+  is not caused by this change.
+
+### SHA-256 discrepancy
+
+Primary evidence in this report records the Task 139 Test Build vpnmand SHA-256
+as `bef756e1ba41fa01feead68ff71b083865e07e1bc5c3123434ec8ed27c8f4166`.
+The value `bef856e1...` seen in the later audit summary is a transcription
+error. The installed binary and its manifest are no longer retained, so the hash
+cannot be independently recomputed from retained evidence; the report value above
+is the authoritative retained value.
+
+### Git
+
+- Branch: `work`.
+- No merge into `main` was performed.

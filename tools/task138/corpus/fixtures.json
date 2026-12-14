@@ -1742,6 +1742,189 @@
           "alpn": "h3"
         }
       ]
+    },
+    {
+      "id": "J-VLESS-XHTTP-RANGE-NEG-01",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-XHTTP-RANGE-NEG-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp-extra.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up",
+            "extra": {
+              "uplinkChunkSize": "-5-10"
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp-extra.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-XHTTP-RANGE-NEG-01",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-VLESS-XHTTP-RANGE-NEG-02",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-XHTTP-RANGE-NEG-02",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp-extra.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up",
+            "extra": {
+              "uplinkChunkSize": "-1919--810"
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp-extra.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-XHTTP-RANGE-NEG-02",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
+    },
+    {
+      "id": "J-VLESS-XHTTP-LIMITFALLBACK-01",
+      "protocol": "vless",
+      "doc": {
+        "tag": "J-VLESS-XHTTP-LIMITFALLBACK-01",
+        "protocol": "vless",
+        "settings": {
+          "vnext": [
+            {
+              "address": "json-xhttp-extra.example",
+              "port": 443,
+              "users": [
+                {
+                  "id": "11111111-1111-1111-1111-111111111111",
+                  "encryption": "none"
+                }
+              ]
+            }
+          ]
+        },
+        "streamSettings": {
+          "network": "xhttp",
+          "security": "tls",
+          "tlsSettings": {
+            "serverName": "xhttp-tls.example",
+            "fingerprint": "chrome"
+          },
+          "xhttpSettings": {
+            "path": "/jx",
+            "host": "jx.example",
+            "mode": "packet-up",
+            "extra": {
+              "downloadSettings": {
+                "network": "tcp",
+                "security": "reality",
+                "realitySettings": {
+                  "limitFallbackUpload": {
+                    "AfterBytes": 1,
+                    "BytesPerSec": 2,
+                    "BurstBytesPerSec": 3
+                  },
+                  "limitFallbackDownload": {
+                    "AfterBytes": 4,
+                    "BytesPerSec": 5,
+                    "BurstBytesPerSec": 6
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "expect": [
+        {
+          "protocol": "vless",
+          "host": "json-xhttp-extra.example",
+          "port": 443,
+          "transport": "xhttp",
+          "security": "tls",
+          "name": "J-VLESS-XHTTP-LIMITFALLBACK-01",
+          "has_credentials": true,
+          "sni": "xhttp-tls.example",
+          "fingerprint": "chrome",
+          "path": "/jx",
+          "host_header": "jx.example",
+          "xhttp_mode": "packet-up",
+          "uuid": "11111111-1111-1111-1111-111111111111",
+          "encryption": "none"
+        }
+      ]
     }
   ],
   "invalid_json": [
@@ -2508,6 +2691,94 @@
         ]
       },
       "error_contains": "alpn must be a string or string array"
+    },
+    {
+      "id": "N-JSON-XHTTP-RANGE-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "n-json-xhttp-range-01",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x",
+                "extra": {
+                  "uplinkChunkSize": "1-2-3"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "invalid xhttp extra"
+    },
+    {
+      "id": "N-JSON-XHTTP-LIMITFALLBACK-01",
+      "doc": {
+        "outbounds": [
+          {
+            "tag": "n-json-xhttp-limitfallback-01",
+            "protocol": "vless",
+            "settings": {
+              "vnext": [
+                {
+                  "address": "x.example",
+                  "port": 443,
+                  "users": [
+                    {
+                      "id": "11111111-1111-1111-1111-111111111111",
+                      "encryption": "none"
+                    }
+                  ]
+                }
+              ]
+            },
+            "streamSettings": {
+              "network": "xhttp",
+              "security": "tls",
+              "tlsSettings": {
+                "serverName": "tls.example",
+                "fingerprint": "chrome"
+              },
+              "xhttpSettings": {
+                "path": "/x",
+                "extra": {
+                  "downloadSettings": {
+                    "network": "tcp",
+                    "security": "reality",
+                    "realitySettings": {
+                      "limitFallbackUpload": {
+                        "BytesPerSec": "bad"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
+      },
+      "error_contains": "invalid xhttp extra"
     }
   ],
   "url_json_fixture": "J-HY2-01"

@@ -2,6 +2,7 @@ package subscriptions
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -293,5 +294,155 @@ func TestParseRejectsSilentlyIgnoredTransportFields(t *testing.T) {
 		if _, err := ParseLine(tc.line); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
 		}
+	}
+}
+
+func TestInt32RangeParsing(t *testing.T) {
+	cases := []struct {
+		name  string
+		data  string
+		left  int32
+		right int32
+	}{
+		{"positive single string", `"7"`, 7, 7},
+		{"negative single string", `"-7"`, -7, -7},
+		{"positive range", `"1-2"`, 1, 2},
+		{"negative lower positive upper", `"-5-10"`, -5, 10},
+		{"two negative bounds", `"-1919--810"`, -1919, -810},
+		{"positive lower negative upper", `"5--10"`, 5, -10},
+		{"empty string", `""`, 0, 0},
+		{"positive single number", `7`, 7, 7},
+		{"negative single number", `-7`, -7, -7},
+		{"int32 max boundary", `"2147483647"`, 2147483647, 2147483647},
+		{"int32 min boundary", `"-2147483648"`, -2147483648, -2147483648},
+		{"int32 boundary range", `"-2147483648-2147483647"`, -2147483648, 2147483647},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var r int32Range
+			if err := json.Unmarshal([]byte(tc.data), &r); err != nil {
+				t.Fatalf("UnmarshalJSON: %v", err)
+			}
+			if r.Left != tc.left || r.Right != tc.right {
+				t.Fatalf("left/right = %d/%d, want %d/%d", r.Left, r.Right, tc.left, tc.right)
+			}
+			if r.From != tc.left || r.To != tc.right {
+				// From/To are ordered by Xray semantics.
+				if r.From > r.To {
+					t.Fatalf("From/To not ordered: %d/%d", r.From, r.To)
+				}
+			}
+			if r.From != minInt32(tc.left, tc.right) || r.To != maxInt32(tc.left, tc.right) {
+				t.Fatalf("From/To = %d/%d, want %d/%d", r.From, r.To, minInt32(tc.left, tc.right), maxInt32(tc.left, tc.right))
+			}
+		})
+	}
+}
+
+func minInt32(a, b int32) int32 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func maxInt32(a, b int32) int32 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func TestInt32RangeRejectsMalformedAndOverflow(t *testing.T) {
+	cases := []string{
+		`"1-2-3"`,
+		`"1-"`,
+		`"-5-"`,
+		`"--"`,
+		`"-"`,
+		`"abc"`,
+		`"1.5"`,
+		`"2147483648"`,
+		`"-2147483649"`,
+		`"2147483648-1"`,
+		`"1-2147483648"`,
+		`true`,
+	}
+	for _, data := range cases {
+		t.Run(data, func(t *testing.T) {
+			var r int32Range
+			if err := json.Unmarshal([]byte(data), &r); err == nil {
+				t.Fatalf("expected rejection for %s, got %+v", data, r)
+			}
+		})
+	}
+}
+
+func TestInt32RangeRegressionAuditCases(t *testing.T) {
+	for _, data := range []string{`"-5-10"`, `"-1919--810"`} {
+		t.Run(data, func(t *testing.T) {
+			var r int32Range
+			if err := json.Unmarshal([]byte(data), &r); err != nil {
+				t.Fatalf("UnmarshalJSON: %v", err)
+			}
+		})
+	}
+}
+
+func TestXHTTPLimitFallbackFieldNames(t *testing.T) {
+	var v xhttpLimitFallback
+	data := []byte(`{"AfterBytes":10,"BytesPerSec":20,"BurstBytesPerSec":30}`)
+	if err := json.Unmarshal(data, &v); err != nil {
+		t.Fatalf("UnmarshalJSON: %v", err)
+	}
+	if v.AfterBytes != 10 || v.BytesPerSec != 20 || v.BurstBytesPerSec != 30 {
+		t.Fatalf("fields = %+v", v)
+	}
+
+	// Incorrectly named lowercase fields are unknown to Xray and are ignored.
+	var zero xhttpLimitFallback
+	data = []byte(`{"afterBytes":10,"bytesPerSec":20,"burstBytesPerSec":30}`)
+	if err := json.Unmarshal(data, &zero); err != nil {
+		t.Fatalf("UnmarshalJSON: %v", err)
+	}
+	if zero.AfterBytes != 0 || zero.BytesPerSec != 0 || zero.BurstBytesPerSec != 0 {
+		t.Fatalf("lowercase fields populated: %+v", zero)
+	}
+
+	// Omitted fields keep zero values.
+	var omitted xhttpLimitFallback
+	if err := json.Unmarshal([]byte(`{}`), &omitted); err != nil {
+		t.Fatalf("UnmarshalJSON: %v", err)
+	}
+	if omitted.AfterBytes != 0 || omitted.BytesPerSec != 0 || omitted.BurstBytesPerSec != 0 {
+		t.Fatalf("omitted fields not zero: %+v", omitted)
+	}
+}
+
+func TestXHTTPLimitFallbackInvalidValues(t *testing.T) {
+	cases := []string{
+		`{"AfterBytes":-1}`,
+		`{"BytesPerSec":"x"}`,
+		`{"BurstBytesPerSec":true}`,
+	}
+	for _, data := range cases {
+		t.Run(data, func(t *testing.T) {
+			var v xhttpLimitFallback
+			if err := json.Unmarshal([]byte(data), &v); err == nil {
+				t.Fatalf("expected rejection for %s", data)
+			}
+		})
+	}
+}
+
+func TestValidateXHTTPExtraLimitFallback(t *testing.T) {
+	valid := `{"downloadSettings":{"network":"tcp","security":"reality","realitySettings":{"limitFallbackUpload":{"AfterBytes":1,"BytesPerSec":2,"BurstBytesPerSec":3},"limitFallbackDownload":{"AfterBytes":4,"BytesPerSec":5,"BurstBytesPerSec":6}}}}`
+	if err := validateXHTTPExtra(valid); err != nil {
+		t.Fatalf("valid XHTTP extra rejected: %v", err)
+	}
+
+	invalid := `{"downloadSettings":{"network":"tcp","security":"reality","realitySettings":{"limitFallbackUpload":{"BytesPerSec":"bad"}}}}`
+	if err := validateXHTTPExtra(invalid); err == nil {
+		t.Fatal("invalid LimitFallback accepted")
 	}
 }
