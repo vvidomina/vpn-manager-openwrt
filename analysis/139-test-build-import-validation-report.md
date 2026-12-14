@@ -124,3 +124,14 @@ build retains the original payload hashes; a rebuild is required to ship the fix
 
 Not ready for owner review until router-side validation and cleanup are
 completed. Code changes are locally verified.
+## Task 139-C1 host-side results
+
+- `go build ./...`: pass.
+- `go vet ./...`: pass.
+- `gofmt`: pass (after formatting `internal/subscriptions/parse.go`).
+- `go test ./internal/subscriptions/ ./internal/api/ ./internal/xray/`: pass.
+- `go test ./...`: pass except `cmd/vpnmand` two tests (`TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`) which expect `STARTING` but report `DEGRADED` on the Windows host; treated as documented platform limitation, not caused by this change.
+- LuCI hygiene (`tools/luci/check-ui-hygiene.js`): pass.
+- LuCI RPC contract (`tools/luci/check-rpc-contract.js`): pass.
+- LuCI artifacts (`tools/luci/check-artifacts.js`): pass.
+- Task 138 corpus verifier (`tools/task138/verify`): pass (valid_uri=24, invalid_uri=37, valid_json=10, invalid_json=22, configs=34).

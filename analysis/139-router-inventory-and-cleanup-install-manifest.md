@@ -447,3 +447,46 @@ needed, `test-remove.sh` handles `partial-remove`/`partial-install` states.
 `/etc/vpnmanager/` product data is never removed by ordinary removal. Full
 data removal (`--all`) is out of scope for this task and requires a separate
 owner decision.
+---
+
+## Task 139-C1 actual results (2026-12-14)
+
+### Cleanup
+
+- `tools/test-remove.sh --all --confirm-delete-data` completed successfully.
+- Removed all Test Build payload and `/etc/vpnmanager`, `/etc/vpnmanager-test`, `/var/log/vpnmanager`,
+  `/tmp/vpnmanager`, `/var/run/vpn-manager`.
+- Protected OpenWrt configuration and network state were not changed by cleanup.
+
+### Build
+
+- Source commit: `cfaefc07b9ba1e5dd919301b1598a05b6254634a`
+- Build ID: `20261214T094552Z-cfaefc0`
+- Version: `0.2.0-task139`
+- vpnmand SHA-256: `b67072917463d96027b6970bbd45a3f09a2cd80eb605111633763e56d150e4cd`
+- Build hash (install-manifest): `f59b7ebca0c603a69abf33055a6be936ab0c12f4fc208c1f972488dc575c501f`
+- Xray SHA-256: `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`
+
+### Installation
+
+- Installed on AX3000T via `tools/test-install.sh`.
+- Manifest: `/etc/vpnmanager-test/manifest.json` (build ID `20261214T094552Z-cfaefc0`).
+- Installed vpnmand SHA-256 matches build: `b67072917463d96027b6970bbd45a3f09a2cd80eb605111633763e56d150e4cd`.
+- Autostart: disabled (`/etc/rc.d/*vpnmanager` absent, `/etc/init.d/vpnmanager enabled` returns 1).
+
+### Runtime validation
+
+- `vpnmand` started on demand; PID present; Xray remained stopped.
+- `ubus` API reachable with session grant; `vpnmanager.subscriptions` preview/confirm/cancel exercised.
+- Single URI preview/import succeeded.
+- XHTTP Extra: valid JSON accepted; invalid JSON rejected (`vless: invalid xhttp extra`).
+- Hysteria2: invalid ALPN rejected; absent ALPN defaults to `h3`.
+- Subscription list API did not expose UUID/password/XHTTP Extra.
+- Auto-update defaults: `enabled=false`, `interval_hours=24`.
+- Test data cleaned up after validation (subscriptions removed).
+
+### Final state
+
+- `vpnmand` stopped after validation.
+- Xray stopped.
+- Autostart disabled.
