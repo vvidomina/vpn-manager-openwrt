@@ -1080,3 +1080,25 @@ passed on a target device.
 
 Not executed: target-router tests, real-provider tests, browser/uhttpd LuCI
 checks, system-wide interception. See `analysis/105` §3.3 and §7.
+
+---
+
+## Task 134 host evidence (2026-12-14, `work` branch, not merged)
+
+This section records executed host evidence for the four-protocol and Xray JSON
+import slice. It does not mark target verification.
+
+| Check | Command / environment | Result |
+|---|---|---|
+| URI parser: four protocols, positive and negative fixtures | `go test ./internal/subscriptions` | Pass |
+| Xray JSON: single/array/full config, multi-endpoint, multi-user, duplicate keys, deep nesting, unsupported fields | `go test ./internal/subscriptions` | Pass |
+| Preview/confirmation: no mutation, SID binding, cancel, expiry, restart, one-shot, partial confirmation | `go test ./internal/subscriptions` | Pass |
+| Persistence round-trip and legacy defaults | `go test ./internal/subscriptions` | Pass |
+| Compiler and static invariants for all four protocols and new transports | `go test ./internal/xray` | Pass |
+| API/ACL registry and session authorization after adding preview/confirm/cancel | `go test ./internal/api ./internal/ubus` | Pass |
+| Pinned Xray `run -test` of nine generated configurations, including Hysteria2 and both Vision flows | Xray 26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, WSL2 amd64 binary | 9/9 `Configuration OK` |
+| Full Go suite, race detector, static checks, ARM64 cross-build | recorded in `analysis/134` | See report |
+
+Not executed: any AX3000T installation, process launch, network change, real
+Hysteria2 tunnel or target test. That remains **BLOCKED/PENDING** until the owner
+authorizes the exact operation and test window (REQ-180).

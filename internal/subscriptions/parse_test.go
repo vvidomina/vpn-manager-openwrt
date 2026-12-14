@@ -215,3 +215,23 @@ func TestDuplicateEntriesGetDistinctIDs(t *testing.T) {
 }
 
 func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+func TestParseRejectsSilentlyIgnoredTransportFields(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+		want string
+	}{
+		{"spx without reality", "vless://" + testUUID + "@a.example:443?security=tls&spx=%2Fx#x", "spx is only valid"},
+		{"alpn with reality", "vless://" + testUUID + "@a.example:443?security=reality&pbk=PUBKEY&alpn=h2#x", "alpn is not supported"},
+		{"grpc fields on tcp", "vless://" + testUUID + "@a.example:443?security=tls&servicename=x#x", "gRPC parameters"},
+		{"mode without xhttp", "vless://" + testUUID + "@a.example:443?security=tls&mode=auto#x", "only valid for xhttp"},
+		{"trojan grpc fields on tcp", "trojan://pass@a.example:443?security=tls&authority=x#x", "gRPC parameters"},
+		{"invalid ech", "hy2://pass@a.example:443?ech=ZWNo#x", "ech config"},
+	}
+	for _, tc := range cases {
+		if _, err := ParseLine(tc.line); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("%s: err = %v, want %q", tc.name, err, tc.want)
+		}
+	}
+}

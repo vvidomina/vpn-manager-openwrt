@@ -241,6 +241,33 @@ async function main() {
 	assert.ok(!addFailed.notifications.some((n) => n.kind === 'info'),
 		'a mutation error envelope must not show a success notification');
 
+	// 5c. Preview and confirmation use the previewed content, not the form.
+	const preview = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.preview': () => ({
+			preview_id: 'prv_1', format: 'xray-json-config', candidates: 1, accepted: 1,
+			rejected_count: 0, expanded: 1, protocol_counts: { vless: 1 },
+			servers: [{ name: 'Preview Node', protocol: 'vless', host: 'p.example', port: 443, transport: 'tcp', security: 'tls' }],
+			rejections: [], warnings: ['ignored system section: dns'], ignored_sections: ['dns']
+		}),
+		'vpnmanager.subscriptions.confirm': () => ({ id: 'sub_2', report: { accepted: 1, rejected: [], reasons: [] } }),
+		'vpnmanager.subscriptions.cancel_preview': () => ({ ok: true })
+	}));
+	collect(preview.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'Название')
+		.forEach((input) => { input.value = 'Manual'; });
+	collect(preview.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'https://…')
+		.forEach((input) => { input.value = 'https://example.invalid/sub'; });
+	findButton(preview.tree, 'Предпросмотр').attrs.click();
+	for (let i = 0; i < 5; i++) await tick();
+	assert.ok(preview.calls.some((c) => c.key === 'vpnmanager.subscriptions.preview'),
+		'the preview button must call the preview method');
+	assert.ok(text(preview.tree).indexOf('Preview Node') >= 0, 'preview servers must be rendered');
+	assert.ok(text(preview.tree).indexOf('ignored system section: dns') >= 0,
+		'ignored sections must be visible');
+	findButton(preview.tree, 'Подтвердить импорт').attrs.click();
+	for (let i = 0; i < 5; i++) await tick();
+	assert.ok(preview.calls.some((c) => c.key === 'vpnmanager.subscriptions.confirm' && c.args[0] === 'prv_1'),
+		'confirmation must consume the preview id');
+
 	// 6. Several servers on the subscriptions page.
 	const withServers = await renderView('subscriptions', subscriptionHandlers({
 		'vpnmanager.servers.list': () => ({
@@ -481,7 +508,7 @@ async function main() {
 		'a path outside the node must not issue an RPC call');
 
 	console.log('PASS LuCI RPC contract (' + [
-		'subscriptions list/add/autoupdate',
+		'subscriptions list/add/preview/confirm/cancel/autoupdate',
 		'subscription servers list',
 		'profiles list and assignment',
 		'overview status/servers/strategy',

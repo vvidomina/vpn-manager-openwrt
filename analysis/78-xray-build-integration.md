@@ -190,9 +190,9 @@ temporarily moved away, `verify-configs.sh` reported
 
 Notes on the extra capabilities: Shadowsocks, WireGuard, SOCKS, HTTP and
 Hysteria2 exist in the full upstream build and their configurations load. That is
-**not** a statement that VPN Manager v1 supports them; v1 keeps the approved VLESS,
-VMess and Trojan scope (`analysis/22`). `hysteria2://` / `hy2://` import is
-explicitly not implemented or tested here.
+**not** a statement that VPN Manager v1 supports them. Task 134 (2026-12-14)
+extends D-04 with Hysteria2 and `hysteria2://` / `hy2://` import; that work is
+documented in `analysis/134` and does not change the Task 78 evidence here.
 
 ---
 

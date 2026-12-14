@@ -70,7 +70,7 @@ identity fields are not read.
 
 - `ProcessManager.Build` delegates to `internal/xray.Compiler`; the compiler
   performs no I/O and no process action.
-- Generated elements: server outbounds for VLESS, VMess and Trojan; the
+- Generated elements: server outbounds for VLESS, VMess and Trojan (historical Task 105; Task 134 adds Hysteria2 and the new transport fields, `analysis/134`); the
   `direct` (freedom) and `blackhole` outbounds; one balancer with the standard
   strategy (`random`, `roundRobin`, `leastPing`, `leastLoad`), a `selector`, and
   a `fallbackTag`; the profile routing rules and the final catch-all; the local

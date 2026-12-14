@@ -60,20 +60,25 @@ type Outbound struct {
 
 // StreamSettings is the transport and security layer of a server outbound.
 type StreamSettings struct {
-	Network         string           `json:"network,omitempty"`
-	Security        string           `json:"security,omitempty"`
-	TLSSettings     *TLSSettings     `json:"tlsSettings,omitempty"`
-	RealitySettings *RealitySettings `json:"realitySettings,omitempty"`
-	WSSettings      *WSSettings      `json:"wsSettings,omitempty"`
-	GRPCSettings    *GRPCSettings    `json:"grpcSettings,omitempty"`
-	XHTTPSettings   *XHTTPSettings   `json:"xhttpSettings,omitempty"`
+	Network             string               `json:"network,omitempty"`
+	Security            string               `json:"security,omitempty"`
+	TLSSettings         *TLSSettings         `json:"tlsSettings,omitempty"`
+	RealitySettings     *RealitySettings     `json:"realitySettings,omitempty"`
+	WSSettings          *WSSettings          `json:"wsSettings,omitempty"`
+	GRPCSettings        *GRPCSettings        `json:"grpcSettings,omitempty"`
+	XHTTPSettings       *XHTTPSettings       `json:"xhttpSettings,omitempty"`
+	HTTPUpgradeSettings *HTTPUpgradeSettings `json:"httpupgradeSettings,omitempty"`
+	KCPSettings         *KCPSettings         `json:"kcpSettings,omitempty"`
+	HysteriaSettings    *HysteriaSettings    `json:"hysteriaSettings,omitempty"`
 }
 
 // TLSSettings is the TLS layer.
 type TLSSettings struct {
-	ServerName  string   `json:"serverName,omitempty"`
-	Fingerprint string   `json:"fingerprint,omitempty"`
-	ALPN        []string `json:"alpn,omitempty"`
+	ServerName           string   `json:"serverName,omitempty"`
+	Fingerprint          string   `json:"fingerprint,omitempty"`
+	ALPN                 []string `json:"alpn,omitempty"`
+	ECHConfigList        string   `json:"echConfigList,omitempty"`
+	PinnedPeerCertSHA256 string   `json:"pinnedPeerCertSha256,omitempty"`
 }
 
 // RealitySettings is the REALITY layer.
@@ -94,12 +99,39 @@ type WSSettings struct {
 // GRPCSettings is the gRPC transport.
 type GRPCSettings struct {
 	ServiceName string `json:"serviceName,omitempty"`
+	Authority   string `json:"authority,omitempty"`
+	MultiMode   bool   `json:"multiMode,omitempty"`
 }
 
 // XHTTPSettings is the XHTTP transport.
 type XHTTPSettings struct {
 	Path string `json:"path,omitempty"`
 	Host string `json:"host,omitempty"`
+	Mode string `json:"mode,omitempty"`
+}
+
+// HTTPUpgradeSettings is the HTTPUpgrade transport.
+type HTTPUpgradeSettings struct {
+	Path    string            `json:"path,omitempty"`
+	Host    string            `json:"host,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
+}
+
+// KCPSettings is the mKCP transport.
+type KCPSettings struct {
+	MTU              int `json:"mtu,omitempty"`
+	TTI              int `json:"tti,omitempty"`
+	UplinkCapacity   int `json:"uplinkCapacity,omitempty"`
+	DownlinkCapacity int `json:"downlinkCapacity,omitempty"`
+	CwndMultiplier   int `json:"cwndMultiplier,omitempty"`
+	MaxSendingWindow int `json:"maxSendingWindow,omitempty"`
+}
+
+// HysteriaSettings is the Hysteria transport. It is distinct from the
+// Hysteria2 outbound protocol.
+type HysteriaSettings struct {
+	Version int    `json:"version"`
+	Auth    string `json:"auth,omitempty"`
 }
 
 // Routing is the routing block.

@@ -120,7 +120,7 @@ The DNS Manager contract (DoH/ISP/Remote chains, own DoH client, bootstrap, upst
 
 ## 5. Xray Manager
 
-**Responsibility and boundaries.** Xray config generation, `xray -test` validation, process start/stop/restart, listener checks, outbound preflight, trial verification of real traffic, server switching without a "dead port". It does not own nft/route and does not decide when to enable the VPN (that is Core/Transaction).
+**Responsibility and boundaries.** Xray config generation for VLESS, VMess, Trojan and Hysteria2, `xray -test` validation, process start/stop/restart, listener checks, outbound preflight, trial verification of real traffic, server switching without a "dead port". The compiler consumes only the typed `Server` model and never an imported raw JSON document or arbitrary Xray section. It rejects unsupported protocol/transport/security combinations, missing mandatory fields, outbound chaining, listeners and user-provided routing/DNS/API/logging/policy before Xray starts. It does not own nft/route and does not decide when to enable the VPN (that is Core/Transaction).
 
 **Inputs.** Server + profile, UDP policy, TPROXY port, strategy/override settings and `direct_on_failure`. There is no DNS state: DNS is standard and is not part of the Xray configuration (U9); Guard is outside v1.
 **Outputs.** Config file, PID/process state, validation and probe results, `xray.*` event.
@@ -145,7 +145,7 @@ Events: `xray.started`, `xray.stopped`, `xray.exited`, `xray.validation_failed`,
 
 **Ownership.** Xray Manager is the **logical owner** of `/etc/vpnmanager/xray/config.json` — the persistent generated configuration. **Storage is the sole physical writer** of managed project files and performs the write: a temporary file in the same directory → validation by the same Xray version → atomic replacement, with no rewrite when content is unchanged; `root:root`, `0600`, explicit `-config`. No component, including the init script and package hooks, writes this file directly bypassing Storage. The Xray process is started only through the single launcher with `flock` (§5 below); temporary artefacts live in `/tmp/vpnmanager`. There is no separate Xray procd service and no separate UCI file. Listeners: TPROXY on `br-lan`; gRPC `api.listen` — `127.0.0.1` only (S1-09); the application creates no own probes and no own health listener (U9).
 
-**Security.** Secrets (UUID/keys) never reach logs or the API; file mode 0600; the config contains no extra inbound on `0.0.0.0`; the generated config is verified against the generator version (hash).
+**Security.** Secrets (UUID/keys) never reach logs or the API; file mode 0600; the config contains no extra inbound on `0.0.0.0`; the generated config is verified against the generator version (hash). Hysteria2 generation requires both the `protocol: "hysteria"` outbound (`settings.version: 2`, address, port) and the Hysteria transport (`network: "hysteria"`, `security: "tls"`, `hysteriaSettings.version: 2` with `auth`); the compiler validates this dual-level structure itself because `xray run -test` is not the only safety gate.
 
 **Failure behavior (D-16, clarified by assignment №46, F-01).** A validation error means apply does not start. A process crash does not remove the interception policy: rules remain, the state reflects `DEGRADED/ENGINE_DOWN`. The child `xray` exit is detected by Xray Manager/launcher and reported as `ENGINE_DOWN`; `procd` supervises only `vpnmand`, and the approved `respawn 3600 5 5` (up to five restarts with a 5 s delay; the counter resets after at least 3600 s of continuous operation) is the `vpnmand` process policy, not an Xray restart loop. On unexpected Xray exit: `vpnmand` survives (D-16), no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action (D-16). There is no automatic retry loop; the decision to keep `vpnmand` alive is closed by D-16 and is not an open architecture question. The technical questions of detecting the child exit, delivering the event to Core, publishing `DEGRADED/ENGINE_DOWN`, and performing the explicit restart safely remain implementation tasks under the approved contract. The Xray crash itself does not enable DIRECT, and a failed rollback does not set `EMERGENCY_DIRECT` (№20 §8.1, §8.2, REQ-169, REQ-172). If no traffic proof is obtained — rollback per P8 with the same rule: on failure `DEGRADED/ENGINE_DOWN`, policy is preserved. The failure cause (exit code, Xray log, and other available data such as PID and termination time where the contract provides them) remains available for diagnostics; there is no infinite automatic loop. The `vpnmand` respawn limit is not relevant to unexpected Xray child exit because `vpnmand` is not restarted by that event (D-16).
 
@@ -235,15 +235,18 @@ Events: `device.online`, `device.offline`, `device.added`, `device.merged`, `dev
 
 ## 8. Subscription Manager
 
-**Responsibility and boundaries.** Subscription loading (URL/file), format parsing, server extraction, current set ID, transactional update, import report, preservation of an override by exact match of the normalised configuration (№13 §3.1). It does not decide which server is active and does not assign profiles.
+**Responsibility and boundaries.** Subscription loading (URL/file/JSON), format parsing for VLESS, VMess, Trojan and Hysteria2, typed conversion of accepted Xray JSON outbounds, non-mutating preview and one-shot confirmation, current set ID, transactional update, import report, preservation of an override by exact match of the normalised configuration (№13 §3.1). It never executes or persists the source JSON and never accepts system sections, listeners, routing, DNS or outbound chaining. It does not decide which server is active and does not assign profiles.
 
-**Inputs.** URL (with token), local file, provider response (JSON/Base64/link list), user order.
-**Outputs.** Subscriptions, servers, report "accepted N / rejected M / reasons", event.
+**Inputs.** URL (with token), local file, inline Xray JSON, provider response (JSON/Base64/link list), authorized rpcd SID for preview, user order.
+**Outputs.** Subscriptions, servers, report "accepted N / rejected M / reasons", non-secret preview, event.
 
 **Public methods.**
 ```go
 type Subscriptions interface {
     Add(ctx, Source) (Subscription, error)
+    Preview(ctx, sid string, Source) (Preview, error)
+    Confirm(ctx, sid, previewID string, allowPartial bool) (Subscription, Report, error)
+    CancelPreview(ctx, sid, previewID string) error
     Update(ctx, id string) (Report, error)
     Remove(ctx, id string) error
     Reorder(ctx, ids []string) error
@@ -260,7 +263,7 @@ Events: `subscription.updated`, `subscription.failed`, `subscription.import_repo
 
 **Security.** HTTPS with certificate verification; the token is masked in the API/logs; response size and time limits; redirects to insecure schemes are forbidden; SSRF protection (do not contact localhost/metadata).
 
-**Failure behavior.** A failed update does not erase previous servers; a partial parse keeps the valid entries and returns the report; an empty response is `VM_ERR_EMPTY`, not "delete everything"; a concurrent update and manual edit are serialised.
+**Failure behavior.** A failed update does not erase previous servers; a partial parse keeps the valid entries and returns the report; an empty response is `VM_ERR_EMPTY`, not "delete everything"; a concurrent update and manual edit are serialised. A structurally invalid JSON document rejects the whole document without partial persistence. A preview is in memory only, expires after 5 minutes, is bound to the creating SID, is consumed once and is lost on restart; confirmation imports exactly the previewed set and never re-downloads it.
 
 **Acceptance criteria.**
 1. A failed update does not degrade the current connection.

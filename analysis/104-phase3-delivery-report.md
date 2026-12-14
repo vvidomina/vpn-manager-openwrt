@@ -383,7 +383,7 @@ parallel subsystems. No Critical or Major finding remains.
 
 | Criterion | Status |
 |---|---|
-| 1. URL and local-file import for the three protocols | Implemented, host-tested |
+| 1. URL and local-file import for the three protocols | Implemented, host-tested (historical Task 104; Task 134 extends the scope to Hysteria2 and Xray JSON, `analysis/134`) |
 | 2. Valid, normalized server records | Implemented, host-tested |
 | 3. Useful rejection reasons without secrets | Implemented, host-tested |
 | 4. U9 server IDs and override handling | Implemented, host-tested |

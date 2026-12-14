@@ -19,6 +19,17 @@ func CheckInvariants(cfg *Config, in BuildInput) error {
 	if err := invariantObservatory(cfg); err != nil {
 		return err
 	}
+	if len(cfg.Inbounds) != 0 {
+		return invariant("generated configuration contains an inbound")
+	}
+	for _, o := range cfg.Outbounds {
+		if !strings.HasPrefix(o.Tag, ServerTagPfx) {
+			continue
+		}
+		if err := invariantServerOutbound(o); err != nil {
+			return err
+		}
+	}
 
 	// G4: the balancer selector contains exactly the server outbounds of the
 	// current set and no technical outbound. Matching is by prefix, like Xray.
@@ -137,6 +148,61 @@ func CheckInvariants(cfg *Config, in BuildInput) error {
 	// domainStrategy is the approved profile value.
 	if cfg.Routing.DomainStrategy != in.Ruleset.DomainStrategy {
 		return invariant("routing domainStrategy differs from the profile")
+	}
+	return nil
+}
+
+func invariantServerOutbound(o Outbound) error {
+	switch o.Protocol {
+	case "vless", "vmess", "trojan", "hysteria":
+	default:
+		return invariant("server outbound has an unsupported protocol")
+	}
+	if o.StreamSettings == nil {
+		return invariant("server outbound has no streamSettings")
+	}
+	stream := o.StreamSettings
+	switch stream.Network {
+	case "tcp", "ws", "grpc", "xhttp", "httpupgrade", "kcp", "hysteria":
+	default:
+		return invariant("server outbound has an unsupported transport")
+	}
+	switch stream.Security {
+	case "none", "tls", "reality":
+	default:
+		return invariant("server outbound has an unsupported security")
+	}
+	if o.Protocol == "hysteria" {
+		if stream.Network != "hysteria" || stream.Security != "tls" {
+			return invariant("hysteria2 outbound does not use the hysteria transport with TLS")
+		}
+		if stream.HysteriaSettings == nil || stream.HysteriaSettings.Version != 2 || stream.HysteriaSettings.Auth == "" {
+			return invariant("hysteria2 outbound has no hysteriaSettings version 2 auth")
+		}
+		if stream.TLSSettings == nil {
+			return invariant("hysteria2 outbound has no tlsSettings")
+		}
+		settings := o.Settings
+		if settings == nil {
+			return invariant("hysteria2 outbound has no settings")
+		}
+		if version, _ := settings["version"].(int); version != 2 {
+			return invariant("hysteria2 outbound settings.version is not 2")
+		}
+		if address, _ := settings["address"].(string); strings.TrimSpace(address) == "" {
+			return invariant("hysteria2 outbound has no address")
+		}
+		if port, _ := settings["port"].(int); port < 1 || port > 65535 {
+			return invariant("hysteria2 outbound has no valid port")
+		}
+	} else if stream.HysteriaSettings != nil {
+		return invariant("non-hysteria outbound has hysteriaSettings")
+	}
+	if stream.Security == "reality" && stream.RealitySettings == nil {
+		return invariant("reality outbound has no realitySettings")
+	}
+	if stream.Security == "tls" && stream.TLSSettings == nil {
+		return invariant("tls outbound has no tlsSettings")
 	}
 	return nil
 }

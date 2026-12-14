@@ -181,6 +181,12 @@ Statuses: **[У]** approved by the user (not changed without agreement), **[У+]
 | Article-by-article numbering 1–82 in the primary sources | **not found** in specification v1.0, in Q-01…Q-13, or in document №5 (D-01…D-14) |
 | Decisions not fully integrated | none; implementation limitations — №21 (N-1…N-8, R3-xx) |
 
+### 2.1 Owner decision after the №1–82 wave
+
+| № | Decision | Date | Status | Where recorded |
+|---|---|---|---|---|
+| 83 | Extend D-04 to Hysteria2 as the fourth v1 protocol and approve Xray JSON import only as parse → validate → preview → confirm → typed server model → persistence → compiler conversion. Hysteria2 uses `hysteria2://` / `hy2://` and the pinned Xray `protocol: hysteria` version 2 with the Hysteria transport and TLS. Arbitrary Xray JSON execution, system-section import, outbound chaining and a generic configuration editor remain forbidden. | 2026-12-14 | [У] | №14 D-04, №17 REQ-173…REQ-180, №22 §1/§5, №134 report |
+
 ## 3. Correspondence of decision waves
 
 | Wave | Source | Decisions | Status after actualization |

@@ -2,6 +2,9 @@ package xray
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -31,25 +34,38 @@ const (
 // ServerSpec is one validated server of the current set, mapped from the
 // server registry. Credentials never leave the generated file.
 type ServerSpec struct {
-	ID          string
-	Protocol    string
-	Host        string
-	Port        int
-	Transport   string
-	Security    string
-	SNI         string
-	Fingerprint string
-	PublicKey   string
-	ShortID     string
-	Flow        string
-	Path        string
-	HostHeader  string
-	ServiceName string
-	ALPN        string
-	UUID        string
-	Password    string
-	Encryption  string
-	Enabled     bool
+	ID                   string
+	Protocol             string
+	Host                 string
+	Port                 int
+	Transport            string
+	Security             string
+	SNI                  string
+	Fingerprint          string
+	PublicKey            string
+	ShortID              string
+	SpiderX              string
+	Flow                 string
+	Path                 string
+	HostHeader           string
+	ServiceName          string
+	GRPCAuthority        string
+	GRPCMultiMode        bool
+	XHTTPMode            string
+	ALPN                 string
+	KCPMTU               int
+	KCPTTI               int
+	KCPUplink            int
+	KCPDownlink          int
+	KCPCwnd              int
+	KCPWindow            int
+	UUID                 string
+	Password             string
+	Encryption           string
+	HysteriaAuth         string
+	ECHConfigList        string
+	PinnedPeerCertSHA256 string
+	Enabled              bool
 }
 
 // BuildInput is everything the compiler needs. It is assembled by the engine
@@ -264,6 +280,9 @@ func checkAPIListen(listen string) error {
 }
 
 func buildOutbound(s ServerSpec) (Outbound, error) {
+	if err := validateSpec(s); err != nil {
+		return Outbound{}, err
+	}
 	tag := ServerTag(s.ID)
 	if tag == ServerTagPfx {
 		return Outbound{}, vmerrors.New(vmerrors.CodeValidation, "xray.build", "server id is empty")
@@ -278,9 +297,11 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 	switch stream.Security {
 	case "tls":
 		stream.TLSSettings = &TLSSettings{
-			ServerName:  s.SNI,
-			Fingerprint: s.Fingerprint,
-			ALPN:        alpn,
+			ServerName:           s.SNI,
+			Fingerprint:          s.Fingerprint,
+			ALPN:                 alpn,
+			ECHConfigList:        s.ECHConfigList,
+			PinnedPeerCertSHA256: s.PinnedPeerCertSHA256,
 		}
 	case "reality":
 		stream.RealitySettings = &RealitySettings{
@@ -288,7 +309,7 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 			Fingerprint: s.Fingerprint,
 			PublicKey:   s.PublicKey,
 			ShortID:     s.ShortID,
-			SpiderX:     "/",
+			SpiderX:     firstNonEmpty(s.SpiderX, "/"),
 		}
 	}
 	switch stream.Network {
@@ -299,17 +320,31 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 		}
 		stream.WSSettings = &WSSettings{Path: firstNonEmpty(s.Path, "/"), Headers: headers}
 	case "grpc":
-		stream.GRPCSettings = &GRPCSettings{ServiceName: s.ServiceName}
+		stream.GRPCSettings = &GRPCSettings{
+			ServiceName: s.ServiceName,
+			Authority:   s.GRPCAuthority,
+			MultiMode:   s.GRPCMultiMode,
+		}
 	case "xhttp":
-		stream.XHTTPSettings = &XHTTPSettings{Path: s.Path, Host: s.HostHeader}
+		stream.XHTTPSettings = &XHTTPSettings{Path: firstNonEmpty(s.Path, "/"), Host: s.HostHeader, Mode: s.XHTTPMode}
+	case "httpupgrade":
+		stream.HTTPUpgradeSettings = &HTTPUpgradeSettings{Path: firstNonEmpty(s.Path, "/"), Host: s.HostHeader}
+	case "kcp":
+		stream.KCPSettings = &KCPSettings{
+			MTU:              s.KCPMTU,
+			TTI:              s.KCPTTI,
+			UplinkCapacity:   s.KCPUplink,
+			DownlinkCapacity: s.KCPDownlink,
+			CwndMultiplier:   s.KCPCwnd,
+			MaxSendingWindow: s.KCPWindow,
+		}
+	case "hysteria":
+		stream.HysteriaSettings = &HysteriaSettings{Version: 2, Auth: s.HysteriaAuth}
 	}
 
 	switch strings.ToLower(s.Protocol) {
 	case "vless":
-		if s.UUID == "" {
-			return Outbound{}, vmerrors.New(vmerrors.CodeValidation, "xray.build", "vless server has no user id")
-		}
-		user := map[string]any{"id": s.UUID, "encryption": "none"}
+		user := map[string]any{"id": s.UUID, "encryption": firstNonEmpty(s.Encryption, "none")}
 		if s.Flow != "" {
 			user["flow"] = s.Flow
 		}
@@ -320,9 +355,6 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 			"users":   []any{user},
 		}}}
 	case "vmess":
-		if s.UUID == "" {
-			return Outbound{}, vmerrors.New(vmerrors.CodeValidation, "xray.build", "vmess server has no user id")
-		}
 		security := s.Encryption
 		if security == "" {
 			security = "auto"
@@ -338,20 +370,178 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 			}},
 		}}}
 	case "trojan":
-		if s.Password == "" {
-			return Outbound{}, vmerrors.New(vmerrors.CodeValidation, "xray.build", "trojan server has no password")
-		}
 		out.Protocol = "trojan"
 		out.Settings = map[string]any{"servers": []any{map[string]any{
 			"address":  s.Host,
 			"port":     s.Port,
 			"password": s.Password,
 		}}}
+	case "hysteria":
+		out.Protocol = "hysteria"
+		out.Settings = map[string]any{
+			"version": 2,
+			"address": s.Host,
+			"port":    s.Port,
+		}
 	default:
 		return Outbound{}, vmerrors.New(vmerrors.CodeUnsupported, "xray.build",
 			"unsupported protocol for configuration generation")
 	}
 	return out, nil
+}
+
+func validateSpec(s ServerSpec) error {
+	switch strings.ToLower(s.Protocol) {
+	case "vless", "vmess", "trojan", "hysteria":
+	default:
+		return vmerrors.New(vmerrors.CodeUnsupported, "xray.build", "unsupported protocol for configuration generation")
+	}
+	if strings.TrimSpace(s.Host) == "" {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "server has no address")
+	}
+	if s.Port < 1 || s.Port > 65535 {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "server port is invalid")
+	}
+	transport := normalTransport(s.Transport)
+	security := normalSecurity(s.Security)
+	switch transport {
+	case "tcp", "ws", "grpc", "xhttp", "httpupgrade", "kcp", "hysteria":
+	default:
+		return vmerrors.New(vmerrors.CodeUnsupported, "xray.build", "unsupported transport")
+	}
+	switch security {
+	case "none", "tls", "reality":
+	default:
+		return vmerrors.New(vmerrors.CodeUnsupported, "xray.build", "unsupported security")
+	}
+	if security == "reality" {
+		if strings.TrimSpace(s.ALPN) != "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "alpn is not supported with reality")
+		}
+		if strings.ToLower(s.Protocol) != "vless" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "reality is supported only for vless")
+		}
+		if transport != "tcp" && transport != "xhttp" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "reality supports only tcp or xhttp")
+		}
+		if strings.TrimSpace(s.PublicKey) == "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "reality requires a public key")
+		}
+	}
+	if transport == "hysteria" {
+		if strings.ToLower(s.Protocol) != "hysteria" || security != "tls" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "the hysteria transport requires hysteria2 with TLS")
+		}
+		if strings.TrimSpace(s.HysteriaAuth) == "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "hysteria2 has no authentication")
+		}
+	}
+	if strings.ToLower(s.Protocol) == "hysteria" && transport != "hysteria" {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "hysteria2 requires the hysteria transport")
+	}
+	if transport == "grpc" && strings.TrimSpace(s.ServiceName) == "" {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "grpc requires serviceName")
+	}
+	if security == "none" && (strings.TrimSpace(s.ALPN) != "" || strings.TrimSpace(s.Fingerprint) != "" ||
+		strings.TrimSpace(s.ECHConfigList) != "" || strings.TrimSpace(s.PinnedPeerCertSHA256) != "") {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "TLS extensions require security=tls or reality")
+	}
+	if !validECHConfigList(s.ECHConfigList) {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "echConfigList is invalid")
+	}
+	if s.PinnedPeerCertSHA256 != "" && !validPin(s.PinnedPeerCertSHA256) {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "pinnedPeerCertSha256 is invalid")
+	}
+	switch strings.ToLower(s.Protocol) {
+	case "vless":
+		if strings.TrimSpace(s.UUID) == "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vless server has no user id")
+		}
+		if !validVLESSEncryption(firstNonEmpty(s.Encryption, "none")) {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vless encryption is unsupported")
+		}
+		switch s.Flow {
+		case "":
+		case "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+			if transport != "tcp" || (security != "tls" && security != "reality") {
+				return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vless flow requires tcp with tls or reality")
+			}
+		default:
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vless flow is unsupported")
+		}
+	case "vmess":
+		if strings.TrimSpace(s.UUID) == "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vmess server has no user id")
+		}
+		switch strings.ToLower(s.Encryption) {
+		case "", "auto", "aes-128-gcm", "chacha20-poly1305":
+		default:
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "vmess security is unsupported")
+		}
+	case "trojan":
+		if s.Password == "" {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "trojan server has no password")
+		}
+	}
+	return nil
+}
+
+func validECHConfigList(raw string) bool {
+	if strings.TrimSpace(raw) == "" {
+		return true
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	for len(decoded) > 0 {
+		if len(decoded) < 4 || binary.BigEndian.Uint16(decoded[:2]) != 0xfe0d {
+			return false
+		}
+		size := int(binary.BigEndian.Uint16(decoded[2:4]))
+		if size == 0 || len(decoded) < 4+size {
+			return false
+		}
+		decoded = decoded[4+size:]
+	}
+	return true
+}
+
+func validPin(raw string) bool {
+	clean := strings.ReplaceAll(strings.TrimSpace(raw), ":", "")
+	if len(clean) != 64 {
+		return false
+	}
+	decoded, err := hex.DecodeString(clean)
+	return err == nil && len(decoded) == 32
+}
+
+func validVLESSEncryption(value string) bool {
+	if value == "none" {
+		return true
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) < 4 || parts[0] != "mlkem768x25519plus" {
+		return false
+	}
+	if parts[1] != "native" && parts[1] != "xorpub" && parts[1] != "random" {
+		return false
+	}
+	if parts[2] != "1rtt" && parts[2] != "0rtt" {
+		return false
+	}
+	keys := 0
+	for _, token := range parts[3:] {
+		if len(token) < 20 {
+			continue
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil || (len(decoded) != 32 && len(decoded) != 1184) {
+			return false
+		}
+		keys++
+	}
+	return keys > 0
 }
 
 func buildRules(set profiles.Ruleset) []Rule {
@@ -390,8 +580,14 @@ func normalTransport(v string) string {
 		return "ws"
 	case "grpc":
 		return "grpc"
-	case "xhttp":
+	case "xhttp", "splithttp":
 		return "xhttp"
+	case "httpupgrade":
+		return "httpupgrade"
+	case "kcp", "mkcp":
+		return "kcp"
+	case "hysteria":
+		return "hysteria"
 	default:
 		return strings.ToLower(strings.TrimSpace(v))
 	}

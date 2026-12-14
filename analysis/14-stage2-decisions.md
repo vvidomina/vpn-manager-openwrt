@@ -16,7 +16,7 @@ No coding was performed and the router was not modified.
 | D-01 | IPv4-only for external routing; the IPv6 subsystem is not modified | [У] for the IPv4-only part; **the IPv6 part (detection + guard) is replaced by decision №11 of the v1.0 specification** |
 | D-02 | Monitoring 30 s / 8 s / ≤3; **2 consecutive failures → server `DEGRADED` (no failover), 3 → unavailability and switchover** (refined 2026-11-24, C3-15 variant B) | [У] as historical D-02 (intervals [Т]); **superseded for v1 by U9**: this own monitoring model, its 30 s / 8 s / ≤3 attempts parameters and the 2/3 thresholds are historical values only — they are not Xray parameters and not a current project contract. Current U9 uses standard Xray Observatory and strategies (№18 §7) |
 | D-03 | Manual selection immediately; auto-return 3 × 5 min; failure does not break the current one | [У]; **reworded by U9**: manual selection is an override of one server (№18 §7.4); there is no auto-return timer |
-| D-04 | VLESS+REALITY, VMess, Trojan work in v1 | [У] (unchanged, confirmed by D-15) |
+| D-04 | VLESS+REALITY, VMess, Trojan work in v1 (historical wording, 22.11.2026). **Extended 14.12.2026:** Hysteria2 (`hysteria2://`, `hy2://`, Xray `protocol: hysteria` version 2 over the Hysteria transport with TLS) is the fourth v1 protocol. Xray JSON import is approved only as a parse → typed-model conversion; arbitrary Xray configuration execution remains outside v1 | [У] (historical part confirmed by D-15; extension approved by the owner on 14.12.2026) |
 | D-05 | ubus/rpcd + ACL, no network port | [У] |
 | D-06 | Staged apply: validation, preflight, trial with traffic verification, commit/rollback | [У] |
 | D-07 | Restricted — an explicit flag or the user's choice, without heuristics | [У] (formats — [Т]) |
@@ -126,7 +126,7 @@ No coding was performed and the router was not modified.
 | Conntrack is diagnostics (D-11) | Failover, Diagnostics | does not affect switchover | T-11 |
 | Offload is not disabled globally (D-12) | Policy | the policy is correct, or a targeted exclusion | T-12, W-02 |
 | Subscriptions and priorities (D-13) | Subscription, Profile | the order is respected, Pending is preserved | T-13 |
-| VLESS/VMess/Trojan protocols (D-04) | Xray, Subscription | all three work | T-04, W-06 |
+| VLESS/VMess/Trojan/Hysteria2 protocols (D-04, extended 14.12.2026) | Xray, Subscription | the four protocols work; Hysteria2 target verification is pending | T-04, W-06, Task 134 |
 | Restricted without heuristics (D-07) | Profile, Subscription | an explicit flag or the user's choice | T-07 |
 | Devices and Always DIRECT (spec §7/§8) | Device, Policy | Always DIRECT bypasses the profile's DIRECT/PROXY rules; **the user BLOCK part is superseded by U9** — there is no user BLOCK level | tests №11–13, №51 |
 | DNS: single owner, observable upstream (spec §9) | DNS | **superseded by U9**: DNS is the standard router DNS, the application does not manage it (№18 §6) | — |
@@ -248,7 +248,7 @@ The S2/S3 decisions of previous revisions are preserved except for those listed 
 | S3-09: Maintenance Mode | **preserved** | №20 §5 |
 | S3-11: SID-only identity | **preserved** | №12 §9 |
 
-Preserved unchanged: D-01 (IPv6 outside v1), D-04 (protocols), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (leftovers of third-party stacks), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (subscriptions/profiles), D-14 (user shutdown), D-15 (full Xray build), D-16 (Xray child-process failure policy).
+Preserved: D-01 (IPv6 outside v1), D-04 (protocols, extended on 14.12.2026 with Hysteria2 and Xray JSON import), D-05 (ubus/rpcd), D-06 (staged apply), D-07 (Restricted JSON), D-08 (leftovers of third-party stacks), D-10 (backup), D-11 (conntrack), D-12 (offload), D-13 (subscriptions/profiles), D-14 (user shutdown), D-15 (full Xray build), D-16 (Xray child-process failure policy).
 
 ---
 
@@ -324,7 +324,7 @@ An addition to assignment №73. The decision records the choice of the Xray bui
 
 **D-15 [У].** Only the complete standard Xray build from the official upstream is used for VPN Manager. Trimmed builds, local registries, exclusion of VMess, Trojan or other modules and local feature-removal patches are not allowed. The Minimal variant from study №73 was considered, measured and **rejected**; it remains historical study material and is not part of the product.
 
-**D-04 is preserved unchanged.** VLESS + REALITY, VMess and Trojan work in v1; the related requirements, subscription models, validators, UI, API and test scenarios are not affected. The complete Xray build is a reason not to narrow the protocols, not a reason to revisit the v1 feature set.
+**D-04 is preserved for the historical three protocols.** VLESS + REALITY, VMess and Trojan work in v1; the complete Xray build is a reason not to narrow the protocols, not a reason to revisit the v1 feature set. **Superseded in part on 14.12.2026 by the D-04 extension:** Hysteria2 and Xray JSON import are now in v1, see the D-04 row and `analysis/134`.
 
 **Basis.** Study №73: the saving from the trimmed build is 655 360 bytes of binary (1.99 %) and 197 499 bytes of the test APK (1.63 %) at the cost of losing two approved protocols and introducing a patch that must be maintained on every upstream update.
 

@@ -8,7 +8,7 @@ var expectedMethods = map[string][]string{
 	"vpnmanager":               {"status", "enable", "disable", "reload"},
 	"vpnmanager.config":        {"get", "set", "validate", "apply", "discard"},
 	"vpnmanager.servers":       {"list", "get", "get_strategy", "set_strategy", "set_override"},
-	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "update", "remove", "reorder", "set_autoupdate"},
+	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"},
 	"vpnmanager.profiles":      {"list", "get", "save", "remove", "assign"},
 	"vpnmanager.devices":       {"list", "set_mode", "merge", "forget"},
 	"vpnmanager.policy":        {"status", "set_udp"},
@@ -42,8 +42,8 @@ func TestRegistryObjectAndMethodSet(t *testing.T) {
 			}
 		}
 	}
-	if got := totalMethods(objects); got != 48 {
-		t.Fatalf("total methods = %d, want 48", got)
+	if got := totalMethods(objects); got != 51 {
+		t.Fatalf("total methods = %d, want 51", got)
 	}
 }
 
@@ -63,9 +63,9 @@ func TestRegistryAccessSplit(t *testing.T) {
 			}
 		}
 	}
-	// Матрица №12 §6: 21 read, 24 control, 3 admin (forget, create, restore).
-	if read != 21 || control != 24 || admin != 3 {
-		t.Fatalf("access split = %d/%d/%d, want 21/24/3", read, control, admin)
+	// Matrix 12 section 6: 21 read, 27 control, 3 admin (forget, create, restore).
+	if read != 21 || control != 27 || admin != 3 {
+		t.Fatalf("access split = %d/%d/%d, want 21/27/3", read, control, admin)
 	}
 }
 
@@ -110,7 +110,7 @@ func TestRegistrySignatures(t *testing.T) {
 			{"patch", TypeTable}, {"expected_revision", TypeInt32}, {"client_token", TypeString},
 		}},
 		{"vpnmanager.subscriptions", "add", []Arg{
-			{"url", TypeString}, {"file", TypeString}, {"name", TypeString},
+			{"url", TypeString}, {"file", TypeString}, {"json", TypeString}, {"name", TypeString},
 			{"restricted", TypeBool}, {"client_token", TypeString},
 		}},
 		{"vpnmanager.devices", "merge", []Arg{{"macs", TypeArray}}},

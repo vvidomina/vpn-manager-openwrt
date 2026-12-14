@@ -68,7 +68,7 @@ Each restriction is defined normatively in the named document; do not restate
 it as a technical specification.
 
 - **Xray source (D-15).** Only full, unmodified upstream `XTLS/Xray-core` with `main/distro/all`; no fork, patch, reduced registry or Minimal. Version and commit in `analysis/14` §12 and `analysis/76` §13.
-- **Protocols (D-04).** VLESS+REALITY, VMess, Trojan only (`analysis/14`).
+- **Protocols (D-04).** VLESS+REALITY, VMess, Trojan and Hysteria2 only (`analysis/14`). Xray JSON is accepted only as parsed input converted to the typed model; it is never executed or passed through (`analysis/14` D-04, `analysis/22` §5).
 - **Lifecycle and singleton.** Only chain `procd → vpnmand → Xray Manager → launcher → xray`; procd manages only `vpnmand`. One managed Xray process; orphaned Xray refused, never adopted or killed. See `analysis/52` §7–§8, `analysis/71` §4.
 - **D-16.** Unexpected Xray child termination does not trigger automatic Xray restart; `vpnmand` stays available for diagnostics.
 - **Traffic and server selection.** Always DIRECT outranks device policy and UDP allowlist; UDP defaults DIRECT, only allowlisted ports tunnelled. Server selection uses standard Xray observatory and model in `analysis/18` §3–§7.

@@ -34,3 +34,18 @@ func (m *Manager) ReorderSubscriptions(ctx context.Context, ids []string) error 
 func (m *Manager) SubscriptionReport(ctx context.Context, id string) (Report, error) {
 	return m.Report(ctx, id)
 }
+
+// PreviewSubscription parses an import source without changing persistent data.
+func (m *Manager) PreviewSubscription(ctx context.Context, sid string, src Source, name string, restricted bool) (Preview, error) {
+	return m.Preview(ctx, sid, src, name, restricted)
+}
+
+// ConfirmSubscription consumes one preview and imports exactly that set.
+func (m *Manager) ConfirmSubscription(ctx context.Context, sid, previewID string, allowPartial bool) (Subscription, Report, error) {
+	return m.Confirm(ctx, sid, previewID, allowPartial)
+}
+
+// CancelSubscriptionPreview discards one preview without changing data.
+func (m *Manager) CancelSubscriptionPreview(ctx context.Context, sid, previewID string) error {
+	return m.CancelPreview(sid, previewID)
+}

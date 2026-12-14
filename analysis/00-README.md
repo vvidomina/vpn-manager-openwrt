@@ -64,7 +64,8 @@ state.
   a C-claim. The plan is `80-e05-target-integration-test-plan.md`, revision 9,
   merged into `main` at `77f72d8` (source `cb435ce`).
 - **Subscription import and server registry (Task 104).** VLESS, VMess and Trojan
-  parsing; URL and local-file input with bounded size and timeouts; validation,
+  parsing (historical Task 104; Task 134 adds Hysteria2 and Xray JSON import,
+  see the Task 134 entry below); URL and local-file input with bounded size and timeouts; validation,
   normalization and accepted/rejected import reports without secrets; per-file
   atomic persistence for `servers.json` and `subscriptions.json`, with
   compensating handling and explicit storage errors for mixed or uncertain
@@ -83,6 +84,7 @@ state.
   pass on Linux, and the `aarch64` cross build is `Build-verified`. The target
   router was not touched, no target test ran, and the LuCI screens were not opened
   in a browser.
+- **Four-protocol support and safe Xray JSON import (Task 134, `work`, not merged).** D-04 is extended to Hysteria2, and accepted Xray JSON outbounds are converted to the typed `Server` model through a non-mutating, SID-bound preview and one-shot confirmation. URI and JSON parsers, the model and persistence fields, API/ACL and LuCI flow, compiler and invariants are implemented. Host evidence: `go test` and focused parser/preview/persistence/compiler tests pass; nine generated configurations, including Hysteria2, are accepted by pinned Xray `v26.11.9` `run -test`. Target Hysteria2 traffic verification is BLOCKED until the owner authorizes the exact router operation and test window. Details and exact evidence levels are in `134-four-protocol-and-xray-json-import-report.md`.
 
 ### Not implemented or not verified
 
@@ -288,6 +290,7 @@ than restating its values.
 | E-05 target integration test window | `80-e05-target-integration-test-plan.md` | Plan revision 9; C-1, C-2 and C-3 executed and verified on the target, including the protocol rows and L-01/L-09/L-12; E-05 is accepted and the Phase 2 exit gate is met; reboot/autostart not run |
 | E-05 completion (C-1 closure, C-2 execution, C-3 integration) | `103-e05-completion-report.md` | Git consolidation, respawn events, timing bounds, harness results, product path, findings, cleanup |
 | Phase 3 delivery (Task 104) | `104-phase3-delivery-report.md` | Subscription parsing, persistence, server IDs, API handlers, LuCI flow, `crond` auto-update, Git handover and test evidence |
+| Four-protocol support and safe Xray JSON import (Task 134) | `134-four-protocol-and-xray-json-import-report.md` | Hysteria2 D-04 extension, typed Xray JSON conversion, preview/confirmation, model and persistence, API/ACL, LuCI, compiler and pinned-Xray validation, audit and target status |
 | Profile application state and assignment read correction (Task 107) | `107-profile-application-state-report.md` | Full compiler-input snapshot comparison, derived profile states, assignment read errors, LuCI pending/applied presentation |
 | Phase 4 corrective task (host, `work`) | `106-phase4-corrective-report.md` | Corrected assignment scope, truthful saved/applied state, start-before-publish, safe profile removal, end-to-end Engine.Enable test, LuCI assignment workflow, Observatory freshness and geo asset checks |
 | Phase 4 delivery (host, `work`) | `105-phase4-delivery-report.md` | Profile manager and assignments, deterministic compiler, invariants, exact `xray run -test`, last-good publication, Observatory client, LuCI pages, host evidence and pending target/provider stages |
@@ -403,7 +406,7 @@ owner:
 |---|---|
 | Xray source and version (D-15) | D-15 in `14-stage2-decisions.md` §12; `76-project-build-flags-audit.md` §13 |
 | Xray child-process failure policy (D-16) | D-16 in `14-stage2-decisions.md` §13 (canonical source); `07-approved-decisions.md` §7 references D-16 |
-| v1 protocols (D-04) | D-04 in `14-stage2-decisions.md` |
+| v1 protocols (D-04) | D-04 in `14-stage2-decisions.md`; Task 134 extension (Hysteria2 and typed Xray JSON import) in `134-four-protocol-and-xray-json-import-report.md` |
 | Lifecycle ownership, procd, singleton | `52-runtime-integration-plan.md` §7–§8; `71-lifecycle-scripts-spec.md` §4 |
 | Traffic model, Always DIRECT, UDP, DNS border, server selection | `18-priority-model.md` |
 | Storage paths, limits and migration | `13-stage2-data-models.md`; `52-runtime-integration-plan.md` §9 |

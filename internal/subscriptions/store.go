@@ -39,10 +39,15 @@ type storedSubscription struct {
 }
 
 type storedReport struct {
-	Accepted int             `json:"accepted"`
-	Rejected int             `json:"rejected"`
-	Reasons  []string        `json:"reasons,omitempty"`
-	Entries  []RejectedEntry `json:"entries,omitempty"`
+	Accepted        int             `json:"accepted"`
+	Rejected        int             `json:"rejected"`
+	Format          string          `json:"format,omitempty"`
+	Candidates      int             `json:"candidates,omitempty"`
+	Expanded        int             `json:"expanded,omitempty"`
+	Reasons         []string        `json:"reasons,omitempty"`
+	Entries         []RejectedEntry `json:"entries,omitempty"`
+	Warnings        []string        `json:"warnings,omitempty"`
+	IgnoredSections []string        `json:"ignored_sections,omitempty"`
 }
 
 type storedServers struct {
@@ -51,31 +56,44 @@ type storedServers struct {
 }
 
 type storedServer struct {
-	ID             string `json:"id"`
-	SubscriptionID string `json:"subscription_id"`
-	Protocol       string `json:"protocol"`
-	Host           string `json:"host"`
-	Port           int    `json:"port"`
-	Transport      string `json:"transport"`
-	Security       string `json:"security"`
-	SNI            string `json:"sni,omitempty"`
-	Fingerprint    string `json:"fingerprint,omitempty"`
-	PublicKey      string `json:"public_key,omitempty"`
-	ShortID        string `json:"short_id,omitempty"`
-	Flow           string `json:"flow,omitempty"`
-	Path           string `json:"path,omitempty"`
-	HostHeader     string `json:"host_header,omitempty"`
-	ServiceName    string `json:"service_name,omitempty"`
-	Alpn           string `json:"alpn,omitempty"`
-	Name           string `json:"name"`
-	Order          int    `json:"order"`
-	Enabled        bool   `json:"enabled"`
-	Restricted     bool   `json:"restricted"`
-	FirstSeen      int64  `json:"first_seen,omitempty"`
-	LastSeen       int64  `json:"last_seen,omitempty"`
-	UUID           string `json:"uuid,omitempty"`
-	Password       string `json:"password,omitempty"`
-	Encryption     string `json:"encryption,omitempty"`
+	ID                   string `json:"id"`
+	SubscriptionID       string `json:"subscription_id"`
+	Protocol             string `json:"protocol"`
+	Host                 string `json:"host"`
+	Port                 int    `json:"port"`
+	Transport            string `json:"transport"`
+	Security             string `json:"security"`
+	SNI                  string `json:"sni,omitempty"`
+	Fingerprint          string `json:"fingerprint,omitempty"`
+	PublicKey            string `json:"public_key,omitempty"`
+	ShortID              string `json:"short_id,omitempty"`
+	SpiderX              string `json:"spider_x,omitempty"`
+	Flow                 string `json:"flow,omitempty"`
+	Path                 string `json:"path,omitempty"`
+	HostHeader           string `json:"host_header,omitempty"`
+	ServiceName          string `json:"service_name,omitempty"`
+	GRPCAuthority        string `json:"grpc_authority,omitempty"`
+	GRPCMultiMode        bool   `json:"grpc_multi_mode,omitempty"`
+	XHTTPMode            string `json:"xhttp_mode,omitempty"`
+	Alpn                 string `json:"alpn,omitempty"`
+	KCPMTU               int    `json:"kcp_mtu,omitempty"`
+	KCPTTI               int    `json:"kcp_tti,omitempty"`
+	KCPUplink            int    `json:"kcp_uplink_capacity,omitempty"`
+	KCPDownlink          int    `json:"kcp_downlink_capacity,omitempty"`
+	KCPCwnd              int    `json:"kcp_cwnd_multiplier,omitempty"`
+	KCPWindow            int    `json:"kcp_max_sending_window,omitempty"`
+	Name                 string `json:"name"`
+	Order                int    `json:"order"`
+	Enabled              bool   `json:"enabled"`
+	Restricted           bool   `json:"restricted"`
+	FirstSeen            int64  `json:"first_seen,omitempty"`
+	LastSeen             int64  `json:"last_seen,omitempty"`
+	UUID                 string `json:"uuid,omitempty"`
+	Password             string `json:"password,omitempty"`
+	Encryption           string `json:"encryption,omitempty"`
+	HysteriaAuth         string `json:"hysteria_auth,omitempty"`
+	ECHConfigList        string `json:"ech_config_list,omitempty"`
+	PinnedPeerCertSHA256 string `json:"pinned_peer_cert_sha256,omitempty"`
 }
 
 // dataStore is the storage surface the manager requires. Production uses

@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"strconv"
@@ -16,9 +18,10 @@ import (
 
 // Supported v1 protocols (decision D-04). No other scheme is accepted.
 const (
-	ProtocolVLESS  = "vless"
-	ProtocolVMess  = "vmess"
-	ProtocolTrojan = "trojan"
+	ProtocolVLESS    = "vless"
+	ProtocolVMess    = "vmess"
+	ProtocolTrojan   = "trojan"
+	ProtocolHysteria = "hysteria"
 )
 
 // Parsed entry field limits.
@@ -30,10 +33,21 @@ const (
 	maxParamLength = 2048
 )
 
-// ParseFeed decodes a subscription body and parses every entry. The returned
-// servers are normalized but have no ID and no subscription ID yet. Rejected
-// entries keep their 1-based feed position and a non-secret reason.
+// ParseFeed decodes a subscription body and returns the usable and rejected
+// entries. JSON document errors are intentionally reduced to a rejected entry
+// here; callers that must fail the whole document use ParseImport.
 func ParseFeed(data []byte, now time.Time) ([]Server, []RejectedEntry) {
+	accepted, rejected, _, _ := ParseImport(data, now)
+	return accepted, rejected
+}
+
+// ParseImport decodes a URI feed or an Xray JSON document. A structurally
+// invalid JSON document returns an error and no partial result. Rejected JSON
+// outbounds are returned as entries so the preview can show them.
+func ParseImport(data []byte, now time.Time) ([]Server, []RejectedEntry, ImportMeta, error) {
+	if body, ok := jsonCandidate(data); ok {
+		return parseJSONImport(body, now)
+	}
 	lines := feedLines(data)
 	accepted := make([]Server, 0, len(lines))
 	rejected := make([]RejectedEntry, 0)
@@ -53,7 +67,25 @@ func ParseFeed(data []byte, now time.Time) ([]Server, []RejectedEntry) {
 		srv.Order = len(accepted) + 1
 		accepted = append(accepted, srv)
 	}
-	return accepted, rejected
+	meta := ImportMeta{Format: "uri", Candidates: len(lines), Expanded: len(accepted) + len(rejected)}
+	return accepted, rejected, meta, nil
+}
+
+func jsonCandidate(data []byte) ([]byte, bool) {
+	raw := bytes.TrimSpace(bytes.TrimPrefix(data, []byte("\xef\xbb\xbf")))
+	if len(raw) == 0 {
+		return nil, false
+	}
+	if raw[0] == '{' || raw[0] == '[' {
+		return raw, true
+	}
+	if decoded, ok := decodeBase64Text(raw); ok {
+		decoded = bytes.TrimSpace(decoded)
+		if len(decoded) > 0 && (decoded[0] == '{' || decoded[0] == '[') {
+			return decoded, true
+		}
+	}
+	return nil, false
 }
 
 // feedLines splits a feed into candidate entries. A whole-body base64 payload
@@ -91,14 +123,16 @@ func decodeBase64Text(data []byte) ([]byte, bool) {
 		if err != nil {
 			continue
 		}
-		if bytes.Contains(decoded, []byte("://")) {
+		trimmed := bytes.TrimSpace(decoded)
+		if bytes.Contains(decoded, []byte("://")) ||
+			(len(trimmed) > 0 && (trimmed[0] == '{' || trimmed[0] == '[')) {
 			return decoded, true
 		}
 	}
 	return nil, false
 }
 
-// ParseLine parses one VLESS, VMess or Trojan entry.
+// ParseLine parses one VLESS, VMess, Trojan or Hysteria2 entry.
 func ParseLine(line string) (Server, error) {
 	line = strings.TrimSpace(line)
 	lower := strings.ToLower(line)
@@ -109,6 +143,10 @@ func ParseLine(line string) (Server, error) {
 		return parseVMess(line)
 	case strings.HasPrefix(lower, "trojan://"):
 		return parseTrojan(line)
+	case strings.HasPrefix(lower, "hysteria2://"):
+		return parseHysteria2(line, "hysteria2://")
+	case strings.HasPrefix(lower, "hy2://"):
+		return parseHysteria2(line, "hy2://")
 	default:
 		scheme := ""
 		if i := strings.Index(line, "://"); i > 0 && i <= 32 {
@@ -136,13 +174,20 @@ func parseVLESS(line string) (Server, error) {
 	if err := checkParams(q, map[string]bool{
 		"type": true, "security": true, "sni": true, "fp": true, "pbk": true,
 		"sid": true, "spx": true, "flow": true, "path": true, "host": true,
-		"servicename": true, "alpn": true, "encryption": true, "headertype": true,
-		"mode": true, "extra": true,
+		"servicename": true, "authority": true, "multimode": true,
+		"alpn": true, "encryption": true, "headertype": true, "mode": true,
+		"extra": true, "mtu": true, "tti": true, "uplinkcapacity": true,
+		"downlinkcapacity": true, "cwndmultiplier": true, "maxsendingwindow": true,
+		"support-x25519mlkem768": true,
 	}); err != nil {
 		return Server{}, err
 	}
-	if enc := q.Get("encryption"); enc != "" && enc != "none" {
-		return Server{}, reject("vless: unsupported encryption")
+	encryption := strings.TrimSpace(q.Get("encryption"))
+	if encryption == "" {
+		encryption = "none"
+	}
+	if err := validateVLESSEncryption(encryption); err != nil {
+		return Server{}, err
 	}
 
 	host, port, err := splitHostPort(u)
@@ -159,7 +204,9 @@ func parseVLESS(line string) (Server, error) {
 	}
 	flow := q.Get("flow")
 	if flow != "" {
-		if flow != "xtls-rprx-vision" {
+		switch flow {
+		case "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+		default:
 			return Server{}, reject("vless: unsupported flow")
 		}
 		if transport != "tcp" || (security != "tls" && security != "reality") {
@@ -172,38 +219,78 @@ func parseVLESS(line string) (Server, error) {
 	if security == "reality" && strings.TrimSpace(q.Get("pbk")) == "" {
 		return Server{}, reject("vless: reality requires a public key")
 	}
+	if transport != "grpc" {
+		if strings.TrimSpace(q.Get("servicename")) != "" || strings.TrimSpace(q.Get("authority")) != "" || strings.TrimSpace(q.Get("multimode")) != "" {
+			return Server{}, reject("vless: gRPC parameters require type=grpc")
+		}
+	}
+	if transport != "xhttp" && strings.TrimSpace(q.Get("mode")) != "" {
+		return Server{}, reject("vless: mode is only valid for xhttp")
+	}
+	if security != "reality" && strings.TrimSpace(q.Get("spx")) != "" {
+		return Server{}, reject("vless: spx is only valid for reality")
+	}
+	if security == "none" && (strings.TrimSpace(q.Get("alpn")) != "" || strings.TrimSpace(q.Get("fp")) != "") {
+		return Server{}, reject("vless: alpn and fp require tls or reality")
+	}
+	if security == "reality" && strings.TrimSpace(q.Get("alpn")) != "" {
+		return Server{}, reject("vless: alpn is not supported with reality")
+	}
 	if transport == "grpc" && q.Get("servicename") == "" {
 		return Server{}, reject("vless: grpc requires serviceName")
 	}
-	if transport == "xhttp" && q.Get("mode") != "" && q.Get("mode") != "auto" {
-		return Server{}, reject("vless: unsupported xhttp mode")
+	if transport == "xhttp" {
+		mode := strings.TrimSpace(q.Get("mode"))
+		if mode != "" && mode != "auto" && mode != "packet-up" && mode != "stream-up" && mode != "stream-one" {
+			return Server{}, reject("vless: unsupported xhttp mode")
+		}
+		if strings.TrimSpace(q.Get("extra")) != "" {
+			return Server{}, reject("vless: xhttp extra is not supported")
+		}
+	}
+	if transport != "xhttp" && strings.TrimSpace(q.Get("extra")) != "" {
+		return Server{}, reject("vless: extra is only valid for xhttp")
 	}
 	path, hostHeader, err := transportFields(transport, q)
 	if err != nil {
 		return Server{}, err
 	}
-
+	kcp, err := kcpFields(transport, q)
+	if err != nil {
+		return Server{}, err
+	}
 	sni := strings.TrimSpace(q.Get("sni"))
 	if sni == "" {
 		sni = host
 	}
 	srv := Server{
-		Protocol:    ProtocolVLESS,
-		Host:        host,
-		Port:        port,
-		Transport:   transport,
-		Security:    security,
-		SNI:         normalizeHost(sni),
-		Fingerprint: sanitizeToken(q.Get("fp")),
-		PublicKey:   q.Get("pbk"),
-		ShortID:     q.Get("sid"),
-		Flow:        flow,
-		Path:        path,
-		HostHeader:  normalizeHost(hostHeader),
-		ServiceName: q.Get("servicename"),
-		Alpn:        cleanAlpn(q.Get("alpn")),
-		UUID:        strings.ToLower(id),
-		Name:        entryName(name, host, port),
+		Protocol:      ProtocolVLESS,
+		Host:          host,
+		Port:          port,
+		Transport:     transport,
+		Security:      security,
+		SNI:           normalizeHost(sni),
+		Fingerprint:   sanitizeToken(q.Get("fp")),
+		PublicKey:     q.Get("pbk"),
+		ShortID:       q.Get("sid"),
+		SpiderX:       q.Get("spx"),
+		Flow:          flow,
+		Path:          path,
+		HostHeader:    normalizeHost(hostHeader),
+		ServiceName:   q.Get("servicename"),
+		GRPCAuthority: q.Get("authority"),
+		GRPCMultiMode: parseBoolParam(q.Get("multimode")),
+		XHTTPMode:     strings.TrimSpace(q.Get("mode")),
+		Alpn:          cleanAlpn(q.Get("alpn")),
+		KCPMTU:        kcp.MTU,
+		KCPTTI:        kcp.TTI,
+		KCPUplink:     kcp.Uplink,
+		KCPDownlink:   kcp.Downlink,
+		KCPCwnd:       kcp.Cwnd,
+		KCPWindow:     kcp.Window,
+		UUID:          strings.ToLower(id),
+		Encryption:    encryption,
+		Name:          entryName(name, host, port),
 	}
 	if err := validateServer(srv); err != nil {
 		return Server{}, err
@@ -221,7 +308,10 @@ func parseTrojan(line string) (Server, error) {
 	}
 	if err := checkParams(q, map[string]bool{
 		"type": true, "security": true, "sni": true, "fp": true, "path": true,
-		"host": true, "servicename": true, "alpn": true, "headertype": true,
+		"host": true, "servicename": true, "authority": true, "multimode": true,
+		"alpn": true, "headertype": true, "mode": true, "mtu": true, "tti": true,
+		"uplinkcapacity": true, "downlinkcapacity": true, "cwndmultiplier": true,
+		"maxsendingwindow": true,
 	}); err != nil {
 		return Server{}, err
 	}
@@ -240,10 +330,25 @@ func parseTrojan(line string) (Server, error) {
 	if security == "none" && transport != "tcp" {
 		return Server{}, reject("trojan: tls is required for ws or grpc")
 	}
+	if transport != "grpc" {
+		if strings.TrimSpace(q.Get("servicename")) != "" || strings.TrimSpace(q.Get("authority")) != "" || strings.TrimSpace(q.Get("multimode")) != "" {
+			return Server{}, reject("trojan: gRPC parameters require type=grpc")
+		}
+	}
+	if transport != "xhttp" && strings.TrimSpace(q.Get("mode")) != "" {
+		return Server{}, reject("trojan: mode is only valid for xhttp")
+	}
+	if security == "none" && (strings.TrimSpace(q.Get("alpn")) != "" || strings.TrimSpace(q.Get("fp")) != "") {
+		return Server{}, reject("trojan: alpn and fp require tls")
+	}
 	if transport == "grpc" && q.Get("servicename") == "" {
 		return Server{}, reject("trojan: grpc requires serviceName")
 	}
 	path, hostHeader, err := transportFields(transport, q)
+	if err != nil {
+		return Server{}, err
+	}
+	kcp, err := kcpFields(transport, q)
 	if err != nil {
 		return Server{}, err
 	}
@@ -252,19 +357,28 @@ func parseTrojan(line string) (Server, error) {
 		sni = host
 	}
 	srv := Server{
-		Protocol:    ProtocolTrojan,
-		Host:        host,
-		Port:        port,
-		Transport:   transport,
-		Security:    security,
-		SNI:         normalizeHost(sni),
-		Fingerprint: sanitizeToken(q.Get("fp")),
-		Path:        path,
-		HostHeader:  normalizeHost(hostHeader),
-		ServiceName: q.Get("servicename"),
-		Alpn:        cleanAlpn(q.Get("alpn")),
-		Password:    u.User.Username(),
-		Name:        entryName(name, host, port),
+		Protocol:      ProtocolTrojan,
+		Host:          host,
+		Port:          port,
+		Transport:     transport,
+		Security:      security,
+		SNI:           normalizeHost(sni),
+		Fingerprint:   sanitizeToken(q.Get("fp")),
+		Path:          path,
+		HostHeader:    normalizeHost(hostHeader),
+		ServiceName:   q.Get("servicename"),
+		GRPCAuthority: q.Get("authority"),
+		GRPCMultiMode: parseBoolParam(q.Get("multimode")),
+		XHTTPMode:     strings.TrimSpace(q.Get("mode")),
+		Alpn:          cleanAlpn(q.Get("alpn")),
+		KCPMTU:        kcp.MTU,
+		KCPTTI:        kcp.TTI,
+		KCPUplink:     kcp.Uplink,
+		KCPDownlink:   kcp.Downlink,
+		KCPCwnd:       kcp.Cwnd,
+		KCPWindow:     kcp.Window,
+		Password:      u.User.Username(),
+		Name:          entryName(name, host, port),
 	}
 	if err := validateServer(srv); err != nil {
 		return Server{}, err
@@ -274,21 +388,22 @@ func parseTrojan(line string) (Server, error) {
 
 // vmessDocument is the approved VMess share-link JSON body.
 type vmessDocument struct {
-	Version string     `json:"v"`
-	Name    string     `json:"ps"`
-	Address string     `json:"add"`
-	Port    flexNumber `json:"port"`
-	ID      string     `json:"id"`
-	AlterID flexNumber `json:"aid"`
-	Cipher  string     `json:"scy"`
-	Network string     `json:"net"`
-	Header  string     `json:"type"`
-	Host    string     `json:"host"`
-	Path    string     `json:"path"`
-	TLS     string     `json:"tls"`
-	SNI     string     `json:"sni"`
-	Alpn    string     `json:"alpn"`
-	FP      string     `json:"fp"`
+	Version     string     `json:"v"`
+	Name        string     `json:"ps"`
+	Address     string     `json:"add"`
+	Port        flexNumber `json:"port"`
+	ID          string     `json:"id"`
+	AlterID     flexNumber `json:"aid"`
+	Cipher      string     `json:"scy"`
+	Network     string     `json:"net"`
+	Header      string     `json:"type"`
+	Host        string     `json:"host"`
+	Path        string     `json:"path"`
+	TLS         string     `json:"tls"`
+	SNI         string     `json:"sni"`
+	Alpn        string     `json:"alpn"`
+	FP          string     `json:"fp"`
+	Experiments string     `json:"experiments"`
 }
 
 // flexNumber accepts a JSON number or a numeric string, as the VMess format
@@ -325,8 +440,13 @@ func parseVMess(line string) (Server, error) {
 	}
 	var doc vmessDocument
 	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
 	if err := dec.Decode(&doc); err != nil {
-		return Server{}, reject("vmess: payload is not valid JSON")
+		return Server{}, reject("vmess: payload has an unknown field or invalid JSON type")
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		return Server{}, reject("vmess: payload has trailing data")
 	}
 	if strings.TrimSpace(doc.ID) == "" {
 		return Server{}, reject("vmess: missing id")
@@ -338,9 +458,14 @@ func parseVMess(line string) (Server, error) {
 		return Server{}, reject("vmess: alterId must be 0")
 	}
 	switch doc.Cipher {
-	case "", "auto", "aes-128-gcm", "chacha20-poly1305", "none":
+	case "", "auto", "aes-128-gcm", "chacha20-poly1305":
+	case "none":
+		return Server{}, reject("vmess: scy=none is not a working cipher")
 	default:
 		return Server{}, reject("vmess: unsupported cipher")
+	}
+	if strings.TrimSpace(doc.Experiments) != "" {
+		return Server{}, reject("vmess: experiments are not supported")
 	}
 	host, err := normalizeAddress(doc.Address)
 	if err != nil {
@@ -403,6 +528,206 @@ func parseVMess(line string) (Server, error) {
 	return srv, nil
 }
 
+func validateVLESSEncryption(value string) error {
+	if value == "none" {
+		return nil
+	}
+	parts := strings.Split(value, ".")
+	if len(parts) < 4 || parts[0] != "mlkem768x25519plus" {
+		return reject("vless: unsupported encryption")
+	}
+	switch parts[1] {
+	case "native", "xorpub", "random":
+	default:
+		return reject("vless: invalid mlkem encryption mode")
+	}
+	switch parts[2] {
+	case "1rtt", "0rtt":
+	default:
+		return reject("vless: invalid mlkem rtt mode")
+	}
+	keys := 0
+	for _, token := range parts[3:] {
+		if len(token) < 20 {
+			continue
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(token)
+		if err != nil || (len(decoded) != 32 && len(decoded) != 1184) {
+			return reject("vless: invalid mlkem key material")
+		}
+		keys++
+	}
+	if keys == 0 {
+		return reject("vless: mlkem encryption requires key material")
+	}
+	return nil
+}
+
+func parseHysteria2(line, prefix string) (Server, error) {
+	u, q, name, err := parseURL(line)
+	if err != nil {
+		return Server{}, err
+	}
+	if strings.Contains(u.Host, ",") {
+		return Server{}, reject("hysteria2: multi-port authorities are not supported")
+	}
+	if u.User == nil {
+		return Server{}, reject("hysteria2: missing authentication")
+	}
+	auth := u.User.Username()
+	if pass, ok := u.User.Password(); ok {
+		auth += ":" + pass
+	}
+	if strings.TrimSpace(auth) == "" {
+		return Server{}, reject("hysteria2: missing authentication")
+	}
+	if err := checkParams(q, map[string]bool{
+		"sni": true, "insecure": true, "pinsha256": true, "ech": true,
+		"obfs": true, "obfs-password": true,
+	}); err != nil {
+		return Server{}, err
+	}
+	if strings.TrimSpace(q.Get("obfs")) != "" || strings.TrimSpace(q.Get("obfs-password")) != "" {
+		return Server{}, reject("hysteria2: obfs is not supported by the pinned Xray transport")
+	}
+	switch strings.TrimSpace(q.Get("insecure")) {
+	case "", "0":
+	case "1":
+		return Server{}, reject("hysteria2: insecure=1 is not allowed")
+	default:
+		return Server{}, reject("hysteria2: insecure must be 0 or 1")
+	}
+	pin, err := normalizePinned(q.Get("pinsha256"))
+	if err != nil {
+		return Server{}, err
+	}
+	ech := strings.TrimSpace(q.Get("ech"))
+	if err := validateECHConfigList(ech); err != nil {
+		return Server{}, err
+	}
+	host, port, err := splitHostPort(u)
+	if err != nil {
+		return Server{}, err
+	}
+	sni := strings.TrimSpace(q.Get("sni"))
+	if sni == "" {
+		sni = host
+	}
+	srv := Server{
+		Protocol:             ProtocolHysteria,
+		Host:                 host,
+		Port:                 port,
+		Transport:            "hysteria",
+		Security:             "tls",
+		SNI:                  normalizeHost(sni),
+		Alpn:                 "h3",
+		HysteriaAuth:         auth,
+		ECHConfigList:        ech,
+		PinnedPeerCertSHA256: pin,
+		Name:                 entryName(name, host, port),
+	}
+	if err := validateServer(srv); err != nil {
+		return Server{}, err
+	}
+	return srv, nil
+}
+
+func validateECHConfigList(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return reject("ech is not valid base64")
+	}
+	for len(decoded) > 0 {
+		if len(decoded) < 4 {
+			return reject("ech config is truncated")
+		}
+		version := binary.BigEndian.Uint16(decoded[:2])
+		if version != 0xfe0d {
+			return reject("ech config version is unsupported")
+		}
+		size := int(binary.BigEndian.Uint16(decoded[2:4]))
+		if size == 0 || len(decoded) < 4+size {
+			return reject("ech config length is invalid")
+		}
+		decoded = decoded[4+size:]
+	}
+	return nil
+}
+
+func normalizePinned(raw string) (string, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", nil
+	}
+	clean := strings.ReplaceAll(raw, ":", "")
+	if len(clean) != 64 {
+		return "", reject("hysteria2: pinSHA256 must be a 32-byte hexadecimal SHA-256")
+	}
+	for _, r := range clean {
+		switch {
+		case r >= '0' && r <= '9', r >= 'a' && r <= 'f', r >= 'A' && r <= 'F':
+		default:
+			return "", reject("hysteria2: pinSHA256 must be hexadecimal")
+		}
+	}
+	return strings.ToLower(clean), nil
+}
+
+type kcpValues struct {
+	MTU, TTI, Uplink, Downlink, Cwnd, Window int
+}
+
+func kcpFields(transport string, q url.Values) (kcpValues, error) {
+	keys := []string{"mtu", "tti", "uplinkcapacity", "downlinkcapacity", "cwndmultiplier", "maxsendingwindow"}
+	var out kcpValues
+	values := make([]int, len(keys))
+	for i, key := range keys {
+		raw := strings.TrimSpace(q.Get(key))
+		if raw == "" {
+			continue
+		}
+		if transport != "kcp" {
+			return out, reject(key + " is only valid for kcp")
+		}
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 0 || value > 65535 {
+			return out, reject("invalid kcp " + key)
+		}
+		values[i] = value
+	}
+	out.MTU, out.TTI = values[0], values[1]
+	out.Uplink, out.Downlink = values[2], values[3]
+	out.Cwnd, out.Window = values[4], values[5]
+	if transport != "kcp" {
+		return kcpValues{}, nil
+	}
+	if err := validateKCP(out); err != nil {
+		return kcpValues{}, err
+	}
+	return out, nil
+}
+
+func parseBoolParam(raw string) bool {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "1", "true", "yes":
+		return true
+	default:
+		return false
+	}
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, v := range values {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
+}
+
 // parseURL parses a vless:// or trojan:// URI.
 func parseURL(line string) (*url.URL, url.Values, string, error) {
 	u, err := url.Parse(line)
@@ -433,15 +758,17 @@ func parseURL(line string) (*url.URL, url.Values, string, error) {
 // checkParams rejects parameters outside the approved set. Unknown parameters
 // are not silently ignored, because they can change connection semantics.
 func checkParams(q url.Values, allowed map[string]bool) error {
-	for key := range q {
-		if !allowed[strings.ToLower(key)] {
-			return reject("unsupported parameter: " + sanitizeToken(strings.ToLower(key)))
-		}
-	}
 	for key, values := range q {
+		name := strings.ToLower(key)
+		if !allowed[name] {
+			return reject("unsupported parameter: " + sanitizeToken(name))
+		}
+		if len(values) > 1 {
+			return reject("duplicate parameter: " + sanitizeToken(name))
+		}
 		for _, v := range values {
 			if len(v) > maxParamLength {
-				return reject("parameter is too long: " + sanitizeToken(strings.ToLower(key)))
+				return reject("parameter is too long: " + sanitizeToken(name))
 			}
 		}
 	}
@@ -450,7 +777,7 @@ func checkParams(q url.Values, allowed map[string]bool) error {
 
 func transportOf(raw, headerType string) (string, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "", "tcp":
+	case "", "tcp", "raw":
 		switch strings.ToLower(strings.TrimSpace(headerType)) {
 		case "", "none":
 			return "tcp", nil
@@ -461,8 +788,14 @@ func transportOf(raw, headerType string) (string, error) {
 		return "ws", nil
 	case "grpc", "gun":
 		return "grpc", nil
-	case "xhttp":
+	case "xhttp", "splithttp":
 		return "xhttp", nil
+	case "httpupgrade":
+		return "httpupgrade", nil
+	case "kcp", "mkcp":
+		return "kcp", nil
+	case "hysteria":
+		return "hysteria", nil
 	case "h2", "http":
 		return "", reject("unsupported transport: h2")
 	default:
@@ -490,16 +823,16 @@ func securityOf(raw, protocol string) (string, error) {
 // that use them.
 func transportFields(transport string, q url.Values) (string, string, error) {
 	switch transport {
-	case "ws":
+	case "ws", "httpupgrade":
 		path := q.Get("path")
 		if strings.TrimSpace(path) == "" {
 			path = "/"
 		}
 		if !strings.HasPrefix(path, "/") {
-			return "", "", reject("ws path must start with /")
+			return "", "", reject("path must start with /")
 		}
 		if len(path) > maxPathLength {
-			return "", "", reject("ws path is too long")
+			return "", "", reject("path is too long")
 		}
 		return path, q.Get("host"), nil
 	case "xhttp":
@@ -511,7 +844,10 @@ func transportFields(transport string, q url.Values) (string, string, error) {
 			return "", "", reject("invalid xhttp path")
 		}
 		return path, q.Get("host"), nil
-	case "grpc":
+	case "grpc", "kcp", "hysteria":
+		if strings.TrimSpace(q.Get("path")) != "" || strings.TrimSpace(q.Get("host")) != "" {
+			return "", "", reject("path and host are not supported for " + transport)
+		}
 		return "", "", nil
 	default:
 		if strings.TrimSpace(q.Get("path")) != "" || strings.TrimSpace(q.Get("host")) != "" {
@@ -670,14 +1006,16 @@ func validateServer(s Server) error {
 	if s.Port < 1 || s.Port > 65535 {
 		return reject("port is out of range")
 	}
-	if s.Protocol != ProtocolVLESS && s.Protocol != ProtocolVMess && s.Protocol != ProtocolTrojan {
+	switch s.Protocol {
+	case ProtocolVLESS, ProtocolVMess, ProtocolTrojan, ProtocolHysteria:
+	default:
 		return reject("unsupported protocol")
 	}
-	if s.UUID == "" && s.Password == "" {
+	if s.UUID == "" && s.Password == "" && s.HysteriaAuth == "" {
 		return reject("missing credentials")
 	}
 	switch s.Transport {
-	case "tcp", "ws", "grpc", "xhttp":
+	case "tcp", "ws", "grpc", "xhttp", "httpupgrade", "kcp", "hysteria":
 	default:
 		return reject("unsupported transport")
 	}
@@ -685,6 +1023,39 @@ func validateServer(s Server) error {
 	case "none", "tls", "reality":
 	default:
 		return reject("unsupported security")
+	}
+	if s.Protocol == ProtocolHysteria {
+		if s.Transport != "hysteria" || s.Security != "tls" {
+			return reject("hysteria2 requires the hysteria transport and TLS")
+		}
+		if s.HysteriaAuth == "" {
+			return reject("hysteria2: missing authentication")
+		}
+	} else if s.Transport == "hysteria" {
+		return reject("the hysteria transport is only supported for hysteria2")
+	}
+	if s.Security == "reality" && s.Protocol != ProtocolVLESS {
+		return reject(s.Protocol + ": reality is not supported")
+	}
+	if s.Security == "reality" && s.PublicKey == "" {
+		return reject("reality requires a public key")
+	}
+	if s.Transport == "grpc" && strings.TrimSpace(s.ServiceName) == "" {
+		return reject("grpc requires serviceName")
+	}
+	if s.Protocol == ProtocolVLESS {
+		if err := validateVLESSEncryption(firstNonEmptyString(s.Encryption, "none")); err != nil {
+			return err
+		}
+		switch s.Flow {
+		case "":
+		case "xtls-rprx-vision", "xtls-rprx-vision-udp443":
+			if s.Transport != "tcp" || (s.Security != "tls" && s.Security != "reality") {
+				return reject("vless: flow requires tcp with tls or reality")
+			}
+		default:
+			return reject("vless: unsupported flow")
+		}
 	}
 	return nil
 }
@@ -703,9 +1074,25 @@ func canonicalKey(s Server) string {
 		s.SNI,
 		s.Fingerprint,
 		s.PublicKey,
+		s.ShortID,
+		s.SpiderX,
+		s.Flow,
 		s.Path,
 		s.HostHeader,
 		s.ServiceName,
+		s.GRPCAuthority,
+		strconv.FormatBool(s.GRPCMultiMode),
+		s.XHTTPMode,
+		s.Alpn,
+		strconv.Itoa(s.KCPMTU),
+		strconv.Itoa(s.KCPTTI),
+		strconv.Itoa(s.KCPUplink),
+		strconv.Itoa(s.KCPDownlink),
+		strconv.Itoa(s.KCPCwnd),
+		strconv.Itoa(s.KCPWindow),
+		s.Encryption,
+		s.ECHConfigList,
+		s.PinnedPeerCertSHA256,
 	}
 	return strings.Join(parts, "\x00")
 }
@@ -777,5 +1164,9 @@ func reasonOf(err error) string {
 	if r, ok := err.(rejectedError); ok {
 		return r.reason
 	}
-	return "unsupported entry"
+	reason := err.Error()
+	if len(reason) > maxReasonLength {
+		reason = reason[:maxReasonLength]
+	}
+	return reason
 }

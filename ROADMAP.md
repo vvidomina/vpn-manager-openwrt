@@ -11,7 +11,7 @@ yet accepted, not merged into `main`, and not target-verified.
 
 ## 1. Product outcome
 
-Deliver a LuCI-based VPN Manager that lets a user import a subscription containing supported VLESS, VMess, and Trojan links, select a server strategy/profile, enable VPN for client devices, and understand the actual service and routing state without managing Xray or OpenWrt internals.
+Deliver a LuCI-based VPN Manager that lets a user import a subscription containing supported VLESS, VMess, Trojan and Hysteria2 links or Xray JSON outbounds, select a server strategy/profile, enable VPN for client devices, and understand the actual service and routing state without managing Xray or OpenWrt internals. Imported Xray JSON is converted into the typed server model; it is never executed as a configuration.
 
 Xray is the VPN engine. VPN Manager owns subscription parsing, server/profile data, Xray configuration generation, process lifecycle, device policy, network policy, transactions, persistence, diagnostics, and the LuCI experience.
 
@@ -221,11 +221,13 @@ build is Build-verified. No Phase 3 target-router test was run, the LuCI pages
 were not browser-tested, and real OpenWrt `crond` behaviour remains unverified
 (W-15). These limitations do not reopen the accepted Phase 3 host/build scope.
 
+**Task 134 extension (2026-12-14, `work`, not merged):** the approved scope is now four protocols — `vless://`, `vmess://`, `trojan://`, `hysteria2://`/`hy2://` — plus Xray JSON import through a typed conversion and a non-mutating preview/confirm flow. Host evidence: URI and JSON parser tests, preview/confirmation tests, persistence round-trip, compiler tests, and nine generated configurations accepted by pinned Xray `v26.11.9` (`xray run -test`). Status is `Implemented` and `Host-verified` only; target Hysteria2 verification is BLOCKED until the owner authorizes the exact AX3000T operation and test window. This extension does not change the accepted Phase 3 merge state.
+
 **Purpose:** Turn user input into real, validated server records.
 
 Work:
-- Implement the approved v1 subscription scope: one active subscription with `vless://`, `vmess://`, and `trojan://` entries. Parse and validate each supported format and its supported transport/security parameters against the approved Xray configuration model. Do not silently accept unsupported URI schemes or parameter combinations.
-- Support URL and local-file input as defined by the API contract.
+- Implement the approved v1 subscription scope: one active subscription with `vless://`, `vmess://`, `trojan://`, `hysteria2://`/`hy2://` and accepted Xray JSON outbounds. Parse and validate each supported format and its supported transport/security parameters against the approved Xray configuration model. Do not silently accept unsupported URI schemes or parameter combinations.
+- Support URL, local-file and Xray JSON input as defined by the API contract; use preview and confirmation for manual JSON import.
 - Parse, validate, normalize, and report accepted/rejected entries with actionable reasons.
 - Generate stable server IDs using the approved canonical identity rules; preserve manual override semantics where required.
 - Persist subscription metadata and server records atomically.
@@ -245,7 +247,9 @@ assignments and reconciliation, API methods, deterministic compiler,
 static invariants, exact `xray run -test` validation, last-good publication,
 Observatory client and the compact LuCI pages. 3/3 protocol configurations
 passed `xray run -test`, 3/3 real loopback transfers matched SHA-256 and the
-native Observatory answered from a real process (`analysis/105` §3). **Not**
+native Observatory answered from a real process (`analysis/105` §3). Task 134
+adds Hysteria2 and the HTTPUpgrade, mKCP, XHTTP and gRPC field coverage; nine
+generated configurations now pass pinned `xray run -test` (`analysis/134`). **Not**
 `Target-verified`, real-provider tests are pending, the LuCI pages were not
 browser-tested, and no system-wide traffic interception is implemented. The
 exit gate is therefore not met; target testing requires separate owner

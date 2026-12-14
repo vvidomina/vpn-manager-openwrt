@@ -112,14 +112,19 @@ Error codes:
 |---|---|---|
 | `list` | `{}` | `{items[]}` (URL masked) |
 | `add` | `{url?, file?, name, restricted?, client_token?}` | `{id, report}` |
+| `preview` | `{url?, file?, json?, name, restricted?}` | `{preview_id, expires_at, format, candidates, accepted, rejected_count, expanded, protocol_counts, servers[], rejections[], warnings[], ignored_sections[]}` |
+| `confirm` | `{preview_id, allow_partial?, client_token?}` | `{id, report}` |
+| `cancel_preview` | `{preview_id}` | `{ok}` |
 | `update` | `{id, client_token?}` | `{op_id}` — long operation, see below |
 | `remove` | `{id, confirm:true}` | `{ok}` |
 | `reorder` | `{ids[]}` | `{ok}` |
-| `report` | `{id}` | `{accepted, rejected[], reasons[]}` |
+| `report` | `{id}` | `{accepted, rejected[], reasons[], format, candidates, expanded, warnings[], ignored_sections[]}` |
 | `get_autoupdate` | `{}` | `{enabled, interval_hours, last_run?, next_run?}` |
 | `set_autoupdate` | `{enabled, interval_hours: 6\|12\|24, client_token?}` | `{ok}` |
 
-Auto-update is disabled by default; the scheduler is the standard `crond`. The first run follows the selected interval; an immediate first request is not approved. Manual `update` is always available.
+Exactly one of `url`, `file` or `json` is accepted by `preview`; `add` accepts only `url` or `file`. `json` is an Xray outbound, outbound array or full configuration, parsed into the typed server model; it is never executed or stored, and a manual JSON import must use `preview` then `confirm`. `preview` is non-mutating: it parses the source and returns only non-secret fields, bound to the calling rpcd SID, with a 5-minute lifetime and an in-memory staging limit of 32 previews. `confirm` consumes the preview once and imports exactly the previewed set; a partial import requires `allow_partial=true`. `cancel_preview` and expiry discard the staged data; a daemon restart loses every preview. A preview from another SID is refused with `VM_ERR_FORBIDDEN`. The preview and confirmation never re-download the source.
+
+Auto-update is disabled by default; the scheduler is the standard `crond`. The first run follows the selected interval; an immediate first request is not approved. Manual `update` is always available. A subscription created from `json` has no update source and `update` returns `VM_ERR_VALIDATION`.
 
 **Long operation (Task 104 audit correction).** `update` follows the general rule of §1: it returns `{op_id}` and does not wait for the download. The state, phase and percentage are published by `vpnmanager.operation.status` with `type = "subscriptions.update"`; the import report of a finished update is read through `subscriptions.report`. A second `update` while one runs is refused with `VM_ERR_BUSY`, and a repeat with the same `client_token` returns the running `op_id` instead of creating a second operation. The scheduled path is separate from this method: the standard `crond` line runs `/usr/bin/vpnmand -autoupdate`, which executes the same download, validation and replacement code once in a separate process. No second scheduler and no retry loop exist. The one-shot process and the daemon share a `flock` on `/var/run/vpn-manager/subscriptions.lock`.
 
@@ -348,7 +353,7 @@ ACL groups: **read** — viewing and diagnostics; **control** — managing the V
 | `vpnmanager.servers` | `list`, `get`, `get_strategy` | yes | yes | yes |
 | `vpnmanager.servers` | `set_strategy`, `set_override` | — | yes | — |
 | `vpnmanager.subscriptions` | `list`, `report`, `get_autoupdate` | yes | yes | yes |
-| `vpnmanager.subscriptions` | `add`, `update`, `remove`, `reorder`, `set_autoupdate` | — | yes | — |
+| `vpnmanager.subscriptions` | `add`, `preview`, `confirm`, `cancel_preview`, `update`, `remove`, `reorder`, `set_autoupdate` | — | yes | — |
 | `vpnmanager.profiles` | `list`, `get` | yes | yes | yes |
 | `vpnmanager.profiles` | `save`, `remove`, `assign` | — | yes | — |
 | `vpnmanager.devices` | `list` | yes | yes | yes |
@@ -419,7 +424,7 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager": ["enable", "disable", "reload"],
         "vpnmanager.config": ["set", "apply", "discard", "validate"],
         "vpnmanager.servers": ["set_strategy", "set_override"],
-        "vpnmanager.subscriptions": ["add", "update", "remove", "reorder", "set_autoupdate"],
+        "vpnmanager.subscriptions": ["add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"],
         "vpnmanager.profiles": ["save", "remove", "assign"],
         "vpnmanager.devices": ["set_mode", "merge"],
         "vpnmanager.policy": ["set_udp"],
@@ -486,11 +491,11 @@ Rules:
 
 | Item | Status |
 |---|---|
-| Exact ACL syntax for nested ubus objects | the JSON structure and conformance to the §6 registry are verified (13 objects, 48 methods, no discrepancies); actual ACL file loading at login — [Т], L-2 (№69 §17.5) |
+| Exact ACL syntax for nested ubus objects | the JSON structure and conformance to the §6 registry are verified (13 objects, 51 methods after Task 134, no discrepancies); actual ACL file loading at login — [Т], L-2 (№69 §17.5) |
 | rpcd behaviour when the daemon is unavailable | **verified in W-11**: stopping rpcd → fail-closed refusal; the watchdog restored rpcd (№69 §17.3) |
 | The 256 KB limit and `list` response sizes | [Т] |
 | Subscribing to events from LuCI JS | [Т]; event delivery to the browser is not implemented (polling, Q-9) |
-| Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
+| Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); Task 134 adds three methods (51 total) and host contract tests; verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
 | Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |

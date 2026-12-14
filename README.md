@@ -46,8 +46,9 @@ delivery, not a built artifact.
   configuration. The product path `procd → vpnmand → Component.Start() →
   ProcessManager.Start() → Xray` is `Target-verified` for the executed E-05
   scenarios (Task 103, `analysis/103`).
-- Subscription import and the server registry: VLESS, VMess and Trojan parsing,
-  URL and local-file input, normalization, accepted/rejected import reports,
+- Subscription import and the server registry: VLESS, VMess, Trojan and
+  Hysteria2 parsing, URL, local-file and Xray JSON input, non-mutating preview
+  and confirmation, normalization, accepted/rejected import reports,
   per-file atomic persistence for `servers.json` and `subscriptions.json`, with
   compensating handling and explicit storage errors for mixed or uncertain
   outcomes, the subscription and server ubus handlers, and the LuCI
@@ -59,16 +60,19 @@ delivery, not a built artifact.
 - The profile model, persistence and assignments, server/profile assignment
   reconciliation, profile API and LuCI pages, including the server/profile
   assignment workflow and truthful saved/applied/pending states.
-- Deterministic Xray configuration generation for VLESS, VMess and Trojan,
-  static routing invariants, exact `xray run -test` validation and atomic
+- Deterministic Xray configuration generation for VLESS, VMess, Trojan and
+  Hysteria2 (including HTTPUpgrade, mKCP, XHTTP and gRPC fields), static routing
+  invariants, exact `xray run -test` validation and atomic
   last-known-good publication. The generated configuration has no inbound:
   system-wide traffic capture remains Phase 6.
 - The loopback-only gRPC client of the native Xray observatory and its honest
   state reporting.
 
-Host evidence: all Go tests pass, the ARM64 static build succeeds, 3/3 protocol
-configurations are accepted by the pinned Xray binary, 3/3 loopback transfers
-match SHA-256, and the Observatory answers from a real process
+Host evidence: all Go tests pass under Linux/WSL (the Windows-only
+`cmd/vpnmand` flock cases are platform-limited), the ARM64 static build
+succeeds, nine Task 134 generated configurations (including Hysteria2) are
+accepted by the pinned Xray binary, 3/3 original loopback transfers match
+SHA-256, and the Observatory answers from a real process
 (`analysis/105`). The corrective task also verifies the complete
 `Engine.Enable` path with real storage, a real child process and a real
 loopback transfer, and confirms that the balancer contains only servers of the

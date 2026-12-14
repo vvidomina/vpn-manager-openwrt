@@ -1227,3 +1227,16 @@ Requirements in §17 are fixed as `[У]` regarding mandatory properties (release
 7. That the Xray config in `/tmp` restores faster after reboot: until measurement Q-3 (§9.4.1) this is unknown.
 8. That scripts `test-install.sh`/`test-remove.sh` and the common manifest exist or are verified — in No. 57 they were not implemented.
 9. That Test Build, procd Integration Test and Release Candidate APK were conducted on AX3000T — no level was executed.
+
+---
+
+## Task 134 runtime note (2026-12-14)
+
+The four-protocol and Xray JSON import work does not add a listener, daemon,
+scheduler or process manager. Hysteria2 is one more generated outbound inside the
+existing `xray/config.json` and the existing `ProcessManager` lifecycle. The
+Hysteria2 outer QUIC connection does not change Policy Manager ownership of
+nftables, fwmark, `ip rule` or routes, and it does not change the approved client
+UDP policy. Imported Xray system sections are never written into the runtime
+configuration. Target Hysteria2 traffic verification remains BLOCKED/PENDING
+until the owner authorizes the exact AX3000T operation and test window.

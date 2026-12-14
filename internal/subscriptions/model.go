@@ -41,10 +41,12 @@ const (
 	StateRestricted   = "restricted"
 )
 
-// Source is a subscription input: exactly one of URL or File is used.
+// Source is a subscription input: exactly one of URL, File or JSON is used.
+// JSON is a manual Xray JSON document and is never persisted.
 type Source struct {
 	URL  string
 	File string
+	JSON string
 }
 
 // Subscription is the public view of a saved subscription. URL and File are
@@ -63,11 +65,52 @@ type Subscription struct {
 // Report is the result of one import. Rejected entries carry actionable,
 // non-secret reasons. MaskedURL never contains the full source.
 type Report struct {
-	SubscriptionID string
-	Accepted       int
-	Rejected       int
-	Reasons        []string
-	Entries        []RejectedEntry
+	SubscriptionID  string
+	Accepted        int
+	Rejected        int
+	Format          string
+	Candidates      int
+	Expanded        int
+	Reasons         []string
+	Entries         []RejectedEntry
+	Warnings        []string
+	IgnoredSections []string
+}
+
+// ImportMeta describes a parsed input without exposing source content.
+type ImportMeta struct {
+	Format          string
+	Candidates      int
+	Expanded        int
+	Warnings        []string
+	IgnoredSections []string
+}
+
+// PreviewServer is the non-secret server summary shown before confirmation.
+type PreviewServer struct {
+	Name      string
+	Protocol  string
+	Host      string
+	Port      int
+	Transport string
+	Security  string
+}
+
+// Preview is a non-mutating import preview. The opaque ID is bound to the
+// authorized session that created it and expires after a short lifetime.
+type Preview struct {
+	ID              string
+	ExpiresAt       time.Time
+	Format          string
+	Candidates      int
+	Accepted        int
+	Rejected        int
+	Expanded        int
+	ProtocolCounts  map[string]int
+	Servers         []PreviewServer
+	Rejections      []RejectedEntry
+	Warnings        []string
+	IgnoredSections []string
 }
 
 // RejectedEntry describes one rejected feed entry.
@@ -90,11 +133,21 @@ type Server struct {
 	Fingerprint    string
 	PublicKey      string
 	ShortID        string
+	SpiderX        string
 	Flow           string
 	Path           string
 	HostHeader     string
 	ServiceName    string
+	GRPCAuthority  string
+	GRPCMultiMode  bool
+	XHTTPMode      string
 	Alpn           string
+	KCPMTU         int
+	KCPTTI         int
+	KCPUplink      int
+	KCPDownlink    int
+	KCPCwnd        int
+	KCPWindow      int
 	Name           string
 	Order          int
 	Enabled        bool
@@ -102,9 +155,12 @@ type Server struct {
 	FirstSeen      time.Time
 	LastSeen       time.Time
 	// Secrets. Never serialized into an API response.
-	UUID       string
-	Password   string
-	Encryption string
+	UUID                 string
+	Password             string
+	Encryption           string
+	HysteriaAuth         string
+	ECHConfigList        string
+	PinnedPeerCertSHA256 string
 }
 
 // ServerView is the API representation of a server. It has no secrets and no
@@ -123,7 +179,17 @@ type ServerView struct {
 	Path           string `json:"path,omitempty"`
 	HostHeader     string `json:"host_header,omitempty"`
 	ServiceName    string `json:"service_name,omitempty"`
+	GRPCAuthority  string `json:"grpc_authority,omitempty"`
+	GRPCMultiMode  bool   `json:"grpc_multi_mode,omitempty"`
+	XHTTPMode      string `json:"xhttp_mode,omitempty"`
+	SpiderX        string `json:"spider_x,omitempty"`
 	Alpn           string `json:"alpn,omitempty"`
+	KCPMTU         int    `json:"kcp_mtu,omitempty"`
+	KCPTTI         int    `json:"kcp_tti,omitempty"`
+	KCPUplink      int    `json:"kcp_uplink_capacity,omitempty"`
+	KCPDownlink    int    `json:"kcp_downlink_capacity,omitempty"`
+	KCPCwnd        int    `json:"kcp_cwnd_multiplier,omitempty"`
+	KCPWindow      int    `json:"kcp_max_sending_window,omitempty"`
 	Name           string `json:"name"`
 	Order          int    `json:"order"`
 	Enabled        bool   `json:"enabled"`
@@ -149,12 +215,22 @@ func (s Server) View() ServerView {
 		Path:           s.Path,
 		HostHeader:     s.HostHeader,
 		ServiceName:    s.ServiceName,
+		GRPCAuthority:  s.GRPCAuthority,
+		GRPCMultiMode:  s.GRPCMultiMode,
+		XHTTPMode:      s.XHTTPMode,
+		SpiderX:        s.SpiderX,
 		Alpn:           s.Alpn,
+		KCPMTU:         s.KCPMTU,
+		KCPTTI:         s.KCPTTI,
+		KCPUplink:      s.KCPUplink,
+		KCPDownlink:    s.KCPDownlink,
+		KCPCwnd:        s.KCPCwnd,
+		KCPWindow:      s.KCPWindow,
 		Name:           s.Name,
 		Order:          s.Order,
 		Enabled:        s.Enabled,
 		Restricted:     s.Restricted,
-		HasCredentials: s.UUID != "" || s.Password != "",
+		HasCredentials: s.UUID != "" || s.Password != "" || s.HysteriaAuth != "",
 		FirstSeen:      unixMilli(s.FirstSeen),
 		LastSeen:       unixMilli(s.LastSeen),
 	}

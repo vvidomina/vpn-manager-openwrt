@@ -43,7 +43,7 @@
 				"vpnmanager": ["enable", "disable", "reload"],
 				"vpnmanager.config": ["set", "apply", "discard", "validate"],
 				"vpnmanager.servers": ["set_strategy", "set_override"],
-				"vpnmanager.subscriptions": ["add", "update", "remove", "reorder", "set_autoupdate"],
+				"vpnmanager.subscriptions": ["add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"],
 				"vpnmanager.profiles": ["save", "remove", "assign"],
 				"vpnmanager.devices": ["set_mode", "merge"],
 				"vpnmanager.policy": ["set_udp"],

@@ -654,8 +654,8 @@ func TestSessionAccessAllRegistryMethods(t *testing.T) {
 			want = append(want, pair{o.Name, m.Name})
 		}
 	}
-	if len(want) != 48 {
-		t.Fatalf("registry has %d methods, want 48", len(want))
+	if len(want) != 51 {
+		t.Fatalf("registry has %d methods, want 51", len(want))
 	}
 
 	h.mock.setInvoke(allowHandler(nil), false)

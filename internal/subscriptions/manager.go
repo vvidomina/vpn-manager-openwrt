@@ -72,6 +72,8 @@ type Manager struct {
 	lockPath    string
 	onServers   func(ctx context.Context, serverIDs []string) error
 	mu          sync.Mutex
+	previewMu   sync.Mutex
+	previews    map[string]stagedPreview
 }
 
 // New creates the manager. The storage must be the initialized persistent
@@ -105,6 +107,7 @@ func New(opts Options) (*Manager, error) {
 		binaryPath:  binaryPath,
 		lockPath:    opts.LockPath,
 		onServers:   opts.OnServerSetReplaced,
+		previews:    map[string]stagedPreview{},
 	}, nil
 }
 
@@ -235,6 +238,10 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	if err := validateSource(src); err != nil {
 		return Subscription{}, Report{}, err
 	}
+	if strings.TrimSpace(src.JSON) != "" {
+		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add",
+			"manual Xray JSON requires preview and confirmation")
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "name is required")
@@ -255,32 +262,61 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 		return Subscription{}, Report{}, err
 	}
 	now := m.now()
-	parsed, rejected := ParseFeed(body, now)
-	report := buildReport("", parsed, rejected)
+	parsed, rejected, meta, parseErr := ParseImport(body, now)
+	if parseErr != nil {
+		return Subscription{}, Report{}, parseErr
+	}
+	report := buildReportWithMeta("", parsed, rejected, meta)
 	if len(parsed) == 0 {
 		return Subscription{}, report, vmerrors.New(vmerrors.CodeValidation, "subscriptions.add",
 			"no usable servers in the subscription")
 	}
 
+	return m.persistParsedLocked(src, name, restricted, parsed, rejected, meta)
+}
+
+// persistParsedLocked stores exactly the already validated server set. It is
+// shared by direct add and preview confirmation; it never re-downloads or
+// re-parses the source.
+func (m *Manager) persistParsedLocked(src Source, name string, restricted bool, parsed []Server, rejected []RejectedEntry, meta ImportMeta) (Subscription, Report, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "name is required")
+	}
+	if len([]rune(name)) > maxNameRunes {
+		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "name is too long")
+	}
+	report := buildReportWithMeta("", parsed, rejected, meta)
+	if len(parsed) == 0 {
+		return Subscription{}, report, vmerrors.New(vmerrors.CodeValidation, "subscriptions.add",
+			"no usable servers in the subscription")
+	}
+	doc, err := m.fs.loadSubscriptions()
+	if err != nil {
+		return Subscription{}, report, err
+	}
+	if len(doc.Subscriptions) >= MaxSubscriptions {
+		return Subscription{}, report, vmerrors.New(vmerrors.CodeConflict, "subscriptions.add", "subscription limit reached")
+	}
+
+	now := m.now()
 	id := m.newID(name, now)
-	subID := id
 	servers := AssignIDs(parsed, fmt.Sprintf("%d", now.UnixNano()))
 	for i := range servers {
-		servers[i].SubscriptionID = subID
+		servers[i].SubscriptionID = id
 		servers[i].Restricted = restricted
 	}
-	report.SubscriptionID = subID
-
+	report.SubscriptionID = id
 	existing, err := m.fs.loadServers()
 	if err != nil {
-		return Subscription{}, Report{}, err
+		return Subscription{}, report, err
 	}
 	next := make([]storedServer, 0, len(existing)+len(servers))
 	next = append(next, existing...)
 	next = append(next, toStored(servers)...)
 
 	stored := storedSubscription{
-		ID:         subID,
+		ID:         id,
 		Name:       name,
 		URL:        strings.TrimSpace(src.URL),
 		File:       strings.TrimSpace(src.File),
@@ -293,9 +329,9 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	}
 	doc.Subscriptions = append(doc.Subscriptions, stored)
 	if pub := m.publish("subscriptions.add", existing, next, doc); pub.err != nil {
-		return Subscription{}, Report{}, pub.err
+		return Subscription{}, report, pub.err
 	}
-	m.logInfo("subscription imported", "id", subID, "accepted", report.Accepted, "rejected", report.Rejected)
+	m.logInfo("subscription imported", "id", id, "accepted", report.Accepted, "rejected", report.Rejected)
 	return toView(stored, len(servers)), report, nil
 }
 
@@ -332,13 +368,20 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 		return Report{}, err
 	}
 
+	if stored.URL == "" && stored.File == "" {
+		return Report{}, vmerrors.New(vmerrors.CodeValidation, "subscriptions.update",
+			"a manual Xray JSON import has no update source")
+	}
 	body, fetchErr := m.fetch(ctx, Source{URL: stored.URL, File: stored.File})
 	if fetchErr != nil {
 		return m.failUpdate(doc, idx, reportOf(stored), fetchErr, "download failed")
 	}
 	now := m.now()
-	parsed, rejected := ParseFeed(body, now)
-	report := buildReport(id, parsed, rejected)
+	parsed, rejected, meta, parseErr := ParseImport(body, now)
+	if parseErr != nil {
+		return m.failUpdate(doc, idx, reportOf(stored), parseErr, "invalid JSON document")
+	}
+	report := buildReportWithMeta(id, parsed, rejected, meta)
 	if len(parsed) == 0 {
 		err := vmerrors.New(vmerrors.CodeValidation, "subscriptions.update", "no usable servers in the subscription")
 		return m.failUpdate(doc, idx, report, err, "no usable servers")
@@ -826,6 +869,13 @@ func (m *Manager) AutoupdateAll(ctx context.Context) error {
 
 // fetch reads a URL or a local file under the import bounds.
 func (m *Manager) fetch(ctx context.Context, src Source) ([]byte, error) {
+	if strings.TrimSpace(src.JSON) != "" {
+		body := []byte(src.JSON)
+		if len(body) > maxFeedBytes {
+			return nil, vmerrors.New(vmerrors.CodeValidation, "subscriptions.fetch", "JSON input is too large")
+		}
+		return body, nil
+	}
 	if strings.TrimSpace(src.File) != "" {
 		return readImportFile(strings.TrimSpace(src.File))
 	}
@@ -909,11 +959,18 @@ func readImportFile(name string) ([]byte, error) {
 func validateSource(src Source) error {
 	hasURL := strings.TrimSpace(src.URL) != ""
 	hasFile := strings.TrimSpace(src.File) != ""
+	hasJSON := strings.TrimSpace(src.JSON) != ""
+	count := 0
+	for _, set := range []bool{hasURL, hasFile, hasJSON} {
+		if set {
+			count++
+		}
+	}
 	switch {
-	case hasURL && hasFile:
-		return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "use either url or file, not both")
-	case !hasURL && !hasFile:
-		return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "url or file is required")
+	case count > 1:
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "use exactly one of url, file or json")
+	case count == 0:
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "url, file or json is required")
 	}
 	return nil
 }
@@ -1021,17 +1078,22 @@ func indexOf(list []storedSubscription, id string) int {
 	return -1
 }
 
-func buildReport(subID string, accepted []Server, rejected []RejectedEntry) Report {
+func buildReportWithMeta(subID string, accepted []Server, rejected []RejectedEntry, meta ImportMeta) Report {
 	reasons := make([]string, 0, len(rejected))
 	for _, r := range rejected {
 		reasons = append(reasons, r.Reason)
 	}
 	return Report{
-		SubscriptionID: subID,
-		Accepted:       len(accepted),
-		Rejected:       len(rejected),
-		Reasons:        reasons,
-		Entries:        rejected,
+		SubscriptionID:  subID,
+		Accepted:        len(accepted),
+		Rejected:        len(rejected),
+		Format:          meta.Format,
+		Candidates:      meta.Candidates,
+		Expanded:        meta.Expanded,
+		Reasons:         reasons,
+		Entries:         rejected,
+		Warnings:        meta.Warnings,
+		IgnoredSections: meta.IgnoredSections,
 	}
 }
 
@@ -1053,45 +1115,73 @@ func reportOf(s storedSubscription) Report {
 	if s.Report != nil {
 		rep.Accepted = s.Report.Accepted
 		rep.Rejected = s.Report.Rejected
+		rep.Format = s.Report.Format
+		rep.Candidates = s.Report.Candidates
+		rep.Expanded = s.Report.Expanded
 		rep.Reasons = s.Report.Reasons
 		rep.Entries = s.Report.Entries
+		rep.Warnings = s.Report.Warnings
+		rep.IgnoredSections = s.Report.IgnoredSections
 	}
 	return rep
 }
 
 func toStoredReport(r Report) *storedReport {
-	return &storedReport{Accepted: r.Accepted, Rejected: r.Rejected, Reasons: r.Reasons, Entries: r.Entries}
+	return &storedReport{
+		Accepted:        r.Accepted,
+		Rejected:        r.Rejected,
+		Format:          r.Format,
+		Candidates:      r.Candidates,
+		Expanded:        r.Expanded,
+		Reasons:         r.Reasons,
+		Entries:         r.Entries,
+		Warnings:        r.Warnings,
+		IgnoredSections: r.IgnoredSections,
+	}
 }
 
 func toStored(servers []Server) []storedServer {
 	out := make([]storedServer, len(servers))
 	for i, s := range servers {
 		out[i] = storedServer{
-			ID:             s.ID,
-			SubscriptionID: s.SubscriptionID,
-			Protocol:       s.Protocol,
-			Host:           s.Host,
-			Port:           s.Port,
-			Transport:      s.Transport,
-			Security:       s.Security,
-			SNI:            s.SNI,
-			Fingerprint:    s.Fingerprint,
-			PublicKey:      s.PublicKey,
-			ShortID:        s.ShortID,
-			Flow:           s.Flow,
-			Path:           s.Path,
-			HostHeader:     s.HostHeader,
-			ServiceName:    s.ServiceName,
-			Alpn:           s.Alpn,
-			Name:           s.Name,
-			Order:          s.Order,
-			Enabled:        s.Enabled,
-			Restricted:     s.Restricted,
-			FirstSeen:      unixMilli(s.FirstSeen),
-			LastSeen:       unixMilli(s.LastSeen),
-			UUID:           s.UUID,
-			Password:       s.Password,
-			Encryption:     s.Encryption,
+			ID:                   s.ID,
+			SubscriptionID:       s.SubscriptionID,
+			Protocol:             s.Protocol,
+			Host:                 s.Host,
+			Port:                 s.Port,
+			Transport:            s.Transport,
+			Security:             s.Security,
+			SNI:                  s.SNI,
+			Fingerprint:          s.Fingerprint,
+			PublicKey:            s.PublicKey,
+			ShortID:              s.ShortID,
+			SpiderX:              s.SpiderX,
+			Flow:                 s.Flow,
+			Path:                 s.Path,
+			HostHeader:           s.HostHeader,
+			ServiceName:          s.ServiceName,
+			GRPCAuthority:        s.GRPCAuthority,
+			GRPCMultiMode:        s.GRPCMultiMode,
+			XHTTPMode:            s.XHTTPMode,
+			Alpn:                 s.Alpn,
+			KCPMTU:               s.KCPMTU,
+			KCPTTI:               s.KCPTTI,
+			KCPUplink:            s.KCPUplink,
+			KCPDownlink:          s.KCPDownlink,
+			KCPCwnd:              s.KCPCwnd,
+			KCPWindow:            s.KCPWindow,
+			Name:                 s.Name,
+			Order:                s.Order,
+			Enabled:              s.Enabled,
+			Restricted:           s.Restricted,
+			FirstSeen:            unixMilli(s.FirstSeen),
+			LastSeen:             unixMilli(s.LastSeen),
+			UUID:                 s.UUID,
+			Password:             s.Password,
+			Encryption:           s.Encryption,
+			HysteriaAuth:         s.HysteriaAuth,
+			ECHConfigList:        s.ECHConfigList,
+			PinnedPeerCertSHA256: s.PinnedPeerCertSHA256,
 		}
 	}
 	return out
@@ -1099,31 +1189,44 @@ func toStored(servers []Server) []storedServer {
 
 func fromStored(s storedServer) Server {
 	return Server{
-		ID:             s.ID,
-		SubscriptionID: s.SubscriptionID,
-		Protocol:       s.Protocol,
-		Host:           s.Host,
-		Port:           s.Port,
-		Transport:      s.Transport,
-		Security:       s.Security,
-		SNI:            s.SNI,
-		Fingerprint:    s.Fingerprint,
-		PublicKey:      s.PublicKey,
-		ShortID:        s.ShortID,
-		Flow:           s.Flow,
-		Path:           s.Path,
-		HostHeader:     s.HostHeader,
-		ServiceName:    s.ServiceName,
-		Alpn:           s.Alpn,
-		Name:           s.Name,
-		Order:          s.Order,
-		Enabled:        s.Enabled,
-		Restricted:     s.Restricted,
-		FirstSeen:      timeFromMilli(s.FirstSeen),
-		LastSeen:       timeFromMilli(s.LastSeen),
-		UUID:           s.UUID,
-		Password:       s.Password,
-		Encryption:     s.Encryption,
+		ID:                   s.ID,
+		SubscriptionID:       s.SubscriptionID,
+		Protocol:             s.Protocol,
+		Host:                 s.Host,
+		Port:                 s.Port,
+		Transport:            s.Transport,
+		Security:             s.Security,
+		SNI:                  s.SNI,
+		Fingerprint:          s.Fingerprint,
+		PublicKey:            s.PublicKey,
+		ShortID:              s.ShortID,
+		SpiderX:              s.SpiderX,
+		Flow:                 s.Flow,
+		Path:                 s.Path,
+		HostHeader:           s.HostHeader,
+		ServiceName:          s.ServiceName,
+		GRPCAuthority:        s.GRPCAuthority,
+		GRPCMultiMode:        s.GRPCMultiMode,
+		XHTTPMode:            s.XHTTPMode,
+		Alpn:                 s.Alpn,
+		KCPMTU:               s.KCPMTU,
+		KCPTTI:               s.KCPTTI,
+		KCPUplink:            s.KCPUplink,
+		KCPDownlink:          s.KCPDownlink,
+		KCPCwnd:              s.KCPCwnd,
+		KCPWindow:            s.KCPWindow,
+		Name:                 s.Name,
+		Order:                s.Order,
+		Enabled:              s.Enabled,
+		Restricted:           s.Restricted,
+		FirstSeen:            timeFromMilli(s.FirstSeen),
+		LastSeen:             timeFromMilli(s.LastSeen),
+		UUID:                 s.UUID,
+		Password:             s.Password,
+		Encryption:           s.Encryption,
+		HysteriaAuth:         s.HysteriaAuth,
+		ECHConfigList:        s.ECHConfigList,
+		PinnedPeerCertSHA256: s.PinnedPeerCertSHA256,
 	}
 }
 

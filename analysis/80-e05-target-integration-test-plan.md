@@ -192,9 +192,11 @@ SOCKS, HTTP, WireGuard and TPROXY are configuration-compatibility entries of
 Task 78 and are not part of this window.
 
 **These seven are Task 78 Xray integration configurations, not seven supported
-VPN Manager protocols (M-05).** The approved product protocol scope is unchanged
-and remains D-04: VLESS + REALITY, VMess and Trojan — three protocols, and no
-transport is added by this window. The rows exist because Task 78 already built
+VPN Manager protocols (M-05).** The approved product protocol scope at the time
+of this plan was D-04: VLESS + REALITY, VMess and Trojan — three protocols. Task
+134 (2026-12-14) extended D-04 with Hysteria2 and typed Xray JSON import; this
+historical plan and its seven fixtures are not rewritten by that extension, and
+no transport is added to the product scope by this window. The rows exist because Task 78 already built
 and ran them; they are the fixtures that exercise Xray plus the Task 79
 `ProcessManager` across different transports.
 
@@ -206,7 +208,7 @@ and ran them; they are the fixtures that exercise Xray plus the Task 79
 | P-04 VLESS + gRPC + TLS | gRPC transport; long-lived HTTP/2 stream child behaviour | None — gRPC is not an approved product transport |
 | P-05 VMess + WebSocket + TLS | VMess share of D-04 over WebSocket | None |
 | P-06 Trojan + TLS | Trojan share of D-04 | None |
-| P-07 Hysteria2 + QUIC | UDP/QUIC child; exercises a non-TCP engine path and its stop semantics | None — Hysteria2 is **not** a D-04 protocol |
+| P-07 Hysteria2 + QUIC | UDP/QUIC child; exercises a non-TCP engine path and its stop semantics | None — this was **not** a D-04 protocol when the plan was written; Task 134 later added Hysteria2 to D-04, without changing this fixture's evidence level |
 
 A PASS on any row proves that the engine and the manager handle that
 configuration. It does not add a protocol or transport to the product scope, and
@@ -842,7 +844,7 @@ used.
 | M-06 — procd service lifecycle, harness lifecycle and product integration separated | §1.5, §11.1, O-06, O-07, O-08, L-03, L-11 |
 | Task 79 source inspected for M-06 (`92fd90e`) | §11.1 — historical: at that source `Component.Start` started nothing and no product path called `ProcessManager.Start`; superseded by Task 103 (`analysis/103` §4) |
 | M-07 — preflight detects existing processes, locks and runtime state | PF-01, PF-05 |
-| D-04 — approved product protocol scope, unchanged by this plan | §4.2 — no test row widens it |
+| D-04 — approved product protocol scope, unchanged by this plan; extended separately by Task 134 (Hysteria2 and Xray JSON) | §4.2 — no test row widens it |
 
 ## 16. Open questions and approval gates
 

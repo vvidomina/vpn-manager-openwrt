@@ -155,8 +155,10 @@ second file and keeps the prepared test directory at the four names `cleanup.sh`
 recognises. Certificate verification stays enabled; no template uses
 `allowInsecure`.
 
-The Hysteria v2 scenarios use the native Xray configuration. `hysteria2://` /
-`hy2://` import is out of scope: VPN Manager v1 keeps VLESS, VMess and Trojan.
+The Hysteria v2 scenarios use the native Xray configuration. Since Task 134
+(2026-12-14) `hysteria2://` / `hy2://` import is part of the product scope, but
+these Task 78 fixtures remain engine-compatibility evidence, not target product
+tests. VPN Manager v1 supports VLESS, VMess, Trojan and Hysteria2.
 
 ## Stage-2 helpers
 

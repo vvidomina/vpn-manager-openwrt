@@ -100,9 +100,9 @@ If the settings write fails before publication and compensation succeeds, the pr
 
 The manual selection is **preserved** while the selected server remains in the new subscription; it is reset to `auto` only if the server is gone. For that, a minimal exact comparison is performed within a single update:
 
-1. Before the set is replaced, the **normalized connection configuration** of the pinned server is computed: `protocol`, `host` (lower case, no trailing dot), `port` (with the default substituted), `transport`, `security`, `sni` (lower case), `path`/`host` for ws/grpc, REALITY `public_key`, `fingerprint`.
+1. Before the set is replaced, the **normalized connection configuration** of the pinned server is computed: `protocol`, `host` (lower case, no trailing dot), `port` (with the default substituted), `transport`, `security`, `sni` (lower case), `fingerprint`, `alpn`, `path` and `host` header where used, gRPC `service_name`/`authority`/`multi_mode`, XHTTP `mode`, mKCP values, REALITY `public_key`/`short_id`/`spider_x`, VLESS `flow`/`encryption`, and the TLS `ech_config_list`/`pinned_peer_cert_sha256`.
 2. The same fields are computed for every server of the new set. Comparison is exact equality of the normalized values (after trim); the SHA-256 hash is used only as a comparison key.
-3. **Not compared:** display name, `order`, `first_seen`/`last_seen`, `subscription_id`, `restricted`, the user's UUID/password. Changing the access key of the same node is not treated as the server disappearing; changing the address, port, protocol, transport, SNI or REALITY key is.
+3. **Not compared:** display name, `order`, `first_seen`/`last_seen`, `subscription_id`, `restricted`, and the credentials (UUID, Trojan password, Hysteria2 `auth`). Changing the access key of the same node is not treated as the server disappearing; changing a non-secret connection field is.
 4. If exactly one match is found, `mode` stays `manual`, `manual_server_id` is rebound to the new `srv_id`, and `override.preserved` is published. If several match (fully identical configurations), the first one in the new set is taken: the records are interchangeable and the choice is deterministic.
 5. If there is no match, `mode` becomes `auto`, `manual_server_id` is cleared, and `override.reset` is published with reason `server_absent`.
 6. The comparison runs in memory only during the current update; its result is not stored as history, not archived and does not affect the `srv_id` of other servers.
@@ -160,6 +160,21 @@ The manual selection is **preserved** while the selected server remains in the n
 ```
 
 Secrets are addressed by `secret:<n>` and stored in a protected section of the file; the API returns only `has_credentials: true`. Server health fields, priority and `last_working_server` are absent.
+
+**Task 134 additive fields.** The same `schema_version: 1` document may contain the following optional fields. They are written only from validated typed data, never from an imported raw JSON map:
+
+| Field group | Fields | Default for a legacy record |
+|---|---|---|
+| VLESS | `spider_x`, `encryption` | empty; compiler uses `encryption: "none"` only when the model is empty |
+| gRPC | `grpc_authority`, `grpc_multi_mode` | empty / `false` |
+| XHTTP | `xhttp_mode` | empty (Xray default) |
+| mKCP | `kcp_mtu`, `kcp_tti`, `kcp_uplink_capacity`, `kcp_downlink_capacity`, `kcp_cwnd_multiplier`, `kcp_max_sending_window` | `0` means omitted, so Xray defaults apply |
+| Hysteria2 | `hysteria_auth`, `alpn` | required for a Hysteria2 record; legacy records are never Hysteria2 |
+| TLS extensions | `ech_config_list`, `pinned_peer_cert_sha256` | empty (not set) |
+
+The fields are additive and old records load with their zero values, so **no schema-version increment is required**. A record that claims `protocol: "hysteria"` without `hysteria_auth`, `transport: "hysteria"` or `security: "tls"` is rejected by validation rather than repaired. `subscriptions.json` additionally stores the non-secret import report fields `format`, `candidates`, `expanded`, `warnings` and `ignored_sections`.
+
+**Preview staging (Task 134).** A manual import preview is held only in daemon memory: at most 32 entries, 5-minute lifetime, bound to the creating rpcd SID, consumed once and dropped on restart. It is never written to flash and has no backup field. `servers.json` gains no raw JSON archive.
 
 ### 4.3 `profiles.json`
 
@@ -365,6 +380,7 @@ Traffic statistics, `hourly`/`daily`/`total` aggregates, CSV/JSON export, anomal
 - Downgrading is not supported: an old daemon must not read a new file (version check).
 - A backup is created automatically before a migration.
 - Unknown fields of earlier versions (including `monitor`, `recovery`, `udp.mode`, `dns.*`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`) are not carried over.
+- Task 134 adds only optional fields to the existing version-1 server and subscription documents. No migration step is needed; a partially written or unreadable file still follows the atomic-write and compensation rules of §2. A failed migration or write keeps the original files.
 
 ---
 

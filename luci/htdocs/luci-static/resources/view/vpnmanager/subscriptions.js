@@ -24,7 +24,25 @@ var callList = rpc.declare({
 var callAdd = rpc.declare({
 	object: 'vpnmanager.subscriptions',
 	method: 'add',
-	params: [ 'url', 'file', 'name', 'restricted' ]
+	params: [ 'url', 'file', 'json', 'name', 'restricted' ]
+});
+
+var callPreview = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'preview',
+	params: [ 'url', 'file', 'json', 'name', 'restricted' ]
+});
+
+var callConfirm = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'confirm',
+	params: [ 'preview_id', 'allow_partial' ]
+});
+
+var callCancelPreview = rpc.declare({
+	object: 'vpnmanager.subscriptions',
+	method: 'cancel_preview',
+	params: [ 'preview_id' ]
 });
 
 var callUpdate = rpc.declare({
@@ -179,9 +197,17 @@ function reportBox(report) {
 	var rows = [
 		E('p', {}, _('Принято: %d, отклонено: %d').format(report.accepted || 0, entries.length))
 	];
+	if (report.format)
+		rows.push(E('p', {}, _('Формат: %s').format(report.format)));
 	if (entries.length) {
 		rows.push(E('ul', {}, entries.map(function(entry) {
 			return E('li', {}, _('Строка %d: %s').format(entry.index, entry.reason));
+		})));
+	}
+	var warnings = report.warnings || [];
+	if (warnings.length) {
+		rows.push(E('ul', {}, warnings.map(function(warning) {
+			return E('li', {}, warning);
 		})));
 	}
 	return E('div', { 'class': 'cbi-section' }, rows);
@@ -218,23 +244,136 @@ return view.extend({
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': _('Название') });
 		var urlInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'https://…' });
 		var fileInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '/tmp/subscription.txt' });
-		var restrictedInput = E('input', { 'type': 'checkbox' });
-		var reportArea = E('div', {});
-		var serversArea = E('div', {});
-		var updating = false;
-
-		function addSubscription() {
-			var name = nameInput.value.trim();
-			var url = urlInput.value.trim();
-			var file = fileInput.value.trim();
-			if (!name || (!url && !file)) {
-				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL или файл.')), 'warning');
+		var jsonInput = E('textarea', { 'class': 'cbi-input-text', 'rows': '6', 'placeholder': _('Xray JSON: один outbound, массив или полная конфигурация') });
+		var jsonFileInput = E('input', { 'type': 'file', 'accept': '.json,.txt,application/json,text/plain', 'change': function() {
+			var file = jsonFileInput.files && jsonFileInput.files[0];
+			if (!file)
+				return;
+			if (file.size > 1024 * 1024) {
+				ui.addNotification(null, E('p', {}, _('Файл слишком большой.')), 'warning');
 				return;
 			}
-			checked(callAdd(url, file, name, restrictedInput.checked)).then(function(res) {
+			var reader = new FileReader();
+			reader.onload = function() { jsonInput.value = String(reader.result || ''); };
+			reader.onerror = function() { notifyError(new Error(_('Не удалось прочитать файл.'))); };
+			reader.readAsText(file);
+		} });
+		var restrictedInput = E('input', { 'type': 'checkbox' });
+		var previewArea = E('div', {});
+		var reportArea = E('div', {});
+		var serversArea = E('div', {});
+		var currentPreview = null;
+		var updating = false;
+
+		function sourceValues() {
+			return {
+				name: (nameInput.value || '').trim(),
+				url: (urlInput.value || '').trim(),
+				file: (fileInput.value || '').trim(),
+				json: (jsonInput.value || '').trim()
+			};
+		}
+
+		function addSubscription() {
+			var src = sourceValues();
+			if (!src.name || (!src.url && !src.file && !src.json)) {
+				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL, файл или Xray JSON.')), 'warning');
+				return;
+			}
+			if (src.json) {
+				previewImport();
+				return;
+			}
+			checked(callAdd(src.url, src.file, '', src.name, restrictedInput.checked)).then(function(res) {
 				reportArea.replaceChildren(reportBox(res.report || {}));
 				ui.addNotification(null, E('p', {}, _('Подписка добавлена.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 800);
+			}).catch(notifyError);
+		}
+
+		function previewImport() {
+			var src = sourceValues();
+			if (!src.name || (!src.url && !src.file && !src.json)) {
+				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL, файл или Xray JSON.')), 'warning');
+				return;
+			}
+			checked(callPreview(src.url, src.file, src.json, src.name, restrictedInput.checked)).then(function(preview) {
+				currentPreview = preview;
+				previewArea.replaceChildren(previewBox(preview));
+			}).catch(notifyError);
+		}
+
+		function previewBox(preview) {
+			var servers = preview.servers || [];
+			var rejections = preview.rejections || [];
+			var counts = preview.protocol_counts || {};
+			var countText = Object.keys(counts).map(function(key) {
+				return key + ': ' + counts[key];
+			}).join(', ');
+			var rows = [
+				E('p', {}, _('Формат: %s; кандидатов: %d; серверов: %d; отклонено: %d').format(
+					preview.format || '—', preview.candidates || 0, preview.accepted || 0, preview.rejected_count || 0)),
+				E('p', {}, _('Протоколы: %s').format(countText || '—'))
+			];
+			if (servers.length) {
+				rows.push(E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Название')),
+						E('th', { 'class': 'th' }, _('Протокол')),
+						E('th', { 'class': 'th' }, _('Адрес')),
+						E('th', { 'class': 'th' }, _('Транспорт'))
+					])
+				].concat(servers.map(function(srv) {
+					return E('tr', { 'class': 'tr' }, [
+						cell(srv.name),
+						cell(srv.protocol),
+						cell(srv.host + ':' + srv.port),
+						cell(srv.transport + ' / ' + srv.security)
+					]);
+				}))));
+			} else {
+				rows.push(E('p', {}, _('Нет серверов для импорта.')));
+			}
+			var warnings = preview.warnings || [];
+			if (warnings.length)
+				rows.push(E('ul', {}, warnings.map(function(w) { return E('li', {}, w); })));
+			if ((preview.ignored_sections || []).length)
+				rows.push(E('p', {}, _('Игнорируются системные разделы: %s').format(preview.ignored_sections.join(', '))));
+			if (rejections.length)
+				rows.push(E('ul', {}, rejections.map(function(entry) {
+					return E('li', {}, _('Outbound %d: %s').format(entry.index, entry.reason));
+				})));
+			var partial = E('input', { 'type': 'checkbox' });
+			if (rejections.length)
+				rows.push(E('label', {}, [ partial, ' ', _('Подтвердить частичный импорт') ]));
+			rows.push(E('div', { 'class': 'cbi-page-actions' }, [
+				E('button', { 'class': 'btn cbi-button cbi-button-apply', 'disabled': servers.length ? null : 'disabled', 'click': function() {
+					confirmedImport(preview.preview_id, partial.checked);
+				} }, _('Подтвердить импорт')),
+				' ',
+				E('button', { 'class': 'btn cbi-button', 'click': function() { cancelPreview(preview.preview_id); } }, _('Отмена'))
+			]));
+			return E('div', { 'class': 'cbi-section' }, rows);
+		}
+
+		function confirmedImport(previewId, allowPartial) {
+			checked(callConfirm(previewId, !!allowPartial)).then(function(res) {
+				currentPreview = null;
+				previewArea.replaceChildren();
+				reportArea.replaceChildren(reportBox(res.report || {}));
+				ui.addNotification(null, E('p', {}, _('Импорт подтверждён.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 800);
+			}).catch(function(err) {
+				previewArea.replaceChildren(E('p', { 'class': 'alert-message danger' }, errorText(err)));
+				notifyError(err);
+			});
+		}
+
+		function cancelPreview(previewId) {
+			checked(callCancelPreview(previewId)).then(function() {
+				currentPreview = null;
+				previewArea.replaceChildren();
+				ui.addNotification(null, E('p', {}, _('Предпросмотр отменён.')), 'info');
 			}).catch(notifyError);
 		}
 
@@ -358,9 +497,16 @@ return view.extend({
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'URL'), urlInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Локальный файл')), fileInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Xray JSON')), jsonInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Выбрать JSON-файл')), jsonFileInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Ограниченная')), restrictedInput ]),
-				E('div', { 'class': 'cbi-page-actions' }, E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': addSubscription }, _('Добавить')))
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', { 'class': 'btn cbi-button', 'click': previewImport }, _('Предпросмотр')),
+					' ',
+					E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': addSubscription }, _('Добавить'))
+				])
 			]),
+			previewArea,
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Сохранённые подписки')),
 				subs.length ? E('table', { 'class': 'table' }, [

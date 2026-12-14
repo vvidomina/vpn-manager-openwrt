@@ -21,6 +21,9 @@ type Features interface {
 	Server(ctx context.Context, id string) (subscriptions.Server, error)
 	GetAutoUpdate(ctx context.Context) (subscriptions.AutoUpdate, error)
 	SetAutoUpdate(ctx context.Context, enabled bool, intervalHours int) error
+	PreviewSubscription(ctx context.Context, sid string, src subscriptions.Source, name string, restricted bool) (subscriptions.Preview, error)
+	ConfirmSubscription(ctx context.Context, sid, previewID string, allowPartial bool) (subscriptions.Subscription, subscriptions.Report, error)
+	CancelSubscriptionPreview(ctx context.Context, sid, previewID string) error
 }
 
 // SetFeatures registers the subscription and server implementation.
@@ -219,12 +222,43 @@ func (s *Service) subscriptionCall(ctx context.Context, method string, args map[
 		return map[string]any{"items": out}, nil
 
 	case "add":
-		src := subscriptions.Source{URL: strArg(args, "url"), File: strArg(args, "file")}
+		src := subscriptions.Source{URL: strArg(args, "url"), File: strArg(args, "file"), JSON: strArg(args, "json")}
 		sub, report, err := s.features.AddSubscription(ctx, src, strArg(args, "name"), boolArg(args, "restricted"))
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"id": sub.ID, "report": reportMap(report)}, nil
+
+	case "preview":
+		sid := strArg(args, "ubus_rpc_session")
+		src := subscriptions.Source{URL: strArg(args, "url"), File: strArg(args, "file"), JSON: strArg(args, "json")}
+		preview, err := s.features.PreviewSubscription(ctx, sid, src, strArg(args, "name"), boolArg(args, "restricted"))
+		if err != nil {
+			return nil, err
+		}
+		return previewMap(preview), nil
+
+	case "confirm":
+		previewID := strArg(args, "preview_id")
+		if previewID == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.confirm", "preview_id is required")
+		}
+		sid := strArg(args, "ubus_rpc_session")
+		sub, report, err := s.features.ConfirmSubscription(ctx, sid, previewID, boolArg(args, "allow_partial"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"id": sub.ID, "report": reportMap(report)}, nil
+
+	case "cancel_preview":
+		previewID := strArg(args, "preview_id")
+		if previewID == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.subscriptions.cancel_preview", "preview_id is required")
+		}
+		if err := s.features.CancelSubscriptionPreview(ctx, strArg(args, "ubus_rpc_session"), previewID); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
 
 	case "update":
 		id := strArg(args, "id")
@@ -447,9 +481,53 @@ func reportMap(r subscriptions.Report) map[string]any {
 		})
 	}
 	return map[string]any{
-		"accepted": int64(r.Accepted),
-		"rejected": rejected,
-		"reasons":  reasons,
+		"accepted":         int64(r.Accepted),
+		"rejected":         rejected,
+		"reasons":          reasons,
+		"format":           r.Format,
+		"candidates":       int64(r.Candidates),
+		"expanded":         int64(r.Expanded),
+		"warnings":         r.Warnings,
+		"ignored_sections": r.IgnoredSections,
+	}
+}
+
+func previewMap(p subscriptions.Preview) map[string]any {
+	servers := make([]any, 0, len(p.Servers))
+	for _, srv := range p.Servers {
+		servers = append(servers, map[string]any{
+			"name":      srv.Name,
+			"protocol":  srv.Protocol,
+			"host":      srv.Host,
+			"port":      int64(srv.Port),
+			"transport": srv.Transport,
+			"security":  srv.Security,
+		})
+	}
+	rejections := make([]any, 0, len(p.Rejections))
+	for _, entry := range p.Rejections {
+		rejections = append(rejections, map[string]any{
+			"index":  int64(entry.Index),
+			"reason": entry.Reason,
+		})
+	}
+	counts := map[string]any{}
+	for key, value := range p.ProtocolCounts {
+		counts[key] = int64(value)
+	}
+	return map[string]any{
+		"preview_id":       p.ID,
+		"expires_at":       p.ExpiresAt.UTC().Format(time.RFC3339),
+		"format":           p.Format,
+		"candidates":       int64(p.Candidates),
+		"accepted":         int64(p.Accepted),
+		"rejected_count":   int64(p.Rejected),
+		"expanded":         int64(p.Expanded),
+		"protocol_counts":  counts,
+		"servers":          servers,
+		"rejections":       rejections,
+		"warnings":         p.Warnings,
+		"ignored_sections": p.IgnoredSections,
 	}
 }
 
@@ -471,16 +549,34 @@ func serverMap(v subscriptions.ServerView) map[string]any {
 		"last_seen":       v.LastSeen,
 	}
 	for key, value := range map[string]string{
-		"sni":          v.SNI,
-		"fingerprint":  v.Fingerprint,
-		"flow":         v.Flow,
-		"path":         v.Path,
-		"host_header":  v.HostHeader,
-		"service_name": v.ServiceName,
-		"alpn":         v.Alpn,
+		"sni":            v.SNI,
+		"fingerprint":    v.Fingerprint,
+		"flow":           v.Flow,
+		"path":           v.Path,
+		"host_header":    v.HostHeader,
+		"service_name":   v.ServiceName,
+		"grpc_authority": v.GRPCAuthority,
+		"xhttp_mode":     v.XHTTPMode,
+		"spider_x":       v.SpiderX,
+		"alpn":           v.Alpn,
 	} {
 		if value != "" {
 			m[key] = value
+		}
+	}
+	if v.GRPCMultiMode {
+		m["grpc_multi_mode"] = true
+	}
+	for key, value := range map[string]int{
+		"kcp_mtu":                v.KCPMTU,
+		"kcp_tti":                v.KCPTTI,
+		"kcp_uplink_capacity":    v.KCPUplink,
+		"kcp_downlink_capacity":  v.KCPDownlink,
+		"kcp_cwnd_multiplier":    v.KCPCwnd,
+		"kcp_max_sending_window": v.KCPWindow,
+	} {
+		if value != 0 {
+			m[key] = int64(value)
 		}
 	}
 	return m

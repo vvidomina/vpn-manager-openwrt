@@ -73,6 +73,47 @@ func (f *fakeFeatures) SetAutoUpdate(_ context.Context, enabled bool, intervalHo
 	return nil
 }
 
+func (f *fakeFeatures) PreviewSubscription(_ context.Context, _ string, src subscriptions.Source, name string, restricted bool) (subscriptions.Preview, error) {
+	f.lastAdd = src
+	f.lastName = name
+	return subscriptions.Preview{ID: "prv_1", Accepted: 1}, nil
+}
+
+func (f *fakeFeatures) ConfirmSubscription(_ context.Context, _ string, previewID string, _ bool) (subscriptions.Subscription, subscriptions.Report, error) {
+	return subscriptions.Subscription{ID: "sub_1", Name: "preview", Servers: 1, State: subscriptions.StateOK}, f.report, nil
+}
+
+func (f *fakeFeatures) CancelSubscriptionPreview(context.Context, string, string) error {
+	return nil
+}
+
+func TestSubscriptionsPreviewConfirmAndCancel(t *testing.T) {
+	f := &fakeFeatures{report: subscriptions.Report{Accepted: 1}}
+	svc := newFeatureService(f)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "preview", map[string]any{
+		"json": "{\"outbounds\":[]}", "name": "Manual", "ubus_rpc_session": "sid-1",
+	})
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	if res["preview_id"] != "prv_1" {
+		t.Fatalf("preview response = %+v", res)
+	}
+	if f.lastAdd.JSON != "{\"outbounds\":[]}" || f.lastName != "Manual" {
+		t.Fatalf("preview did not receive the source: %+v %q", f.lastAdd, f.lastName)
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "confirm", map[string]any{
+		"preview_id": "prv_1", "ubus_rpc_session": "sid-1",
+	}); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.subscriptions", "cancel_preview", map[string]any{
+		"preview_id": "prv_1", "ubus_rpc_session": "sid-1",
+	}); err != nil {
+		t.Fatalf("cancel_preview: %v", err)
+	}
+}
+
 func newFeatureService(f *fakeFeatures) *Service {
 	svc := New(nil)
 	svc.SetFeatures(f)

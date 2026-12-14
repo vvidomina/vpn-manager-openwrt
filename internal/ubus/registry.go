@@ -150,9 +150,24 @@ func registrySource() []Object {
 			{Name: "add", Access: AccessControl, Args: []Arg{
 				{Name: "url", Type: TypeString},
 				{Name: "file", Type: TypeString},
+				{Name: "json", Type: TypeString},
 				{Name: "name", Type: TypeString},
 				{Name: "restricted", Type: TypeBool},
 				{Name: "client_token", Type: TypeString},
+			}},
+			{Name: "preview", Access: AccessControl, Args: []Arg{
+				{Name: "url", Type: TypeString},
+				{Name: "file", Type: TypeString},
+				{Name: "json", Type: TypeString},
+				{Name: "name", Type: TypeString},
+				{Name: "restricted", Type: TypeBool},
+			}},
+			{Name: "confirm", Access: AccessControl, Args: []Arg{
+				{Name: "preview_id", Type: TypeString},
+				{Name: "allow_partial", Type: TypeBool},
+			}},
+			{Name: "cancel_preview", Access: AccessControl, Args: []Arg{
+				{Name: "preview_id", Type: TypeString},
 			}},
 			{Name: "update", Access: AccessControl, Args: []Arg{
 				{Name: "id", Type: TypeString},

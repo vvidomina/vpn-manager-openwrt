@@ -29,7 +29,7 @@ completely**, not deferred. No "for the future" stubs for them exist.
 | Configuration | JSON, atomic write, schema version and migrations, last-good, safe mode | REQ-100 |
 | States | D-14 (six attributes), `DISABLED_BY_USER`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT`, `MAINTENANCE`, `DEGRADED/*` (without server sub-reasons) | REQ-037–039 |
 | Staged apply | phases, `xray -test`, trial, commit/rollback, recovery after reboot | REQ-013, 104 |
-| Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; single `vless://` | REQ-020, 021, 023, 026–028, 130–135 |
+| Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; URI and Xray JSON import for VLESS, VMess, Trojan and Hysteria2; typed conversion of accepted Xray outbounds; non-mutating preview and confirmation | REQ-020, 021, 023, 026–028, 130–135, 171–178 |
 | Server selection | standard Xray balancer: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; one strategy list in the UI; separate manual override of one server | REQ-130, REQ-131, REQ-133 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
 | `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
@@ -49,6 +49,39 @@ completely**, not deferred. No "for the future" stubs for them exist.
 **v1 principle:** everything listed is implemented without IPv6 policy, without
 roles, without external integrations, without project-owned health/log/DNS
 managers and without promises that cannot be measured.
+
+### 1.1 Protocol and transport capability matrix (Xray v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`)
+
+`Host-verified` means the repository tests and the pinned binary accepted the
+configuration; it does not mean real traffic on the target. `Target-verified`
+remains separate and is not claimed here.
+
+| Capability | URI | Xray JSON | Typed model | Compiler | Pinned `run -test` | Runtime evidence |
+|---|---|---|---|---|---|---|
+| VLESS | yes | yes | yes | yes | yes | existing TCP/REALITY and XHTTP loopback evidence; new fields host-only |
+| VMess | yes | yes | yes | yes | yes | existing WS/TLS loopback evidence |
+| Trojan | yes | yes | yes | yes | yes | existing TLS loopback evidence |
+| Hysteria2 | `hysteria2://`, `hy2://` | `protocol: "hysteria"` v2 | yes | yes | yes | **not target-verified**; target test BLOCKED/PENDING |
+| RAW/TCP | `type=tcp/raw` | `network: "tcp"` | yes | yes | yes | existing evidence |
+| WebSocket | `type=ws` | `network: "ws"` | yes | yes | yes | existing evidence |
+| gRPC | `type=grpc/gun` | `network: "grpc"` | yes (service, authority, multiMode) | yes | yes | host-only |
+| XHTTP | `type=xhttp/splithttp` | `network: "xhttp"` | yes (path, host, mode; no `extra`) | yes | yes | existing XHTTP evidence |
+| HTTPUpgrade | `type=httpupgrade` | `network: "httpupgrade"` | yes (path, host; no other headers) | yes | yes | host-only |
+| mKCP | `type=kcp/mkcp` | `network: "kcp"` | yes (bounded MTU/TTI/capacity/window) | yes | yes | host-only |
+| Hysteria transport | only Hysteria2 | `network: "hysteria"` | yes (version 2, auth) | yes (dual-level outbound) | yes | **not target-verified** |
+
+**Explicitly rejected:** Shadowsocks, SOCKS, HTTP, WireGuard, MASQUE, TUIC,
+sing-box/Mihomo documents, `hysteria2+realm`, Hysteria `obfs`/Salamander and
+`obfs=gecko` (the pinned Hysteria transport has no obfuscation parameter), Hysteria
+multi-port/port hopping, `insecure=1`, unsupported `flow`, malformed ML-KEM
+encryption, unknown URI query parameters, VMess `scy=none` and non-zero `alterId`,
+VLESS XHTTP `extra`, non-Host WebSocket/HTTPUpgrade headers, `proxySettings`,
+`sendThrough`, mux, sockopt, user `inbounds`/`routing`/`dns`/`api`/logging/policy.
+
+For each supported field, the source spelling, internal Go field, generated Xray
+field, validation and regression fixture are recorded in `analysis/13` §4.2 and
+`analysis/134`. A field is not supported merely because an upstream documentation
+page mentions it; the pinned source and the pinned binary are the authority.
 
 ---
 
@@ -143,7 +176,12 @@ configuration changes, not an event feed; it is not moved to `defer`.
 12. Speed/latency promises without measurement; automatic network "healing"
     (conntrack clearing, sysctl changes, killing services).
 13. Malware/Phishing protection and any DNS-blocking promises.
-14. **`metrics`, `/debug/vars` and a project-owned HTTP interface** for reading
+14. **Arbitrary Xray JSON execution and a generic Xray configuration editor:**
+    imported JSON is parsed into the typed server model only. System sections
+    (`inbounds`, `routing`, `dns`, `api`, `policy`, `stats`, `reverse`, logging)
+    are never imported or generated from input; outbound chaining, listeners,
+    custom socket options and unknown connection-affecting fields are rejected.
+15. **`metrics`, `/debug/vars` and a project-owned HTTP interface** for reading
     Xray state are not used (OQ-14, variant B). Only the local gRPC
     `ObservatoryService` on `127.0.0.1` with a single service in `api.services`
     is allowed; LAN/WAN access is forbidden; no project-owned probe, health
