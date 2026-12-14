@@ -174,6 +174,8 @@ Secrets are addressed by `secret:<n>` and stored in a protected section of the f
 
 The fields are additive and old records load with their zero values, so **no schema-version increment is required**. A record that claims `protocol: "hysteria"` without `hysteria_auth`, `transport: "hysteria"` or `security: "tls"` is rejected by validation rather than repaired. `subscriptions.json` additionally stores the non-secret import report fields `format`, `candidates`, `expanded`, `warnings` and `ignored_sections`.
 
+**Static Xray JSON imports (Task 137).** When an Xray JSON preview from a pasted value, URL or file is confirmed, `subscriptions.json` stores the typed server set and import report only. The original `url`/`file` source is cleared before persistence, and the raw JSON is never stored. Such a subscription has no update source; `update` returns `VM_ERR_VALIDATION` without fetching or changing state. Ordinary URI subscriptions keep their `url` or `file` source.
+
 **Preview staging (Task 134; URL/file JSON included by Task 136).** An Xray JSON import preview from a pasted value, URL or file is held only in daemon memory: at most 32 entries, 5-minute lifetime, bound to the creating rpcd SID, consumed once and dropped on restart. It is never written to flash and has no backup field. `servers.json` gains no raw JSON archive.
 
 ### 4.3 `profiles.json`

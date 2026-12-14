@@ -134,6 +134,10 @@ type jsonTrojanServer struct {
 	Password string `json:"password"`
 }
 
+func isXrayJSONFormat(format string) bool {
+	return strings.HasPrefix(format, "xray-json")
+}
+
 func parseJSONImport(data []byte, now time.Time) ([]Server, []RejectedEntry, ImportMeta, error) {
 	if len(data) > maxFeedBytes {
 		return nil, nil, ImportMeta{}, rejectJSON("input is too large")

@@ -269,7 +269,7 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	// deliver an Xray JSON document just as a pasted value can. Manual JSON must
 	// use preview and confirmation, while ordinary URI subscription content
 	// keeps the existing direct add path.
-	if strings.HasPrefix(meta.Format, "xray-json") {
+	if isXrayJSONFormat(meta.Format) {
 		return Subscription{}, Report{}, errJSONRequiresPreview()
 	}
 	report := buildReportWithMeta("", parsed, rejected, meta)
@@ -290,8 +290,13 @@ func errJSONRequiresPreview() error {
 
 // persistParsedLocked stores exactly the already validated server set. It is
 // shared by direct add and preview confirmation; it never re-downloads or
-// re-parses the source.
+// re-parses the source. A confirmed Xray JSON import is static: its URL/file
+// source is dropped here, so a later update cannot import changed content
+// without a new preview and confirmation.
 func (m *Manager) persistParsedLocked(src Source, name string, restricted bool, parsed []Server, rejected []RejectedEntry, meta ImportMeta) (Subscription, Report, error) {
+	if isXrayJSONFormat(meta.Format) {
+		src = Source{}
+	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add", "name is required")
