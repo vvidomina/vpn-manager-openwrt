@@ -183,7 +183,6 @@ type ServerView struct {
 	GRPCAuthority  string `json:"grpc_authority,omitempty"`
 	GRPCMultiMode  bool   `json:"grpc_multi_mode,omitempty"`
 	XHTTPMode      string `json:"xhttp_mode,omitempty"`
-	XHTTPExtra     string `json:"xhttp_extra,omitempty"`
 	SpiderX        string `json:"spider_x,omitempty"`
 	Alpn           string `json:"alpn,omitempty"`
 	KCPMTU         int    `json:"kcp_mtu,omitempty"`
@@ -220,7 +219,6 @@ func (s Server) View() ServerView {
 		GRPCAuthority:  s.GRPCAuthority,
 		GRPCMultiMode:  s.GRPCMultiMode,
 		XHTTPMode:      s.XHTTPMode,
-		XHTTPExtra:     s.XHTTPExtra,
 		SpiderX:        s.SpiderX,
 		Alpn:           s.Alpn,
 		KCPMTU:         s.KCPMTU,

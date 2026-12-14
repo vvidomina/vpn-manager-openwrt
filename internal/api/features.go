@@ -557,7 +557,6 @@ func serverMap(v subscriptions.ServerView) map[string]any {
 		"service_name":   v.ServiceName,
 		"grpc_authority": v.GRPCAuthority,
 		"xhttp_mode":     v.XHTTPMode,
-		"xhttp_extra":    v.XHTTPExtra,
 		"spider_x":       v.SpiderX,
 		"alpn":           v.Alpn,
 	} {

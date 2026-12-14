@@ -577,7 +577,7 @@
     {
       "id": "N-URI-12",
       "input": "vless://11111111-1111-1111-1111-111111111111@x.example:443?type=xhttp&security=tls&path=/x&extra=abc#vless",
-      "reason": "xhttp extra is not supported"
+      "reason": "invalid xhttp extra"
     },
     {
       "id": "N-URI-13",

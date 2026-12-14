@@ -262,7 +262,7 @@ func compileAndWrite(id string, servers []subscriptions.Server, dir string) resu
 			Fingerprint: s.Fingerprint, PublicKey: s.PublicKey, ShortID: s.ShortID,
 			SpiderX: s.SpiderX, Flow: s.Flow, Path: s.Path, HostHeader: s.HostHeader,
 			ServiceName: s.ServiceName, GRPCAuthority: s.GRPCAuthority,
-			GRPCMultiMode: s.GRPCMultiMode, XHTTPMode: s.XHTTPMode, ALPN: s.Alpn,
+			GRPCMultiMode: s.GRPCMultiMode, XHTTPMode: s.XHTTPMode, XHTTPExtra: s.XHTTPExtra, ALPN: s.Alpn,
 			KCPMTU: s.KCPMTU, KCPTTI: s.KCPTTI, KCPUplink: s.KCPUplink,
 			KCPDownlink: s.KCPDownlink, KCPCwnd: s.KCPCwnd, KCPWindow: s.KCPWindow,
 			UUID: s.UUID, Password: s.Password, Encryption: s.Encryption,
@@ -378,6 +378,11 @@ func checkOutbound(fixtureID string, out xray.Outbound, s xray.ServerSpec) {
 		if st.XHTTPSettings == nil || st.XHTTPSettings.Path != first(s.Path, "/") ||
 			st.XHTTPSettings.Host != s.HostHeader || st.XHTTPSettings.Mode != s.XHTTPMode {
 			checkf(false, "%s xhttpSettings=%+v", fixtureID, st.XHTTPSettings)
+		}
+		if strings.TrimSpace(s.XHTTPExtra) != "" {
+			if string(st.XHTTPSettings.Extra) != strings.TrimSpace(s.XHTTPExtra) {
+				checkf(false, "%s xhttp extra=%s want %s", fixtureID, string(st.XHTTPSettings.Extra), s.XHTTPExtra)
+			}
 		}
 	case "httpupgrade":
 		if st.HTTPUpgradeSettings == nil || st.HTTPUpgradeSettings.Path != first(s.Path, "/") ||

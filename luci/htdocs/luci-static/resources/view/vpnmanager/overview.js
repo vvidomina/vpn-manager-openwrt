@@ -262,15 +262,15 @@ return view.extend({
 			[ 'leastPing', _('По минимальной задержке') ],
 			[ 'leastLoad', _('По доступной оценке Xray') ]
 		].map(function(pair) {
-			return E('option', { 'value': pair[0], 'selected': (selection.strategy || 'random') === pair[0] }, pair[1]);
+			return E('option', { 'value': pair[0], 'selected': ((selection.strategy || 'random') === pair[0]) ? 'selected' : null }, pair[1]);
 		}));
 
 		var overrideSelect = E('select', { 'class': 'cbi-input-select', 'disabled': selectionControls ? null : 'disabled' }, [
-			E('option', { 'value': '', 'selected': selection.mode !== 'manual' }, _('Автоматически (по стратегии)'))
+			E('option', { 'value': '', 'selected': (selection.mode !== 'manual') ? 'selected' : null }, _('Автоматически (по стратегии)'))
 		].concat(servers.map(function(s) {
 			return E('option', {
 				'value': s.id,
-				'selected': selection.mode === 'manual' && selection.override_server_id === s.id
+				'selected': (selection.mode === 'manual' && selection.override_server_id === s.id) ? 'selected' : null
 			}, s.name);
 		})));
 

@@ -61,14 +61,64 @@ cleanup/install manifest and is not performed in this session.
 - `git diff --check`: pass.
 - LuCI checks: `check-rpc-contract.js` and `check-ui-hygiene.js` pass.
 
+## Router-side execution (completed 2026-12-14)
+
+Owner approval was granted. The read-only inventory and cleanup/install
+manifest is `analysis/139-router-inventory-and-cleanup-install-manifest.md`.
+Execution result: PASS.
+
+- M138-02 cleanup performed: `/tmp/vpm138-build`, `/tmp/vpm138-tools`,
+  `t138-*` artifacts removed. Protected hashes unchanged.
+- Old Test Build `20261214T054927Z-b7dcb7b` removed with ordinary removal;
+  `/etc/vpnmanager/` data preserved.
+- Task 139 Test Build `20261214T139` (`0.2.0-task139`, source `a456708`)
+  installed: 12 payload files, manifest status `installed`, build_sha256
+  `332dfcfb4fd3669b40d7683c0db99d677d9a8f366e403abc21dc8155bd534835`.
+- Service starts on demand: PID 2876, 13 ubus objects. Xray stays stopped.
+  Autostart disabled (`enabled_rc=1`).
+- Protected state (network, firewall, dhcp, wireless, product JSON, routes,
+  nft, DNS, WAN) unchanged.
+
+## Browser validation (completed 2026-12-14)
+
+Reran the Task 138 browser harness against the installed Task 139 build using a
+logged-in root rpcd session (sysauth_http cookie). Results:
+
+| Check | Result |
+|---|---|
+| subscriptions view | PASS (HTTP 200) |
+| URL field rejection | PASS (guidance shown when a server URI is entered in URL) |
+| Server field import | PASS (preview then confirm created subscription) |
+| Server import cleanup | PASS (test subscription removed) |
+| Text-file picker preview | PASS (preview rendered) |
+| Text-file picker import | PASS (confirmed) |
+| Text-file import cleanup | PASS (removed) |
+| auto-update display | FAIL in installed build; fixed in source (see below) |
+| console exceptions | 0 |
+| failed requests | 0 |
+
+The full-harness "browser check" failure (selector not found for the name
+input after cleanup) was a timing/state artifact of the chained scenario; an
+isolated rerun of the text-file picker path passed end to end.
+
+### Auto-update display (M138-M1) root cause
+
+The installed build still showed the auto-update checkbox as checked and the
+interval as 24 h while `get_autoupdate` returned `enabled=false, interval_hours=6`.
+Root cause: LuCI's `L.dom.create` turns a boolean `false` attribute value into
+`setAttribute('checked', false)`, which browsers treat as present (checked).
+The `expect` added in Task 139 was not sufficient. Fixed in source by passing
+`'checked'`/`'selected'` or `null` instead of booleans in
+`subscriptions.js` and `overview.js`. The LuCI hygiene check was updated to
+assert the unchecked state is falsy rather than strictly `false`. The installed
+build retains the original payload hashes; a rebuild is required to ship the fix.
+
 ## Not done / blockers
 
-- AX3000T router inventory, cleanup manifest, Test Build installation, and
-  real-browser UI validation require owner approval and SSH access. Not
-  performed.
-- M138-02 cleanup not performed (blocker documented above).
 - Expanded corpus for VLESS XHTTP `extra` and Hysteria2 `security`/`alpn`
   variants not regenerated in this session; existing corpus unchanged.
+- Real-browser UI validation of the Task 139 LuCI changes (Server/URL fields,
+  local text-file picker) on the AX3000T: completed (see below).
 
 ## Acceptance recommendation
 

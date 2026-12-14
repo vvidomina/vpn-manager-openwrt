@@ -523,8 +523,8 @@ func parseJSONStream(raw json.RawMessage) (parsedJSONStream, error) {
 	if xhttp != nil {
 		if nonEmpty(xhttp.Extra) {
 			trimmed := bytes.TrimSpace(xhttp.Extra)
-			if !json.Valid(trimmed) {
-				return out, reject("invalid xhttp extra")
+			if err := validateXHTTPExtra(string(trimmed)); err != nil {
+				return out, err
 			}
 			out.XHTTPExtra = string(trimmed)
 		}
@@ -707,18 +707,34 @@ func checkJSONValue(dec *json.Decoder, depth int) error {
 }
 
 func parseALPN(raw json.RawMessage) (string, error) {
-	if len(bytes.TrimSpace(raw)) == 0 || string(bytes.TrimSpace(raw)) == "null" {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || string(trimmed) == "null" {
 		return "", nil
 	}
 	var list []string
-	if err := json.Unmarshal(raw, &list); err == nil {
-		return cleanAlpn(strings.Join(list, ",")), nil
+	if err := json.Unmarshal(trimmed, &list); err == nil {
+		joined := strings.Join(list, ",")
+		if strings.TrimSpace(joined) == "" {
+			return "", nil
+		}
+		cleaned := cleanAlpn(joined)
+		if cleaned == "" {
+			return "", reject("invalid alpn")
+		}
+		return cleaned, nil
 	}
 	var one string
-	if err := json.Unmarshal(raw, &one); err != nil {
+	if err := json.Unmarshal(trimmed, &one); err != nil {
 		return "", reject("alpn must be a string or string array")
 	}
-	return cleanAlpn(one), nil
+	if strings.TrimSpace(one) == "" {
+		return "", nil
+	}
+	cleaned := cleanAlpn(one)
+	if cleaned == "" {
+		return "", reject("invalid alpn")
+	}
+	return cleaned, nil
 }
 
 func headerHost(headers map[string]string) string {

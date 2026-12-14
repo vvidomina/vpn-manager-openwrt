@@ -245,8 +245,10 @@ func parseVLESS(line string) (Server, error) {
 		if mode != "" && mode != "auto" && mode != "packet-up" && mode != "stream-up" && mode != "stream-one" {
 			return Server{}, reject("vless: unsupported xhttp mode")
 		}
-		if extraRaw != "" && !json.Valid([]byte(extraRaw)) {
-			return Server{}, reject("vless: invalid xhttp extra")
+		if extraRaw != "" {
+			if err := validateXHTTPExtra(extraRaw); err != nil {
+				return Server{}, err
+			}
 		}
 	}
 	if transport != "xhttp" && extraRaw != "" {
@@ -606,8 +608,21 @@ func parseHysteria2(line, prefix string) (Server, error) {
 	if security != "" && security != "tls" {
 		return Server{}, reject("hysteria2: unsupported security")
 	}
-	alpn := cleanAlpn(q.Get("alpn"))
-	if alpn == "" {
+	alpnProvided := false
+	alpnRaw := ""
+	if vals, ok := q["alpn"]; ok && len(vals) > 0 {
+		alpnProvided = true
+		alpnRaw = strings.TrimSpace(vals[0])
+	}
+	alpn := cleanAlpn(alpnRaw)
+	if alpnProvided {
+		if alpnRaw != "" && alpn == "" {
+			return Server{}, reject("hysteria2: invalid alpn")
+		}
+		if alpn == "" {
+			alpn = "h3"
+		}
+	} else {
 		alpn = "h3"
 	}
 	switch strings.TrimSpace(q.Get("insecure")) {
@@ -1116,11 +1131,9 @@ func canonicalKey(s Server) string {
 		s.Encryption,
 		s.ECHConfigList,
 		s.PinnedPeerCertSHA256,
-		s.UUID,
-		s.Password,
-		s.HysteriaAuth,
 	}
-	return strings.Join(parts, "\x00")
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
+	return hex.EncodeToString(sum[:])
 }
 
 // AssignIDs recreates the server set identity for one successful replacement.
@@ -1195,4 +1208,120 @@ func reasonOf(err error) string {
 		reason = reason[:maxReasonLength]
 	}
 	return reason
+}
+
+// xhttpExtraConfig mirrors the pinned Xray v26.11.9 SplitHTTPConfig structure
+// used for the `extra` field. Field names and types follow the upstream source
+// exactly; unknown fields are ignored to match Xray's JSON unmarshalling.
+type int32Range struct {
+	Left, Right, From, To int32
+}
+
+func (v *int32Range) UnmarshalJSON(data []byte) error {
+	defer func() {
+		v.From, v.To = v.Left, v.Right
+		if v.From > v.To {
+			v.From, v.To = v.To, v.From
+		}
+	}()
+	var str string
+	var rawint int32
+	if err := json.Unmarshal(data, &str); err == nil {
+		// Accept the simple "n" and "a-b" forms used by Xray.
+		if strings.TrimSpace(str) == "" {
+			v.Left, v.Right = 0, 0
+			return nil
+		}
+		if val, err := strconv.Atoi(strings.TrimSpace(str)); err == nil {
+			v.Left, v.Right = int32(val), int32(val)
+			return nil
+		}
+		parts := strings.SplitN(strings.TrimSpace(str), "-", 2)
+		if len(parts) == 2 {
+			left, err1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+			right, err2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+			if err1 == nil && err2 == nil {
+				v.Left, v.Right = int32(left), int32(right)
+				return nil
+			}
+		}
+		return reject("invalid integer range")
+	}
+	if err := json.Unmarshal(data, &rawint); err == nil {
+		v.Left, v.Right = rawint, rawint
+		return nil
+	}
+	return reject("invalid integer range")
+}
+
+type xhttpXmuxConfig struct {
+	MaxConcurrency   int32Range `json:"maxConcurrency"`
+	MaxConnections   int32Range `json:"maxConnections"`
+	CMaxReuseTimes   int32Range `json:"cMaxReuseTimes"`
+	HMaxRequestTimes int32Range `json:"hMaxRequestTimes"`
+	HMaxReusableSecs int32Range `json:"hMaxReusableSecs"`
+	HKeepAlivePeriod int64      `json:"hKeepAlivePeriod"`
+}
+
+type xhttpExtraConfig struct {
+	Host                 string            `json:"host"`
+	Path                 string            `json:"path"`
+	Mode                 string            `json:"mode"`
+	Headers              map[string]string `json:"headers"`
+	XPaddingBytes        int32Range        `json:"xPaddingBytes"`
+	XPaddingObfsMode     bool              `json:"xPaddingObfsMode"`
+	XPaddingKey          string            `json:"xPaddingKey"`
+	XPaddingHeader       string            `json:"xPaddingHeader"`
+	XPaddingPlacement    string            `json:"xPaddingPlacement"`
+	XPaddingMethod       string            `json:"xPaddingMethod"`
+	UplinkHTTPMethod     string            `json:"uplinkHTTPMethod"`
+	SessionIDPlacement   string            `json:"sessionIDPlacement"`
+	SessionIDKey         string            `json:"sessionIDKey"`
+	SessionIDTable       string            `json:"sessionIDTable"`
+	SessionIDLength      int32Range        `json:"sessionIDLength"`
+	SeqPlacement         string            `json:"seqPlacement"`
+	SeqKey               string            `json:"seqKey"`
+	UplinkDataPlacement  string            `json:"uplinkDataPlacement"`
+	UplinkDataKey        string            `json:"uplinkDataKey"`
+	UplinkChunkSize      int32Range        `json:"uplinkChunkSize"`
+	NoGRPCHeader         bool              `json:"noGRPCHeader"`
+	NoSSEHeader          bool              `json:"noSSEHeader"`
+	ScMaxEachPostBytes   int32Range        `json:"scMaxEachPostBytes"`
+	ScMinPostsIntervalMs int32Range        `json:"scMinPostsIntervalMs"`
+	ScMaxBufferedPosts   int64             `json:"scMaxBufferedPosts"`
+	ScStreamUpServerSecs int32Range        `json:"scStreamUpServerSecs"`
+	ServerMaxHeaderBytes int32             `json:"serverMaxHeaderBytes"`
+	Xmux                 xhttpXmuxConfig   `json:"xmux"`
+	DownloadSettings     json.RawMessage   `json:"downloadSettings"`
+	H2Params             json.RawMessage   `json:"h2Params"`
+	Extra                json.RawMessage   `json:"extra"`
+}
+
+func validateXHTTPExtra(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	var cfg xhttpExtraConfig
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return reject("vless: invalid xhttp extra")
+	}
+	if len(cfg.DownloadSettings) > 0 {
+		var tmp any
+		if err := json.Unmarshal(cfg.DownloadSettings, &tmp); err != nil {
+			return reject("vless: invalid xhttp extra")
+		}
+	}
+	if len(cfg.H2Params) > 0 {
+		var tmp any
+		if err := json.Unmarshal(cfg.H2Params, &tmp); err != nil {
+			return reject("vless: invalid xhttp extra")
+		}
+	}
+	if len(cfg.Extra) > 0 {
+		if err := validateXHTTPExtra(string(cfg.Extra)); err != nil {
+			return err
+		}
+	}
+	return nil
 }

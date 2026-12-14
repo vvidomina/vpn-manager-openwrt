@@ -244,7 +244,6 @@ return view.extend({
 
 		var nameInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': _('Название') });
 		var urlInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': 'https://…' });
-		var fileInput = E('input', { 'class': 'cbi-input-text', 'type': 'text', 'placeholder': '/tmp/subscription.txt' });
 		var jsonInput = E('textarea', { 'class': 'cbi-input-text', 'rows': '6', 'placeholder': _('Xray JSON: один outbound, массив или полная конфигурация') });
 		var jsonFileInput = E('input', { 'type': 'file', 'accept': '.json,.txt,application/json,text/plain', 'change': function() {
 			var file = jsonFileInput.files && jsonFileInput.files[0];
@@ -279,16 +278,30 @@ return view.extend({
 		var updating = false;
 
 		function sourceValues() {
-			var jsonContent = (jsonInput.value || '').trim();
-			if (!jsonContent && (serverInput.value || '').trim())
-				jsonContent = (serverInput.value || '').trim();
-			if (!jsonContent && textFileContent)
-				jsonContent = String(textFileContent).trim();
+			var urlValue = (urlInput.value || '').trim();
+			var serverValue = (serverInput.value || '').trim();
+			var jsonValue = (jsonInput.value || '').trim();
+			var textValue = textFileContent ? String(textFileContent).trim() : '';
+			var active = 0;
+			if (urlValue) active++;
+			if (serverValue) active++;
+			if (jsonValue) active++;
+			if (textValue) active++;
+			if (active > 1)
+				return { conflict: true, name: (nameInput.value || '').trim(), url: urlValue, server: serverValue, json: jsonValue, text: textValue };
+			var jsonContent = '';
+			if (serverValue)
+				jsonContent = serverValue;
+			else if (textValue)
+				jsonContent = textValue;
+			else if (jsonValue)
+				jsonContent = jsonValue;
 			return {
 				name: (nameInput.value || '').trim(),
-				url: (urlInput.value || '').trim(),
-				file: (fileInput.value || '').trim(),
-				json: jsonContent
+				url: urlValue,
+				file: '',
+				json: jsonContent,
+				conflict: false
 			};
 		}
 
@@ -297,6 +310,10 @@ return view.extend({
 		}
 		function addSubscription() {
 			var src = sourceValues();
+			if (src.conflict) {
+				ui.addNotification(null, E('p', {}, _('Используйте только один источник: URL, Сервер, текстовый файл или Xray JSON.')), 'warning');
+				return;
+			}
 			if (isServerUri(src.url)) {
 				ui.addNotification(null, E('p', {}, _('Ссылка сервера должна вводиться в поле «Сервер», а не в URL.')), 'warning');
 				return;
@@ -318,6 +335,10 @@ return view.extend({
 
 		function previewImport() {
 			var src = sourceValues();
+			if (src.conflict) {
+				ui.addNotification(null, E('p', {}, _('Используйте только один источник: URL, Сервер, текстовый файл или Xray JSON.')), 'warning');
+				return;
+			}
 			if (isServerUri(src.url)) {
 				ui.addNotification(null, E('p', {}, _('Ссылка сервера должна вводиться в поле «Сервер», а не в URL.')), 'warning');
 				return;
@@ -505,9 +526,9 @@ return view.extend({
 		});
 
 		var intervalSelect = E('select', { 'class': 'cbi-input-select', 'disabled': autoEditable ? null : 'disabled' }, [ 6, 12, 24 ].map(function(hours) {
-			return E('option', { 'value': String(hours), 'selected': (auto.interval_hours || 24) === hours }, _('%d часов').format(hours));
+			return E('option', { 'value': String(hours), 'selected': ((auto.interval_hours || 24) === hours) ? 'selected' : null }, _('%d часов').format(hours));
 		}));
-		var autoCheckbox = E('input', { 'type': 'checkbox', 'checked': !!auto.enabled, 'disabled': autoEditable ? null : 'disabled' });
+		var autoCheckbox = E('input', { 'type': 'checkbox', 'checked': auto.enabled ? 'checked' : null, 'disabled': autoEditable ? null : 'disabled' });
 
 		function saveAuto() {
 			if (!autoEditable) {
@@ -526,7 +547,6 @@ return view.extend({
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'URL'), urlInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'Server'), serverInput ]),
-				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Локальный файл')), fileInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Xray JSON')), jsonInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Выбрать JSON-файл')), jsonFileInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Текстовый файл URI')), textFileInput ]),

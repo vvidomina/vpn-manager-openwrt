@@ -218,7 +218,7 @@ func TestAssignIDsAreSetScoped(t *testing.T) {
 	}
 }
 
-func TestMatchesConfigIgnoresNameButDetectsSecrets(t *testing.T) {
+func TestMatchesConfigIgnoresNameAndCredentials(t *testing.T) {
 	a := Server{Protocol: ProtocolVLESS, Host: "a.example", Port: 443, Transport: "tcp", Security: "tls", SNI: "a.example", UUID: testUUID, Name: "one"}
 	b := a
 	b.Name = "two"
@@ -227,18 +227,18 @@ func TestMatchesConfigIgnoresNameButDetectsSecrets(t *testing.T) {
 	}
 	b = a
 	b.UUID = "11111111-2222-3333-4444-555555555555"
-	if MatchesConfig(a, b) {
-		t.Fatalf("a changed UUID must not match")
+	if !MatchesConfig(a, b) {
+		t.Fatalf("a changed UUID must still match (credentials are excluded)")
 	}
 	b = a
 	b.Password = "changed"
-	if MatchesConfig(a, b) {
-		t.Fatalf("a changed password must not match")
+	if !MatchesConfig(a, b) {
+		t.Fatalf("a changed password must still match (credentials are excluded)")
 	}
 	b = a
 	b.HysteriaAuth = "changed"
-	if MatchesConfig(a, b) {
-		t.Fatalf("a changed hysteria auth must not match")
+	if !MatchesConfig(a, b) {
+		t.Fatalf("a changed hysteria auth must still match (credentials are excluded)")
 	}
 	b = a
 	b.ECHConfigList = "changed"
@@ -249,6 +249,11 @@ func TestMatchesConfigIgnoresNameButDetectsSecrets(t *testing.T) {
 	b.PinnedPeerCertSHA256 = "changed"
 	if MatchesConfig(a, b) {
 		t.Fatalf("a changed pinned cert must not match")
+	}
+	b = a
+	b.XHTTPExtra = "{\"host\":\"x\"}"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed xhttp extra must not match")
 	}
 	b = a
 	b.Port = 8443

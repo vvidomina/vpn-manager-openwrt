@@ -130,8 +130,8 @@ async function main() {
 	assertNoNull(subscriptions.tree, 'subscriptions empty state');
 	const checkboxes = collect(subscriptions.tree,
 		(node) => node.tag === 'input' && node.attrs && node.attrs.type === 'checkbox');
-	assert.ok(checkboxes.some((input) => input.attrs.checked === false),
-		'a false checkbox value must stay false');
+	assert.ok(checkboxes.some((input) => !input.attrs.checked),
+		'a false checkbox must not be checked');
 	assert.ok(subscriptions.text.indexOf('Подписок нет.') >= 0,
 		'the empty subscription state must render');
 
@@ -223,6 +223,20 @@ async function main() {
 	}, { env: { requestpath: ROUTE.concat(['srv_1']) } });
 	assert.ok(ordinary.text.indexOf('boom') >= 0, 'the error message must be preserved');
 	assertCleanError(ordinary, 'server ordinary error');
+
+	// Auto-update display must follow API values, including enabled=false/interval=6.
+	const autoSix = await renderView('subscriptions', subscriptionHandlers({
+		'vpnmanager.subscriptions.get_autoupdate': () => ({ enabled: false, interval_hours: 6 })
+	}));
+	const autoCheckboxes = collect(autoSix.tree,
+		(node) => node.tag === 'input' && node.attrs && node.attrs.type === 'checkbox');
+	assert.ok(autoCheckboxes.some((input) => !input.attrs.checked),
+		'auto-update checkbox must be unchecked when enabled=false');
+	const sixOptions = collect(autoSix.tree,
+		(node) => node.tag === 'option' && node.attrs && node.attrs.value === '6');
+	assert.ok(sixOptions.some((opt) => opt.attrs.selected === 'selected' || opt.attrs.selected === true),
+		'interval 6 must be selected when interval_hours=6');
+	assertNoNull(autoSix.tree, 'subscriptions auto-update six');
 
 	console.log('PASS LuCI UI hygiene (null children, falsy values, error text)');
 }
