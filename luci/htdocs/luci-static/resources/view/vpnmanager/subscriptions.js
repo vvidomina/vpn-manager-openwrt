@@ -78,7 +78,8 @@ var callServers = rpc.declare({
 
 var callGetAuto = rpc.declare({
 	object: 'vpnmanager.subscriptions',
-	method: 'get_autoupdate'
+	method: 'get_autoupdate',
+	expect: { '': { enabled: false, interval_hours: 24 } }
 });
 
 var callSetAuto = rpc.declare({
@@ -258,6 +259,18 @@ return view.extend({
 			reader.onerror = function() { notifyError(new Error(_('Не удалось прочитать файл.'))); };
 			reader.readAsText(file);
 		} });
+		var serverInput = E("input", { "class": "cbi-input-text", "type": "text", "placeholder": "vless://... / vmess://... / trojan://... / hysteria2://..." });
+		var textFileContent = "";
+		var textFileName = "";
+		var textFileInput = E("input", { "type": "file", "accept": ".txt,text/plain", "change": function() {
+			var file = textFileInput.files && textFileInput.files[0];
+			if (!file) return;
+			if (file.size > 1024 * 1024) { ui.addNotification(null, E("p", {}, _("Файл слишком большой.")), "warning"); return; }
+			var reader = new FileReader();
+			reader.onload = function() { textFileContent = String(reader.result || ""); textFileName = file.name; ui.addNotification(null, E("p", {}, _("Прочитан файл: %s").format(file.name)), "info"); };
+			reader.onerror = function() { notifyError(new Error(_("Не удалось прочитать файл."))); };
+			reader.readAsText(file);
+		} });
 		var restrictedInput = E('input', { 'type': 'checkbox' });
 		var previewArea = E('div', {});
 		var reportArea = E('div', {});
@@ -266,16 +279,28 @@ return view.extend({
 		var updating = false;
 
 		function sourceValues() {
+			var jsonContent = (jsonInput.value || '').trim();
+			if (!jsonContent && (serverInput.value || '').trim())
+				jsonContent = (serverInput.value || '').trim();
+			if (!jsonContent && textFileContent)
+				jsonContent = String(textFileContent).trim();
 			return {
 				name: (nameInput.value || '').trim(),
 				url: (urlInput.value || '').trim(),
 				file: (fileInput.value || '').trim(),
-				json: (jsonInput.value || '').trim()
+				json: jsonContent
 			};
 		}
 
+		function isServerUri(value) {
+			return /^(vless|vmess|trojan|hysteria2|hy2):\/\//i.test((value || '').trim());
+		}
 		function addSubscription() {
 			var src = sourceValues();
+			if (isServerUri(src.url)) {
+				ui.addNotification(null, E('p', {}, _('Ссылка сервера должна вводиться в поле «Сервер», а не в URL.')), 'warning');
+				return;
+			}
 			if (!src.name || (!src.url && !src.file && !src.json)) {
 				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL, файл или Xray JSON.')), 'warning');
 				return;
@@ -293,6 +318,10 @@ return view.extend({
 
 		function previewImport() {
 			var src = sourceValues();
+			if (isServerUri(src.url)) {
+				ui.addNotification(null, E('p', {}, _('Ссылка сервера должна вводиться в поле «Сервер», а не в URL.')), 'warning');
+				return;
+			}
 			if (!src.name || (!src.url && !src.file && !src.json)) {
 				ui.addNotification(null, E('p', {}, _('Укажите название и один источник: URL, файл или Xray JSON.')), 'warning');
 				return;
@@ -496,9 +525,11 @@ return view.extend({
 				E('h3', {}, _('Добавить подписку')),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'URL'), urlInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'Server'), serverInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Локальный файл')), fileInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Xray JSON')), jsonInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Выбрать JSON-файл')), jsonFileInput ]),
+				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Текстовый файл URI')), textFileInput ]),
 				E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Ограниченная')), restrictedInput ]),
 				E('div', { 'class': 'cbi-page-actions' }, [
 					E('button', { 'class': 'btn cbi-button', 'click': previewImport }, _('Предпросмотр')),

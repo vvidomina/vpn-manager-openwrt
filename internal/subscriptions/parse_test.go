@@ -218,14 +218,39 @@ func TestAssignIDsAreSetScoped(t *testing.T) {
 	}
 }
 
-func TestMatchesConfigIgnoresNameAndCredential(t *testing.T) {
+func TestMatchesConfigIgnoresNameButDetectsSecrets(t *testing.T) {
 	a := Server{Protocol: ProtocolVLESS, Host: "a.example", Port: 443, Transport: "tcp", Security: "tls", SNI: "a.example", UUID: testUUID, Name: "one"}
 	b := a
 	b.Name = "two"
-	b.UUID = "11111111-2222-3333-4444-555555555555"
 	if !MatchesConfig(a, b) {
-		t.Fatalf("name and access key must not affect the comparison")
+		t.Fatalf("name must not affect the comparison")
 	}
+	b = a
+	b.UUID = "11111111-2222-3333-4444-555555555555"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed UUID must not match")
+	}
+	b = a
+	b.Password = "changed"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed password must not match")
+	}
+	b = a
+	b.HysteriaAuth = "changed"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed hysteria auth must not match")
+	}
+	b = a
+	b.ECHConfigList = "changed"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed ECH config must not match")
+	}
+	b = a
+	b.PinnedPeerCertSHA256 = "changed"
+	if MatchesConfig(a, b) {
+		t.Fatalf("a changed pinned cert must not match")
+	}
+	b = a
 	b.Port = 8443
 	if MatchesConfig(a, b) {
 		t.Fatalf("a different port must not match")

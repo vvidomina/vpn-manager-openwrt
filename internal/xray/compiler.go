@@ -52,6 +52,7 @@ type ServerSpec struct {
 	GRPCAuthority        string
 	GRPCMultiMode        bool
 	XHTTPMode            string
+	XHTTPExtra           string
 	ALPN                 string
 	KCPMTU               int
 	KCPTTI               int
@@ -326,7 +327,11 @@ func buildOutbound(s ServerSpec) (Outbound, error) {
 			MultiMode:   s.GRPCMultiMode,
 		}
 	case "xhttp":
-		stream.XHTTPSettings = &XHTTPSettings{Path: firstNonEmpty(s.Path, "/"), Host: s.HostHeader, Mode: s.XHTTPMode}
+		settings := &XHTTPSettings{Path: firstNonEmpty(s.Path, "/"), Host: s.HostHeader, Mode: s.XHTTPMode}
+		if strings.TrimSpace(s.XHTTPExtra) != "" {
+			settings.Extra = json.RawMessage(s.XHTTPExtra)
+		}
+		stream.XHTTPSettings = settings
 	case "httpupgrade":
 		stream.HTTPUpgradeSettings = &HTTPUpgradeSettings{Path: firstNonEmpty(s.Path, "/"), Host: s.HostHeader}
 	case "kcp":

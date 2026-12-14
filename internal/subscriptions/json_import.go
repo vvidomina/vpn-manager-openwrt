@@ -409,6 +409,7 @@ type parsedJSONStream struct {
 	GRPCAuthority string
 	GRPCMultiMode bool
 	XHTTPMode     string
+	XHTTPExtra    string
 	ALPN          string
 	ECH           string
 	Pin           string
@@ -521,7 +522,11 @@ func parseJSONStream(raw json.RawMessage) (parsedJSONStream, error) {
 	}
 	if xhttp != nil {
 		if nonEmpty(xhttp.Extra) {
-			return out, reject("xhttp extra is not supported")
+			trimmed := bytes.TrimSpace(xhttp.Extra)
+			if !json.Valid(trimmed) {
+				return out, reject("invalid xhttp extra")
+			}
+			out.XHTTPExtra = string(trimmed)
 		}
 		out.Path = firstNonEmptyString(strings.TrimSpace(xhttp.Path), "/")
 		if !strings.HasPrefix(out.Path, "/") {
@@ -612,6 +617,7 @@ func buildJSONServer(stream parsedJSONStream, protocol, tag, address string, por
 		GRPCAuthority:        stream.GRPCAuthority,
 		GRPCMultiMode:        stream.GRPCMultiMode,
 		XHTTPMode:            stream.XHTTPMode,
+		XHTTPExtra:           stream.XHTTPExtra,
 		Alpn:                 stream.ALPN,
 		KCPMTU:               stream.KCP.MTU,
 		KCPTTI:               stream.KCP.TTI,

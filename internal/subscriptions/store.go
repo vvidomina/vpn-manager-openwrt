@@ -75,6 +75,7 @@ type storedServer struct {
 	GRPCAuthority        string `json:"grpc_authority,omitempty"`
 	GRPCMultiMode        bool   `json:"grpc_multi_mode,omitempty"`
 	XHTTPMode            string `json:"xhttp_mode,omitempty"`
+	XHTTPExtra           string `json:"xhttp_extra,omitempty"`
 	Alpn                 string `json:"alpn,omitempty"`
 	KCPMTU               int    `json:"kcp_mtu,omitempty"`
 	KCPTTI               int    `json:"kcp_tti,omitempty"`

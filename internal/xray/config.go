@@ -1,5 +1,7 @@
 package xray
 
+import "encoding/json"
+
 // Xray configuration document of the approved Phase 4 shape (document 18
 // sections 3, 5 and 7). The types are ordered structs so identical inputs
 // always marshal to identical JSON. Maps inside server settings are rendered by
@@ -105,9 +107,10 @@ type GRPCSettings struct {
 
 // XHTTPSettings is the XHTTP transport.
 type XHTTPSettings struct {
-	Path string `json:"path,omitempty"`
-	Host string `json:"host,omitempty"`
-	Mode string `json:"mode,omitempty"`
+	Path  string          `json:"path,omitempty"`
+	Host  string          `json:"host,omitempty"`
+	Mode  string          `json:"mode,omitempty"`
+	Extra json.RawMessage `json:"extra,omitempty"`
 }
 
 // HTTPUpgradeSettings is the HTTPUpgrade transport.

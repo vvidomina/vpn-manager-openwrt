@@ -239,16 +239,17 @@ func parseVLESS(line string) (Server, error) {
 	if transport == "grpc" && q.Get("servicename") == "" {
 		return Server{}, reject("vless: grpc requires serviceName")
 	}
+	extraRaw := strings.TrimSpace(q.Get("extra"))
 	if transport == "xhttp" {
 		mode := strings.TrimSpace(q.Get("mode"))
 		if mode != "" && mode != "auto" && mode != "packet-up" && mode != "stream-up" && mode != "stream-one" {
 			return Server{}, reject("vless: unsupported xhttp mode")
 		}
-		if strings.TrimSpace(q.Get("extra")) != "" {
-			return Server{}, reject("vless: xhttp extra is not supported")
+		if extraRaw != "" && !json.Valid([]byte(extraRaw)) {
+			return Server{}, reject("vless: invalid xhttp extra")
 		}
 	}
-	if transport != "xhttp" && strings.TrimSpace(q.Get("extra")) != "" {
+	if transport != "xhttp" && extraRaw != "" {
 		return Server{}, reject("vless: extra is only valid for xhttp")
 	}
 	path, hostHeader, err := transportFields(transport, q)
@@ -281,6 +282,7 @@ func parseVLESS(line string) (Server, error) {
 		GRPCAuthority: q.Get("authority"),
 		GRPCMultiMode: parseBoolParam(q.Get("multimode")),
 		XHTTPMode:     strings.TrimSpace(q.Get("mode")),
+		XHTTPExtra:    extraRaw,
 		Alpn:          cleanAlpn(q.Get("alpn")),
 		KCPMTU:        kcp.MTU,
 		KCPTTI:        kcp.TTI,
@@ -593,11 +595,20 @@ func parseHysteria2(line, prefix string) (Server, error) {
 	if err := checkParams(q, map[string]bool{
 		"sni": true, "insecure": true, "pinsha256": true, "ech": true,
 		"obfs": true, "obfs-password": true,
+		"security": true, "alpn": true,
 	}); err != nil {
 		return Server{}, err
 	}
 	if strings.TrimSpace(q.Get("obfs")) != "" || strings.TrimSpace(q.Get("obfs-password")) != "" {
 		return Server{}, reject("hysteria2: obfs is not supported by the pinned Xray transport")
+	}
+	security := strings.TrimSpace(q.Get("security"))
+	if security != "" && security != "tls" {
+		return Server{}, reject("hysteria2: unsupported security")
+	}
+	alpn := cleanAlpn(q.Get("alpn"))
+	if alpn == "" {
+		alpn = "h3"
 	}
 	switch strings.TrimSpace(q.Get("insecure")) {
 	case "", "0":
@@ -629,7 +640,7 @@ func parseHysteria2(line, prefix string) (Server, error) {
 		Transport:            "hysteria",
 		Security:             "tls",
 		SNI:                  normalizeHost(sni),
-		Alpn:                 "h3",
+		Alpn:                 alpn,
 		HysteriaAuth:         auth,
 		ECHConfigList:        ech,
 		PinnedPeerCertSHA256: pin,
@@ -1071,8 +1082,10 @@ func validateServer(s Server) error {
 
 // canonicalKey is the normalized connection configuration used only for the
 // exact manual-override comparison inside one update (document 13 section
-// 3.1). Display name, order, timestamps, subscription and the access key are
-// deliberately excluded.
+// 3.1). Display name, order, timestamps and subscription are deliberately
+// excluded. Secret-bearing configuration values are included so a credential
+// or other secret change is detected; values are hashed only for identity and
+// are not logged.
 func canonicalKey(s Server) string {
 	parts := []string{
 		s.Protocol,
@@ -1092,6 +1105,7 @@ func canonicalKey(s Server) string {
 		s.GRPCAuthority,
 		strconv.FormatBool(s.GRPCMultiMode),
 		s.XHTTPMode,
+		s.XHTTPExtra,
 		s.Alpn,
 		strconv.Itoa(s.KCPMTU),
 		strconv.Itoa(s.KCPTTI),
@@ -1102,6 +1116,9 @@ func canonicalKey(s Server) string {
 		s.Encryption,
 		s.ECHConfigList,
 		s.PinnedPeerCertSHA256,
+		s.UUID,
+		s.Password,
+		s.HysteriaAuth,
 	}
 	return strings.Join(parts, "\x00")
 }

@@ -909,6 +909,7 @@ func specs(servers []subscriptions.Server) []xray.ServerSpec {
 			GRPCAuthority:        s.GRPCAuthority,
 			GRPCMultiMode:        s.GRPCMultiMode,
 			XHTTPMode:            s.XHTTPMode,
+			XHTTPExtra:           s.XHTTPExtra,
 			ALPN:                 s.Alpn,
 			KCPMTU:               s.KCPMTU,
 			KCPTTI:               s.KCPTTI,
