@@ -327,7 +327,7 @@ func parseTrojan(line string) (Server, error) {
 	if err != nil {
 		return Server{}, err
 	}
-	if security == "none" && transport != "tcp" {
+	if security == "none" && (transport == "ws" || transport == "grpc") {
 		return Server{}, reject("trojan: tls is required for ws or grpc")
 	}
 	if transport != "grpc" {
@@ -495,10 +495,19 @@ func parseVMess(line string) (Server, error) {
 	if transport == "grpc" && strings.TrimSpace(doc.Path) == "" {
 		return Server{}, reject("vmess: grpc requires a service name")
 	}
-	path, hostHeader, err := transportFields(transport, url.Values{
-		"path": {doc.Path},
-		"host": {doc.Host},
-	})
+	// In the VMess share format the gRPC service name is carried in `path`,
+	// not in the generic path field. Passing it to transportFields would
+	// reject every valid VMess gRPC link. A gRPC host header has no approved
+	// representation here, so it is rejected instead of silently dropped.
+	if transport == "grpc" && strings.TrimSpace(doc.Host) != "" {
+		return Server{}, reject("vmess: host is not supported for grpc")
+	}
+	fields := url.Values{}
+	if transport != "grpc" {
+		fields.Set("path", doc.Path)
+		fields.Set("host", doc.Host)
+	}
+	path, hostHeader, err := transportFields(transport, fields)
 	if err != nil {
 		return Server{}, err
 	}

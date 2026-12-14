@@ -109,6 +109,36 @@ func TestParseRejectsUnsupportedEntries(t *testing.T) {
 	}
 }
 
+func TestParseTrojanKCPWithoutTLS(t *testing.T) {
+	line := "trojan://pass@example.com:443?type=kcp&security=none&mtu=1200&maxsendingwindow=1200#kcp"
+	srv, err := ParseLine(line)
+	if err != nil {
+		t.Fatalf("ParseLine: %v", err)
+	}
+	if srv.Transport != "kcp" || srv.Security != "none" || srv.KCPMTU != 1200 {
+		t.Fatalf("unexpected kcp server: %+v", srv)
+	}
+}
+
+func TestParseVMessGRPCUsesPathAsServiceName(t *testing.T) {
+	body := `{"v":"2","ps":"gRPC","add":"example.com","port":443,"id":"` + testUUID + `","aid":0,"scy":"auto","net":"grpc","path":"vmgrpc","tls":"tls","sni":"example.com"}`
+	srv, err := ParseLine("vmess://" + b64(body))
+	if err != nil {
+		t.Fatalf("ParseLine: %v", err)
+	}
+	if srv.Transport != "grpc" || srv.ServiceName != "vmgrpc" || srv.Path != "" {
+		t.Fatalf("unexpected gRPC fields: %+v", srv)
+	}
+}
+
+func TestParseVMessGRPCRejectsUnsupportedHost(t *testing.T) {
+	body := `{"v":"2","add":"example.com","port":443,"id":"` + testUUID + `","net":"grpc","host":"cdn.example.com","path":"vmgrpc","tls":"tls"}`
+	_, err := ParseLine("vmess://" + b64(body))
+	if err == nil || !strings.Contains(err.Error(), "host is not supported for grpc") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
 func TestParseVMess(t *testing.T) {
 	body := `{"v":"2","ps":"Node B","add":"example.com","port":443,"id":"` + testUUID + `","aid":"0","scy":"auto","net":"ws","type":"none","host":"cdn.example.com","path":"/vm","tls":"tls","sni":"example.com"}`
 	srv, err := ParseLine("vmess://" + b64(body))
