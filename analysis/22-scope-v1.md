@@ -75,7 +75,7 @@ sing-box/Mihomo documents, `hysteria2+realm`, Hysteria `obfs`/Salamander and
 `obfs=gecko` (the pinned Hysteria transport has no obfuscation parameter), Hysteria
 multi-port/port hopping, `insecure=1`, unsupported `flow`, malformed ML-KEM
 encryption, unknown URI query parameters, VMess `scy=none` and non-zero `alterId`,
-VLESS XHTTP `extra`, non-Host WebSocket/HTTPUpgrade headers, `proxySettings`,
+VLESS XHTTP `extra`, simultaneous `xhttpSettings` and `splithttpSettings`, non-Host WebSocket/HTTPUpgrade headers, `proxySettings`,
 `sendThrough`, mux, sockopt, user `inbounds`/`routing`/`dns`/`api`/logging/policy.
 
 For each supported field, the source spelling, internal Go field, generated Xray

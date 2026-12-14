@@ -253,3 +253,33 @@ func TestParseJSONRejectsMismatchedTransportBlocks(t *testing.T) {
 		}
 	}
 }
+
+func xhttpSettingsBody(field string) string {
+	return `{"protocol":"vless","settings":{"vnext":[{"address":"x.example","port":443,"users":[{"id":"` + testUUID + `"}]}]},"streamSettings":{"network":"xhttp","security":"tls","` + field + `":{"path":"/x","host":"edge.example","mode":"packet-up"}}}`
+}
+
+func TestParseJSONXHTTPSettingsAliases(t *testing.T) {
+	for _, field := range []string{"xhttpSettings", "splithttpSettings"} {
+		t.Run(field, func(t *testing.T) {
+			servers, rejected, _, err := ParseImport([]byte(xhttpSettingsBody(field)), time.Unix(1, 0))
+			if err != nil || len(servers) != 1 || len(rejected) != 0 {
+				t.Fatalf("result = %v %d/%d", err, len(servers), len(rejected))
+			}
+			srv := servers[0]
+			if srv.Transport != "xhttp" || srv.Path != "/x" || srv.HostHeader != "edge.example" || srv.XHTTPMode != "packet-up" {
+				t.Fatalf("server = %+v", srv)
+			}
+		})
+	}
+}
+
+func TestParseJSONRejectsConflictingXHTTPAliases(t *testing.T) {
+	body := `{"protocol":"vless","settings":{"vnext":[{"address":"x.example","port":443,"users":[{"id":"` + testUUID + `"}]}]},"streamSettings":{"network":"xhttp","security":"tls","xhttpSettings":{"path":"/a"},"splithttpSettings":{"path":"/b"}}}`
+	_, rejected, _, err := ParseImport([]byte(body), time.Unix(1, 0))
+	if err != nil {
+		t.Fatalf("ParseImport: %v", err)
+	}
+	if len(rejected) != 1 || !strings.Contains(rejected[0].Reason, "cannot be combined") {
+		t.Fatalf("rejected = %+v", rejected)
+	}
+}

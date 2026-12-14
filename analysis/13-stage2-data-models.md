@@ -174,7 +174,7 @@ Secrets are addressed by `secret:<n>` and stored in a protected section of the f
 
 The fields are additive and old records load with their zero values, so **no schema-version increment is required**. A record that claims `protocol: "hysteria"` without `hysteria_auth`, `transport: "hysteria"` or `security: "tls"` is rejected by validation rather than repaired. `subscriptions.json` additionally stores the non-secret import report fields `format`, `candidates`, `expanded`, `warnings` and `ignored_sections`.
 
-**Preview staging (Task 134).** A manual import preview is held only in daemon memory: at most 32 entries, 5-minute lifetime, bound to the creating rpcd SID, consumed once and dropped on restart. It is never written to flash and has no backup field. `servers.json` gains no raw JSON archive.
+**Preview staging (Task 134; URL/file JSON included by Task 136).** An Xray JSON import preview from a pasted value, URL or file is held only in daemon memory: at most 32 entries, 5-minute lifetime, bound to the creating rpcd SID, consumed once and dropped on restart. It is never written to flash and has no backup field. `servers.json` gains no raw JSON archive.
 
 ### 4.3 `profiles.json`
 

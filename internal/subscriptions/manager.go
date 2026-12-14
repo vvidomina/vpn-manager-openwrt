@@ -239,8 +239,7 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 		return Subscription{}, Report{}, err
 	}
 	if strings.TrimSpace(src.JSON) != "" {
-		return Subscription{}, Report{}, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add",
-			"manual Xray JSON requires preview and confirmation")
+		return Subscription{}, Report{}, errJSONRequiresPreview()
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -266,6 +265,13 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	if parseErr != nil {
 		return Subscription{}, Report{}, parseErr
 	}
+	// Content classification is part of the parser result: a URL or file can
+	// deliver an Xray JSON document just as a pasted value can. Manual JSON must
+	// use preview and confirmation, while ordinary URI subscription content
+	// keeps the existing direct add path.
+	if strings.HasPrefix(meta.Format, "xray-json") {
+		return Subscription{}, Report{}, errJSONRequiresPreview()
+	}
 	report := buildReportWithMeta("", parsed, rejected, meta)
 	if len(parsed) == 0 {
 		return Subscription{}, report, vmerrors.New(vmerrors.CodeValidation, "subscriptions.add",
@@ -273,6 +279,13 @@ func (m *Manager) addLocked(ctx context.Context, src Source, name string, restri
 	}
 
 	return m.persistParsedLocked(src, name, restricted, parsed, rejected, meta)
+}
+
+// errJSONRequiresPreview is the stable rejection for every direct add of Xray
+// JSON, whether the content comes from a pasted value, a URL or a file.
+func errJSONRequiresPreview() error {
+	return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.add",
+		"Xray JSON must be imported through preview and confirmation")
 }
 
 // persistParsedLocked stores exactly the already validated server set. It is

@@ -153,7 +153,16 @@ func parseJSONImport(data []byte, now time.Time) ([]Server, []RejectedEntry, Imp
 		if err := strictJSON(raw, &outbounds); err != nil {
 			return nil, nil, meta, rejectJSON("invalid outbound array")
 		}
-		meta.Format = "xray-json-array"
+		meta.Format = "json-array"
+		for _, item := range outbounds {
+			var shape map[string]json.RawMessage
+			if json.Unmarshal(item, &shape) == nil {
+				if _, ok := shape["protocol"]; ok {
+					meta.Format = "xray-json-array"
+					break
+				}
+			}
+		}
 	case '{':
 		var obj map[string]json.RawMessage
 		if err := strictJSON(raw, &obj); err != nil {
@@ -445,6 +454,9 @@ func parseJSONStream(raw json.RawMessage) (parsedJSONStream, error) {
 	}
 	if stream.GRPCSettings != nil && out.Network != "grpc" {
 		return out, reject("grpcSettings requires network=grpc")
+	}
+	if stream.XHTTPSettings != nil && stream.SplitHTTPSettings != nil {
+		return out, reject("xhttpSettings and splithttpSettings cannot be combined")
 	}
 	if (stream.XHTTPSettings != nil || stream.SplitHTTPSettings != nil) && out.Network != "xhttp" {
 		return out, reject("xhttp settings require network=xhttp")
