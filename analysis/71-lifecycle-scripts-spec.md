@@ -812,7 +812,7 @@ APK `vpnmanager` ships (the complete and maintained list is Appendix A.1):
 - the four LuCI views under `/www/luci-static/resources/view/vpnmanager/`
   (`overview.js`, `profiles.js`, `subscriptions.js`, `server.js`);
 - `/lib/upgrade/keep.d/vpnmanager`;
-- `/etc/logrotate.d/vpnmanager`, if the W-15 decision is accepted for implementation;
+- `/etc/logrotate.d/vpnmanager` (0644, Task 140);
 - package hooks, if needed.
 
 There is no ucode controller in the package. The LuCI menu model of OpenWrt 25
@@ -862,7 +862,7 @@ On a fresh installation the hook keeps the approved behaviour: `default_postinst
 
 **Running service.** During APK unpacking the old `vpnmand` and its child Xray continue running on old inodes; replacing files on disk does not change already running processes. `start` during upgrade may see an already running instance and not replace the process. Therefore explicit `restart` in `post-upgrade`/`postinst-pkg` is mandatory to apply the new binary. Exact procd behavior of `start` over a running instance is `[Т]`.
 
-**If service was disabled for autostart.** `default_postinst` still performs `start` (that is how OpenWrt works), so the service is briefly started during the transaction. The hook then stops it, because the rc.d link is absent. After the upgrade the service is disabled and stopped, and autostart remains disabled. This is not "enabling autostart"; it is standard package behavior plus one `stop` in the package hook. No. 71 does not change `default_postinst`.
+**If service was disabled for autostart.** `default_postinst` still performs `start` (that is how OpenWrt works), so the service is briefly started during the transaction. The hook then stops it, because the rc.d link is absent. After the upgrade the service is disabled and stopped, and autostart remains disabled. This is not "enabling autostart"; it is standard package behavior plus one `stop` in the package hook. No. 71 does not change `default_postinst`. Task 140 adds the M-01 invariant: `vpnmand` reads the persistent `intent` before any Xray start; with `intent=disabled`, even a saved configuration or an upgrade-time daemon start never launches Xray. Xray stays stopped for the whole brief start/stop window, and status does not report `DISABLED_BY_USER` while Xray is running.
 
 ### 8.4. Normal APK removal
 
@@ -873,7 +873,7 @@ On a fresh installation the hook keeps the approved behaviour: `default_postinst
 - performs `disable` for init scripts (on normal removal, not upgrade);
 - performs `stop` for running services.
 
-User `prerm-pkg` runs after this; proposed `[П]`: verify that `vpnmand` has terminated, and if necessary repeat `stop`; if process remains — exit 1, so APK removal is not considered successful. Do not delete data in `prerm`/`postrm`.
+User `prerm-pkg` runs after this; implemented in Task 115 and hardened in Task 140: verify `pidof` and `flock` availability, that `vpnmand` and `xray` are not running, that the lock path is a regular non-symlink file and not held, and that the PID file is a regular non-symlink file with strict decimal content, not naming a live `/proc/<pid>`. Any live or ambiguous state — foreign process, orphan, invalid PID/lock, held lock, missing prerequisite tool — causes a fail-closed refusal (exit 1) and preserved data; the hook never kills a process and never deletes PID, lock or data files. Do not delete data in `prerm`/`postrm`.
 
 **Role of init.d.** `stop` terminates `vpnmand`; `disable` only removes the rc.d link, does not stop the process. After package removal no init script exists; `vpnmand` must not remain running. If `stop` did not work, `prerm-pkg` must detect it.
 
@@ -1332,7 +1332,8 @@ application; `runtime` — recreated on start; `test` — Test Build only.
 | Installed path | Source / built from | Purpose | Owner | Mode | Class | Installed by | Normal removal | Upgrade / sysupgrade |
 |---|---|---|---|---|---|---|---|---|
 | `/usr/sbin/vpnmand` | `./cmd/vpnmand` | daemon, API, Xray manager | package `vpnmanager` | 0755 | generated | APK / Test Build payload | removed | replaced on upgrade |
-| `/usr/bin/xray` | project build, `XRAY_BIN` | VPN engine | package `vpnmanager` | 0755 | generated | APK payload; Test Build only when `XRAY_BIN` is set | removed | replaced on upgrade |
+| `/usr/bin/xray` | project build, `XRAY_BIN` | VPN engine | package `vpnmanager` | 0755 | generated | APK payload; Test Build payload (required `XRAY_BIN`, pinned ELF/SHA-256) | removed | replaced on upgrade |
+| `/etc/logrotate.d/vpnmanager` | `files/etc/logrotate.d/vpnmanager` | rotation of three logs (`daily`, `minsize 1M`, `compress`, `rotate 1`, `copytruncate`) | package `vpnmanager` | 0644 | immutable | APK / Test Build payload | removed | replaced on upgrade |
 | `/etc/init.d/vpnmanager` | `files/init.d/vpnmanager` | procd service | package `vpnmanager` | 0755 | immutable | payload | removed | replaced on upgrade |
 | `/usr/share/vpnmanager/defaults/settings.json` | `files/usr/share/vpnmanager/defaults/settings.json` | defaults template; never copied over user settings | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/lib/upgrade/keep.d/vpnmanager` | `files/lib/upgrade/keep.d/vpnmanager` | keeps `/etc/vpnmanager/` on `sysupgrade` | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
@@ -1347,6 +1348,40 @@ application; `runtime` — recreated on start; `test` — Test Build only.
 | `/tmp/vpnmanager/`, `/var/run/vpn-manager/` | init script | runtime and lock directories | application | 0700 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes them | recreated on start |
 | `/var/log/vpnmanager/` | init script / application | application logs | application | 0755 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes it | recreated on start |
 | `/etc/vpnmanager-test/manifest.json` | `tools/test-install.sh` | Test Build ownership record | Test Build | 0600 | test | `test-install.sh` | removed last | not in the APK |
+
+## Appendix F. Implementation note (Task 140, 15.12.2026)
+
+This appendix records the Phase 4 corrective implementation; it does not change
+normative requirements. Host evidence is in `analysis/140` and the target
+evidence matrix in `analysis/141`.
+
+- **M-01:** `intent` from persistent `settings.json` is authoritative; disabled
+  intent never starts Xray even with a saved configuration or an upgrade-time daemon
+  start. Profile Manager/preflight initialize before Xray; ownership probes run
+  before the intent gate; status cannot report `DISABLED_BY_USER` while Xray runs.
+- **M-02/M-03:** diagnostics read the running balancer selector/strategy/fallback
+  tag, mark `selected`, expose `cold_start`/`strategy` and strategy-specific
+  fallback bases, suppress claims on unreadable settings or stale-only data, and use
+  TTL 312 s for the approved baseline (`300 + 2×5 + 2`).
+- **M-04/M-09:** strict profile validation and Default/built-in deletion protection;
+  M-10 (`domain` vs `suffix`) remains an owner decision with no product change.
+- **M-06:** `/etc/logrotate.d/vpnmanager` (0644) with approved directives and
+  `logrotate` package dependency; standard crond scheduling and flash/RAM
+  measurement remain W-15, with no custom timer. `/usr/bin/xray` is mandatory in
+  `tools/build-test.sh` and the packaging Makefile; `!xray-core` conflict and 0755
+  mode are kept.
+- **M-07/M-11:** pinned arm64 Xray ELF/SHA-256 checks reject missing, invalid or
+  wrong-architecture input; `prerm` and Test Build removal refuse live, foreign,
+  orphaned or ambiguous process/lock/PID state without killing or deleting it.
+- **M-08:** Core config reads are synchronized (`Degrade`, `Stop`, `SetIntent`,
+  `Start`) with concurrent `-race` tests.
+- **M-12:** test-plan scenarios 144/145 corrected to actual ownership (`procd`
+  manages `vpnmand`; Xray is its child; no auto-restart on unexpected Xray exit;
+  crash with live Xray → lock inheritance/orphan refusal); scenarios 153/154
+  preserve the `vpnmand` respawn-limit coverage.
+- Test Build/APK contents now include `/usr/bin/xray` and
+  `/etc/logrotate.d/vpnmanager`; the allowlist matches the payload, and the
+  package `DEPENDS` includes `logrotate`. Host-only results are not target proof.
 
 Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
 stage 1 placeholder, duplicated the Services menu with a top-level node and
@@ -1414,7 +1449,7 @@ the current `main`, and which corrections the adaptation required.
   is validated before any cleanup (exit 9, only `<repo>/build/<name>` or `$TMPDIR/vpm-testbuild/<name>`), and
   install/remove accept only the exact source→target pairs of the Test Build layout; see No. 82 §4–§5.
 
-- The produced layout has no `etc/logrotate.d/vpnmanager`: section 5.3 lists it as a proposed path and U9-17 keeps the standard `logrotate` as a build dependency, but no rotation file exists while W-15 is open, so the allowlist omits it deliberately. Adding the path means adding the file to the build, not widening the allowlist.
+- The produced layout has no `etc/logrotate.d/vpnmanager` at the time of Task 72: section 5.3 lists it as a proposed path and U9-17 keeps the standard `logrotate` as a build dependency, but no rotation file existed while W-15 was open, so the allowlist omitted it then. **Superseded by Task 140, Appendix F:** the rotation file and `/usr/bin/xray` are now in the Test Build and APK payload allowlists, and `logrotate` is a package dependency.
 - Independent audit of 07.12.2026 (Task 83) re-ran every host check and found no code defect; the audit and the pinned ARM64 artifact are recorded in No. 82 section 12.
 
 ## Appendix E. Implementation note (Task 114, 12.12.2026)

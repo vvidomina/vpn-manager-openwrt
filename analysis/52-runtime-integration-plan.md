@@ -661,7 +661,7 @@ O-2 rules:
 - The threshold is a condition for starting rotation, not a strict maximum file size: with `daily` + `minsize` the file may grow beyond 1 MB until the next daily check.
 - Peak RAM consumption during rotation is not measured; actual memory usage remains a separate W-15 check.
 
-Mechanics — standard `logrotate`: `daily` + `minsize` (not `size`), `copytruncate` without restarting Xray, `compress`, `rotate 1`, separate file `/etc/logrotate.d/vpnmanager`, launched by standard `crond`. The `logrotate` package is not installed in the current firmware; it is included as a dependency after W-15.
+Mechanics — standard `logrotate`: `daily` + `minsize` (not `size`), `copytruncate` without restarting Xray, `compress`, `rotate 1`, separate file `/etc/logrotate.d/vpnmanager`, launched by standard `crond`. The `logrotate` package is not installed in the current firmware; Task 140 now declares it as a package dependency and ships `/etc/logrotate.d/vpnmanager` (0644). OpenWrt's `logrotate` package does not install a `crond` entry: actual daily invocation on the target, the standard crontab line if any, install/flash space and peak RAM during rotation remain W-15 verification and require separate owner authorization. No project-owned timer or scheduler is added.
 
 Behaviour when RAM fills:
 
@@ -799,7 +799,7 @@ Reproducibility: a static build without cgo is reproducible outside the SDK as f
 ### 11.3. Build scheme
 
 1. `PKG_BUILD_DEPENDS:=golang/host`; `GO_PKG:=github.com/vvidomina/vpn-manager-openwrt`; `GO_PKG_BUILD_PKG:=./cmd/vpnmand`; `GO_PKG_INSTALL_BIN_PATH:=/usr/sbin`.
-2. `DEPENDS:=+libubus +libubox +libblobmsg-json` (+ `+logrotate` after W-15; `luci` is a separate package). External `xray-core` is **not** in dependencies: Xray is part of the `vpnmanager` package (§11.6), and co-installation with external `xray-core` is forbidden by the package conflict.
+2. `DEPENDS:=+libubus +libubox +libblobmsg-json +logrotate` (`luci` is a separate package). External `xray-core` is **not** in dependencies: Xray is part of the `vpnmanager` package (§11.6), and co-installation with external `xray-core` is forbidden by the package conflict. `tools/build-test.sh` requires `XRAY_BIN` to be the pinned arm64 artifact (ELF and SHA-256 checked against the manifest); the packaging Makefile refuses to build or install without an executable pinned `/usr/bin/xray`.
 3. Flags for `vpnmand`: `CGO_ENABLED=0` (host and cross), `-trimpath`, `-buildvcs=false`, `-ldflags "-s -w"` (verified, report No. 76; owner decisions O-1, O-2). `-s -w` removes the ELF symbol table and DWARF debug information. This makes DWARF-dependent source-level debugging and external symbolization harder, but preserves Go runtime metadata used for function names and file/line information in built-in stack traces. The build is performed with Go 1.27.4 (`go.mod`: `go 1.27.4`, decision O-6); the standard Go Build ID is preserved (O-4).
 4. Version is currently a constant `main.Version`; `-X main.Version=...` for a constant is silently ignored (verified, report No. 76). Injecting the version into the build is a separate task requiring an owner decision.
 5. Package verification: `apk info -L`, `apk manifest`, run in an ImageBuilder image or on the device in a test window.
@@ -826,7 +826,7 @@ Reproducibility: a static build without cgo is reproducible outside the SDK as f
 | `/etc/config/vpnmanager` | **not created and not shipped** (O-3, §9.5) | — | — |
 | `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | three ACL groups | 0644 | package |
 | `/usr/share/luci/menu.d/luci-app-vpnmanager.json` and `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,server}.js` | UI: three visible nodes under `admin/services/vpnmanager` plus one hidden `wildcard` node for the server detail page, and the four view files; no ucode controller (removed in Task 114) | 0644 | package `vpnmanager` |
-| `/etc/logrotate.d/vpnmanager` | rotation of two logs | 0644 | package (after W-15) |
+| `/etc/logrotate.d/vpnmanager` | rotation of three logs (`vpnmanager.log`, `xray/access.log`, `xray/error.log`) | 0644 | package (Task 140) |
 | `/usr/share/vpnmanager/defaults/settings.json` | built-in defaults (template without secrets) | 0644 | package |
 | `/lib/upgrade/keep.d/vpnmanager` | preservation list for `sysupgrade` (`/etc/vpnmanager/`) | 0644 | package |
 | `/etc/vpnmanager/` | user data; `xray/config.json` — permanent Xray configuration | 0700 | **not** in package; created by Storage/Xray Manager |
@@ -852,7 +852,7 @@ Decision taken: **option 1 — one APK `vpnmanager`**, containing `vpnmand` and 
 
 **Mandatory package constraint.** Package `vpnmanager` conflicts with the external OpenWrt package `xray-core`: co-installation is forbidden at the level of the actual package manager. A single `CONFLICTS` declaration in the Makefile or a textual warning is not enough — during implementation the metadata of the built APK, resolver refusal when `xray-core` is already installed, and impossibility of co-installation are verified. Automatic removal of a foreign `xray-core` without separate owner confirmation is not assumed — the conflict produces a clear installation refusal.
 
-**Verified in Task 115 with SDK 25.12.6 (`apk-tools 3.0.5`).** `CONFLICTS` is not translated into apk metadata by this SDK: `include/package-pack.mk` passes no conflict field to `apk mkpkg`, and `apk mkpkg` rejects a `conflicts` info field. The apk-native conflict is a negative dependency, so the package appends `!xray-core` to the generated dependency list (`Package/vpnmanager/DEPENDS += $(comma)!xray-core`). The built APK carries `depends: libc, !xray-core`; with `xray-core` installed, `apk add` refuses the transaction and installs no vpnmanager file, before any package script runs. Status: `build passed` and `verified in test environment` with the exact SDK tool; not repeated on the target router.
+**Verified in Task 115 with SDK 25.12.6 (`apk-tools 3.0.5`).** `CONFLICTS` is not translated into apk metadata by this SDK: `include/package-pack.mk` passes no conflict field to `apk mkpkg`, and `apk mkpkg` rejects a `conflicts` info field. The apk-native conflict is a negative dependency, so the package appends `!xray-core` to the generated dependency list (`Package/vpnmanager/DEPENDS += $(comma)!xray-core`). The built APK carries `depends: libc, !xray-core` (Task 140 adds `logrotate` as a regular dependency); with `xray-core` installed, `apk add` refuses the transaction and installs no vpnmanager file, before any package script runs. Status: `build passed` and `verified in test environment` with the exact SDK tool; Task 140 build evidence is in `analysis/140`; target installation remains not repeated on the router.
 
 **Option 1 — one VPN Manager APK (`vpnmanager`), containing `vpnmand` and Xray.**
 
@@ -1044,7 +1044,7 @@ Test Build — a test build without APK registration.
 | `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | ACL groups |
 | `/usr/share/luci/menu.d/`, `/www/luci-static/resources/...` | LuCI |
 | `/usr/bin/xray` (path `[О]` until decision §11.6) | binary of own Xray build |
-| `/etc/logrotate.d/vpnmanager` | rotation (after W-15) |
+| `/etc/logrotate.d/vpnmanager` | rotation (Task 140; scheduling/measurement W-15) |
 | `/var/log/vpnmanager/`, `/tmp/vpnmanager/` | logs and runtime (created on start) |
 
 Test Build rules:

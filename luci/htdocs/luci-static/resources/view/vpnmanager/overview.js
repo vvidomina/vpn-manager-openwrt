@@ -163,6 +163,8 @@ function observabilityText(obs) {
 		return _('нет данных');
 	if (obs.engine_down)
 		return _('процесс Xray не запущен');
+	if (obs.cold_start)
+		return _('холодный старт: наблюдений для выбранного набора серверов ещё нет');
 	switch (obs.state) {
 	case 'ok':
 		return _('данные получены');
@@ -240,6 +242,7 @@ return view.extend({
 			observationRows = obs.servers.map(function(rec) {
 				return E('tr', { 'class': 'tr' }, [
 					E('td', { 'class': 'td left' }, nameByID[rec.server_id] || rec.server_id),
+					E('td', { 'class': 'td left' }, rec.selected ? _('выбран селектором') : _('не выбран селектором')),
 					E('td', { 'class': 'td left' }, rec.alive ? _('доступен') : _('недоступен')),
 					E('td', { 'class': 'td left' }, rec.delay_ms ? String(rec.delay_ms) + ' ms' : '—'),
 					E('td', { 'class': 'td left' }, rec.fresh ? _('актуально') : _('устарело'))
@@ -247,12 +250,29 @@ return view.extend({
 			});
 		}
 
+		// Fallback and cold-start notes are application diagnostics derived from
+		// the running Xray balancer and fresh Observatory data. They do not prove
+		// packet routing; the page keeps that distinction explicit.
 		var fallbackNote = null;
-		if (obs && obs.fallback && obs.fallback.active) {
+		var obsStrategy = (obs && obs.strategy) || selection.strategy || '';
+		if (obs && obs.cold_start && (obsStrategy === 'leastPing' || obsStrategy === 'leastLoad')) {
+			if (obs.fallback && obs.fallback.active) {
+				fallbackNote = E('p', { 'class': 'alert-message warning' },
+					obs.fallback.mode === 'block'
+						? _('Холодный старт: наблюдений ещё нет, стратегия %s не может выбрать сервер, поэтому трафик направляется в blackhole (fallback-заглушка).').format(obsStrategy)
+						: _('Холодный старт: наблюдений ещё нет, стратегия %s не может выбрать сервер, поэтому трафик направляется напрямую (DIRECT, direct_on_failure).').format(obsStrategy));
+			} else {
+				fallbackNote = E('p', { 'class': 'alert-message warning' },
+					_('Холодный старт для стратегии %s: наблюдений ещё нет. Режим fallback не подтверждён, поскольку настройки недоступны или не прочитаны; не считайте это подтверждением DIRECT.').format(obsStrategy));
+			}
+		} else if (obs && obs.cold_start) {
+			fallbackNote = E('p', { 'class': 'alert-message warning' },
+				_('Холодный старт: наблюдений ещё нет. Стратегия %s считает непроверенные серверы доступными и не переключается на fallback.').format(obsStrategy || '—'));
+		} else if (obs && obs.fallback && obs.fallback.active) {
 			fallbackNote = E('p', { 'class': 'alert-message warning' },
 				obs.fallback.mode === 'block'
-					? _('Нет доступных серверов. Трафик, предназначенный для VPN, не выходит напрямую.')
-					: _('Нет доступных серверов. Трафик, предназначенный для VPN, может идти напрямую (direct_on_failure).'));
+					? _('Выбранные серверы недоступны. Трафик, предназначенный для VPN, не выходит напрямую (blackhole).')
+					: _('Выбранные серверы недоступны. Трафик, предназначенный для VPN, идёт напрямую (DIRECT, direct_on_failure).'));
 		}
 
 		var selectionControls = serversResult.ok && strategyResult.ok && selectionKnown;
@@ -380,6 +400,7 @@ return view.extend({
 					? E('table', { 'class': 'table' }, [
 						E('tr', { 'class': 'tr' }, [
 							E('th', { 'class': 'th' }, _('Сервер')),
+							E('th', { 'class': 'th' }, _('В селекторе')),
 							E('th', { 'class': 'th' }, _('Состояние')),
 							E('th', { 'class': 'th' }, _('Задержка')),
 							E('th', { 'class': 'th' }, _('Свежесть'))

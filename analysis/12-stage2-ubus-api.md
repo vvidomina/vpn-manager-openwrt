@@ -156,6 +156,19 @@ saved inputs still match the snapshot the child accepted,
 `pending_reconnect` when they differ, and `saved` when no running child confirms
 the profile. A persisted `applied` value is not returned without that proof.
 
+**Task 140 profile validation (M-04, M-09).** `save` requires every documented
+profile field (`name`, `domain_strategy`, `global_proxy`, `route_order`,
+`lists.direct`, `lists.proxy`; each rule requires `type` and `value`; `port` is
+required only for a port rule and forbidden otherwise) and rejects missing,
+wrongly typed values, invalid enums/lists with `VM_ERR_VALIDATION`. `id` is
+optional on create; a wrong-typed `id` is refused. `expected_revision` is an
+optional non-negative integer; a wrong type returns `VM_ERR_INVALID_ARGUMENT`.
+No partial persistent change occurs on any validation failure. Built-in
+profiles (`prf_default`, `prf_restricted`) cannot be removed (`VM_ERR_FORBIDDEN`);
+Default remains editable and `prf_restricted` remains read-only. The normative
+`domain` versus `suffix` matching semantics remain undecided (M-10): no product
+behavior was changed pending an owner decision (No. 13 §4.3, `analysis/140`).
+
 ### 3.6 `vpnmanager.devices`
 
 | Method | Request | Response |
@@ -265,19 +278,21 @@ Rule: `ACTIVE` is impossible while any required signal has `fresh:false`. There 
 
 | Field | Nature | Content |
 |---|---|---|
-| `observability` | service | `{state: ok|no_data|stale|error, last_ok_ts, error_code}` |
-| `servers[]` | **observation** | `{server_id, outbound_tag, alive, delay_ms, last_seen_ts, last_try_ts, fresh}` |
-| `fallback` | **derived** | `{active, mode: direct|block, source: "derived", basis: "no_alive_outbound"}` |
+| `observability` | service | `{state: ok|no_data|stale|error, last_ok_ts, error_code, cold_start, strategy, engine_down}` |
+| `servers[]` | **observation** | `{server_id, outbound_tag, alive, delay_ms, last_seen_ts, last_try_ts, fresh, selected}` |
+| `fallback` | **derived** | `{active, mode: direct|block, source: "derived", basis: "no_alive_outbound"|"cold_start"}` |
 
 `servers[]` is published only from the API response. `fallback` is computed from the absence of live subscription outbounds and is always marked `source: "derived"`: Xray does not report the balancer's actual choice or whether `fallbackTag` was applied. The `service.fallback_entered`/`service.fallback_left` events are allowed only as derived transitions with the same marking.
 
 When `observability.state != ok`, the `servers`/`fallback` fields are not populated or are marked stale; substituting `healthy`/`unavailable` is forbidden. Internal codes are uniform: `unimplemented` (service not registered), `deadline_exceeded` (the finite RPC deadline expired), `api_error` (another call error while Xray is running), `engine_down` (no process). Only the first three are published in `observability.error_code`; `engine_down` is process state (S2), not an API error code. gRPC status names (`Unimplemented`, `DeadlineExceeded`) are not used in application fields. A listener creation error is an Xray start failure (`ENGINE_DOWN`), not `api_error`; while Xray is running, an API call error is published as `observability=error` and is not presented as a VPN failure (№20 §3.1, §7.2, REQ-168).
 
-**Deadline and freshness (U9-H3; value approved 2026-11-27).** Every `GetOutboundStatus` call runs with a **2 s** deadline for the whole RPC (`context.WithTimeout` or an equivalent bounded context). There are no automatic retries of a single RPC: after `deadline_exceeded` the next poll happens on the normal cycle only. An RPC timeout does not mean the Xray process stopped and does not move it to `ENGINE_DOWN`; `deadline_exceeded` remains a separate application result and is not mixed with `engine_down` (REQ-168, №20 §8.2). `DeadlineExceeded` maps to `error_code=deadline_exceeded`, not `unimplemented` and not a process failure. A timeout does not itself update `last_try_time` (only Xray writes it) and does not make data fresher: freshness keeps being computed from `last_try_time`, so after a series of timeouts the data becomes `stale`. With the process stopped (`connection refused` when no process exists) the result is `engine_down`/`ENGINE_DOWN`, not `api_error`. Mixed freshness: `fresh` is computed per record; `state=ok` if at least one record is fresh; the availability verdict uses fresh records only (№20 §7.2).
+**Deadline and freshness (U9-H3; value approved 2026-11-27).** Every `GetOutboundStatus` call runs with a **2 s** deadline for the whole RPC (`context.WithTimeout` or an equivalent bounded context). There are no automatic retries of a single RPC: after `deadline_exceeded` the next poll happens on the normal cycle only. An RPC timeout does not mean the Xray process stopped and does not move it to `ENGINE_DOWN`; `deadline_exceeded` remains a separate application result and is not mixed with `engine_down` (REQ-168, №20 §8.2). `DeadlineExceeded` maps to `error_code=deadline_exceeded`, not `unimplemented` and not a process failure. A timeout does not itself update `last_try_time` (only Xray writes it) and does not make data fresher: freshness keeps being computed from `last_try_time`, so after a series of timeouts the data becomes `stale`. With the process stopped (`connection refused` when no process exists) the result is `engine_down`/`ENGINE_DOWN`, not `api_error`. Mixed freshness: `fresh` is computed per record; `state=ok` if at least one record is fresh; the availability verdict uses fresh records only (№20 §7.2). With the approved baseline (`probeInterval=300s`, `max_probe_time=5s`, `grace=2s`, `enableConcurrency=true`) the calculated TTL is 312 s (`300 + 2×5 + 2`), not 302 s.
 
 **`api.listen` constraints (U9-H3).** The Xray gRPC channel is an internal local interface, not the application API: only an explicit IPv4 loopback listener `127.0.0.1:<port>` is allowed. The generator must reject, before starting Xray: an empty value, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, a LAN/WAN address, a unix socket (`/path`, `@name`) and an invalid port; the service list is exactly one `ObservatoryService`. No additional inbound, HTTP API, dokodemo-door or separate routing for `api` is created (№21 §4.2 items 1 and 9; REQ-168; scenarios 138–139).
 
 **What is not visible.** `status` does not contain and cannot contain two different things: (1) the outbound selected for a stream and the balancer state, and (2) whether `fallbackTag` was applied — that is Xray internal state, not a service field (№20 §3.1, levels 2–4). Availability of individual outbounds, by contrast, is visible through the API and published as an observation. An Xray process error (S2) and the service state derived from confirmed signals (S1–S4, S6) do not depend on this and are published separately.
+
+**Task 140 diagnostic correction (M-02).** The observation verdict reads the running configuration's balancer (`selector`, `strategy`, `fallbackTag`), so a manual override evaluates only the pinned outbound while `servers[]` keeps every observed server row and marks the effective members with `selected`. `cold_start=true` and `strategy` expose the strategy-specific startup window. `leastPing`/`leastLoad` derive fallback on cold start (`basis=cold_start`) and when no fresh or stale selected outbound is alive (`basis=no_alive_outbound`); `random`/`roundRobin` derive fallback only when all selected outbounds have a status, a fresh record exists and none is alive, because Xray treats unobserved candidates as alive. Missing candidates, stale-only data, an unreadable running configuration, or unreadable settings never produce a DIRECT/blackhole fallback claim. When the engine is down, `state=error`, `engine_down=true` and no fallback is derived. `source=derived` is always kept: actual selection is still not reported by Xray.
 
 ### 4.2 `vpnmanager.ipv6.status` — reserved: v2 reserve example (not returned in v1)
 

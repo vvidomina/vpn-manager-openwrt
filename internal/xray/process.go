@@ -614,11 +614,21 @@ func (m *ProcessManager) logError(msg string, kv ...any) {
 // 10.2), and so that a lock held by another process is discovered at startup
 // (Q-8, document 71 section 4.7).
 type Component struct {
-	m *ProcessManager
+	m      *ProcessManager
+	intent func() (bool, error)
 }
 
 // NewComponent wraps a manager as a core component.
 func NewComponent(m *ProcessManager) *Component { return &Component{m: m} }
+
+// NewComponentWithIntent wraps a manager and supplies the persistent engine
+// intent. The intent is checked after the ownership safety probes and before
+// any configuration is read or started, so a saved configuration alone can
+// never start Xray while the user has disabled the manager. An intent that
+// cannot be verified is an error, never treated as enabled or disabled.
+func NewComponentWithIntent(m *ProcessManager, intent func() (bool, error)) *Component {
+	return &Component{m: m, intent: intent}
+}
 
 // Name implements core.Component.
 func (c *Component) Name() string { return "xray" }
@@ -652,6 +662,19 @@ func (c *Component) Start(ctx context.Context) error {
 	}
 	if err := lock.Close(); err != nil {
 		return err
+	}
+
+	if c.intent != nil {
+		enabled, err := c.intent()
+		if err != nil {
+			c.m.logError("engine intent cannot be verified: xray is not started", "error", err)
+			return vmerrors.New(vmerrors.CodeStorage, "xray.intent",
+				"engine intent cannot be verified; xray is not started")
+		}
+		if !enabled {
+			c.m.logInfo("intent=disabled: xray is not started")
+			return nil
+		}
 	}
 
 	body, err := os.ReadFile(c.m.configPath)

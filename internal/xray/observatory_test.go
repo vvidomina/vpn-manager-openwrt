@@ -82,6 +82,37 @@ func TestFreshnessTTL(t *testing.T) {
 	}
 }
 
+func TestFreshnessTTLIs312Seconds(t *testing.T) {
+	if FreshnessTTL != 312*time.Second {
+		t.Fatalf("FreshnessTTL = %s, want 312s (300s + 2*5s + 2s)", FreshnessTTL)
+	}
+	now := time.Unix(1800000000, 0)
+	cases := []struct {
+		name  string
+		age   time.Duration
+		fresh bool
+	}{
+		{"before TTL", 307 * time.Second, true},
+		{"delayed observation cycle", 311 * time.Second, true},
+		{"boundary at 312s", 312 * time.Second, true},
+		{"one second after TTL", 313 * time.Second, false},
+	}
+	for _, tc := range cases {
+		if got := (OutboundStatus{LastTry: now.Add(-tc.age).Unix()}).Fresh(now); got != tc.fresh {
+			t.Errorf("%s (seconds): Fresh = %v, want %v", tc.name, got, tc.fresh)
+		}
+		if got := (OutboundStatus{LastTry: now.Add(-tc.age).UnixMilli()}).Fresh(now); got != tc.fresh {
+			t.Errorf("%s (milliseconds): Fresh = %v, want %v", tc.name, got, tc.fresh)
+		}
+	}
+	if (OutboundStatus{}).Fresh(now) {
+		t.Fatal("no observation yet must not be fresh")
+	}
+	if !(OutboundStatus{LastTry: now.Add(time.Second).Unix()}).Fresh(now) {
+		t.Fatal("clock skew forward must not make an observation stale")
+	}
+}
+
 func TestObservatoryDefaults(t *testing.T) {
 	o := NewObservatory("")
 	if o.Addr != DefaultAPIListen || o.Timeout != DefaultObservatoryTimeout {

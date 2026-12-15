@@ -64,13 +64,19 @@ type ProcessRunner interface {
 	Status(ctx context.Context) (xray.Status, error)
 }
 
+// ObservationSource is the native Observatory surface the engine reads. The
+// production implementation is *xray.Observatory; tests use a narrow double.
+type ObservationSource interface {
+	Get(ctx context.Context) (xray.Result, error)
+}
+
 // Options configures the engine.
 type Options struct {
 	Store       *storage.Store
 	Profiles    *profiles.Manager
 	Servers     ServerSource
 	Process     ProcessRunner
-	Observatory *xray.Observatory
+	Observatory ObservationSource
 	Log         logging.Logger
 	Now         func() time.Time
 
@@ -148,7 +154,7 @@ type Engine struct {
 	profiles    *profiles.Manager
 	servers     ServerSource
 	process     ProcessRunner
-	observatory *xray.Observatory
+	observatory ObservationSource
 	log         logging.Logger
 	now         func() time.Time
 
@@ -354,6 +360,7 @@ type Observation struct {
 	LastSeen    int64  `json:"last_seen_ts"`
 	LastTry     int64  `json:"last_try_ts"`
 	Fresh       bool   `json:"fresh"`
+	Selected    bool   `json:"selected"`
 }
 
 // Fallback is derived, never reported by Xray.
@@ -372,12 +379,40 @@ type ObservatoryView struct {
 	ObservedAt int64         `json:"observed_at"`
 	Servers    []Observation `json:"servers"`
 	Fallback   *Fallback     `json:"fallback,omitempty"`
+	ColdStart  bool          `json:"cold_start,omitempty"`
+	Strategy   string        `json:"strategy,omitempty"`
 	EngineDown bool          `json:"engine_down,omitempty"`
+}
+
+// runningSelection is the effective selector of the running Xray config. It is
+// read from the running configuration, not from saved settings which may have
+// changed without a reconnect.
+type runningSelection struct {
+	Selected    map[string]bool
+	Strategy    string
+	FallbackTag string
+}
+
+type selectionStats struct {
+	fresh      int
+	freshAlive int
+	stale      int
+	staleAlive int
+	missing    int
 }
 
 // Observe reads the native Observatory. The process state decides engine_down;
 // an API error while the process runs is reported as observability=error and is
 // not presented as a VPN failure.
+//
+// Diagnostics evaluate the effective selector of the running configuration
+// (manual override narrows the selector to one outbound) and use only fresh
+// observations for a normal availability verdict. Xray's pinned strategies
+// differ: leastPing/leastLoad ignore unobserved outbounds and fall back during
+// cold start, while random/roundRobin treat an unobserved candidate as alive
+// and filter only observed Alive=false candidates. Fallback is derived from
+// the running balancer's fallbackTag and is never reported when settings cannot
+// be read or verified.
 func (e *Engine) Observe(ctx context.Context) ObservatoryView {
 	now := e.now()
 	status, _ := e.process.Status(ctx)
@@ -402,9 +437,17 @@ func (e *Engine) Observe(ctx context.Context) ObservatoryView {
 	if !res.LastOK.IsZero() {
 		view.LastOKTS = res.LastOK.UnixNano() / int64(time.Millisecond)
 	}
+	sel, haveSelection := e.loadRunningSelection()
+	if haveSelection {
+		view.Strategy = sel.Strategy
+	}
 	owners := e.owners(ctx)
-	fresh := 0
-	alive := 0
+	statuses := make(map[string]xray.OutboundStatus, len(res.Statuses))
+	for _, st := range res.Statuses {
+		statuses[st.Tag] = st
+	}
+	allFresh := 0
+	allTotal := 0
 	for _, st := range res.Statuses {
 		owner, ok := owners[st.Tag]
 		if !ok {
@@ -418,26 +461,135 @@ func (e *Engine) Observe(ctx context.Context) ObservatoryView {
 			LastSeen:    st.LastSeen,
 			LastTry:     st.LastTry,
 			Fresh:       st.Fresh(now),
+			Selected:    haveSelection && sel.Selected[st.Tag],
 		}
 		if rec.Fresh {
-			fresh++
-			if rec.Alive {
-				alive++
-			}
+			allFresh++
 		}
+		allTotal++
 		view.Servers = append(view.Servers, rec)
 	}
-	if view.State == xray.ObservabilityOK && len(view.Servers) > 0 && fresh == 0 {
-		view.State = xray.ObservabilityStale
-	}
-	if view.State == xray.ObservabilityOK && fresh > 0 && alive == 0 {
-		mode := "block"
-		if e.directOnFailure() {
-			mode = "direct"
+
+	if !haveSelection {
+		// The selector of the running configuration cannot be read. Report the
+		// raw observation state without claiming cold start or fallback.
+		if view.State == xray.ObservabilityOK && allTotal > 0 && allFresh == 0 {
+			view.State = xray.ObservabilityStale
 		}
-		view.Fallback = &Fallback{Active: true, Mode: mode, Source: "derived", Basis: "no_alive_outbound"}
+		return view
+	}
+
+	stats := selectionStats{}
+	for tag := range sel.Selected {
+		st, ok := statuses[tag]
+		if !ok {
+			stats.missing++
+			continue
+		}
+		if st.Fresh(now) {
+			stats.fresh++
+			if st.Alive {
+				stats.freshAlive++
+			}
+		} else {
+			stats.stale++
+			if st.Alive {
+				stats.staleAlive++
+			}
+		}
+	}
+	if res.State == xray.ObservabilityOK {
+		switch {
+		case stats.fresh > 0:
+			view.State = xray.ObservabilityOK
+		case stats.stale > 0:
+			view.State = xray.ObservabilityStale
+		default:
+			view.State = xray.ObservabilityNoData
+		}
+	}
+	if res.State != xray.ObservabilityError && view.State == xray.ObservabilityNoData {
+		view.ColdStart = true
+	}
+
+	// Fallback diagnostics are derived from the running balancer and fresh
+	// observations. Stale observations never justify a new fallback claim, and
+	// unreadable settings suppress the claim entirely.
+	active := false
+	basis := "no_alive_outbound"
+	switch sel.Strategy {
+	case "leastPing", "leastLoad":
+		if view.ColdStart {
+			active = true
+			basis = "cold_start"
+		} else if res.State == xray.ObservabilityOK && view.State == xray.ObservabilityOK &&
+			stats.freshAlive == 0 && stats.staleAlive == 0 {
+			active = true
+		}
+	case "random", "roundRobin":
+		if res.State == xray.ObservabilityOK && view.State == xray.ObservabilityOK &&
+			stats.freshAlive == 0 && stats.staleAlive == 0 && stats.missing == 0 {
+			active = true
+		}
+	}
+	if active {
+		if _, err := e.loadSettings(); err == nil {
+			mode := ""
+			switch sel.FallbackTag {
+			case xray.DirectTag:
+				mode = "direct"
+			case xray.BlackholeTag:
+				mode = "block"
+			}
+			if mode != "" {
+				view.Fallback = &Fallback{Active: true, Mode: mode, Source: "derived", Basis: basis}
+			}
+		}
 	}
 	return view
+}
+
+// loadRunningSelection reads the balancer selector, strategy and fallback tag
+// of the running configuration. A missing or unreadable configuration is
+// reported as unavailable, never guessed from saved settings.
+func (e *Engine) loadRunningSelection() (runningSelection, bool) {
+	body, err := e.store.Read(ConfigFile)
+	if err != nil {
+		return runningSelection{}, false
+	}
+	var doc xray.Config
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Routing == nil {
+		return runningSelection{}, false
+	}
+	var bal *xray.Balancer
+	for i := range doc.Routing.Balancers {
+		if doc.Routing.Balancers[i].Tag == xray.BalancerTag {
+			bal = &doc.Routing.Balancers[i]
+			break
+		}
+	}
+	if bal == nil && len(doc.Routing.Balancers) > 0 {
+		bal = &doc.Routing.Balancers[0]
+	}
+	if bal == nil {
+		return runningSelection{}, false
+	}
+	sel := runningSelection{Selected: map[string]bool{}, FallbackTag: bal.FallbackTag}
+	if bal.Strategy != nil {
+		sel.Strategy = bal.Strategy.Type
+	}
+	for _, out := range doc.Outbounds {
+		if out.Tag == xray.DirectTag || out.Tag == xray.BlackholeTag {
+			continue
+		}
+		for _, prefix := range bal.Selector {
+			if strings.HasPrefix(out.Tag, prefix) {
+				sel.Selected[out.Tag] = true
+				break
+			}
+		}
+	}
+	return sel, true
 }
 
 // GetStrategy returns the saved strategy and manual override.
@@ -787,14 +939,6 @@ func (e *Engine) clearApplied() {
 	e.obsMu.Lock()
 	e.applied = nil
 	e.obsMu.Unlock()
-}
-
-func (e *Engine) directOnFailure() bool {
-	cfg, err := e.loadSettings()
-	if err != nil {
-		return true
-	}
-	return cfg.DirectOnFail
 }
 
 func (e *Engine) loadSettings() (config.Config, error) {

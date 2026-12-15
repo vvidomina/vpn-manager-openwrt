@@ -39,9 +39,9 @@ const (
 
 	// DefaultObservatoryTimeout is the approved whole-RPC deadline.
 	DefaultObservatoryTimeout = 2 * time.Second
-	// FreshnessTTL bounds the age of an observation: 300 s cycle plus the
-	// approved 2 s grace.
-	FreshnessTTL = 302 * time.Second
+	// FreshnessTTL bounds the age of an observation: 300 s probe interval +
+	// 2 x 5 s maximum probe time + 2 s grace = 312 s (analysis/18 section 7.3).
+	FreshnessTTL = 312 * time.Second
 )
 
 // OutboundStatus is one observed outbound. It is an observation, not stored

@@ -216,6 +216,7 @@ process_state_check() {
 		[ "${VPNM_TEST_ACTIVE:-0}" = "1" ] && fail 5 "тестовый активный процесс"
 		[ "${VPNM_TEST_ORPHAN:-0}" = "1" ] && fail 5 "тестовый осиротевший Xray"
 		[ "${VPNM_TEST_LOCK_HELD:-0}" = "1" ] && fail 5 "тестовая занятая блокировка"
+		pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
 		return 0
 	fi
 	if pidof vpnmand >/dev/null 2>&1; then
@@ -225,18 +226,40 @@ process_state_check() {
 		fail 5 "обнаружен Xray с неизвестным владельцем; требуется вмешательство"
 	fi
 	lock_is_free || fail 5 "блокировка Xray удерживается"
+	pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
+}
+
+# The PID file is diagnostics only, not proof of ownership. It must never name
+# a live or ambiguous process during removal/install checks: invalid syntax,
+# symlink, directory, leading zero or a live /proc entry all refuse. A stale PID
+# file naming a dead process is harmless and does not by itself block removal.
+pidfile_state_check() {
+	local pidfile pid
+	pidfile="$(p /var/run/vpn-manager/xray.pid)"
+	if [ -L "$pidfile" ] || { [ -e "$pidfile" ] && [ ! -f "$pidfile" ]; }; then
+		return 1
+	fi
+	[ -e "$pidfile" ] || return 0
+	[ -d /proc ] || return 1
+	pid=$(cat "$pidfile" 2>/dev/null) || return 1
+	case "$pid" in
+		''|0*|*[!0-9]*) return 1 ;;
+	esac
+	[ ! -d "/proc/$pid" ]
 }
 
 orphan_state_check() {
 	if is_test_root; then
 		[ "${VPNM_TEST_ORPHAN:-0}" = "1" ] && fail 5 "тестовый осиротевший Xray"
 		[ "${VPNM_TEST_LOCK_HELD:-0}" = "1" ] && fail 5 "тестовая занятая блокировка"
+		pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
 		return 0
 	fi
 	if pidof xray >/dev/null 2>&1; then
 		fail 5 "обнаружен Xray с неизвестным владельцем; требуется вмешательство"
 	fi
 	lock_is_free || fail 5 "блокировка Xray удерживается"
+	pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
 }
 
 stop_test_service() {
@@ -273,6 +296,7 @@ testbuild_target_for() {
 		usr/sbin/vpnmand) printf '%s' /usr/sbin/vpnmand ;;
 		usr/libexec/vpnmanager/vpmtestctl) printf '%s' /usr/libexec/vpnmanager/vpmtestctl ;;
 		etc/init.d/vpnmanager) printf '%s' /etc/init.d/vpnmanager ;;
+		etc/logrotate.d/vpnmanager) printf '%s' /etc/logrotate.d/vpnmanager ;;
 		usr/share/vpnmanager/defaults/settings.json) printf '%s' /usr/share/vpnmanager/defaults/settings.json ;;
 		lib/upgrade/keep.d/vpnmanager) printf '%s' /lib/upgrade/keep.d/vpnmanager ;;
 		usr/share/rpcd/acl.d/luci-app-vpnmanager.json) printf '%s' /usr/share/rpcd/acl.d/luci-app-vpnmanager.json ;;
@@ -286,14 +310,15 @@ testbuild_target_for() {
 }
 
 # Все source разрешённой раскладки, по одному в строке. Каталоги Test Build
-# обязаны быть предками одного из них, поэтому пустой необязательный каталог
-# (usr/bin без XRAY_BIN) остаётся допустимым, а посторонний — нет.
+# обязаны быть предками одного из них, поэтому посторонний каталог недопустим.
+# usr/bin/xray обязателен в производственной сборке с Task 140 (M-07).
 testbuild_sources() {
 	cat <<'EOF'
 usr/bin/xray
 usr/sbin/vpnmand
 usr/libexec/vpnmanager/vpmtestctl
 etc/init.d/vpnmanager
+etc/logrotate.d/vpnmanager
 usr/share/vpnmanager/defaults/settings.json
 lib/upgrade/keep.d/vpnmanager
 usr/share/rpcd/acl.d/luci-app-vpnmanager.json

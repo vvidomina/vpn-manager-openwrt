@@ -243,16 +243,32 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
 	}
 
+	// Persistent intent is authoritative for starting Xray at daemon startup.
+	// The intent reader also refuses to report enabled when the Profile
+	// Manager or persistent storage is not initialized, so Xray can never be
+	// started without the preflight state required by the lifecycle model.
+	xrayIntent := func() (bool, error) {
+		if persistent == nil || profileMgr == nil {
+			return false, fmt.Errorf("profile manager is not initialized")
+		}
+		loaded, found, err := config.Load(persistent.Store, config.SettingsFileName)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, fmt.Errorf("settings.json is missing")
+		}
+		return loaded.Intent == config.IntentEnabled, nil
+	}
 	components := []core.Component{
 		policy.NewStub(),
 		devices.NewStub(),
 		subComponent,
-		txn.NewStub(),
-		xray.NewComponent(xrayMgr),
 	}
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
+	components = append(components, txn.NewStub(), xray.NewComponentWithIntent(xrayMgr, xrayIntent))
 	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)

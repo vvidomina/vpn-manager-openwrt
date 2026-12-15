@@ -29,6 +29,7 @@ ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnman
 
 go build -o "$HELPER" ./cmd/vpmtestctl
 mkdir -p "$R" "$SRC/root/usr/sbin" "$SRC/root/usr/libexec/vpnmanager" "$SRC/root/etc/init.d" \
+	"$SRC/root/etc/logrotate.d" \
 	"$SRC/root/usr/share/vpnmanager/defaults" "$SRC/root/lib/upgrade/keep.d" \
 	"$SRC/root/usr/share/rpcd/acl.d" "$SRC/root/usr/share/luci/menu.d" \
 	"$SRC/root/www/luci-static/resources/view/vpnmanager"
@@ -36,6 +37,7 @@ printf '#!/bin/sh\nexit 0\n' > "$SRC/root/usr/sbin/vpnmand"
 cp files/init.d/vpnmanager "$SRC/root/etc/init.d/vpnmanager"
 cp files/usr/share/vpnmanager/defaults/settings.json "$SRC/root/usr/share/vpnmanager/defaults/settings.json"
 cp files/lib/upgrade/keep.d/vpnmanager "$SRC/root/lib/upgrade/keep.d/vpnmanager"
+cp files/etc/logrotate.d/vpnmanager "$SRC/root/etc/logrotate.d/vpnmanager"
 cp luci/acl.d/luci-app-vpnmanager.json "$SRC/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$SRC/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
 for luci_view in overview profiles subscriptions server; do
@@ -45,7 +47,7 @@ done
 cp "$HELPER" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 chmod 0755 "$SRC/root/usr/sbin/vpnmand" "$SRC/root/etc/init.d/vpnmanager" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 : > "$SRC/install-manifest.txt"
-for p in usr/sbin/vpnmand etc/init.d/vpnmanager usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl \
+for p in usr/sbin/vpnmand etc/init.d/vpnmanager etc/logrotate.d/vpnmanager usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl \
 	usr/share/rpcd/acl.d/luci-app-vpnmanager.json usr/share/luci/menu.d/luci-app-vpnmanager.json \
 	www/luci-static/resources/view/vpnmanager/overview.js www/luci-static/resources/view/vpnmanager/profiles.js \
 	www/luci-static/resources/view/vpnmanager/subscriptions.js www/luci-static/resources/view/vpnmanager/server.js; do
@@ -746,6 +748,26 @@ assert_absent /etc/vpnmanager-test/manifest.json "inventory: manifest removed la
 expect "inventory: --all without a manifest refuses" 6 run_remove --all --confirm-delete-data
 rm -rf "$R/etc/vpnmanager"
 assert_roots_absent "after inventory regression"
+
+# M-11: test-remove shares the package removal PID-state safety check. An
+# invalid or live PID file refuses with code 5 and keeps payload; a stale PID
+# file naming a dead process does not block normal removal.
+install_ok "PID state setup"
+mkdir -p "$R/var/run/vpn-manager"
+printf 'not-a-pid\n' > "$R/var/run/vpn-manager/xray.pid"
+expect "remove refuses invalid PID file" 5 run_remove
+assert_present /usr/sbin/vpnmand "invalid PID refusal keeps payload"
+assert_present /etc/vpnmanager-test/manifest.json "invalid PID refusal keeps manifest"
+printf '%s\n' "$$" > "$R/var/run/vpn-manager/xray.pid"
+expect "remove refuses PID file naming a live process" 5 run_remove
+assert_present /usr/sbin/vpnmand "live PID refusal keeps payload"
+dead_pid=999999
+while [ -d "/proc/$dead_pid" ]; do dead_pid=$((dead_pid + 1)); done
+printf '%s\n' "$dead_pid" > "$R/var/run/vpn-manager/xray.pid"
+expect "remove accepts stale dead PID file" 0 run_remove
+assert_absent /usr/sbin/vpnmand "ordinary removal after stale PID check"
+rm -rf "$R/var/run/vpn-manager"
+assert_roots_absent "after PID state regression"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

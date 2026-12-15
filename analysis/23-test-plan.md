@@ -443,7 +443,7 @@ Numbering continues the existing sequence; scenarios from previous editions rela
 
 Numbering continues §9. Each scenario includes preconditions, actions, expected result, diagnostic signs and status. **None was executed**; W windows were not started.
 
-**Unified status format (clarified after U9-H3 review).** For all scenarios 101–152 one record is used: `**not executed** [Т]`. The first part states that the scenario was not run; `[Т]` denotes a technical-check requirement, not a successful test. Statuses `PASS` and equivalents are not used for any scenario. Scenarios 109–118 added from independent U9-H review (U9-H1); scenarios 119–130 from OQ-14 (variant B) and OQ-15 (variant A), report No. 37; scenarios 131–136 from review No. 38 (U9-H2, report No. 39); scenarios 137–141 from independent U9-H2 review (U9-H3, report No. 41); scenarios 142–152 from four owner decisions (gRPC deadline 2 s, `grace` 2 s, `respawn 3600 5 5`, singleton via `flock`) and task No. 46 (report No. 43).
+**Unified status format (clarified after U9-H3 review).** For all scenarios 101–154 one record is used: `**not executed** [Т]`. The first part states that the scenario was not run; `[Т]` denotes a technical-check requirement, not a successful test. Statuses `PASS` and equivalents are not used for any scenario. Scenarios 109–118 added from independent U9-H review (U9-H1); scenarios 119–130 from OQ-14 (variant B) and OQ-15 (variant A), report No. 37; scenarios 131–136 from review No. 38 (U9-H2, report No. 39); scenarios 137–141 from independent U9-H2 review (U9-H3, report No. 41); scenarios 142–152 from four owner decisions (gRPC deadline 2 s, `grace` 2 s, `respawn 3600 5 5`, singleton via `flock`) and task No. 46 (report No. 43).
 
 #### 101. Rule did not match with `direct_on_failure=false`
 
@@ -953,29 +953,29 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Status | **not executed** [Т] |
 | Related | REQ-090; No. 20 §7.2 |
 
-#### 144. Repeated fast procd failures and respawn termination
+#### 144. Unexpected Xray exit while `vpnmand` remains alive (D-16)
 
 | Field | Value |
 |---|---|
-| Preconditions | procd config with `respawn 3600 5 5`; Xray crashes repeatedly; controlled environment |
-| Actions | crash Xray 6 times rapidly; check procd respawn count; verify that respawn stops after 5 attempts in 3600 s; check that state reflects failure |
-| Expected result | procd respawns up to 5 times in 3600 s, then stops; state shows failure; no infinite loop |
-| Success signs | respawn count ≤5 per 3600 s; state shows failure |
-| Failure signs | infinite respawn; no limit; crash loop; state remains active |
+| Preconditions | `vpnmand` is managed by `procd`; Xray is its child managed by ProcessManager; `intent=enabled`; running Xray child; controlled environment |
+| Actions | terminate or kill only the Xray child (not `vpnmand`); observe the ProcessManager exit callback, `vpnmanager.status`, runtime files and logs; wait beyond the startup/respawn window; attempt recovery only by the approved explicit stop/enable lifecycle |
+| Expected result | `vpnmand` stays alive; ProcessManager detects the exit; state reports `DEGRADED/ENGINE_DOWN`; `status.process.running=false`; no automatic Xray restart occurs (procd does not manage Xray); no false `RUNNING` state; the owned lock and runtime configuration are released; explicit recovery is required |
+| Success signs | same `vpnmand` PID; degraded state; no new Xray PID after waiting; no lock held by an old child; explicit enable starts again |
+| Failure signs | automatic Xray restart; `vpnmand` exits or procd is used to restart Xray; false `RUNNING`; stale lock or orphan left without a state |
 | Status | **not executed** [Т] |
-| Related | REQ-169; No. 52 §7 |
+| Related | D-16; REQ-169; No. 52 §7–§8; No. 20 §8.3 |
 
-#### 145. Respawn counter reset after at least 3600 seconds of operation
+#### 145. `vpnmand` crash while Xray remains alive (lock inheritance and orphan refusal)
 
 | Field | Value |
 |---|---|
-| Preconditions | procd config with `respawn 3600 5 5`; Xray running stably for ≥3600 s; then crashes |
-| Actions | let Xray run ≥3600 s; crash it; check that the respawn counter resets; verify that respawn is available again |
-| Expected result | after ≥3600 s of stable operation the respawn counter resets; Xray can be respawned again |
-| Success signs | counter reset; respawn works after the stable period |
-| Failure signs | counter not reset; no respawn after the stable period; counter stuck |
+| Preconditions | `vpnmand` runs under `procd` with `respawn 3600 5 5`; owned Xray child is running and holds the singleton lock through its inherited descriptor; `intent=enabled` |
+| Actions | kill -9 only `vpnmand`; verify that the Xray child survives and still holds the lock; observe procd respawn and the new daemon startup; check lock/PID/foreign-process probes and `vpnmanager.status`; verify that no competing Xray starts and that the orphan is neither adopted nor killed; perform only the approved explicit recovery |
+| Expected result | Xray keeps the inherited lock while it lives; procd respawns `vpnmand`; the new ProcessManager detects the held lock/foreign Xray and refuses to start a second Xray; state becomes diagnostic `DEGRADED` with ownership refusal; PID/lock/runtime state is not deleted or overwritten; recovery requires explicit owner action; no duplicate process |
+| Success signs | old Xray PID alive with lock held; new `vpnmand` PID; no second Xray; degraded refusal names lock/orphan; stale PID file not used as proof; cleanup only after explicit action |
+| Failure signs | second Xray starts; old Xray adopted or killed; lock or PID file deleted to make startup pass; false `RUNNING` or `ACTIVE`; unsafe automatic cleanup |
 | Status | **not executed** [Т] |
-| Related | REQ-169; No. 52 §7 |
+| Related | D-16; REQ-169; No. 52 §7–§8; No. 71 §4.7; No. 20 §8.4 |
 
 #### 146. Two concurrent launcher starts
 
@@ -1060,6 +1060,30 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Failure signs | second launch path; world-writable directory; lock file deleted and recreated while a process is alive |
 | Status | **not executed** [Т] |
 | Related | REQ-172; No. 20 §8.1; No. 10 §13; scenario 146 |
+
+#### 153. Repeated fast `vpnmand` failures and procd respawn termination
+
+| Field | Value |
+|---|---|
+| Preconditions | procd config with `respawn 3600 5 5`; `procd` manages only `vpnmand`; controlled environment with no Xray orphan left between crashes (for example `intent=disabled` or no Xray configuration) |
+| Actions | crash `vpnmand` 6 times rapidly; check procd respawn count; verify that respawn stops after 5 attempts in 3600 s; check that state is unavailable and no Xray is left |
+| Expected result | procd respawns `vpnmand` up to 5 times in 3600 s, then stops; no infinite loop; no Xray process is created by procd; after respawn limit the service is down and observable |
+| Success signs | respawn count ≤5 per 3600 s; procd stops respawning; no Xray process; no false active state |
+| Failure signs | infinite respawn; procd configured to start Xray; crash loop with active state; orphan Xray ignored |
+| Status | **not executed** [Т] |
+| Related | REQ-169; No. 52 §7; No. 71 §8 |
+
+#### 154. procd respawn counter reset after at least 3600 seconds of `vpnmand` operation
+
+| Field | Value |
+|---|---|
+| Preconditions | procd config with `respawn 3600 5 5`; `vpnmand` running stably for ≥3600 s; no Xray orphan created by the test |
+| Actions | let `vpnmand` run ≥3600 s; crash only `vpnmand`; check that the procd respawn counter resets; verify that `vpnmand` respawns again |
+| Expected result | after ≥3600 s of stable `vpnmand` operation the respawn counter resets; `vpnmand` can be respawned again; Xray lifecycle is not controlled by procd |
+| Success signs | counter reset; `vpnmand` respawns after the stable period; no Xray duplicate |
+| Failure signs | counter not reset; no respawn after the stable period; counter stuck; Xray started twice |
+| Status | **not executed** [Т] |
+| Related | REQ-169; No. 52 §7; No. 71 §8 |
 
 ---
 

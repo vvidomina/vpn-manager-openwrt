@@ -2,8 +2,10 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"strings"
+	"math"
+	"strconv"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
@@ -105,7 +107,10 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if err != nil {
 			return nil, err
 		}
-		rev := int(intArg(args, "expected_revision"))
+		rev, err := optionalRevision(args)
+		if err != nil {
+			return nil, err
+		}
 		saved, err := s.profiles.SaveProfile(ctx, p, rev)
 		if err != nil {
 			return nil, err
@@ -231,71 +236,190 @@ func stringSlice(items []string) []any {
 	return out
 }
 
+func profileValidationErr(format string, args ...any) error {
+	return vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.save",
+		fmt.Sprintf(format, args...))
+}
+
+// strictInt accepts only integral numeric values. Strings, booleans and
+// fractional numbers are rejected instead of being silently truncated.
+func strictInt(raw any) (int, bool) {
+	switch v := raw.(type) {
+	case int:
+		return v, true
+	case int64:
+		return int(v), true
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v ||
+			v < float64(math.MinInt) || v > float64(math.MaxInt) {
+			return 0, false
+		}
+		return int(v), true
+	case json.Number:
+		n, err := strconv.ParseInt(v.String(), 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return int(n), true
+	default:
+		return 0, false
+	}
+}
+
+func optionalRevision(args map[string]any) (int, error) {
+	raw, ok := args["expected_revision"]
+	if !ok {
+		return 0, nil
+	}
+	n, ok := strictInt(raw)
+	if !ok || n < 0 {
+		return 0, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save",
+			"expected_revision must be a non-negative integer")
+	}
+	return n, nil
+}
+
+// parseProfile rejects missing, wrongly typed and invalid fields instead of
+// substituting zero values. Defaults remain only where the API contract
+// defines them: id is optional on create and profile normalization fills
+// nothing that the caller omitted.
 func parseProfile(raw any) (profiles.Profile, error) {
 	obj, ok := raw.(map[string]any)
 	if !ok || obj == nil {
 		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save",
 			"profile is required")
 	}
-	p := profiles.Profile{
-		ID:             strArg(obj, "id"),
-		Name:           strArg(obj, "name"),
-		DomainStrategy: strArg(obj, "domain_strategy"),
-	}
-	if v, ok := obj["global_proxy"].(bool); ok {
-		p.GlobalProxy = v
-	}
-	if order, ok := obj["route_order"].([]any); ok {
-		for _, item := range order {
-			if category, ok := item.(string); ok {
-				p.RouteOrder = append(p.RouteOrder, category)
-			}
+	p := profiles.Profile{}
+	if rawID, exists := obj["id"]; exists {
+		id, ok := rawID.(string)
+		if !ok {
+			return profiles.Profile{}, profileValidationErr("profile field \"id\" must be a string")
 		}
+		p.ID = id
 	}
-	if lists, ok := obj["lists"].(map[string]any); ok {
-		var err error
-		if p.Lists.Direct, err = parseRules(lists["direct"]); err != nil {
-			return profiles.Profile{}, err
+	name, err := requiredString(obj, "name")
+	if err != nil {
+		return profiles.Profile{}, err
+	}
+	p.Name = name
+	domainStrategy, err := requiredString(obj, "domain_strategy")
+	if err != nil {
+		return profiles.Profile{}, err
+	}
+	p.DomainStrategy = domainStrategy
+	globalProxy, err := requiredBool(obj, "global_proxy")
+	if err != nil {
+		return profiles.Profile{}, err
+	}
+	p.GlobalProxy = globalProxy
+	orderRaw, exists := obj["route_order"]
+	if !exists {
+		return profiles.Profile{}, profileValidationErr("profile field \"route_order\" is required")
+	}
+	order, ok := orderRaw.([]any)
+	if !ok {
+		return profiles.Profile{}, profileValidationErr("profile field \"route_order\" must be an array")
+	}
+	p.RouteOrder = make([]string, 0, len(order))
+	for i, item := range order {
+		category, ok := item.(string)
+		if !ok {
+			return profiles.Profile{}, profileValidationErr("profile field \"route_order\" element %d must be a string", i)
 		}
-		if p.Lists.Proxy, err = parseRules(lists["proxy"]); err != nil {
-			return profiles.Profile{}, err
-		}
+		p.RouteOrder = append(p.RouteOrder, category)
+	}
+	listsRaw, exists := obj["lists"]
+	if !exists {
+		return profiles.Profile{}, profileValidationErr("profile field \"lists\" is required")
+	}
+	lists, ok := listsRaw.(map[string]any)
+	if !ok || lists == nil {
+		return profiles.Profile{}, profileValidationErr("profile field \"lists\" must be an object")
+	}
+	directRaw, exists := lists["direct"]
+	if !exists {
+		return profiles.Profile{}, profileValidationErr("profile field \"lists.direct\" is required")
+	}
+	proxyRaw, exists := lists["proxy"]
+	if !exists {
+		return profiles.Profile{}, profileValidationErr("profile field \"lists.proxy\" is required")
+	}
+	if p.Lists.Direct, err = parseRules(directRaw); err != nil {
+		return profiles.Profile{}, err
+	}
+	if p.Lists.Proxy, err = parseRules(proxyRaw); err != nil {
+		return profiles.Profile{}, err
+	}
+	if err := p.Validate(); err != nil {
+		return profiles.Profile{}, err
 	}
 	return p, nil
 }
 
+func requiredString(obj map[string]any, key string) (string, error) {
+	raw, exists := obj[key]
+	if !exists {
+		return "", profileValidationErr("profile field %q is required", key)
+	}
+	value, ok := raw.(string)
+	if !ok {
+		return "", profileValidationErr("profile field %q must be a string", key)
+	}
+	return value, nil
+}
+
+func requiredBool(obj map[string]any, key string) (bool, error) {
+	raw, exists := obj[key]
+	if !exists {
+		return false, profileValidationErr("profile field %q is required", key)
+	}
+	value, ok := raw.(bool)
+	if !ok {
+		return false, profileValidationErr("profile field %q must be a boolean", key)
+	}
+	return value, nil
+}
+
 func parseRules(raw any) ([]profiles.Rule, error) {
 	if raw == nil {
-		return []profiles.Rule{}, nil
+		return nil, profileValidationErr("profile rule list is required")
 	}
 	arr, ok := raw.([]any)
 	if !ok {
-		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save",
-			"profile rule list must be an array")
+		return nil, profileValidationErr("profile rule list must be an array")
 	}
 	out := make([]profiles.Rule, 0, len(arr))
-	for _, item := range arr {
+	for i, item := range arr {
 		obj, ok := item.(map[string]any)
-		if !ok {
-			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save",
-				"profile rule must be an object")
+		if !ok || obj == nil {
+			return nil, profileValidationErr("profile rule %d must be an object", i)
 		}
-		r := profiles.Rule{
-			Type:  strArg(obj, "type"),
-			Value: strArg(obj, "value"),
-			Port:  int(intArg(obj, "port")),
+		ruleType, err := requiredString(obj, "type")
+		if err != nil {
+			return nil, profileValidationErr("profile rule %d field \"type\" is required and must be a string", i)
+		}
+		if ruleType == "" {
+			return nil, profileValidationErr("profile rule %d field \"type\" must not be empty", i)
+		}
+		value, err := requiredString(obj, "value")
+		if err != nil {
+			return nil, profileValidationErr("profile rule %d field \"value\" is required and must be a string", i)
+		}
+		r := profiles.Rule{Type: ruleType, Value: value}
+		if ruleType == profiles.RulePort {
+			portRaw, exists := obj["port"]
+			if !exists {
+				return nil, profileValidationErr("profile rule %d port is required for port rules", i)
+			}
+			port, ok := strictInt(portRaw)
+			if !ok {
+				return nil, profileValidationErr("profile rule %d field \"port\" must be an integer", i)
+			}
+			r.Port = port
+		} else if _, exists := obj["port"]; exists {
+			return nil, profileValidationErr("profile rule %d field \"port\" is only valid for port rules", i)
 		}
 		out = append(out, r)
 	}
 	return out, nil
 }
-
-// validateProfileError keeps the error text free of the profile content.
-func validateProfileError(err error) error {
-	if vmerrors.CodeOf(err) == "" {
-		return vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.save", fmt.Sprintf("%v", err))
-	}
-	return err
-}
-
-var _ = strings.TrimSpace

@@ -147,9 +147,8 @@ func (c *Core) Start(ctx context.Context) error {
 	c.started = nil
 	comps := append([]Component(nil), c.components...)
 	cfgState, cfgErr := c.cfgState, c.cfgErr
-	c.mu.Unlock()
-
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
+	c.mu.Unlock()
 
 	if cfgState == state.ConfigInvalid {
 		if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
@@ -211,7 +210,11 @@ func (c *Core) Start(ctx context.Context) error {
 	c.mu.Lock()
 	c.ready = true
 	c.mu.Unlock()
-	c.log.Info("ядро готово", "components", len(comps), "intent", string(c.cfg.Intent), "config", string(cfgState))
+	intentText := string(config.IntentDisabled)
+	if intentEnabled {
+		intentText = string(config.IntentEnabled)
+	}
+	c.log.Info("ядро готово", "components", len(comps), "intent", intentText, "config", string(cfgState))
 	return nil
 }
 
@@ -266,7 +269,7 @@ func (c *Core) Stop(ctx context.Context) error {
 	if err != nil {
 		// Ошибка или паника при остановке — деградация, а не «чистое» состояние.
 		c.publishDegraded("DEGRADED: остановка компонентов завершилась с ошибкой: "+err.Error(),
-			c.cfg.Intent == config.IntentEnabled)
+			c.intentEnabled())
 		return err
 	}
 	if setErr := c.state.Set(state.Snapshot{
@@ -319,12 +322,25 @@ func (c *Core) Degrade(reason string) error {
 	if reason == "" {
 		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.degrade", "empty reason")
 	}
-	cfgState, cfgErr := c.ConfigStatus()
+	cfgState, cfgErr, intentEnabled := c.configSnapshot()
 	if cfgState == state.ConfigInvalid {
 		return nil
 	}
-	return c.state.Set(state.Degraded(cfgState, cfgErr, reason,
-		c.cfg.Intent == config.IntentEnabled, c.now()))
+	return c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now()))
+}
+
+// configSnapshot reads the shared configuration fields under one lock so a
+// concurrent SetIntent cannot race with status publication.
+func (c *Core) configSnapshot() (state.ConfigState, string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cfgState, c.cfgErr, c.cfg.Intent == config.IntentEnabled
+}
+
+func (c *Core) intentEnabled() bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.cfg.Intent == config.IntentEnabled
 }
 
 // publishDegraded публикует состояние деградации, сохраняя ось конфигурации.

@@ -113,6 +113,37 @@ func TestSaveValidationRevisionAndRestrictedProtection(t *testing.T) {
 	}
 }
 
+func TestDefaultProfileCannotBeRemoved(t *testing.T) {
+	m, _ := newManager(t)
+	ctx := context.Background()
+	if err := m.Start(ctx); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if err := m.Assign(ctx, "srv_1", "prf_default"); err != nil {
+		t.Fatalf("assign default: %v", err)
+	}
+	err := m.Remove(ctx, "prf_default")
+	if !vmerrors.Is(err, vmerrors.CodeForbidden) {
+		t.Fatalf("remove default = %v, want VM_ERR_FORBIDDEN", err)
+	}
+	p, err := m.Get(ctx, "prf_default")
+	if err != nil || p.Name != "Default" || !p.Builtin {
+		t.Fatalf("default profile after refused removal = %+v, %v", p, err)
+	}
+	assignments, err := m.Assignments(ctx)
+	if err != nil || len(assignments) != 1 || assignments[0].ProfileID != "prf_default" {
+		t.Fatalf("assignments after refused removal = %+v, %v", assignments, err)
+	}
+	// Default remains editable: protection is against deletion only.
+	p.Lists.Direct = []Rule{{Type: RuleDomain, Value: "local.example"}}
+	if _, err := m.Save(ctx, p, p.Revision); err != nil {
+		t.Fatalf("edit default: %v", err)
+	}
+	if err := m.Remove(ctx, "prf_default"); !vmerrors.Is(err, vmerrors.CodeForbidden) {
+		t.Fatalf("remove edited default = %v, want VM_ERR_FORBIDDEN", err)
+	}
+}
+
 func TestCompileIsDeterministicAndHonorsRouteOrder(t *testing.T) {
 	p := Profile{
 		ID:             "prf_x",

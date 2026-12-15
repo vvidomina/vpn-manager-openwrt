@@ -1,0 +1,15 @@
+# VPN Manager log rotation (REQ-137, O-2). Fixed 1 MB threshold per file;
+# daily + minsize (not size), one compressed archive, copytruncate keeps the
+# active file inode and does not restart Xray. The global logrotate.conf is not
+# modified.
+/var/log/vpnmanager/vpnmanager.log
+/var/log/vpnmanager/xray/access.log
+/var/log/vpnmanager/xray/error.log {
+	daily
+	minsize 1M
+	rotate 1
+	compress
+	copytruncate
+	missingok
+	notifempty
+}

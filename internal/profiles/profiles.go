@@ -66,7 +66,7 @@ func (m *Manager) ensureDefaultsLocked() error {
 		items = append(items, RestrictedProfile())
 		changed = true
 	}
-	if !have["prf_default"] {
+	if !have[defaultID] {
 		items = append(items, DefaultProfile())
 		changed = true
 	}
@@ -204,6 +204,10 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
 			"the restricted profile cannot be removed")
 	}
+	if id == defaultID {
+		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
+			"the default profile cannot be removed")
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -224,6 +228,10 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 	if items[idx].Restricted {
 		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
 			"the restricted profile cannot be removed")
+	}
+	if items[idx].Builtin {
+		return vmerrors.New(vmerrors.CodeForbidden, "profiles.remove",
+			"built-in profiles cannot be removed")
 	}
 	// Order is part of the safety contract. assignments.json is published
 	// first: if the second write fails, assignments no longer reference the

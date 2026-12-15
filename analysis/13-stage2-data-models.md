@@ -204,6 +204,10 @@ The fields are additive and old records load with their zero values, so **no sch
 
 A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP mode is not set in a profile — UDP is determined by the L2 level (allowlist) of the model in №18.
 
+**Corrective note (Task 140).** The profile RPC parser requires every documented field (`name`, `domain_strategy`, `global_proxy`, `route_order`, `lists.direct`, `lists.proxy`; each rule requires `type` and `value`; `port` is required only for a port rule) and validates the result through `Profile.Validate`; missing/wrongly typed fields or invalid enums/lists return `VM_ERR_VALIDATION` and never partly write `profiles.json`. `id` remains optional on create and only a wrong-typed `id` is rejected. Built-in profiles (`prf_default`, `prf_restricted`) cannot be removed by `Remove` (`VM_ERR_FORBIDDEN`); Default remains editable, `prf_restricted` remains read-only.
+
+**Open semantic question M-10 (no product change made).** The normative model lists rule types `domain` and `suffix` without distinguishing their matching semantics. The current compiler maps both to Xray's `domain:` prefix after validation. Task 140 did not guess a new distinction: an owner decision is required to state whether `domain` and `suffix` are aliases, or which Xray domain matcher each must map to (for example `full:` or `domain:`). Until that decision, saved behavior is unchanged and this ambiguity is recorded in `analysis/140-phase4-corrective-implementation-report.md`.
+
 ### 4.4 `devices.json` (U9)
 
 ```json
@@ -349,6 +353,8 @@ On overflow — a refusal with a clear error, without silently deleting user dat
 1. `daily` + `minsize` means: rotation no more than once a day and only if the file exceeded the threshold. The `daily` + `size` combination is forbidden: `size` overrides the time interval.
 2. `copytruncate` copies the file and then truncates it. Between the copy and the truncation there is a short window in which some new records may be lost. Zero loss is not promised.
 3. The copy and compression need temporary space; if space runs out, rotation fails with an error and the source log stays intact.
+
+**Corrective implementation note (Task 140).** The package ships `/etc/logrotate.d/vpnmanager` (0644) with one stanza for the three files, `daily`, `minsize 1M`, `compress`, `rotate 1`, `copytruncate`, `missingok`, `notifempty`, and declares the `logrotate` package dependency. No project daemon, timer or custom rotation path is added. OpenWrt's `logrotate` package installs the tool and configuration but no crond entry; the actual daily invocation via standard `crond`, flash/RAM measurement and on-target rotation remain W-15 and are not claimed as verified here.
 
 **Where masking applies.** The artifacts differ and do not share a single rule:
 

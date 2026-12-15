@@ -117,6 +117,48 @@ OUT="$OUT_ABS"
 
 command -v "$GO" >/dev/null 2>&1 || { echo "go не найден" >&2; exit 3; }
 command -v sha256sum >/dev/null 2>&1 || { echo "sha256sum не найден" >&2; exit 3; }
+command -v od >/dev/null 2>&1 || { echo "od не найден" >&2; exit 3; }
+
+# Xray is a mandatory package artifact, pinned to Xray v26.11.9 commit
+# 676eaf66f8f05d4d558ee7a74b4736623d3feeb9. Validate the supplied binary before
+# the output directory is deleted: unset, missing, non-executable, non-ELF,
+# wrong-architecture and non-pinned (including host-test stub) binaries are hard
+# failures. No host-side stub can enter the production package path.
+XRAY_TARGET=""
+XRAY_MACHINE=""
+case "$GOOS_VALUE:$GOARCH_VALUE" in
+	linux:arm64) XRAY_TARGET=openwrt-arm64; XRAY_MACHINE=b700 ;;
+	linux:amd64) XRAY_TARGET=wsl2-amd64; XRAY_MACHINE=3e00 ;;
+	*) echo "unsupported target for pinned Xray binary: $GOOS_VALUE/$GOARCH_VALUE" >&2; exit 3 ;;
+esac
+[ -n "${XRAY_BIN:-}" ] || { echo "XRAY_BIN is required: the pinned Xray v26.11.9 binary is a mandatory package artifact" >&2; exit 3; }
+[ -f "$XRAY_BIN" ] || { echo "XRAY_BIN is not a regular file: $XRAY_BIN" >&2; exit 3; }
+[ -r "$XRAY_BIN" ] || { echo "XRAY_BIN is not readable: $XRAY_BIN" >&2; exit 3; }
+[ -x "$XRAY_BIN" ] || { echo "XRAY_BIN is not executable: $XRAY_BIN" >&2; exit 3; }
+xray_hdr=$(od -An -tx1 -N20 "$XRAY_BIN" | tr -d ' \n')
+case "$xray_hdr" in
+	7f454c460201*) ;;
+	*) echo "XRAY_BIN is not a 64-bit little-endian ELF binary: $XRAY_BIN" >&2; exit 3 ;;
+esac
+xray_etype=$(od -An -tx1 -j16 -N2 "$XRAY_BIN" | tr -d ' \n')
+case "$xray_etype" in
+	0200|0300) ;;
+	*) echo "XRAY_BIN has an unsupported ELF type ($xray_etype): $XRAY_BIN" >&2; exit 3 ;;
+esac
+xray_machine=$(od -An -tx1 -j18 -N2 "$XRAY_BIN" | tr -d ' \n')
+[ "$xray_machine" = "$XRAY_MACHINE" ] || {
+	echo "XRAY_BIN architecture (e_machine=$xray_machine) does not match $GOOS_VALUE/$GOARCH_VALUE (expected $XRAY_MACHINE)" >&2
+	exit 3
+}
+manifest_line=$(grep -n "\"id\": \"$XRAY_TARGET\"" tools/xray/manifest.json 2>/dev/null | head -1 | cut -d: -f1)
+[ -n "$manifest_line" ] || { echo "pinned Xray manifest has no target $XRAY_TARGET" >&2; exit 3; }
+expected_sha=$(sed -n "${manifest_line},$((manifest_line + 20))p" tools/xray/manifest.json | sed -n 's/^[[:space:]]*"sha256": "\([0-9a-f]\{64\}\)".*/\1/p' | head -1)
+[ -n "$expected_sha" ] || { echo "pinned Xray manifest has no sha256 for $XRAY_TARGET" >&2; exit 3; }
+actual_sha=$(sha256sum "$XRAY_BIN" | awk '{print $1}')
+if [ "$actual_sha" != "$expected_sha" ]; then
+	echo "XRAY_BIN sha256 $actual_sha does not match pinned Xray v26.11.9 target $XRAY_TARGET (expected $expected_sha); stubs and unprefixed builds are rejected" >&2
+	exit 3
+fi
 
 # Удаляется ровно проверенный каталог: реальный каталог, не symlink, строго
 # внутри области сборки. Граница перепроверяется непосредственно перед удалением.
@@ -131,6 +173,7 @@ if [ -e "$OUT" ] || [ -L "$OUT" ]; then
 	rm -rf -- "$OUT"
 fi
 mkdir -p -- "$OUT/root/usr/sbin" "$OUT/root/usr/bin" "$OUT/root/usr/libexec/vpnmanager" "$OUT/root/etc/init.d" \
+	"$OUT/root/etc/logrotate.d" \
 	"$OUT/root/usr/share/vpnmanager/defaults" "$OUT/root/lib/upgrade/keep.d" \
 	"$OUT/root/usr/share/rpcd/acl.d" "$OUT/root/usr/share/luci/menu.d" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager"
@@ -143,6 +186,7 @@ CGO_ENABLED=0 GOOS="$GOOS_VALUE" GOARCH="$GOARCH_VALUE" "$GO" build -trimpath -b
 cp files/init.d/vpnmanager "$OUT/root/etc/init.d/vpnmanager"
 cp files/usr/share/vpnmanager/defaults/settings.json "$OUT/root/usr/share/vpnmanager/defaults/settings.json"
 cp files/lib/upgrade/keep.d/vpnmanager "$OUT/root/lib/upgrade/keep.d/vpnmanager"
+cp files/etc/logrotate.d/vpnmanager "$OUT/root/etc/logrotate.d/vpnmanager"
 cp luci/acl.d/luci-app-vpnmanager.json "$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
 # LuCI pages. The menu model resolves each entry to a view file below
@@ -151,14 +195,10 @@ cp luci/htdocs/luci-static/resources/view/vpnmanager/overview.js "$OUT/root/www/
 cp luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js "$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js "$OUT/root/www/luci-static/resources/view/vpnmanager/subscriptions.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/server.js "$OUT/root/www/luci-static/resources/view/vpnmanager/server.js"
-if [ -n "${XRAY_BIN:-}" ]; then
-	[ -f "$XRAY_BIN" ] || { echo "XRAY_BIN не найден" >&2; exit 3; }
-	cp "$XRAY_BIN" "$OUT/root/usr/bin/xray"
-fi
+cp "$XRAY_BIN" "$OUT/root/usr/bin/xray"
 
-chmod 0755 "$OUT/root/usr/sbin/vpnmand" "$OUT/root/usr/libexec/vpnmanager/vpmtestctl" "$OUT/root/etc/init.d/vpnmanager"
-[ -f "$OUT/root/usr/bin/xray" ] && chmod 0755 "$OUT/root/usr/bin/xray"
-chmod 0644 "$OUT/root/usr/share/vpnmanager/defaults/settings.json" "$OUT/root/lib/upgrade/keep.d/vpnmanager" \
+chmod 0755 "$OUT/root/usr/sbin/vpnmand" "$OUT/root/usr/libexec/vpnmanager/vpmtestctl" "$OUT/root/etc/init.d/vpnmanager" "$OUT/root/usr/bin/xray"
+chmod 0644 "$OUT/root/etc/logrotate.d/vpnmanager" "$OUT/root/usr/share/vpnmanager/defaults/settings.json" "$OUT/root/lib/upgrade/keep.d/vpnmanager" \
 	"$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/overview.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js" \
@@ -185,7 +225,7 @@ fi
 
 # Файловая система без unix-прав (например 9p /mnt/c в WSL2) делает chmod no-op:
 # манифест записал бы ложные режимы. Такой layout не является Test Build.
-for check in usr/sbin/vpnmand usr/libexec/vpnmanager/vpmtestctl etc/init.d/vpnmanager; do
+for check in usr/sbin/vpnmand usr/libexec/vpnmanager/vpmtestctl etc/init.d/vpnmanager usr/bin/xray; do
 	mode=$(stat -c '%a' "$OUT/root/$check" 2>/dev/null || stat -f '%Lp' "$OUT/root/$check")
 	[ "$mode" = "755" ] || {
 		echo "cannot record unix permissions for $check (mode $mode): build the Test Build on a Linux filesystem, e.g. OUT=\$TMPDIR/vpm-testbuild/test" >&2
@@ -225,8 +265,6 @@ if [ "$actual" != "$listed" ]; then
 fi
 
 echo "Test Build layout готов: $OUT"
-if [ -f "$OUT/root/usr/bin/xray" ]; then
-	size=$(wc -c < "$OUT/root/usr/bin/xray" | tr -d ' ')
-	sha=$(sha256sum "$OUT/root/usr/bin/xray" | awk '{print $1}')
-	echo "xray: ${size} bytes sha256 ${sha}"
-fi
+size=$(wc -c < "$OUT/root/usr/bin/xray" | tr -d ' ')
+sha=$(sha256sum "$OUT/root/usr/bin/xray" | awk '{print $1}')
+echo "xray: ${size} bytes sha256 ${sha}"

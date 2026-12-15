@@ -1,26 +1,40 @@
 # APK packaging
 
 `packaging/vpnmanager/Makefile` is the OpenWrt package definition for
-`vpnmanager` (release 3). It declares `CONFLICTS:=xray-core`, adds the
-apk-native conflict dependency, installs the Test Build payload and adds the
-install/upgrade/remove hooks.
+`vpnmanager` (release 3). It declares `DEPENDS:=+logrotate`,
+`CONFLICTS:=xray-core`, adds the apk-native conflict dependency, installs the
+Test Build payload and adds the install/upgrade/remove hooks. Task 140 makes
+both the pinned Xray binary and `/etc/logrotate.d/vpnmanager` mandatory package
+artifacts.
 
 ## Payload
 
-The payload is **not committed**. Generate it from the repository and copy it in:
+The payload is **not committed**. Generate it from the repository with the
+pinned arm64 Xray binary and copy it in:
 
 ```sh
-sh tools/build-test.sh
-cp -a build/test/root packaging/vpnmanager/root
+OUT=/tmp/vpm-testbuild/vpm140 \
+XRAY_BIN=/path/to/pinned/openwrt-arm64/xray \
+  sh tools/build-test.sh
+cp -a /tmp/vpm-testbuild/vpm140/root packaging/vpnmanager/root
 # copy packaging/vpnmanager into the SDK package tree and build there
+rm -rf packaging/vpnmanager/root
 ```
+
+`XRAY_BIN` is required. `tools/build-test.sh` rejects an unset, missing,
+unreadable, non-executable, non-64-bit-ELF, wrong-architecture or
+non-pinned binary before it removes the output directory. The openwrt-arm64
+target must match the SHA-256 in `tools/xray/manifest.json`
+(`1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` for Xray
+v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`).
 
 `packaging/vpnmanager/root/` is generated output and must be removed again.
 
 The payload contains:
 
-- `/usr/sbin/vpnmand` and, for the release package, `/usr/bin/xray`;
+- `/usr/sbin/vpnmand` and the mandatory pinned `/usr/bin/xray` (0755);
 - `/etc/init.d/vpnmanager`;
+- `/etc/logrotate.d/vpnmanager` (0644);
 - `/usr/share/vpnmanager/defaults/settings.json`;
 - `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
 - `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
@@ -29,9 +43,20 @@ The payload contains:
 
 `Package/vpnmanager/install` deletes the test helper `vpmtestctl` from the APK
 payload. The package does not ship `/etc/vpnmanager/`, `settings.json`, Xray
-runtime config, logs or locks: they are created by the application. `logrotate`
-is not a dependency because W-15 is still open. The complete inventory, with
-modes, ownership and removal behaviour, is Appendix A.1 of `analysis/71`.
+runtime config, logs or locks: they are created by the application. The package
+declares the `logrotate` dependency and ships the rotation stanza; the actual
+`crond` schedule, install/flash space and peak RAM during rotation remain W-15
+target verification. No project-owned timer or scheduler is added. The complete
+inventory, with modes, ownership and removal behaviour, is Appendix A.1 of
+`analysis/71`.
+
+`Build/Prepare` and `Package/vpnmanager/install` fail closed when `/usr/bin/xray`
+or `/etc/logrotate.d/vpnmanager` is missing or not executable; the Makefile
+also checks the pinned Xray SHA-256 before and after copying the payload.
+`RSTRIP:=:` disables the SDK's default package stripping for this package:
+both binaries are already built with `-ldflags "-s -w"`, and the default
+RSTRIP rewrites static ELF files and would silently change `/usr/bin/xray` away
+from its pinned hash.
 
 There is no ucode controller. The LuCI menu model resolves each `view` entry to
 a JavaScript file; the stage 1 `controller.uc` was removed in Task 114 because
@@ -41,6 +66,9 @@ it added a duplicate top-level menu node.
 
 The generated `post-install` runs `default_postinst` first (enable and start),
 then the package hook. The hook does not create or overwrite user data.
+`vpnmand` checks the persistent `intent` before any Xray start; with
+`intent=disabled` it never launches Xray, even when a saved configuration exists
+or `default_postinst` briefly starts the daemon during an upgrade.
 
 On upgrade the hook reads the autostart state with
 `/etc/init.d/vpnmanager enabled`, which still describes the state before the
@@ -52,7 +80,15 @@ upgrade because `default_postinst` does not change autostart on upgrade:
   left running.
 
 On a fresh installation the hook only warns when the service is not running.
-`prerm` verifies that `vpnmand` stopped and does not delete data.
+
+`prerm` (after `default_prerm`) verifies that `pidof` and `flock` are available,
+that `vpnmand` and `xray` are not running, that
+`/var/run/vpn-manager/xray.lock` is a regular non-symlink file and is not held,
+and that `xray.pid` is a regular non-symlink file with strict decimal content
+that does not name a live `/proc/<pid>` process. A live, foreign, orphaned or
+ambiguous state — including an invalid PID or lock path, a held or inherited
+lock, or a missing prerequisite tool — causes a fail-closed refusal (exit 1).
+The hook never kills a process and never deletes PID, lock or user data.
 
 ## Conflict with `xray-core`
 
@@ -66,11 +102,13 @@ The apk-native conflict is a negative dependency, so the Makefile appends
 Package/vpnmanager/DEPENDS += $(comma)!xray-core
 ```
 
-Verified with the SDK 25.12.6 tool: the built APK carries
-`depends: libc, !xray-core`; with `xray-core` installed, `apk add` refuses the
-transaction (`breaks: vpnmanager-0.2.0-r3[!xray-core]`) and installs no
-vpnmanager file. The refusal happens before any package script, so no service
-starts before the conflict is detected.
+Task 140 builds with the SDK 25.12.6 tool the APK metadata
+`depends: libc, logrotate, !xray-core`, 25 paths, `/usr/bin/xray` 0755 with the
+pinned SHA-256, `/etc/logrotate.d/vpnmanager` 0644 and no `vpmtestctl`.
+Negative SDK builds with missing Xray, wrong Xray SHA-256 and missing logrotate
+stanza fail before packaging. Task 115 separately proved the `!xray-core`
+refusal in an isolated apk root; the conflict refusal was not repeated in
+Task 140.
 
 ## Line endings
 
@@ -80,12 +118,17 @@ in the hook body reaches the generated hook script and breaks its shebang.
 
 ## Known limits
 
-The package was built with the OpenWrt 25.12.6 mediatek/filogic SDK as
-`vpnmanager-0.2.0-r3.apk` (release 3). The build used a payload without
-`/usr/bin/xray` because no pinned Xray binary was passed through `XRAY_BIN`; the
-release build must include it. The APK metadata, the conflict refusal, a clean
-`apk add` and `apk del` were exercised in an isolated apk root on the host. The
-upgrade hook logic was exercised in a chroot with a stub `functions.sh` and a
-stub init script. Hook order and service state on a real router, the LuCI pages
-in a browser, rpcd ACL for a non-root login and `sysupgrade` retention were not
-exercised.
+- The SDK `package` tree used for Task 140 contains only the base feed (no
+  `logrotate` package). The SDK therefore prints a dependency warning
+  (`has a dependency on 'logrotate', which does not exist`) and cannot install
+  or runtime-test the dependency itself; the built APK metadata records the
+  dependency. Installing the package on a target with the official feed and
+  verifying the `crond` schedule and rotation are W-15 target work.
+- The host-built APK includes the pinned Xray, but installation, upgrade
+  removal and hook order on a real OpenWrt 25.12.6 router were not exercised in
+  Task 140.
+- The LuCI pages in a browser, rpcd ACL for a non-root login and `sysupgrade`
+  retention were not exercised by Task 140.
+- Hook logic was exercised on the host (`tools/test-package-prerm.sh`,
+  40/40 PASS) with isolated paths and process/lock/PID states; a real `apk`
+  transaction with target `functions.sh` and procd remains a target test.

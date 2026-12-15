@@ -35,6 +35,8 @@ const (
 	maxRules       = 256
 	maxRuleValue   = 512
 	maxIDLength    = 64
+	defaultID      = "prf_default"
+	defaultName    = "Default"
 	restrictedID   = "prf_restricted"
 	restrictedName = "Restricted"
 )
@@ -129,8 +131,8 @@ type Ruleset struct {
 // DefaultProfile returns the approved first-run profile.
 func DefaultProfile() Profile {
 	return Profile{
-		ID:             "prf_default",
-		Name:           "Default",
+		ID:             defaultID,
+		Name:           defaultName,
 		RouteOrder:     []string{CategoryDirect, CategoryProxy},
 		Lists:          Lists{Direct: []Rule{}, Proxy: []Rule{}},
 		DomainStrategy: StrategyIPIfNonMac,
