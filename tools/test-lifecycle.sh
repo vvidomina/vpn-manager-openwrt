@@ -805,6 +805,7 @@ expect "cleanup before cron edge cases" 0 run_remove --all --confirm-delete-data
 CRON_STUB_RUNNING=0 install_ok "install with stopped cron"
 [ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = "1" ] && ok "cron stopped: entry installed" || bad "cron stopped: entry missing"
 [ ! -s "$CRON_LOG" ] && ok "cron stopped: service not started or reloaded" || bad "cron stopped: service was touched"
+grep -v 'vpnmanager-logrotate' "$R/etc/crontabs/root" > "$R/etc/crontabs/root.tmp" && mv "$R/etc/crontabs/root.tmp" "$R/etc/crontabs/root"
 : > "$CRON_LOG"
 CRON_STUB_RUNNING=1 CRON_STUB_RELOAD_FAIL=1 install_ok "install with reload failure"
 grep -q '^restart$' "$CRON_LOG" && ok "cron: failed reload falls back to restart" || bad "cron: failed reload did not fall back"

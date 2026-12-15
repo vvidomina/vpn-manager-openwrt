@@ -269,6 +269,7 @@ grep -Fq '0 1 * * * /bin/true # keep' "$CRON_FILE" && ok "postrm: unrelated entr
 : > "$CRON_LOG"
 CRON_STUB_RUNNING=0 expect_postinst "postinst with stopped cron" 0
 [ ! -s "$CRON_LOG" ] && ok "postinst: stopped cron not started or reloaded" || bad "postinst: stopped cron was touched"
+expect_postrm "postrm before reload failure" 0
 : > "$CRON_LOG"
 CRON_STUB_RUNNING=1 CRON_STUB_RELOAD_FAIL=1 expect_postinst "postinst reload failure falls back to restart" 0
 grep -q '^restart$' "$CRON_LOG" && ok "postinst: restart fallback used" || bad "postinst: restart fallback missing"
