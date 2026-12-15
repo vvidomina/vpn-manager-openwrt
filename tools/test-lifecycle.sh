@@ -57,6 +57,23 @@ done
 LC_ALL=C sort -t'|' -k1,1 "$SRC/install-manifest.txt" -o "$SRC/install-manifest.txt"
 printf 'BUILD_ID=20261130T210000Z-test001\nVERSION=0.2.0-test\nSOURCE_COMMIT=0000000000000000000000000000000000000000\nBUILT_AT=2026-11-30T21:00:00Z\n' > "$SRC/BUILD"
 
+CRON_LOG="$T/cron.log"
+: > "$CRON_LOG"
+export CRON_STUB_LOG="$CRON_LOG"
+export CRON_STUB_RUNNING=1
+mkdir -p "$R/etc/crontabs" "$R/etc/init.d"
+printf '# user entry\n0 1 * * * /bin/true # keep\n' > "$R/etc/crontabs/root"
+cat > "$R/etc/init.d/cron" <<'EOF'
+#!/bin/sh
+case "$1" in
+	running) [ "${CRON_STUB_RUNNING:-1}" = "1" ] ;;
+	reload) printf 'reload\n' >> "${CRON_STUB_LOG:-/dev/null}"; [ "${CRON_STUB_RELOAD_FAIL:-0}" = "1" ] && exit 1; exit 0 ;;
+	restart) printf 'restart\n' >> "${CRON_STUB_LOG:-/dev/null}"; exit 0 ;;
+	*) exit 0 ;;
+esac
+EOF
+chmod 0755 "$R/etc/init.d/cron"
+
 run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-install.sh "$@"; }
 run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-remove.sh "$@"; }
 run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
@@ -70,7 +87,16 @@ assert_absent /etc/vpnmanager-test "dry-run не создал manifest"
 install_ok "basic"
 assert_present /usr/sbin/vpnmand "payload установлен"
 assert_absent /etc/rc.d "autostart не создан"
+# M-06: exactly one marked rotation entry, unrelated entries preserved, the
+# running cron service reloaded, and no duplicate on a repeated install.
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = "1" ] && ok "cron: exactly one rotation entry" || bad "cron: rotation entry count is not one"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "cron: unrelated entry preserved" || bad "cron: unrelated entry lost"
+grep -Fq '/usr/sbin/logrotate /etc/logrotate.d/vpnmanager' "$R/etc/crontabs/root" && ok "cron: command invokes the approved logrotate config" || bad "cron: command does not invoke the approved config"
+[ "$(stat -c '%a' "$R/etc/crontabs/root")" = "600" ] && ok "cron: crontab mode is 0600" || bad "cron: crontab mode is not 0600"
+grep -q '^reload$' "$CRON_LOG" && ok "cron: running service reloaded" || bad "cron: running service was not reloaded"
 expect "repeat install" 0 run_install
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = "1" ] && ok "cron: repeated install does not duplicate" || bad "cron: repeated install duplicated the entry"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "cron: repeated install preserves unrelated entry" || bad "cron: repeated install lost unrelated entry"
 
 # BusyBox 1.37 sort has no -o option. Four views share one newly created
 # directory, so a BusyBox-like sort must not leave duplicate created_dirs and
@@ -343,6 +369,8 @@ fi
 rm -rf "$R/usr"
 
 expect "cleanup after manifest tests" 0 run_remove --all --confirm-delete-data
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" 2>/dev/null || true)" = "0" ] && ok "cron: removal deletes the owned entry" || bad "cron: removal left the owned entry"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "cron: removal preserves unrelated entry" || bad "cron: removal lost unrelated entry"
 
 # 8. Symlink в родительском каталоге payload: отказ до любых удалений, для
 # обычного удаления и для --all.
@@ -768,6 +796,33 @@ expect "remove accepts stale dead PID file" 0 run_remove
 assert_absent /usr/sbin/vpnmand "ordinary removal after stale PID check"
 rm -rf "$R/var/run/vpn-manager"
 assert_roots_absent "after PID state regression"
+
+# 14. crond integration edge cases: stopped cron is not started, a failed
+# reload falls back to restart, a missing crontab directory is created, and a
+# symlinked crontab is refused before any change.
+expect "cleanup before cron edge cases" 0 run_remove --all --confirm-delete-data
+: > "$CRON_LOG"
+CRON_STUB_RUNNING=0 install_ok "install with stopped cron"
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = "1" ] && ok "cron stopped: entry installed" || bad "cron stopped: entry missing"
+[ ! -s "$CRON_LOG" ] && ok "cron stopped: service not started or reloaded" || bad "cron stopped: service was touched"
+: > "$CRON_LOG"
+CRON_STUB_RUNNING=1 CRON_STUB_RELOAD_FAIL=1 install_ok "install with reload failure"
+grep -q '^restart$' "$CRON_LOG" && ok "cron: failed reload falls back to restart" || bad "cron: failed reload did not fall back"
+expect "cleanup before missing crontab dir" 0 run_remove --all --confirm-delete-data
+rm -rf "$R/etc/crontabs"
+install_ok "install creates a missing crontab directory"
+[ -f "$R/etc/crontabs/root" ] && ok "cron: missing crontab directory created" || bad "cron: missing crontab directory not created"
+expect "cleanup before symlink crontab" 0 run_remove --all --confirm-delete-data
+mkdir -p "$R/etc/crontabs" "$T/cron-outside"
+printf 'outside\n' > "$T/cron-outside/control"
+if ln -s "$T/cron-outside/control" "$R/etc/crontabs/root" 2>/dev/null && [ -L "$R/etc/crontabs/root" ]; then
+	expect "install refuses a symlinked crontab" 4 run_install
+	assert_content "$T/cron-outside/control" outside "cron: symlink target unchanged"
+	rm -f "$R/etc/crontabs/root"
+else
+	blocked "cron: symlinked crontab (no symlink support)"
+fi
+expect "cleanup after cron edge cases" 0 run_remove --all --confirm-delete-data
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

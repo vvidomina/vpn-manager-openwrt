@@ -167,7 +167,16 @@ No partial persistent change occurs on any validation failure. Built-in
 profiles (`prf_default`, `prf_restricted`) cannot be removed (`VM_ERR_FORBIDDEN`);
 Default remains editable and `prf_restricted` remains read-only. The normative
 `domain` versus `suffix` matching semantics remain undecided (M-10): no product
-behavior was changed pending an owner decision (No. 13 §4.3, `analysis/140`).
+behavior was changed pending an owner decision (No. 13 §4.3, `analysis/144`).
+
+**Task 144 geo diagnostics.** `list` and `get` present a profile as `invalid`
+when it contains `geoip` or `geosite` rules and the required `geoip.dat` or
+`geosite.dat` is absent. Activation is refused before validation, start or
+publication with `VM_ERR_NOT_FOUND`; the message names the missing asset and its
+expected path (for example `/usr/share/xray/geosite.dat`). Invalid rule syntax
+or an invalid geo code remains `VM_ERR_VALIDATION`, and a general Xray startup
+failure remains a process error. A profile without geo rules is unaffected.
+Geodata distribution and update management are not part of this API or Phase 4.
 
 ### 3.6 `vpnmanager.devices`
 

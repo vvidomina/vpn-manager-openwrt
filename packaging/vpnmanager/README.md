@@ -5,7 +5,8 @@
 `CONFLICTS:=xray-core`, adds the apk-native conflict dependency, installs the
 Test Build payload and adds the install/upgrade/remove hooks. Task 140 makes
 both the pinned Xray binary and `/etc/logrotate.d/vpnmanager` mandatory package
-artifacts.
+artifacts. Task 144 adds the standard `crond` schedule through one marked
+`/etc/crontabs/root` line managed by `postinst` and `postrm`.
 
 ## Payload
 
@@ -44,11 +45,14 @@ The payload contains:
 `Package/vpnmanager/install` deletes the test helper `vpmtestctl` from the APK
 payload. The package does not ship `/etc/vpnmanager/`, `settings.json`, Xray
 runtime config, logs or locks: they are created by the application. The package
-declares the `logrotate` dependency and ships the rotation stanza; the actual
-`crond` schedule, install/flash space and peak RAM during rotation remain W-15
-target verification. No project-owned timer or scheduler is added. The complete
-inventory, with modes, ownership and removal behaviour, is Appendix A.1 of
-`analysis/71`.
+declares the `logrotate` dependency and ships the rotation stanza. `postinst`
+installs exactly one marked line in `/etc/crontabs/root`
+(`0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate`),
+preserves unrelated entries and reloads a running `crond`; `postrm` removes only
+that line. No project-owned timer or scheduler is added. Target daily invocation,
+install/flash space and peak RAM during rotation remain W-15 target verification.
+The complete inventory, with modes, ownership and removal behaviour, is
+Appendix A.1 of `analysis/71`.
 
 `Build/Prepare` and `Package/vpnmanager/install` fail closed when `/usr/bin/xray`
 or `/etc/logrotate.d/vpnmanager` is missing or not executable; the Makefile
@@ -80,6 +84,11 @@ upgrade because `default_postinst` does not change autostart on upgrade:
   left running.
 
 On a fresh installation the hook only warns when the service is not running.
+
+`postrm` removes only the exact owned crontab line, preserves every unrelated
+line and keeps an empty file. It does nothing when `PKG_UPGRADE` is set, because
+`postinst` repairs the entry during an upgrade. A running `crond` is reloaded;
+a stopped service is never started, stopped, enabled or disabled.
 
 `prerm` (after `default_prerm`) verifies that `pidof` and `flock` are available,
 that `vpnmand` and `xray` are not running, that
@@ -118,17 +127,19 @@ in the hook body reaches the generated hook script and breaks its shebang.
 
 ## Known limits
 
-- The SDK `package` tree used for Task 140 contains only the base feed (no
-  `logrotate` package). The SDK therefore prints a dependency warning
-  (`has a dependency on 'logrotate', which does not exist`) and cannot install
-  or runtime-test the dependency itself; the built APK metadata records the
-  dependency. Installing the package on a target with the official feed and
-  verifying the `crond` schedule and rotation are W-15 target work.
+- The earlier SDK warning (`has a dependency on 'logrotate', which does not
+  exist`) came from a missing `packages` feed configuration, not from an
+  unavailable package. The pinned OpenWrt 25.12 packages feed
+  (`093d551675b1119a06ef224d419905e8d6b2af1a`) contains `utils/logrotate` 3.22.0.
+  Installing the package on a target and verifying the `crond` schedule and
+  rotation remain W-15 target work.
 - The host-built APK includes the pinned Xray, but installation, upgrade
   removal and hook order on a real OpenWrt 25.12.6 router were not exercised in
   Task 140.
 - The LuCI pages in a browser, rpcd ACL for a non-root login and `sysupgrade`
   retention were not exercised by Task 140.
-- Hook logic was exercised on the host (`tools/test-package-prerm.sh`,
-  40/40 PASS) with isolated paths and process/lock/PID states; a real `apk`
-  transaction with target `functions.sh` and procd remains a target test.
+- Hook logic was exercised on the host (`tools/test-package-prerm.sh`) with
+  isolated paths and process/lock/PID states, including cron install, repeat,
+  removal, stopped cron, reload fallback, upgrade skip and symlink refusal; a
+  real `apk` transaction with target `functions.sh` and procd remains a target
+  test.

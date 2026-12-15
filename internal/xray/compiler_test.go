@@ -71,6 +71,34 @@ func TestBuildCompleteConfigForAllProtocols(t *testing.T) {
 	}
 }
 
+// The current product semantics are unchanged (M-10): both rule types map to
+// Xray's domain: matcher, which matches the domain and its subdomains. A
+// leading dot is accepted only for suffix and is removed before compilation.
+func TestDomainAndSuffixCompileToXrayDomainMatcher(t *testing.T) {
+	in := baseInput()
+	in.Ruleset.Rules = []profiles.CompiledRule{
+		{Outbound: "direct", Type: profiles.RuleDomain, Value: "example.org"},
+		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: ".example.net"},
+	}
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	var got []string
+	for _, rule := range cfg.Routing.Rules {
+		got = append(got, rule.Domain...)
+	}
+	want := []string{"domain:example.org", "domain:example.net"}
+	if len(got) != len(want) {
+		t.Fatalf("domain rules = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("domain rules = %v, want %v", got, want)
+		}
+	}
+}
+
 func TestBuildIsDeterministic(t *testing.T) {
 	a, err := NewCompiler().BuildConfig(baseInput())
 	if err != nil {

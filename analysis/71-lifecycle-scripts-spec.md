@@ -664,8 +664,9 @@ If manifest is absent — normal removal cannot reliably determine payload. This
 7. Delete payload files in reverse installation order: binaries/init/LuCI/ACL/defaults/keep.d/logrotate; each only if path is not a symlink and ownership confirmed.
 8. Delete empty `created_dirs` created by installation if empty; do not delete non-empty ones and do not delete system directories.
 9. Delete rc.d autostart links if they point exactly to Test Build init `/etc/init.d/vpnmanager`; do not delete foreign links and do not use a mask.
-10. If all payload files removed/absent, rc.d links removed and no `preserved` — delete manifest last; delete `/etc/vpnmanager-test/` and `/tmp/vpnmanager-test/` if empty. If there are `preserved`/undeleted targets — set manifest to `partial-remove`, keep it and exit 8.
-11. `sync`; print report: removed, preserved (changed), skipped, errors; exit 0 or 8.
+10. Remove only the exact `# vpnmanager-logrotate` line from `/etc/crontabs/root`; preserve every unrelated line and keep an empty crontab file. Reload a running `crond`; never start, stop, enable or disable it.
+11. If all payload files removed/absent, rc.d links removed and no `preserved` — delete manifest last; delete `/etc/vpnmanager-test/` and `/tmp/vpnmanager-test/` if empty. If there are `preserved`/undeleted targets — set manifest to `partial-remove`, keep it and exit 8.
+12. `sync`; print report: removed, preserved (changed), skipped, errors; exit 0 or 8.
 
 Normal removal **does not** delete `/etc/vpnmanager/`, `settings.json`, `xray/config.json`, subscriptions, profiles, devices, audit, `last-good/`, `backup/`, logs, runtime and lock files. If runtime files remain after service stop, this is not a removal error; they will be overwritten/cleared on next start. `--all` deletes them separately.
 
@@ -813,6 +814,7 @@ APK `vpnmanager` ships (the complete and maintained list is Appendix A.1):
   (`overview.js`, `profiles.js`, `subscriptions.js`, `server.js`);
 - `/lib/upgrade/keep.d/vpnmanager`;
 - `/etc/logrotate.d/vpnmanager` (0644, Task 140);
+- one marked line in `/etc/crontabs/root` (`# vpnmanager-logrotate`, Task 144), managed by `postinst`/`postrm`; it is not package payload and every unrelated line is preserved;
 - package hooks, if needed.
 
 There is no ucode controller in the package. The LuCI menu model of OpenWrt 25
@@ -1334,6 +1336,7 @@ application; `runtime` — recreated on start; `test` — Test Build only.
 | `/usr/sbin/vpnmand` | `./cmd/vpnmand` | daemon, API, Xray manager | package `vpnmanager` | 0755 | generated | APK / Test Build payload | removed | replaced on upgrade |
 | `/usr/bin/xray` | project build, `XRAY_BIN` | VPN engine | package `vpnmanager` | 0755 | generated | APK payload; Test Build payload (required `XRAY_BIN`, pinned ELF/SHA-256) | removed | replaced on upgrade |
 | `/etc/logrotate.d/vpnmanager` | `files/etc/logrotate.d/vpnmanager` | rotation of three logs (`daily`, `minsize 1M`, `compress`, `rotate 1`, `copytruncate`) | package `vpnmanager` | 0644 | immutable | APK / Test Build payload | removed | replaced on upgrade |
+| `/etc/crontabs/root` | package hooks / Test Build scripts | one marked line `0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate`; unrelated entries preserved | system file, one owned line | 0600 | system | `postinst` / `test-install.sh` | only the owned line removed | owned line repaired on upgrade |
 | `/etc/init.d/vpnmanager` | `files/init.d/vpnmanager` | procd service | package `vpnmanager` | 0755 | immutable | payload | removed | replaced on upgrade |
 | `/usr/share/vpnmanager/defaults/settings.json` | `files/usr/share/vpnmanager/defaults/settings.json` | defaults template; never copied over user settings | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/lib/upgrade/keep.d/vpnmanager` | `files/lib/upgrade/keep.d/vpnmanager` | keeps `/etc/vpnmanager/` on `sysupgrade` | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
@@ -1382,6 +1385,27 @@ evidence matrix in `analysis/141`.
 - Test Build/APK contents now include `/usr/bin/xray` and
   `/etc/logrotate.d/vpnmanager`; the allowlist matches the payload, and the
   package `DEPENDS` includes `logrotate`. Host-only results are not target proof.
+
+## Appendix G. Implementation note (Task 144, 15.12.2026)
+
+- **M-06 completion:** `postinst` installs exactly one marked `/etc/crontabs/root`
+  entry for standard `crond`; `postrm` removes only that line. Both preserve
+  unrelated entries, collapse duplicates and reload a running cron service; a
+  stopped service is not started. `test-install.sh` and `test-remove.sh` apply
+  the same contract, and `tools/test-lifecycle.sh` covers install, repeat,
+  removal, stopped cron, reload fallback, missing directory and symlink refusal.
+- **GeoIP/GeoSite:** model/compiler support is preserved; geodata files are not
+  bundled. A profile with a missing asset is presented as `invalid` and cannot
+  be activated; the error names the asset and expected path. No downloader,
+  updater, timer or GeoData Manager is added; geodata delivery is a later
+  Roadmap item with an unassigned phase.
+- **M-10:** no product change. `domain` and `suffix` both compile to Xray
+  `domain:`; the owner decision on aliases versus distinct matchers remains open.
+- **Dependencies:** the package declares `logrotate`; the target binaries are
+  static Go binaries, so `libubus`, `libubox` and `libblobmsg-json` are not
+  runtime dependencies. The pinned OpenWrt 25.12 packages feed contains
+  `utils/logrotate` 3.22.0; the earlier SDK warning came from a missing feed
+  configuration, not an unavailable package.
 
 Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
 stage 1 placeholder, duplicated the Services menu with a top-level node and

@@ -228,10 +228,10 @@ The window is not executed: there is no individual DNS attribution, DNS filterin
 | Field | Value |
 |---|---|
 | Goal | confirm package, directives, schedule, and location for rotation of two Xray logs |
-| Method | read-only check of feed and installed package; on an isolated build — `daily` + `minsize`, `rotate 1`, `compress`, `copytruncate`; check `crond` startup; free-space control |
+| Method | read-only check of feed and installed package; on an isolated build — `daily` + `minsize`, `rotate 1`, `compress`, `copytruncate`; check `crond` startup and the marked `/etc/crontabs/root` entry; free-space control |
 | Impact | flash write; on insufficient space — rotation error |
 | Interruption | none |
-| Criterion | package available in the official feed and installed as a dependency; rotation no more than once per day and only when threshold is exceeded; `size` is not used; Xray is not restarted; on insufficient space the log remains intact; threshold range confirmed |
+| Criterion | package available in the official feed and installed as a dependency; exactly one marked VPN Manager entry in `/etc/crontabs/root`; unrelated entries preserved; repeated install/upgrade does not duplicate; removal deletes only the owned entry; a running `crond` is reloaded and a stopped one is not started; rotation no more than once per day and only when threshold is exceeded; `size` is not used; Xray is not restarted; on insufficient space the log remains intact; threshold range confirmed |
 | Rollback | restore rotation configuration and previous threshold |
 | Risk | insufficient space; loss of part of records in the `copytruncate` window |
 
@@ -1084,6 +1084,42 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Failure signs | counter not reset; no respawn after the stable period; counter stuck; Xray started twice |
 | Status | **not executed** [Т] |
 | Related | REQ-169; No. 52 §7; No. 71 §8 |
+
+#### 155. Log rotation cron entry lifecycle
+
+| Field | Value |
+|---|---|
+| Preconditions | package or Test Build installed on an isolated root or an authorized target; `/etc/crontabs/root` contains at least one unrelated entry; `logrotate` package available |
+| Actions | install; inspect the marked entry, mode and unrelated lines; repeat install/upgrade; stop and start `crond`; remove the package; inspect the crontab again |
+| Expected result | exactly one `# vpnmanager-logrotate` entry invoking `/usr/sbin/logrotate /etc/logrotate.d/vpnmanager`; unrelated entries unchanged; repeated install/upgrade does not duplicate; removal deletes only the owned entry; a running `crond` is reloaded; a stopped `crond` is not started |
+| Success signs | one owned line; unrelated lines byte-identical; no duplicate after repeat; no owned line after removal; no service state change when stopped |
+| Failure signs | duplicate or missing entry; unrelated line lost; cron started or stopped by the package; removal leaves the owned line |
+| Status | **not executed** [Т] |
+| Related | REQ-137; No. 52 §9.6; No. 71 §8; W-15 |
+
+#### 156. Missing GeoIP/GeoSite asset refuses activation
+
+| Field | Value |
+|---|---|
+| Preconditions | installed package; a saved profile with a `geosite` or `geoip` rule; `geoip.dat`/`geosite.dat` absent from every Xray asset path; a second profile without geo rules |
+| Actions | query `profiles.list`; attempt `enable` with the geo profile; inspect the error and persistent configuration; enable the profile without geo rules; add the asset and retry |
+| Expected result | the geo profile is presented as `invalid`; activation returns `VM_ERR_NOT_FOUND` naming the asset and expected path; no Xray start and no configuration publication; the profile without geo rules works; after the asset is added the geo profile can be activated |
+| Success signs | explicit missing-asset diagnostic; no process start; no persistent change; non-geo profile unaffected; retry succeeds after the asset appears |
+| Failure signs | silent rule removal; successful activation claim; generic startup error only; non-geo profile blocked |
+| Status | **not executed** [Т] |
+| Related | REQ-028; No. 12 §3.5; No. 13 §4.3; No. 20 §5.3 |
+
+#### 157. Package dependency and feed verification
+
+| Field | Value |
+|---|---|
+| Preconditions | OpenWrt 25.12.6 SDK with the pinned `packages` feed; built `vpnmanager` APK |
+| Actions | inspect `apk adbdump` metadata; inspect `readelf -d`/`NEEDED` of `vpnmand` and `xray`; verify `logrotate` exists in the pinned feed; attempt a negative build without Xray |
+| Expected result | metadata `depends: libc, logrotate, !xray-core`; both binaries have no unexpected `NEEDED` libraries; `logrotate` 3.22.0 is present in the pinned feed; negative builds fail closed |
+| Success signs | metadata matches the normative list; no undeclared runtime library; feed package present; negative build rejected |
+| Failure signs | missing or extra dependency; undeclared shared library; feed package absent; negative build succeeds |
+| Status | **not executed** [Т] |
+| Related | REQ-137; No. 52 §11.3, §11.6; `analysis/144` |
 
 ---
 

@@ -5,21 +5,27 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-13 (Task 122 overnight runner harness observation integrated) |
+| Date of this revision | 2026-12-15 (Task 144 Phase 4 corrective completion integrated) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
 | Task 104 implementation head | `33edbc8ab473dae8b3118f737e45dd74963d2219` (final code and test head); the final pre-merge documentation commit is `c6da67521b15c85653d72368332a7cbcc9b41dff`; the post-merge metadata commit is the last documentation-only commit on `main` |
-| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work, the Task 113–115 audits, the Task 116 overnight runner, the Task 117 removal and LuCI RPC fix, the Task 118 installation and browser validation, the Task 120 LuCI fixes, the Task 121 installation and browser validation, the Task 119 real tunnel validation, the Task 122 overnight harness integration and the Task 123 AX3000T harness target validation; `main` is not changed by them |
+| Working branch | `work` carries Phase 4 (Reports 105–107), the Task 109–111 isolated runtime work, the Task 113–115 audits, the Task 116 overnight runner, the Task 117 removal and LuCI RPC fix, the Task 118 installation and browser validation, the Task 120 LuCI fixes, the Task 121 installation and browser validation, the Task 119 real tunnel validation, the Task 122 overnight harness integration, the Task 123 AX3000T harness target validation and the Task 144 Phase 4 corrective completion; `main` is not changed by them |
 | Product stage | Phase 2 and Phase 3 accepted and merged. Phase 4 is implemented and host-verified on `work` (Reports 105, 106). The Task 109–111 isolated target run has criteria 1–6, 8 and 9 as PASS; criterion 7 is PARTIAL on the device. The Task 113 second audit fixed two Major defects and recorded READY FOR REAL-SERVER INTEGRATION TESTING. Task 114 added the complete installed-artifact inventory, the Phase 4 LuCI pages in the package and a host-proven install/remove lifecycle. Task 115 added the inventory regression test, preserved the autostart state on APK upgrade and replaced the ineffective `CONFLICTS` metadata with the apk-native `!xray-core` dependency, verified with SDK 25.12.6. The Test Build decision is READY FOR INSTALLED-ROUTER VALIDATION; the release APK decision is READY FOR RELEASE SDK VALIDATION. Task 116 added the WSL2 overnight integration-test runner (`tools/overnight/`, 77 host tests) and installed the current Test Build on the AX3000T with the authorized checks passing; the overnight real-server run is PENDING OWNER RUN; Task 122 added the read-only harness observation mode that removes the 116-M1 runner blocker, while the production inbound seam remains absent. Task 117 removed the installed Test Build and all VPN Manager data from the AX3000T, fixed the complete LuCI RPC response-contract defect in all four affected views and added the regression test that fails against the previous views; the corrected Test Build is built but not installed. Task 118 installed that build on the AX3000T, fixed the BusyBox `sort -o` installer defect (390 lifecycle checks), verified the procd lifecycle, all four views in an authenticated browser, the empty states and RPC error handling; one Major defect (`/server` without an ID is sent as ID `server`) and two Minor UI defects. Task 120 fixed all three findings, added regression tests that fail against the Task 118 views, and built the new Test Build `20261213T055101Z-4f97c67` (source `4f97c67`, 12 files, `build_sha256` `ef3f9960…`); it is host-tested. Task 121 installed that build on the AX3000T, preserved the application data, verified the procd lifecycle, authenticated RPC and all four pages in a real Chromium session, including the missing-ID routes and the daemon-unavailable state; no Critical, Major or Minor defect was found. The daemon is running in its pre-task state and Xray is stopped; the build remains installed. Task 119 validated a real tunnel through both servers assigned to `Default`: the applied configuration was copied to `/tmp/vpm119` with one loopback SOCKS inbound, passed `xray run -test`, ran under the existing `ProcessManager` harness, and carried HTTPS and a 1 709 616-byte payload with a matching SHA-256 through each server. Egress was `5.181.22.124` (Finland) versus WAN `178.66.70.101`, and the access log named the selected outbound tags; no DIRECT fallback. Data and settings are unchanged. Task 119 decision: PASS. Task 122 added an explicit `--process-mode harness` to the overnight runner: it verifies the E-05 state/PID files plus the live `/proc` command line, parent, configuration hash, ProcessManager lock, loopback listener owner and process set, and fails closed on stale or competing owners. The default `vpnmand` mode is unchanged; the suite is 98 host tests, OK; no router action or overnight run was performed. Task 122 decision: PASS for host implementation; Phase 4 remains not accepted. Not merged to `main`. |
 | Language | Repository-authored content is English; agent replies to the owner are Russian |
 
-**Task 140 corrective status (2026-12-15, `work`, not merged).** The Phase 4 audit
-findings M-01, M-02, M-03, M-04, M-06, M-07, M-08, M-09, M-11 and M-12 are
-implemented/corrected and host-verified (reports 140, 142); M-10 remains an open
-owner decision with no product change. Target-router tests and W-15 target log
-rotation remain blocked (matrix in report 141; readiness in report 143). Phase 4
-is **not accepted**, `main` is unchanged and nothing was merged.
+**Task 144 corrective completion status (2026-12-15, `work`, not merged).** The
+Phase 4 audit findings M-01, M-02, M-03, M-04, M-06, M-07, M-08, M-09, M-11 and
+M-12 are implemented/corrected and host-verified (reports 140, 142, 144). M-06
+now uses standard OpenWrt `crond` through one marked `/etc/crontabs/root` entry
+installed by `postinst` and removed by `postrm`. GeoIP/GeoSite model, compiler
+and API support is preserved; geodata files are not bundled, and a missing asset
+produces `VM_ERR_NOT_FOUND` with the expected path and an `invalid` profile
+state. Geodata delivery is a later Roadmap item with an unassigned phase. M-10
+remains an open owner decision with no product change. Target-router tests and
+W-15 target log rotation remain blocked (expanded matrix in report 141; audit in
+report 145). Phase 4 is **not accepted**, `main` is unchanged and nothing was
+merged.
 
 Task 104 Phase 3 started from `main` at
 `bd3e234fab3ff1f13c769715701a758dac280164` and was accepted and merged into
@@ -407,6 +413,8 @@ normative force.
 | 141 | Verification plan / evidence matrix | `current` | Task 140 target-test evidence matrix; earlier evidence classified as pre-corrective; target rows blocked |
 | 142 | Audit report | `current` | Task 140 independent diff audit; packaging RSTRIP defect corrected; no open Critical/Major |
 | 143 | Readiness report | `current` | Task 140 implementation versus target completion, blockers, risks and owner actions; not accepted |
+| 144 | Implementation report | `current` | Task 144 completion of M-06 through standard `crond`, GeoIP/GeoSite diagnostics without bundled geodata, dependency/feed verification, expanded target matrix, host checks and remaining blockers |
+| 145 | Audit report | `current` | Task 144 independent diff audit, findings and corrections; no open Critical/Major |
 
 ## 4. Where the constraints are defined
 

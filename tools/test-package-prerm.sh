@@ -38,16 +38,27 @@ extract_hook() {
 
 extract_hook prerm > "$T/prerm.generated"
 extract_hook postinst > "$T/postinst.generated"
+extract_hook postrm > "$T/postrm.generated"
 check_file "generated prerm has a shebang" grep -q '^#!/bin/sh$' "$T/prerm.generated"
 check_file "generated postinst has a shebang" grep -q '^#!/bin/sh$' "$T/postinst.generated"
+check_file "generated postrm has a shebang" grep -q '^#!/bin/sh$' "$T/postrm.generated"
 check_file "generated prerm shell syntax" sh -n "$T/prerm.generated"
 check_file "generated postinst shell syntax" sh -n "$T/postinst.generated"
+check_file "generated postrm shell syntax" sh -n "$T/postrm.generated"
 check_file "prerm checks vpnmand" grep -q 'pidof vpnmand' "$T/prerm.generated"
 check_file "prerm checks xray independently" grep -q 'pidof xray' "$T/prerm.generated"
 check_file "prerm verifies the Xray lock" grep -q 'flock -n' "$T/prerm.generated"
 check_file "prerm inspects /proc for a live PID file process" grep -q '/proc' "$T/prerm.generated"
 check_file "prerm does not kill processes" sh -c '! grep -Eq '\''(^|[[:space:]])(kill|pkill)([[:space:]]|$)'\'' "$1"' sh "$T/prerm.generated"
 check_file "prerm does not remove lock or PID files" sh -c '! grep -Eq '\''(^|[[:space:]])rm([[:space:]]|$)'\'' "$1"' sh "$T/prerm.generated"
+check_file "postinst installs the rotation cron entry" grep -q 'install_cron' "$T/postinst.generated"
+check_file "postrm removes the rotation cron entry" grep -q 'remove_cron' "$T/postrm.generated"
+check_file "cron command uses the approved logrotate config" grep -q '/etc/logrotate.d/vpnmanager' "$T/postinst.generated"
+check_file "package depends on logrotate" grep -q 'DEPENDS:=+logrotate' "$MAKEFILE"
+check_file "package keeps the xray-core conflict" grep -q 'CONFLICTS:=xray-core' "$MAKEFILE"
+check_file "package appends the apk-native conflict" grep -q '!xray-core' "$MAKEFILE"
+check_file "package disables SDK stripping" grep -q 'RSTRIP:=:' "$MAKEFILE"
+check_file "production package removes the test helper" grep -q 'vpmtestctl' "$MAKEFILE"
 
 # Isolated paths so the test never touches /var/run/vpn-manager.
 RUN="$T/run"
@@ -211,6 +222,64 @@ PATH="$T/noflock" /bin/sh "$T/prerm.sh" >"$T/out" 2>"$T/err"
 rc=$?
 set -e
 if [ "$rc" -eq 1 ]; then ok "missing flock with existing lock fails closed"; else bad "missing flock returned $rc, want 1"; fi
+
+# 11. Package cron hooks: install, idempotency, preservation, removal and the
+# upgrade skip. The hooks are extracted from the Makefile and their absolute
+# paths are redirected into an isolated root; chown is stubbed because the host
+# test does not run as root.
+CRON_ROOT="$T/cron-root"
+mkdir -p "$CRON_ROOT/etc/crontabs" "$CRON_ROOT/etc/init.d" "$T/bin"
+printf '# user entry\n0 1 * * * /bin/true # keep\n' > "$CRON_ROOT/etc/crontabs/root"
+cat > "$CRON_ROOT/etc/init.d/cron" <<'EOF'
+#!/bin/sh
+case "$1" in
+	running) [ "${CRON_STUB_RUNNING:-1}" = "1" ] ;;
+	reload) printf 'reload\n' >> "${CRON_STUB_LOG:-/dev/null}"; [ "${CRON_STUB_RELOAD_FAIL:-0}" = "1" ] && exit 1; exit 0 ;;
+	restart) printf 'restart\n' >> "${CRON_STUB_LOG:-/dev/null}"; exit 0 ;;
+	*) exit 0 ;;
+esac
+EOF
+chmod 0755 "$CRON_ROOT/etc/init.d/cron"
+cat > "$T/bin/chown" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod 0755 "$T/bin/chown"
+sed "s|/etc/crontabs/root|$CRON_ROOT/etc/crontabs/root|g; s|/etc/init.d/cron|$CRON_ROOT/etc/init.d/cron|g" "$T/postinst.generated" > "$T/postinst.cron"
+sed "s|/etc/crontabs/root|$CRON_ROOT/etc/crontabs/root|g; s|/etc/init.d/cron|$CRON_ROOT/etc/init.d/cron|g" "$T/postrm.generated" > "$T/postrm.cron"
+CRON_LOG="$T/cron-hook.log"
+: > "$CRON_LOG"
+run_postinst() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" sh "$T/postinst.cron" >"$T/out" 2>"$T/err"; }
+run_postrm() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" sh "$T/postrm.cron" >"$T/out" 2>"$T/err"; }
+expect_postinst() { name="$1"; want="$2"; set +e; run_postinst; got=$?; set -e; [ "$got" -eq "$want" ] && ok "$name" || bad "$name (expected $want, got $got): $(cat "$T/err")"; }
+expect_postrm() { name="$1"; want="$2"; set +e; run_postrm; got=$?; set -e; [ "$got" -eq "$want" ] && ok "$name" || bad "$name (expected $want, got $got): $(cat "$T/err")"; }
+
+CRON_FILE="$CRON_ROOT/etc/crontabs/root"
+expect_postinst "postinst installs the cron entry" 0
+[ "$(grep -Fc '# vpnmanager-logrotate' "$CRON_FILE")" = "1" ] && ok "postinst: exactly one cron entry" || bad "postinst: cron entry count is not one"
+grep -Fq '0 1 * * * /bin/true # keep' "$CRON_FILE" && ok "postinst: unrelated entry preserved" || bad "postinst: unrelated entry lost"
+grep -Fq '/usr/sbin/logrotate /etc/logrotate.d/vpnmanager' "$CRON_FILE" && ok "postinst: command uses the approved config" || bad "postinst: command does not use the approved config"
+[ "$(stat -c '%a' "$CRON_FILE")" = "600" ] && ok "postinst: crontab mode 0600" || bad "postinst: crontab mode is not 0600"
+grep -q '^reload$' "$CRON_LOG" && ok "postinst: running cron reloaded" || bad "postinst: running cron not reloaded"
+expect_postinst "postinst is idempotent" 0
+[ "$(grep -Fc '# vpnmanager-logrotate' "$CRON_FILE")" = "1" ] && ok "postinst: repeated install does not duplicate" || bad "postinst: repeated install duplicated"
+expect_postrm "postrm removes the cron entry" 0
+[ "$(grep -Fc '# vpnmanager-logrotate' "$CRON_FILE")" = "0" ] && ok "postrm: owned entry removed" || bad "postrm: owned entry remains"
+grep -Fq '0 1 * * * /bin/true # keep' "$CRON_FILE" && ok "postrm: unrelated entry preserved" || bad "postrm: unrelated entry lost"
+: > "$CRON_LOG"
+CRON_STUB_RUNNING=0 expect_postinst "postinst with stopped cron" 0
+[ ! -s "$CRON_LOG" ] && ok "postinst: stopped cron not started or reloaded" || bad "postinst: stopped cron was touched"
+: > "$CRON_LOG"
+CRON_STUB_RUNNING=1 CRON_STUB_RELOAD_FAIL=1 expect_postinst "postinst reload failure falls back to restart" 0
+grep -q '^restart$' "$CRON_LOG" && ok "postinst: restart fallback used" || bad "postinst: restart fallback missing"
+PKG_UPGRADE=1 expect_postrm "postrm skips removal on upgrade" 0
+[ "$(grep -Fc '# vpnmanager-logrotate' "$CRON_FILE")" = "1" ] && ok "postrm: upgrade keeps the entry" || bad "postrm: upgrade removed the entry"
+rm -f "$CRON_FILE"
+ln -s "$T/cron-target" "$CRON_FILE"
+printf 'target\n' > "$T/cron-target"
+expect_postinst "postinst refuses a symlinked crontab" 1
+[ "$(cat "$T/cron-target")" = "target" ] && ok "postinst: symlink target unchanged" || bad "postinst: symlink target changed"
+rm -f "$CRON_FILE"
 
 printf '\nPASS=%d FAIL=%d\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

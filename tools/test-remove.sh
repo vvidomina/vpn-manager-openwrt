@@ -30,7 +30,7 @@ done
 [ "$CONFIRM" -eq 0 ] || [ "$ALL" -eq 1 ] || fail 2 "--confirm-delete-data допустим только с --all"
 
 require_root
-for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls; do
+for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls cmp; do
 	require_cmd "$cmd"
 done
 is_test_root || require_cmd apk
@@ -53,6 +53,9 @@ if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
 		[ -L "$(p "$root")" ] && fail 4 "корневой путь является symlink: $root"
 	done
 	if [ "$ALL" -eq 1 ] && all_roots_absent; then
+		# A stale owned cron entry can outlive a lost manifest. --all removes
+		# only that exact entry and preserves every unrelated line.
+		remove_logrotate_cron
 		note "чистое состояние: удалять нечего"
 		exit 0
 	fi
@@ -249,6 +252,7 @@ if [ "$ALL" -eq 1 ]; then
 		esac
 		rmdir "$(p "$d")" 2>/dev/null || true
 	done
+	remove_logrotate_cron
 	rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 	remove_tree "$MANIFEST_DIR" || true
 	remove_tree "$(staging_dir)" || true
@@ -284,6 +288,7 @@ if [ -s "$WORK/preserved.txt" ]; then
 	note "manifest сохранён: изменённые файлы требуют решения владельца"
 	fail 8 "обычное удаление частично; данные не тронуты"
 fi
+remove_logrotate_cron
 rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 remove_tree "$MANIFEST_DIR" || true
 remove_tree "$(staging_dir)" || true

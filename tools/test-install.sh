@@ -175,6 +175,9 @@ if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
 				fi
 			done < "$WORK/files.txt"
 			[ "$changed" -eq 0 ] || fail 4 "та же сборка установлена, но файлы изменены; требуется test-remove.sh"
+			# A repeated install repairs a missing or duplicated rotation entry
+			# without touching any unrelated crontab line.
+			ensure_logrotate_cron
 			note "Test Build $BUILD_ID уже установлена; изменений нет"
 			exit 0
 			;;
@@ -250,6 +253,7 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 	fi
 done < "$WORK/files.txt"
 if [ "$DRY" -eq 1 ]; then
+	note "cron: $(crontab_path) получит одну строку: $VPNM_CRON_LINE"
 	note "dry-run: изменения не выполнялись"
 	exit 0
 fi
@@ -344,6 +348,12 @@ if [ "$rc" -ne 0 ]; then
 	# Состояние pending не доказывает завершение; файл мог быть создан.
 	write_manifest partial-install || true
 	fail 8 "установка прервана; manifest переведён в partial-install"
+fi
+# The rotation schedule is part of the installation contract. A failure here
+# leaves a recoverable partial-install manifest; a rerun repairs the entry.
+if ! ensure_logrotate_cron; then
+	write_manifest partial-install || true
+	fail 8 "не установлена строка crontab для logrotate"
 fi
 awk -F'|' 'BEGIN{OFS="|"} {$7="installed"; print}' "$WORK/files.txt" > "$WORK/files.installed" && mv "$WORK/files.installed" "$WORK/files.txt"
 write_manifest installed || fail 8 "не записан финальный manifest"

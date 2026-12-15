@@ -407,3 +407,99 @@ remove_tree() {
 json_escape() {
 	printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
 }
+
+# --- Standard OpenWrt crond integration for log rotation (M-06) -------------
+# The package and the Test Build installer own exactly one marked line in the
+# system crontab. No project scheduler, daemon or timer exists. Every other
+# line is preserved byte for byte, and the entry is never duplicated.
+VPNM_CRON_MARKER='# vpnmanager-logrotate'
+VPNM_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
+
+crontab_path() { p "${VPNM_CRONTAB_PATH:-/etc/crontabs/root}"; }
+
+cron_line_owned() {
+	case "$1" in
+		*'/usr/sbin/logrotate'*'/etc/logrotate.d/vpnmanager'*"$VPNM_CRON_MARKER") return 0 ;;
+	esac
+	return 1
+}
+
+# Reload the standard cron service only when it is already running. The package
+# never starts, stops, enables or disables a system service it does not own.
+reload_cron_if_running() {
+	local init
+	init="$(p /etc/init.d/cron)"
+	[ -x "$init" ] || return 0
+	"$init" running >/dev/null 2>&1 || return 0
+	"$init" reload >/dev/null 2>&1 || "$init" restart >/dev/null 2>&1 || true
+}
+
+# Add or repair the single VPN Manager rotation entry. Existing unrelated lines
+# are preserved; duplicate owned lines are collapsed to one. The write is
+# atomic inside the crontab directory and keeps mode 0600 / owner root.
+ensure_logrotate_cron() {
+	local path dir tmp line found
+	path="$(crontab_path)"
+	dir=$(dirname "$path")
+	[ -L "$path" ] && fail 4 "crontab path is a symlink: $path"
+	if [ -e "$path" ] && [ ! -f "$path" ]; then
+		fail 4 "crontab path is not a regular file: $path"
+	fi
+	if [ ! -d "$dir" ]; then
+		mkdir -p "$dir" || fail 8 "cannot create crontab directory: $dir"
+		chmod 0755 "$dir" || fail 8 "cannot set mode on crontab directory: $dir"
+	fi
+	[ -d "$dir" ] && [ ! -L "$dir" ] || fail 4 "crontab directory is not a real directory: $dir"
+	tmp="$dir/.vpnmanager-cron.$$"
+	: > "$tmp" || fail 8 "cannot create temporary crontab: $tmp"
+	if [ -f "$path" ]; then
+		while IFS= read -r line || [ -n "$line" ]; do
+			cron_line_owned "$line" && continue
+			printf '%s\n' "$line" >> "$tmp" || { rm -f "$tmp"; fail 8 "cannot write temporary crontab"; }
+		done < "$path"
+	fi
+	printf '%s\n' "$VPNM_CRON_LINE" >> "$tmp" || { rm -f "$tmp"; fail 8 "cannot write temporary crontab"; }
+	if [ -f "$path" ] && cmp -s "$path" "$tmp"; then
+		rm -f "$tmp"
+		return 0
+	fi
+	chmod 0600 "$tmp" || { rm -f "$tmp"; fail 8 "cannot set mode 0600 on crontab"; }
+	is_test_root || chown 0:0 "$tmp" || { rm -f "$tmp"; fail 8 "cannot set owner root on crontab"; }
+	sync "$tmp" 2>/dev/null || true
+	mv "$tmp" "$path" || { rm -f "$tmp"; fail 8 "cannot publish crontab: $path"; }
+	sync "$dir" 2>/dev/null || true
+	reload_cron_if_running
+	return 0
+}
+
+# Remove only the VPN Manager-owned line. Unrelated entries are preserved; an
+# empty crontab file is kept, because it is a system file.
+remove_logrotate_cron() {
+	local path dir tmp line found
+	path="$(crontab_path)"
+	[ -e "$path" ] || [ -L "$path" ] || return 0
+	[ -L "$path" ] && fail 4 "crontab path is a symlink: $path"
+	[ -f "$path" ] || fail 4 "crontab path is not a regular file: $path"
+	dir=$(dirname "$path")
+	tmp="$dir/.vpnmanager-cron.$$"
+	: > "$tmp" || fail 8 "cannot create temporary crontab: $tmp"
+	found=0
+	while IFS= read -r line || [ -n "$line" ]; do
+		if cron_line_owned "$line"; then
+			found=1
+			continue
+		fi
+		printf '%s\n' "$line" >> "$tmp" || { rm -f "$tmp"; fail 8 "cannot write temporary crontab"; }
+	done < "$path"
+	if [ "$found" -eq 0 ]; then
+		rm -f "$tmp"
+		return 0
+	fi
+	chmod 0600 "$tmp" || { rm -f "$tmp"; fail 8 "cannot set mode 0600 on crontab"; }
+	is_test_root || chown 0:0 "$tmp" || { rm -f "$tmp"; fail 8 "cannot set owner root on crontab"; }
+	sync "$tmp" 2>/dev/null || true
+	mv "$tmp" "$path" || { rm -f "$tmp"; fail 8 "cannot publish crontab: $path"; }
+	sync "$dir" 2>/dev/null || true
+	reload_cron_if_running
+	return 0
+}

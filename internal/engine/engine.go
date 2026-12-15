@@ -164,6 +164,7 @@ type Engine struct {
 	accessLog     string
 	errorLog      string
 	assetsDir     string
+	assetDirs     []string
 
 	mu       sync.Mutex
 	obsMu    sync.RWMutex
@@ -181,6 +182,17 @@ func New(opts Options) (*Engine, error) {
 	if now == nil {
 		now = time.Now
 	}
+	assetsDir := firstNonEmpty(opts.AssetsDir, DefaultAssetsDir)
+	assetDirs := []string{assetsDir}
+	if strings.TrimSpace(opts.AssetsDir) == "" {
+		// Mirror the pinned Xray v26.11.9 lookup order (common/platform
+		// others.go): the executable directory, then the fixed FHS paths. The
+		// approved path remains /usr/share/xray and is reported in diagnostics.
+		assetDirs = []string{"/usr/bin", "/usr/local/share/xray", "/usr/share/xray", "/opt/share/xray"}
+		if env := strings.TrimSpace(os.Getenv("XRAY_LOCATION_ASSET")); env != "" {
+			assetDirs = append([]string{env}, assetDirs...)
+		}
+	}
 	return &Engine{
 		store:         opts.Store,
 		profiles:      opts.Profiles,
@@ -194,7 +206,8 @@ func New(opts Options) (*Engine, error) {
 		probeInterval: opts.ProbeInterval,
 		accessLog:     opts.AccessLog,
 		errorLog:      opts.ErrorLog,
-		assetsDir:     firstNonEmpty(opts.AssetsDir, DefaultAssetsDir),
+		assetsDir:     assetsDir,
+		assetDirs:     assetDirs,
 		tagOwner:      map[string]string{},
 	}, nil
 }
@@ -968,8 +981,37 @@ func (e *Engine) saveSettings(cfg config.Config) error {
 
 // checkGeoAssets refuses a profile that needs geoip.dat or geosite.dat when
 // the asset is missing. A missing asset never reaches validation, start or
-// publication, so the last-known-good configuration stays in place.
+// publication, so the last-known-good configuration stays in place. The error
+// is distinct from invalid rule syntax or an invalid geo code: those are
+// rejected by Profile.Validate with VM_ERR_VALIDATION before this check.
 func (e *Engine) checkGeoAssets(set profiles.Ruleset) error {
+	missing := e.missingGeoAssets(set)
+	if len(missing) == 0 {
+		return nil
+	}
+	name := missing[0]
+	return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
+		fmt.Sprintf("geo asset missing: %s (expected at %s)", name, filepath.Join(e.assetsDir, name)))
+}
+
+// MissingGeoAssets reports the geo assets a stored profile needs but cannot
+// find. The API uses it to present a profile as invalid without claiming that
+// activation succeeded. A profile without geo rules returns an empty list.
+func (e *Engine) MissingGeoAssets(ctx context.Context, profileID string) ([]string, error) {
+	p, err := e.profiles.Get(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	set, err := p.Compile()
+	if err != nil {
+		return nil, err
+	}
+	return e.missingGeoAssets(set), nil
+}
+
+// missingGeoAssets checks the same asset locations the pinned Xray binary
+// searches. A regular file in any of them is usable; a directory is not.
+func (e *Engine) missingGeoAssets(set profiles.Ruleset) []string {
 	need := map[string]bool{}
 	for _, r := range set.Rules {
 		switch r.Type {
@@ -979,15 +1021,21 @@ func (e *Engine) checkGeoAssets(set profiles.Ruleset) error {
 			need["geosite.dat"] = true
 		}
 	}
+	missing := make([]string, 0, len(need))
 	for _, name := range sortedKeys(need) {
-		path := filepath.Join(e.assetsDir, name)
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
-				"the profile needs "+name+" and the asset is missing")
+		found := false
+		for _, dir := range e.assetDirs {
+			info, err := os.Stat(filepath.Join(dir, name))
+			if err == nil && !info.IsDir() {
+				found = true
+				break
+			}
+		}
+		if !found {
+			missing = append(missing, name)
 		}
 	}
-	return nil
+	return missing
 }
 
 func sortedKeys(set map[string]bool) []string {

@@ -388,6 +388,8 @@ return view.extend({
 			E('h2', {}, _('VPN Manager: профили')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Профиль задаёт правила маршрутизации. Сервер выбирается отдельно на странице состояния.')),
+			E('p', { 'class': 'cbi-section-descr' },
+				_('Правила geoip и geosite поддерживаются. Файлы geoip.dat и geosite.dat не входят в пакет: профиль с такими правилами нельзя активировать, пока файлы отсутствуют в /usr/share/xray.')),
 			E('div', { 'class': 'cbi-section' }, [ applicationNote ]),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Серверы и профили')),

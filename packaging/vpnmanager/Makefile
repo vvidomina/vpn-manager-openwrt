@@ -56,6 +56,60 @@ define Package/vpnmanager/postinst
 # starts the init script (see analysis/71 section 8). This hook therefore does
 # not create data and does not overwrite settings.
 #
+# The standard OpenWrt crond runs logrotate once a day. The package owns exactly
+# one marked line in /etc/crontabs/root; every other line is preserved and the
+# entry is never duplicated. Installing logrotate does not schedule it, so this
+# hook adds the schedule. A running cron service is reloaded; a stopped service
+# is left stopped (the package does not own the system cron service).
+CRONTAB=/etc/crontabs/root
+CRON_MARKER='# vpnmanager-logrotate'
+CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
+cron_owned() {
+	case "$$1" in
+		*'/usr/sbin/logrotate'*'/etc/logrotate.d/vpnmanager'*"$$CRON_MARKER") return 0 ;;
+	esac
+	return 1
+}
+reload_cron() {
+	[ -x /etc/init.d/cron ] || return 0
+	/etc/init.d/cron running >/dev/null 2>&1 || return 0
+	/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+install_cron() {
+	dir=$$(dirname "$$CRONTAB")
+	[ -L "$$CRONTAB" ] && return 1
+	if [ -e "$$CRONTAB" ] && [ ! -f "$$CRONTAB" ]; then return 1; fi
+	if [ ! -d "$$dir" ]; then
+		mkdir -p "$$dir" || return 1
+		chmod 0755 "$$dir" || return 1
+	fi
+	[ -d "$$dir" ] && [ ! -L "$$dir" ] || return 1
+	tmp="$$dir/.vpnmanager-cron.$$$$"
+	: > "$$tmp" || return 1
+	if [ -f "$$CRONTAB" ]; then
+		while IFS= read -r line || [ -n "$$line" ]; do
+			cron_owned "$$line" && continue
+			printf '%s\n' "$$line" >> "$$tmp" || { rm -f "$$tmp"; return 1; }
+		done < "$$CRONTAB"
+	fi
+	printf '%s\n' "$$CRON_LINE" >> "$$tmp" || { rm -f "$$tmp"; return 1; }
+	if [ -f "$$CRONTAB" ] && cmp -s "$$CRONTAB" "$$tmp"; then
+		rm -f "$$tmp"
+		return 0
+	fi
+	chmod 0600 "$$tmp" || { rm -f "$$tmp"; return 1; }
+	chown 0:0 "$$tmp" || { rm -f "$$tmp"; return 1; }
+	sync "$$tmp" 2>/dev/null || true
+	mv "$$tmp" "$$CRONTAB" || { rm -f "$$tmp"; return 1; }
+	sync "$$dir" 2>/dev/null || true
+	reload_cron
+	return 0
+}
+if ! install_cron; then
+	echo "vpnmanager: cannot install the logrotate crontab entry" >&2
+	exit 1
+fi
+#
 # On upgrade default_postinst starts the service but does not change autostart,
 # so the rc.d link still describes the state before the upgrade:
 #   - enabled before the upgrade: restart, so the new binary replaces the
@@ -79,6 +133,60 @@ if [ -n "$${PKG_UPGRADE:-}" ]; then
 fi
 if ! /etc/init.d/vpnmanager running >/dev/null 2>&1; then
 	echo "vpnmanager: the package is installed but the service is not running; check logread" >&2
+fi
+exit 0
+endef
+
+define Package/vpnmanager/postrm
+#!/bin/sh
+# The generated post-deinstall script runs default_postrm first. On upgrade the
+# new package's postinst repairs the entry, so this hook leaves it alone. On a
+# real removal it deletes only the exact VPN Manager-owned crontab line and
+# preserves every unrelated entry; an empty crontab file is kept.
+[ -n "$${PKG_UPGRADE:-}" ] && exit 0
+CRONTAB=/etc/crontabs/root
+CRON_MARKER='# vpnmanager-logrotate'
+cron_owned() {
+	case "$$1" in
+		*'/usr/sbin/logrotate'*'/etc/logrotate.d/vpnmanager'*"$$CRON_MARKER") return 0 ;;
+	esac
+	return 1
+}
+reload_cron() {
+	[ -x /etc/init.d/cron ] || return 0
+	/etc/init.d/cron running >/dev/null 2>&1 || return 0
+	/etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+}
+remove_cron() {
+	[ -e "$$CRONTAB" ] || [ -L "$$CRONTAB" ] || return 0
+	[ -L "$$CRONTAB" ] && return 1
+	[ -f "$$CRONTAB" ] || return 1
+	dir=$$(dirname "$$CRONTAB")
+	tmp="$$dir/.vpnmanager-cron.$$$$"
+	: > "$$tmp" || return 1
+	found=0
+	while IFS= read -r line || [ -n "$$line" ]; do
+		if cron_owned "$$line"; then
+			found=1
+			continue
+		fi
+		printf '%s\n' "$$line" >> "$$tmp" || { rm -f "$$tmp"; return 1; }
+	done < "$$CRONTAB"
+	if [ "$$found" -eq 0 ]; then
+		rm -f "$$tmp"
+		return 0
+	fi
+	chmod 0600 "$$tmp" || { rm -f "$$tmp"; return 1; }
+	chown 0:0 "$$tmp" || { rm -f "$$tmp"; return 1; }
+	sync "$$tmp" 2>/dev/null || true
+	mv "$$tmp" "$$CRONTAB" || { rm -f "$$tmp"; return 1; }
+	sync "$$dir" 2>/dev/null || true
+	reload_cron
+	return 0
+}
+if ! remove_cron; then
+	echo "vpnmanager: cannot remove the logrotate crontab entry" >&2
+	exit 1
 fi
 exit 0
 endef

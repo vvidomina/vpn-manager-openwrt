@@ -428,6 +428,24 @@ configuration are byte-identical. **Task 123 decision: PASS** for short target
 validation only. The full overnight run remains a separate owner decision.
 Phase 4 remains not accepted. Report: `analysis/123`.
 
+**Status change, 2026-12-15 (Task 144):** the Phase 4 corrective scope is
+completed on the host. Standard OpenWrt `crond` now runs the shipped
+`/etc/logrotate.d/vpnmanager` through exactly one marked `/etc/crontabs/root`
+entry installed by `postinst` and removed by `postrm`; unrelated entries are
+preserved, duplicates are collapsed, a running cron service is reloaded and a
+stopped one is not started. GeoIP/GeoSite model, compiler and API support is
+preserved, but geodata files are not bundled: a profile with a missing asset is
+presented as `invalid` and activation returns `VM_ERR_NOT_FOUND` with the asset
+name and expected path. No downloader, updater, timer or GeoData Manager is
+added; geodata delivery is a later Roadmap item with an unassigned phase. The
+package dependency list is `libc, logrotate, !xray-core`; the earlier SDK
+warning was a missing feed configuration, and the pinned OpenWrt 25.12 packages
+feed contains `utils/logrotate` 3.22.0. Host Go, shell, package-hook and SDK
+build checks pass. Target execution of the expanded matrix remains
+**BLOCKED — owner authorization required**; the `domain`/`suffix` semantics
+remain an open owner decision (M-10). Phase 4 remains not accepted, not merged
+and not target-verified. Report: `analysis/144`.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

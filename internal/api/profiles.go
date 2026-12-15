@@ -87,7 +87,7 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		view := s.selectionView(ctx)
 		out := make([]any, 0, len(items))
 		for _, p := range items {
-			out = append(out, profileMap(p, view))
+			out = append(out, s.profileMap(ctx, p, view))
 		}
 		return map[string]any{"items": out, "assignments": assignments}, nil
 
@@ -100,7 +100,7 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"profile": profileMap(p, s.selectionView(ctx))}, nil
+		return map[string]any{"profile": s.profileMap(ctx, p, s.selectionView(ctx))}, nil
 
 	case "save":
 		p, err := parseProfile(args["profile"])
@@ -156,7 +156,22 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		"method is not implemented in this phase")
 }
 
-func profileMap(p profiles.Profile, view *engine.SelectionView) map[string]any {
+// geoAssetChecker is implemented by the engine. It lets the profile view mark
+// a profile invalid when a required geo asset is absent, without making the API
+// read the filesystem itself.
+type geoAssetChecker interface {
+	MissingGeoAssets(ctx context.Context, profileID string) ([]string, error)
+}
+
+func (s *Service) profileMap(ctx context.Context, p profiles.Profile, view *engine.SelectionView) map[string]any {
+	state := presentedProfileState(p, view)
+	if state != profiles.StateApplied && state != profiles.StatePendingReconnect {
+		if checker, ok := s.runtime.(geoAssetChecker); ok {
+			if missing, err := checker.MissingGeoAssets(ctx, p.ID); err == nil && len(missing) > 0 {
+				state = profiles.StateInvalid
+			}
+		}
+	}
 	return map[string]any{
 		"id":          p.ID,
 		"name":        p.Name,
@@ -168,7 +183,7 @@ func profileMap(p profiles.Profile, view *engine.SelectionView) map[string]any {
 		"domain_strategy": p.DomainStrategy,
 		"global_proxy":    p.GlobalProxy,
 		"revision":        int64(p.Revision),
-		"state":           presentedProfileState(p, view),
+		"state":           state,
 		"restricted":      p.Restricted,
 		"builtin":         p.Builtin,
 	}

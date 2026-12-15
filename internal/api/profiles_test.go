@@ -19,8 +19,9 @@ type fakeProfiles struct {
 
 // fakeSelectionRuntime reports one fixed selection view.
 type fakeSelectionRuntime struct {
-	view engine.SelectionView
-	err  error
+	view       engine.SelectionView
+	err        error
+	missingGeo []string
 }
 
 func (fakeSelectionRuntime) Enable(context.Context, string, string) (xray.Status, error) {
@@ -48,6 +49,10 @@ func (f fakeSelectionRuntime) Selection(context.Context) (engine.SelectionView, 
 func (fakeSelectionRuntime) SetStrategy(context.Context, string) error { return nil }
 
 func (fakeSelectionRuntime) SetOverride(context.Context, string) error { return nil }
+
+func (f fakeSelectionRuntime) MissingGeoAssets(context.Context, string) ([]string, error) {
+	return f.missingGeo, nil
+}
 
 func (f *fakeProfiles) ListProfiles(ctx context.Context) ([]profiles.Profile, error) {
 	return f.items, nil
@@ -213,6 +218,13 @@ func TestProfileListStateFollowsTheRunningConfiguration(t *testing.T) {
 	// Without an engine view no applied state is claimed.
 	if got := profileState(); got != profiles.StateSaved {
 		t.Fatalf("a saved profile must not be presented as applied, got %q", got)
+	}
+
+	// A profile that needs a missing geo asset is presented as invalid, not
+	// as saved and usable.
+	svc.SetRuntime(fakeSelectionRuntime{missingGeo: []string{"geosite.dat"}})
+	if got := profileState(); got != profiles.StateInvalid {
+		t.Fatalf("a profile with a missing geo asset must be invalid, got %q", got)
 	}
 
 	svc.SetRuntime(fakeSelectionRuntime{view: engine.SelectionView{

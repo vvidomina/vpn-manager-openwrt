@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
@@ -598,8 +599,18 @@ func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 
 	// The default asset directory of this host does not hold the test asset.
 	h.engine.assetsDir = t.TempDir()
-	if _, err := h.engine.Enable(ctx, "", p.ID); !vmerrors.Is(err, vmerrors.CodeNotFound) {
+	h.engine.assetDirs = []string{h.engine.assetsDir}
+	_, err := h.engine.Enable(ctx, "", p.ID)
+	if !vmerrors.Is(err, vmerrors.CodeNotFound) {
 		t.Fatalf("expected a missing-asset error, got %v", err)
+	}
+	wantPath := filepath.Join(h.engine.assetsDir, "geosite.dat")
+	if !strings.Contains(err.Error(), "geosite.dat") || !strings.Contains(err.Error(), wantPath) {
+		t.Fatalf("missing-asset diagnostic must name the asset and its expected path, got %v", err)
+	}
+	missing, missingErr := h.engine.MissingGeoAssets(ctx, p.ID)
+	if missingErr != nil || len(missing) != 1 || missing[0] != "geosite.dat" {
+		t.Fatalf("MissingGeoAssets = %v, %v", missing, missingErr)
 	}
 	if h.runner.started != 0 {
 		t.Fatal("a configuration without its geo asset must not start")
