@@ -249,8 +249,8 @@ sed "s|/etc/crontabs/root|$CRON_ROOT/etc/crontabs/root|g; s|/etc/init.d/cron|$CR
 sed "s|/etc/crontabs/root|$CRON_ROOT/etc/crontabs/root|g; s|/etc/init.d/cron|$CRON_ROOT/etc/init.d/cron|g" "$T/postrm.generated" > "$T/postrm.cron"
 CRON_LOG="$T/cron-hook.log"
 : > "$CRON_LOG"
-run_postinst() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" sh "$T/postinst.cron" >"$T/out" 2>"$T/err"; }
-run_postrm() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" sh "$T/postrm.cron" >"$T/out" 2>"$T/err"; }
+run_postinst() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" sh "$T/postinst.cron" >"$T/out" 2>"$T/err"; }
+run_postrm() { PATH="$T/bin:$PATH" CRON_STUB_LOG="$CRON_LOG" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" sh "$T/postrm.cron" >"$T/out" 2>"$T/err"; }
 expect_postinst() { name="$1"; want="$2"; set +e; run_postinst; got=$?; set -e; [ "$got" -eq "$want" ] && ok "$name" || bad "$name (expected $want, got $got): $(cat "$T/err")"; }
 expect_postrm() { name="$1"; want="$2"; set +e; run_postrm; got=$?; set -e; [ "$got" -eq "$want" ] && ok "$name" || bad "$name (expected $want, got $got): $(cat "$T/err")"; }
 
