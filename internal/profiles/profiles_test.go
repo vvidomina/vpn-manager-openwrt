@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
@@ -169,6 +170,53 @@ func TestCompileIsDeterministicAndHonorsRouteOrder(t *testing.T) {
 	}
 	if first.Rules[0] != second.Rules[0] || first.Rules[1] != second.Rules[1] {
 		t.Fatal("compilation is not deterministic")
+	}
+}
+
+// M-10 validation: domain values must be valid domains, not matcher prefixes
+// or malformed names. suffix accepts one optional leading dot.
+func TestDomainAndSuffixValidation(t *testing.T) {
+	base := Profile{Name: "rules", RouteOrder: []string{"direct", "proxy"}, DomainStrategy: StrategyAsIs}
+	valid := []Rule{
+		{Type: RuleDomain, Value: "example.com"},
+		{Type: RuleDomain, Value: "Example.COM"},
+		{Type: RuleDomain, Value: "a_b.example.com"},
+		{Type: RuleSuffix, Value: "example.com"},
+		{Type: RuleSuffix, Value: ".example.com"},
+	}
+	for _, rule := range valid {
+		p := base
+		p.Lists = Lists{Direct: []Rule{rule}, Proxy: []Rule{}}
+		if err := p.Validate(); err != nil {
+			t.Fatalf("valid rule %+v rejected: %v", rule, err)
+		}
+	}
+	invalid := []Rule{
+		{Type: RuleDomain, Value: ""},
+		{Type: RuleDomain, Value: "full:example.com"},
+		{Type: RuleDomain, Value: "domain:example.com"},
+		{Type: RuleDomain, Value: "*.example.com"},
+		{Type: RuleDomain, Value: ".example.com"},
+		{Type: RuleDomain, Value: "example.com."},
+		{Type: RuleDomain, Value: "example..com"},
+		{Type: RuleDomain, Value: "-example.com"},
+		{Type: RuleDomain, Value: "example-.com"},
+		{Type: RuleDomain, Value: "a.-b.com"},
+		{Type: RuleDomain, Value: "a."},
+		{Type: RuleDomain, Value: "example com"},
+		{Type: RuleDomain, Value: strings.Repeat("a", 64) + ".com"},
+		{Type: RuleSuffix, Value: ""},
+		{Type: RuleSuffix, Value: "full:example.com"},
+		{Type: RuleSuffix, Value: "..example.com"},
+		{Type: RuleSuffix, Value: "example.com."},
+		{Type: RuleSuffix, Value: "example.com/path"},
+	}
+	for _, rule := range invalid {
+		p := base
+		p.Lists = Lists{Direct: []Rule{rule}, Proxy: []Rule{}}
+		if err := p.Validate(); err == nil {
+			t.Fatalf("invalid rule %+v accepted", rule)
+		}
 	}
 }
 

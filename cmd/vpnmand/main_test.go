@@ -146,6 +146,51 @@ func TestFirstStartPublishesSettings(t *testing.T) {
 	}
 }
 
+// vpnmand writes the approved application log file while keeping stderr for
+// OpenWrt system logging, and closes the file before runWith returns.
+func TestRunWritesApplicationLogFile(t *testing.T) {
+	l := newLayout(t)
+	env := testEnvironment(t)
+	var buf syncBuffer
+	if code := runWith(l.args("-log-dir", env.logDir), &buf, closedChannel(), env); code != 0 {
+		t.Fatalf("exit code = %d: %s", code, buf.String())
+	}
+	body, err := os.ReadFile(filepath.Join(env.logDir, "vpnmanager.log"))
+	if err != nil {
+		t.Fatalf("application log not created: %v", err)
+	}
+	text := string(body)
+	for _, want := range []string{"settings file published", "daemon started in foreground", "daemon stopped"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("application log does not contain %q: %s", want, text)
+		}
+	}
+	if text != buf.String() {
+		t.Fatalf("file and system log diverge\nfile=%q\nstderr=%q", text, buf.String())
+	}
+}
+
+// A log file path failure is reported through system logging and does not
+// stop the daemon or suppress its normal stderr log.
+func TestRunLogFileFailureKeepsSystemLogging(t *testing.T) {
+	l := newLayout(t)
+	env := testEnvironment(t)
+	blocked := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(blocked, []byte("blocked"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var buf syncBuffer
+	if code := runWith(l.args("-log-dir", blocked), &buf, closedChannel(), env); code != 0 {
+		t.Fatalf("exit code = %d, expected diagnostic mode 0: %s", code, buf.String())
+	}
+	out := buf.String()
+	for _, want := range []string{"application log file is not available", "daemon started in foreground", "daemon stopped"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("system log does not contain %q: %s", want, out)
+		}
+	}
+}
+
 // H-09: an unavailable runtime directory keeps the daemon reachable but not
 // ready, and never falls back to another directory.
 func TestRuntimeUnavailableIsNotReady(t *testing.T) {
@@ -462,6 +507,7 @@ func TestDerivedPathsFollowOverrides(t *testing.T) {
 		"subscription lock": {paths.subscriptionLock, filepath.Join("root", "lock", "subscriptions.lock")},
 		"xray lock":         {paths.xrayLock, filepath.Join("root", "lock", xray.LockFileName)},
 		"xray pid":          {paths.xrayPID, filepath.Join("root", "lock", xray.PIDFileName)},
+		"application log":   {paths.appLog, filepath.Join("root", "log", "vpnmanager.log")},
 		"access log":        {paths.accessLog, filepath.Join("root", "log", "xray", "access.log")},
 		"error log":         {paths.errorLog, filepath.Join("root", "log", "xray", "error.log")},
 	}

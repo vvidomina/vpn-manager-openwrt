@@ -49,7 +49,7 @@ check_file "copytruncate" has_directive copytruncate
 check_file "no postrotate restart command" no_directive postrotate
 check_file "no prerotate restart command" no_directive prerotate
 check_file "three log files only in the stanza" test "$(grep -Ec '^/var/log/vpnmanager/' "$CONF")" -eq 3
-check_file "UI/API stays read-only: no set_rotation in LuCI/API" sh -c '! grep -Rqs "set_rotation" luci internal/api'
+check_file "production UI/API stays read-only: no set_rotation in LuCI or API source" sh -c '! grep -Rqs --exclude="*_test.go" "set_rotation" luci internal/api'
 
 # Runtime checks with the host logrotate binary.
 LR=""

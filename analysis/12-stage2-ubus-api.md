@@ -57,7 +57,7 @@ Error codes:
 | `vpnmanager.policy` | rule state and UDP allowlist | yes (allowlist) |
 | `vpnmanager.maintenance` | entering/leaving Maintenance Mode, component checks | yes |
 | `vpnmanager.audit` | audit of settings changes, Undo | yes (Undo) |
-| `vpnmanager.logs` | two Xray logs and rotation parameters (read-only) | no |
+| `vpnmanager.logs` | application and two Xray logs and rotation parameters (read-only) | no |
 | `vpnmanager.diagnostics` | read-only reports, listeners | no |
 | `vpnmanager.backup` | configuration copies | yes |
 | `vpnmanager.operation` | long-operation status | no (except cancel) |
@@ -165,9 +165,19 @@ optional on create; a wrong-typed `id` is refused. `expected_revision` is an
 optional non-negative integer; a wrong type returns `VM_ERR_INVALID_ARGUMENT`.
 No partial persistent change occurs on any validation failure. Built-in
 profiles (`prf_default`, `prf_restricted`) cannot be removed (`VM_ERR_FORBIDDEN`);
-Default remains editable and `prf_restricted` remains read-only. The normative
-`domain` versus `suffix` matching semantics remain undecided (M-10): no product
-behavior was changed pending an owner decision (No. 13 §4.3, `analysis/144`).
+Default remains editable and `prf_restricted` remains read-only.
+
+**Task 146 profile rule semantics (M-10, approved).** `domain` means the exact
+segment: it compiles to Xray `full:` and matches only that name. `suffix` means
+the domain and all its subdomains: it compiles to Xray `domain:`; one optional
+leading dot is accepted and removed. Domain boundary matching is mandatory:
+`notexample.com` matches neither `domain:example.org` nor `suffix:example.org`.
+`keyword` and `regexp` are not supported. Validation rejects malformed labels,
+trailing dots, matcher prefixes and other invalid syntax with `VM_ERR_VALIDATION`.
+Mixed case is accepted as stored; no case normalization or stored-profile rewrite
+is performed. Pinned Xray v26.11.9 lowercases `full:`/`domain:` patterns and
+matched domains inside the router, so mixed-case rules still match
+case-insensitively (No. 13 §4.3, `analysis/146`).
 
 **Task 144 geo diagnostics.** `list` and `get` present a profile as `invalid`
 when it contains `geoip` or `geosite` rules and the required `geoip.dat` or
@@ -222,11 +232,28 @@ Audit covers settings changes only. There is no general application event feed i
 
 | Method | Request | Response |
 |---|---|---|
-| `list` | `{}` | `{files: [{name:"access.log"\|"error.log", size, mtime}]}` |
-| `tail` | `{file, lines: 20\|50\|100}` | `{lines[]}` |
-| `get_rotation` | `{}` | `{threshold_mb, last_run?, result?}` |
+| `list` | `{}` | `{files: [{name:"vpnmanager.log"\|"access.log"\|"error.log", size, mtime?, available}]}` |
+| `tail` | `{file, lines?: 20\|50\|100}` | `{lines[]}` |
+| `get_rotation` | `{}` | `{threshold_mb, last_run?}` |
 
-Read-only: the two Xray log files only. The daemon log is rotated under the same O-2 model but is not exposed for viewing. There is no manual clearing, deletion, threshold change or Xray restart for rotation. `threshold_mb` is the fixed value 1 for each of the three files (O-2, 2026-11-29); the field is returned for display and is not a setting. `set_rotation` does not exist in the API.
+Read-only: the three fixed approved sources only. `vpnmanager.log` is the
+daemon application log at `/var/log/vpnmanager/vpnmanager.log`; `access.log` and
+`error.log` are the Xray logs at `/var/log/vpnmanager/xray/`. The caller supplies
+only one of these names, never a path. `lines` defaults to 20 when omitted and
+must be 20, 50 or 100. `tail` returns at most 100 lines and reads at most
+256 KiB from the end of the file; it drops a partial first line when the read
+starts mid-line. Credential patterns and UUIDs are masked in the returned lines
+as defense in depth; raw files remain sensitive. `list` reports all three fixed
+sources and sets `available:false` for a missing source. Stable errors:
+`VM_ERR_INVALID_ARGUMENT` for an unsupported source or bad limit,
+`VM_ERR_NOT_FOUND` for a missing file, `VM_ERR_FORBIDDEN` for a symlink, path
+traversal or unreadable file, `VM_ERR_UNSUPPORTED` for an unimplemented method
+and `VM_ERR_INTERNAL` for other I/O errors. `get_rotation` returns the fixed
+`threshold_mb: 1` and, when `/var/lib/logrotate.status` contains an entry for an
+approved log path, the newest `last_run` in RFC 3339. Symlinks and non-regular
+files are refused and reads do not follow symlinks. There is no manual clearing,
+deletion, threshold change or Xray restart for rotation; `set_rotation` does not
+exist in the API.
 
 ### 3.11 `vpnmanager.diagnostics`
 
@@ -522,6 +549,7 @@ Rules:
 | Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); Task 134 adds three methods (51 total) and host contract tests; verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
+| Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; end-to-end through real `ubusd`/rpcd and target browser checks — [Т] (`analysis/146`) |
 | Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |
 | `servers.get_strategy` / `set_strategy` / `set_override` and `vpnmanager.enable` / `disable` | Implemented in the Phase 4 `work` branch; `enable` builds, validates and publishes the configuration before starting the owned process. Target and real-provider checks — [Т] (`analysis/105`) |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |

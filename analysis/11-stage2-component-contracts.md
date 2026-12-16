@@ -378,7 +378,7 @@ Events: `tx.started`, `tx.phase`, `tx.committed`, `tx.rolled_back`, `tx.recovere
 
 **Responsibility and boundaries.** Three separate services in one module:
 - **Backup** — creating/restoring a copy per D-10, schema version, restore validation.
-- **Logs** — three files rotate under the approved O-2 model: `/var/log/vpnmanager/vpnmanager.log`, `xray/access.log`, `xray/error.log`; rotation trigger is a **fixed 1 MB** (a rotation trigger, `daily` + `minsize` with `copytruncate`, not a strict maximum file size), with one compressed archive copy per file. The user cannot change the threshold; `get_rotation` is read-only and `set_rotation` does not exist in the API or in LuCI. The UI exposes **only the two Xray logs** (`access.log`, `error.log`) with 20/50/100 line views; the daemon log is rotated but not exposed for viewing. There is no own event journal and no manual log clearing.
+- **Logs** — three files rotate under the approved O-2 model: `/var/log/vpnmanager/vpnmanager.log`, `xray/access.log`, `xray/error.log`; rotation trigger is a **fixed 1 MB** (a rotation trigger, `daily` + `minsize` with `copytruncate`, not a strict maximum file size), with one compressed archive copy per file. The user cannot change the threshold; `get_rotation` is read-only and `set_rotation` does not exist in the API or in LuCI. Task 146 makes `vpnmand` write `vpnmanager.log` (mode `0600`, directory `0755`, same line to stderr and the file) while preserving OpenWrt system logging, and exposes all three fixed sources read-only in the API and the LuCI Logs page with 20/50/100 line views, bounded reads and no arbitrary paths. There is no own event journal, no custom logging daemon and no manual log clearing.
 - **Diagnostics** — read-only reports: state, rules, listeners, WAN, conflicts; there is no resource monitoring and no conntrack monitoring. IPv6 is **not part of** the current v1 diagnostics: global IPv6 presence is not detected, not computed and not displayed (spec §5, decision №11). The guard contract — §6, marked as a v2 archive.
 
 **Inputs.** Module events, backup/restore request, report request.
@@ -467,7 +467,7 @@ The historical description is №19 (not a normative document). Places where the
 | Profile Manager | profiles, assignments | invalid profile | tests №2–10 |
 | ~~Failover Manager~~ | **superseded U9** — availability is at Xray | — | W-03, W-05 |
 | Transaction Manager | journal, last-good | phase failure | T-06 |
-| Backup/Logs/Diag | archives, two Xray logs, reports | no space / corrupt archive | T-10, W-15 |
+| Backup/Logs/Diag | archives, three approved logs (application + two Xray), reports | no space / corrupt archive | T-10, W-15 |
 | ~~Blocklists Manager~~ | **superseded U9** — excluded | — | — |
 | Audit | settings audit, Undo | overflow, record loss | W-07 |
 | LuCI | — | daemon unavailable | T-05, №27 |

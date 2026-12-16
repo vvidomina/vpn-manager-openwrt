@@ -170,6 +170,13 @@ for (const group of aclGroups) {
 	}
 }
 
+// Logs are read-only: the ACL must not grant set_rotation or any write method,
+// and the view must declare only list, tail and get_rotation on vpnmanager.logs.
+const logsRead = methods('luci-app-vpnmanager', 'read').filter((m) => m.indexOf('vpnmanager.logs.') === 0).sort();
+check(JSON.stringify(logsRead) === JSON.stringify([
+	'vpnmanager.logs.get_rotation', 'vpnmanager.logs.list', 'vpnmanager.logs.tail'
+]), 'read ACL grants exactly the three read-only logs methods');
+
 const rpcObjects = new Set();
 const rpcMethods = new Set();
 const rpcRe = /rpc\.declare\(\{\s*object:\s*'([^']+)'\s*,\s*method:\s*'([^']+)'/g;

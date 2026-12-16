@@ -371,7 +371,7 @@ W-11 **PASSED** (`RT-16` closed in the verified part; `RB-07` — main requireme
 | `procd_add_reload_trigger "<uci>"` | a `config.change` event for a UCI package calls `/etc/init.d/<svc> reload` | the daemon does not read UCI; the trigger is useful only if UCI affects startup (see §7.3) |
 | `reload` (rc.common) | calls `reload_service`; by default stop/start only when the computed command line changed, plus `file`/trigger rules | “reload” ≠ “reread settings in memory” |
 | `SIGHUP` | daemon ignores it | configuration reload — through procd or the API `vpnmanager.reload` |
-| `stdout 1`/`stderr 1` | output to syslog (`logread`) | no separate daemon log file is created |
+| `stdout 1`/`stderr 1` | output to syslog (`logread`) | system logging stays active; since Task 146 `vpnmand` also writes the same formatted line to `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, no custom daemon) |
 
 ### 7.3. Three “enabled” concepts — separated `[У]` (Q-1, 29.11.2026)
 
@@ -657,9 +657,11 @@ Approved limits (O-2, 29.11.2026) — the same fixed threshold for all three fil
 
 O-2 rules:
 
-- The threshold is the same for all three files; the user does not change it; `get_rotation` remains a read-only method returning the threshold, time of last run and result; `set_rotation` is removed from the API contract and LuCI.
+- The threshold is the same for all three files; the user does not change it; `get_rotation` remains a read-only method returning the fixed threshold and, when recorded in `/var/lib/logrotate.status`, the time of last run; `set_rotation` is removed from the API contract and LuCI.
 - The threshold is a condition for starting rotation, not a strict maximum file size: with `daily` + `minsize` the file may grow beyond 1 MB until the next daily check.
 - Peak RAM consumption during rotation is not measured; actual memory usage remains a separate W-15 check.
+
+**Task 146 logging implementation.** `vpnmand` attaches `/var/log/vpnmanager/vpnmanager.log` at startup while keeping stderr for OpenWrt system logging; both receive the same formatted line. The log directory is created safely at mode `0755` and the file at mode `0600`; symlinked directories/files and non-regular files are refused. An open or write failure is reported once through stderr and the daemon continues with system logging; later successful writes report recovery. Shutdown closes the file. The attached writer remains valid across `logrotate copytruncate`, so rotation does not restart `vpnmand` or Xray. The read-only `vpnmanager.logs` API (`list`, `tail`, `get_rotation`) serves only `vpnmanager.log`, `xray/access.log` and `xray/error.log`; the caller supplies a fixed source name, never a path. `tail` accepts only `lines` 20/50/100 (default 20), returns at most 100 lines and reads at most 256 KiB from the end without loading the whole file; it refuses symlinks and path escapes and masks credential patterns/UUIDs in returned lines. `list` reports all three fixed sources with `name`, `size`, optional `mtime` and `available`. LuCI adds a dedicated Logs page under Services → VPN Manager with the three sources, 20/50/100 selection, manual refresh, empty/error/stale states and bounded display; there is no polling, arbitrary file browsing, deletion, editing or search. The package ships the fifth view `logs.js` and one menu entry; ACL grants only the three read-only methods in all three groups. See `analysis/12` §3.10, `analysis/13` §8.1, `analysis/23` scenarios 158–161 and `analysis/146`.
 
 Mechanics — standard `logrotate`: `daily` + `minsize` (not `size`), `copytruncate` without restarting Xray, `compress`, `rotate 1`, separate file `/etc/logrotate.d/vpnmanager`, launched by standard `crond`. The `logrotate` package is declared as a package dependency and `/etc/logrotate.d/vpnmanager` (0644) is shipped. OpenWrt's `logrotate` package installs `/usr/sbin/logrotate`, `/etc/logrotate.conf` and `/etc/logrotate.d/` but no `crond` entry; Task 144 adds the schedule through the standard OpenWrt `crond` and `/etc/crontabs/root`.
 
@@ -827,7 +829,7 @@ Reproducibility: a static build without cgo is reproducible outside the SDK as f
 | `/etc/init.d/vpnmanager` | procd script | 0755 | package |
 | `/etc/config/vpnmanager` | **not created and not shipped** (O-3, §9.5) | — | — |
 | `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | three ACL groups | 0644 | package |
-| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` and `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,server}.js` | UI: three visible nodes under `admin/services/vpnmanager` plus one hidden `wildcard` node for the server detail page, and the four view files; no ucode controller (removed in Task 114) | 0644 | package `vpnmanager` |
+| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` and `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,logs,server}.js` | UI: four visible nodes under `admin/services/vpnmanager` (overview, profiles, subscriptions, logs) plus one hidden `wildcard` node for the server detail page, and the five view files; no ucode controller (removed in Task 114) | 0644 | package `vpnmanager` |
 | `/etc/logrotate.d/vpnmanager` | rotation of three logs (`vpnmanager.log`, `xray/access.log`, `xray/error.log`) | 0644 | package (Task 140) |
 | `/etc/crontabs/root` | one marked schedule line `# vpnmanager-logrotate` managed by `postinst`/`postrm`; all unrelated entries are preserved | 0600 | system file, one owned line |
 | `/usr/share/vpnmanager/defaults/settings.json` | built-in defaults (template without secrets) | 0644 | package |

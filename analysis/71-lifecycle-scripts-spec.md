@@ -810,8 +810,8 @@ APK `vpnmanager` ships (the complete and maintained list is Appendix A.1):
 - `/usr/share/vpnmanager/defaults/settings.json`;
 - `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
 - `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
-- the four LuCI views under `/www/luci-static/resources/view/vpnmanager/`
-  (`overview.js`, `profiles.js`, `subscriptions.js`, `server.js`);
+- the five LuCI views under `/www/luci-static/resources/view/vpnmanager/`
+  (`overview.js`, `profiles.js`, `subscriptions.js`, `logs.js`, `server.js`);
 - `/lib/upgrade/keep.d/vpnmanager`;
 - `/etc/logrotate.d/vpnmanager` (0644, Task 140);
 - one marked line in `/etc/crontabs/root` (`# vpnmanager-logrotate`, Task 144), managed by `postinst`/`postrm`; it is not package payload and every unrelated line is preserved;
@@ -1345,11 +1345,12 @@ application; `runtime` — recreated on start; `test` — Test Build only.
 | `/www/luci-static/resources/view/vpnmanager/overview.js` | `luci/htdocs/.../overview.js` | overview page, menu target | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/profiles.js` | `luci/htdocs/.../profiles.js` | profiles page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/subscriptions.js` | `luci/htdocs/.../subscriptions.js` | subscriptions and server list page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/logs.js` | `luci/htdocs/.../logs.js` | Logs page for the three fixed approved sources; manual refresh, bounded display, read-only ACL (Task 146) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/server.js` | `luci/htdocs/.../server.js` | server detail page, opened from the server list through a hidden `wildcard` menu node (not shown in the menu) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/usr/libexec/vpnmanager/vpmtestctl` | `./cmd/vpmtestctl` | E-05 harness | Test Build | 0755 | test | Test Build payload only; removed from the APK payload by `Package/vpnmanager/install` | removed | not in the APK |
 | `/etc/vpnmanager/` | application | user data: settings, subscriptions, servers, profiles, assignments, devices, audit, `last-good/`, `backup/`, `xray/config.json` | application (Storage) | 0700 | user data | Bootstrap/Storage on first start | preserved | preserved by `keep.d` |
 | `/tmp/vpnmanager/`, `/var/run/vpn-manager/` | init script | runtime and lock directories | application | 0700 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes them | recreated on start |
-| `/var/log/vpnmanager/` | init script / application | application logs | application | 0755 | runtime | init script on start | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes it | recreated on start |
+| `/var/log/vpnmanager/` | init script / application | application log directory (`vpnmanager.log` mode 0600 written by `vpnmand`; Xray logs in `xray/`) | application | 0755 | runtime | init script on start; daemon creates the file | not package-owned; not deleted by `apk del`; `test-remove.sh --all` removes it | recreated on start |
 | `/etc/vpnmanager-test/manifest.json` | `tools/test-install.sh` | Test Build ownership record | Test Build | 0600 | test | `test-install.sh` | removed last | not in the APK |
 
 ## Appendix F. Implementation note (Task 140, 15.12.2026)
@@ -1367,7 +1368,8 @@ evidence matrix in `analysis/141`.
   fallback bases, suppress claims on unreadable settings or stale-only data, and use
   TTL 312 s for the approved baseline (`300 + 2×5 + 2`).
 - **M-04/M-09:** strict profile validation and Default/built-in deletion protection;
-  M-10 (`domain` vs `suffix`) remains an owner decision with no product change.
+  M-10 (`domain` vs `suffix`) remains an owner decision with no product change
+  (superseded by the Task 146 implementation note in Appendix H).
 - **M-06:** `/etc/logrotate.d/vpnmanager` (0644) with approved directives and
   `logrotate` package dependency; standard crond scheduling and flash/RAM
   measurement remain W-15, with no custom timer. `/usr/bin/xray` is mandatory in
@@ -1399,13 +1401,33 @@ evidence matrix in `analysis/141`.
   be activated; the error names the asset and expected path. No downloader,
   updater, timer or GeoData Manager is added; geodata delivery is a later
   Roadmap item with an unassigned phase.
-- **M-10:** no product change. `domain` and `suffix` both compile to Xray
-  `domain:`; the owner decision on aliases versus distinct matchers remains open.
+- **M-10:** no product change in Task 144. `domain` and `suffix` both compiled to
+  Xray `domain:`; the owner decision was still open. Superseded by Appendix H
+  (Task 146).
 - **Dependencies:** the package declares `logrotate`; the target binaries are
   static Go binaries, so `libubus`, `libubox` and `libblobmsg-json` are not
   runtime dependencies. The pinned OpenWrt 25.12 packages feed contains
   `utils/logrotate` 3.22.0; the earlier SDK warning came from a missing feed
   configuration, not an unavailable package.
+
+## Appendix H. Implementation note (Task 146, 16.12.2026)
+
+- **Application log writer:** `vpnmand` writes `/var/log/vpnmanager/vpnmanager.log`
+  (file `0600`, directory `0755`, symlinks refused) with the same line as stderr
+  / OpenWrt system logging. Open/write failures are reported once through stderr
+  and do not crash the daemon; writes are retried and recovery is reported;
+  shutdown closes the file; `copytruncate` rotation keeps the writer valid and
+  does not restart `vpnmand`.
+- **Logs API and LuCI:** only the three fixed sources `vpnmanager.log`,
+  `access.log` and `error.log` are exposed through `vpnmanager.logs.list`,
+  `.tail` and `.get_rotation`, with bounded reads and stable errors; ACL grants
+  only these read methods and `set_rotation` is absent. The package, menu and
+  allowlist include the fifth view `logs.js` and the Logs menu entry.
+- **M-10 (approved and implemented):** `domain` is exact match mapped to Xray
+  `full:`; `suffix` is the domain and all subdomains mapped to Xray `domain:`;
+  boundary matching is mandatory; malformed domains and matcher prefixes are
+  rejected; no `keyword`/`regexp`; stored profiles are not rewritten.
+  Supersedes the Task 144 M-10 wording in Appendices F and G and report 144.
 
 Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
 stage 1 placeholder, duplicated the Services menu with a top-level node and

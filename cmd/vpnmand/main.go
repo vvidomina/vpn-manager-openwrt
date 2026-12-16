@@ -26,6 +26,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/devices"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/logs"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
@@ -117,6 +118,17 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		return 2
 	}
 	log := logging.New(stderr, level).With("daemon", "vpnmand", "version", Version)
+	// Persist application logs to the approved path while keeping stderr for
+	// OpenWrt system logging. A logging failure never stops the daemon or
+	// suppresses system logging.
+	logFile, logErr := logging.AttachFile(log, paths.appLog)
+	if logErr != nil {
+		log.Warn("application log file is not available; using system logging only",
+			"path", paths.appLog, "error", logErr)
+	}
+	if logFile != nil {
+		defer func() { _ = logFile.Close() }()
+	}
 
 	// Persistent storage: the directory of the settings file is the storage
 	// root. Storage creates the layout and publishes settings.json from the
@@ -304,6 +316,11 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	if profileMgr != nil {
 		svc.SetProfiles(api.NewProfileFeatures(profileMgr))
 	}
+	if logSvc, lErr := logs.New(logs.Options{LogDir: env.logDir}); lErr != nil {
+		log.Error("logs API not created", "error", lErr)
+	} else {
+		svc.SetLogs(logSvc)
+	}
 	// The Phase 4 engine compiles, validates and publishes the configuration
 	// and owns no process of its own: it drives the existing ProcessManager.
 	var eng *engine.Engine
@@ -390,6 +407,7 @@ type derivedPaths struct {
 	subscriptionLock string
 	xrayLock         string
 	xrayPID          string
+	appLog           string
 	accessLog        string
 	errorLog         string
 }
@@ -399,6 +417,7 @@ func pathsFor(env environment) derivedPaths {
 		subscriptionLock: filepath.Join(env.lockDir, "subscriptions.lock"),
 		xrayLock:         filepath.Join(env.lockDir, xray.LockFileName),
 		xrayPID:          filepath.Join(env.lockDir, xray.PIDFileName),
+		appLog:           filepath.Join(env.logDir, "vpnmanager.log"),
 		accessLog:        filepath.Join(env.logDir, "xray", "access.log"),
 		errorLog:         filepath.Join(env.logDir, "xray", "error.log"),
 	}

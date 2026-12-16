@@ -32,6 +32,17 @@
 			"acl": ["luci-app-vpnmanager"]
 		}
 	},
+	"admin/services/vpnmanager/logs": {
+		"title": "Логи",
+		"order": 40,
+		"action": {
+			"type": "view",
+			"path": "vpnmanager/logs"
+		},
+		"depends": {
+			"acl": ["luci-app-vpnmanager"]
+		}
+	},
 	"admin/services/vpnmanager/server": {
 		"action": {
 			"type": "view",

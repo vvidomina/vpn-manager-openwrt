@@ -522,7 +522,7 @@ The values below are **targets**, not measured results; the status column says w
 | Daemon RAM at rest | ≤ 25 MB RSS | [Т] target |
 | Flash: daemon + schemas | ≤ 15 MB | [Т] target |
 | Logs in `/var/log/vpnmanager/` | 3 files × 1 MB + one compressed copy per file; `/var` is tmpfs, so logs live in RAM | [У] O-2 (fixed threshold, not a user setting); actual RAM use is W-15 |
-| Rotation | standard `logrotate`, `daily` + `minsize 1M`, `copytruncate`; only the two Xray logs are exposed in the UI and the API | [У] O-2 |
+| Rotation | standard `logrotate`, `daily` + `minsize 1M`, `copytruncate`; all three approved logs (`vpnmanager.log`, `xray/access.log`, `xray/error.log`) are exposed read-only in the API and LuCI Logs page (Task 146) | [У] O-2 |
 | Runtime | `/tmp/vpnmanager/`, locks in `/var/run/vpn-manager/`; RAM, does not survive reboot | [У] |
 | Start | `vpnmand`: procd, one instance, `respawn 3600 5 5`. Child `xray`: only through the single launcher with `flock`; procd neither starts nor supervises Xray (closed by D-16; see 10 §14 and 14 §13) | [У] owner decisions №3, №4; implementation and technical checks — [Т] |
 

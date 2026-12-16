@@ -69,10 +69,17 @@ install. The restart fallback is now observed.
 
 No open Critical or Major findings remain in the Task 144 scope.
 
-Open owner decisions are unchanged: M-10 (`domain`/`suffix` semantics) and
-geodata delivery. Target execution remains blocked by the absence of explicit
-owner authorization. The `copytruncate` record-loss window and the lack of
-target flash/RAM measurement remain documented risks.
+**Correction note (Task 146, 2026-12-16):** the M-10 (`domain`/`suffix`
+semantics) open item recorded here was decided by the owner and implemented in
+Task 146: `domain` = exact = Xray `full:`, `suffix` = domain and subdomains =
+Xray `domain:`, boundary validation required, no `keyword`/`regexp`. Geodata
+delivery and target execution remain open/blocked as stated. The `copytruncate`
+record-loss window and the lack of target flash/RAM measurement remain
+documented risks.
+
+Open items at the time of Task 144 were: M-10 (`domain`/`suffix` semantics,
+now superseded by Task 146) and geodata delivery. Target execution remains
+blocked by the absence of explicit owner authorization.
 
 ## 5. Decision
 

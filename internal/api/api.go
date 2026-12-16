@@ -96,6 +96,7 @@ type Service struct {
 	core     Core
 	features Features
 	profiles ProfileFeatures
+	logs     LogsFeatures
 	runtime  Runtime
 	baseCtx  context.Context
 }

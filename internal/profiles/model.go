@@ -192,10 +192,43 @@ func (p *Profile) Normalize() {
 }
 
 var (
-	domainRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
-	codeRE   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
-	idRE     = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	codeRE = regexp.MustCompile(`^[A-Za-z0-9_-]{1,32}$`)
+	idRE   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 )
+
+// validDomainName checks a domain using DNS label boundaries. Domain and
+// suffix rules require complete labels: empty labels, leading/trailing hyphens,
+// trailing dots and matcher prefixes are rejected. Mixed case is preserved;
+// no case normalization is applied. An underscore inside a label remains
+// accepted for compatibility with existing internal names.
+func validDomainName(value string) bool {
+	if value == "" || len(value) > 253 {
+		return false
+	}
+	labels := strings.Split(value, ".")
+	for _, label := range labels {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+			if alnum || c == '_' || (c == '-' && i > 0 && i < len(label)-1) {
+				continue
+			}
+			return false
+		}
+		// Each label must start and end with an alphanumeric character.
+		first, last := label[0], label[len(label)-1]
+		if !((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z') || (first >= '0' && first <= '9')) {
+			return false
+		}
+		if !((last >= 'a' && last <= 'z') || (last >= 'A' && last <= 'Z') || (last >= '0' && last <= '9')) {
+			return false
+		}
+	}
+	return true
+}
 
 // Validate checks the profile schema and the approved routing model. It never
 // changes the profile.
@@ -256,15 +289,12 @@ func validateRule(r Rule) error {
 	}
 	switch r.Type {
 	case RuleDomain:
-		if value == "" || strings.ContainsAny(value, " /\\:@") {
-			return vmerrors.New(vmerrors.CodeValidation, "profiles.validate", "invalid domain rule")
-		}
-		if !domainRE.MatchString(value) {
+		if value == "" || strings.ContainsAny(value, " /\\:@") || !validDomainName(value) {
 			return vmerrors.New(vmerrors.CodeValidation, "profiles.validate", "invalid domain rule")
 		}
 	case RuleSuffix:
 		trimmed := strings.TrimPrefix(value, ".")
-		if trimmed == "" || strings.ContainsAny(trimmed, " /\\:@") || !domainRE.MatchString(trimmed) {
+		if trimmed == "" || strings.ContainsAny(trimmed, " /\\:@") || !validDomainName(trimmed) {
 			return vmerrors.New(vmerrors.CodeValidation, "profiles.validate", "invalid domain suffix rule")
 		}
 	case RuleIP:

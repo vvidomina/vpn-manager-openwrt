@@ -305,6 +305,7 @@ testbuild_target_for() {
 		www/luci-static/resources/view/vpnmanager/profiles.js) printf '%s' /www/luci-static/resources/view/vpnmanager/profiles.js ;;
 		www/luci-static/resources/view/vpnmanager/subscriptions.js) printf '%s' /www/luci-static/resources/view/vpnmanager/subscriptions.js ;;
 		www/luci-static/resources/view/vpnmanager/server.js) printf '%s' /www/luci-static/resources/view/vpnmanager/server.js ;;
+		www/luci-static/resources/view/vpnmanager/logs.js) printf '%s' /www/luci-static/resources/view/vpnmanager/logs.js ;;
 		*) return 1 ;;
 	esac
 }
@@ -327,6 +328,7 @@ www/luci-static/resources/view/vpnmanager/overview.js
 www/luci-static/resources/view/vpnmanager/profiles.js
 www/luci-static/resources/view/vpnmanager/subscriptions.js
 www/luci-static/resources/view/vpnmanager/server.js
+www/luci-static/resources/view/vpnmanager/logs.js
 EOF
 }
 

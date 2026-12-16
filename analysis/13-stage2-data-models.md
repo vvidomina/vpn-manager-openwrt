@@ -208,7 +208,9 @@ A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP 
 
 **GeoIP/GeoSite support and missing assets (Task 144).** `geoip` and `geosite` remain supported rule types in the model, validation, compiler and API. The package does not bundle `geoip.dat` or `geosite.dat`, and no downloader, updater, timer or GeoData Manager is added. A profile that needs a missing asset can be saved, but activation is refused before validation, start or publication with `VM_ERR_NOT_FOUND` and a message that names the asset and its expected path (for example `/usr/share/xray/geosite.dat`). The check mirrors the pinned Xray v26.11.9 asset lookup (`/usr/bin`, `/usr/local/share/xray`, `/usr/share/xray`, `/opt/share/xray`, plus `XRAY_LOCATION_ASSET` when set); the approved path is `/usr/share/xray`. The API presents such a profile as `invalid`; profiles without geo rules remain usable. Invalid rule syntax or an invalid geo code is a separate `VM_ERR_VALIDATION` failure, and a general Xray startup failure remains a process error. Geodata delivery and update management are a later Roadmap item whose phase is not yet assigned.
 
-**Open semantic question M-10 (no product change made).** The normative model lists rule types `domain` and `suffix` without distinguishing their matching semantics. The current compiler maps both to Xray's `domain:` prefix after validation; `suffix` accepts an optional leading dot and removes it, `domain` does not accept a leading dot. In pinned Xray v26.11.9, `domain:` matches the domain itself and all subdomains, while `full:` matches only the exact domain (`common/geodata/strmatcher/matchers.go`). Task 144 did not guess a new distinction: an owner decision is required to state whether `domain` and `suffix` are aliases, or which Xray matcher each must map to (for example `full:` versus `domain:`). Until that decision, saved behavior is unchanged and this ambiguity is recorded in `analysis/144-phase4-corrective-completion-report.md`.
+**Approved rule semantics (M-10, implemented in Task 146).** `domain` means exact domain match and compiles to Xray `full:`; it matches only the specified name. `suffix` means the specified domain and all its subdomains and compiles to Xray `domain:`; one optional leading dot is accepted and removed. Domain boundary matching is mandatory: for `example.com`, `example.com` matches both, `www.example.com` and `mail.example.com` match only `suffix`, and `notexample.com` and `example.org` match neither. `keyword` and `regexp` are not supported types. Validation enforces DNS label boundaries (non-empty labels, at most 63 characters per label, at most 253 total, labels start and end with an alphanumeric character, internal hyphen and underscore allowed, trailing dot rejected) and rejects Xray matcher prefixes such as `full:`, `domain:`, `keyword:` and `regexp:` as domain values. Mixed case is accepted as stored; there is no normalization or migration of stored profiles. Pinned Xray v26.11.9 parses `full:`/`domain:` rules in `common/geodata/rule_parser.go`, lowercases the match pattern in `common/geodata/domain_matcher.go`, lowercases the requested domain in `app/router/condition.go`, and matches the domain itself and all subdomains with `domain:` and only the exact domain with `full:` (`common/geodata/strmatcher/matchers.go`). Task 146 supersedes the earlier Task 144 wording that M-10 awaited owner input (`analysis/146`).
+
+**Task 146 application log writer.** `vpnmand` now creates and writes `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, directory `0755`, symlinks refused) with the same formatted line that goes to stderr for OpenWrt system logging. A missing directory or file is created safely at startup; an open or write failure is reported once through stderr and never crashes the daemon or suppresses system logging. The file stays open across `logrotate copytruncate`; closing it happens on shutdown. Secret masking applies before writing.
 
 ### 4.4 `devices.json` (U9)
 
@@ -336,11 +338,11 @@ On overflow — a refusal with a clear error, without silently deleting user dat
 
 ## 8. Xray logs and settings audit
 
-### 8.1 Three rotated files — two Xray logs in the UI
+### 8.1 Three rotated files — three approved logs in the UI
 
 | Aspect | Rule |
 |---|---|
-| Files | the two Xray logs `access.log` and `error.log` are visible in the UI; the daemon log `vpnmanager.log` is rotated under the same model but is not shown there |
+| Files | `vpnmanager.log` (daemon application log), `access.log` and `error.log` (Xray logs) are all visible read-only in the LuCI Logs page and the logs API; names are fixed, paths are never supplied by the caller (Task 146) |
 | `logLevel` | standard Xray values: `debug`, `info`, `warning`, `error`, `none` |
 | Viewing | the last 20 / 50 / 100 lines |
 | Rotation | standard `logrotate`, a dedicated project configuration file, daily run |
@@ -362,8 +364,9 @@ On overflow — a refusal with a clear error, without silently deleting user dat
 
 | Artifact | Created by | Masking |
 |---|---|---|
-| `access.log`, `error.log` | the Xray process | not performed by the application — it is not in the write path; raw logs are treated as sensitive |
-| display of the last lines in the UI | the application | volume limit only; removing secrets from the raw file is not promised |
+| `vpnmanager.log` | `vpnmand` | before writing: sensitive keys, secret query pairs, bearer tokens, UUIDs and credential-bearing or proxy URIs |
+| `access.log`, `error.log` | the Xray process | not performed by the application at write time — it is not in the write path; raw logs are treated as sensitive |
+| `logs.tail` response and display of the last lines in the UI | the application | bounded read (maximum 100 lines, 256 KiB) plus the same targeted credential/UUID redaction applied to returned lines; raw Xray files are not rewritten and are still treated as sensitive |
 | settings audit | the daemon | before writing: tokens, UUIDs, keys, passwords, private parameters |
 | status snapshot and application error text | the daemon | before writing and before showing the preview |
 | diagnostic export | the daemon | when it is built, before the preview (REQ-171) |

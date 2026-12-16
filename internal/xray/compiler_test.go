@@ -71,14 +71,16 @@ func TestBuildCompleteConfigForAllProtocols(t *testing.T) {
 	}
 }
 
-// The current product semantics are unchanged (M-10): both rule types map to
-// Xray's domain: matcher, which matches the domain and its subdomains. A
-// leading dot is accepted only for suffix and is removed before compilation.
-func TestDomainAndSuffixCompileToXrayDomainMatcher(t *testing.T) {
+// M-10: domain maps to Xray full: (exact domain), suffix maps to domain:
+// (the domain and all its subdomains). A leading dot is accepted only for
+// suffix and is removed before compilation. The two types no longer compile
+// identically.
+func TestDomainAndSuffixCompileToDistinctXrayMatchers(t *testing.T) {
 	in := baseInput()
 	in.Ruleset.Rules = []profiles.CompiledRule{
 		{Outbound: "direct", Type: profiles.RuleDomain, Value: "example.org"},
 		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: ".example.net"},
+		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: "Example.COM"},
 	}
 	cfg, err := NewCompiler().BuildConfig(in)
 	if err != nil {
@@ -88,7 +90,7 @@ func TestDomainAndSuffixCompileToXrayDomainMatcher(t *testing.T) {
 	for _, rule := range cfg.Routing.Rules {
 		got = append(got, rule.Domain...)
 	}
-	want := []string{"domain:example.org", "domain:example.net"}
+	want := []string{"full:example.org", "domain:example.net", "domain:Example.COM"}
 	if len(got) != len(want) {
 		t.Fatalf("domain rules = %v, want %v", got, want)
 	}
@@ -96,6 +98,9 @@ func TestDomainAndSuffixCompileToXrayDomainMatcher(t *testing.T) {
 		if got[i] != want[i] {
 			t.Fatalf("domain rules = %v, want %v", got, want)
 		}
+	}
+	if got[0] == got[1] {
+		t.Fatalf("domain and suffix still compile identically: %q", got[0])
 	}
 }
 

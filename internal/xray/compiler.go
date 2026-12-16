@@ -559,7 +559,12 @@ func buildRules(set profiles.Ruleset) []Rule {
 			target.OutboundTag = DirectTag
 		}
 		switch r.Type {
-		case profiles.RuleDomain, profiles.RuleSuffix:
+		case profiles.RuleDomain:
+			// M-10: exact domain only. Xray full: matches the exact domain.
+			target.Domain = []string{"full:" + r.Value}
+		case profiles.RuleSuffix:
+			// M-10: the domain and all its subdomains. An optional leading dot
+			// is accepted by validation and removed before compilation.
 			target.Domain = []string{"domain:" + strings.TrimPrefix(r.Value, ".")}
 		case profiles.RuleGeoSite:
 			target.Domain = []string{"geosite:" + r.Value}

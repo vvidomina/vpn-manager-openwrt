@@ -6,7 +6,9 @@
 Test Build payload and adds the install/upgrade/remove hooks. Task 140 makes
 both the pinned Xray binary and `/etc/logrotate.d/vpnmanager` mandatory package
 artifacts. Task 144 adds the standard `crond` schedule through one marked
-`/etc/crontabs/root` line managed by `postinst` and `postrm`.
+`/etc/crontabs/root` line managed by `postinst` and `postrm`. Task 146 adds the
+fifth LuCI view `logs.js`, the Logs menu entry and the read-only `vpnmanager.logs`
+ACL methods (`list`, `tail`, `get_rotation`; no `set_rotation`).
 
 ## Payload
 
@@ -39,12 +41,17 @@ The payload contains:
 - `/usr/share/vpnmanager/defaults/settings.json`;
 - `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
 - `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
-- `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,server}.js`;
+- `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,logs,server}.js`;
 - `/lib/upgrade/keep.d/vpnmanager`.
 
 `Package/vpnmanager/install` deletes the test helper `vpmtestctl` from the APK
 payload. The package does not ship `/etc/vpnmanager/`, `settings.json`, Xray
-runtime config, logs or locks: they are created by the application. The package
+runtime config, logs or locks: they are created by the application. `vpnmand`
+creates `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, directory `0755`) and
+writes the same formatted line there and to stderr/OpenWrt system logging; a
+logging failure is reported through stderr and never stops the daemon. The
+approved Logs LuCI page and bounded read-only API expose only the three fixed
+sources (`vpnmanager.log`, `access.log`, `error.log`). The package
 declares the `logrotate` dependency and ships the rotation stanza. `postinst`
 installs exactly one marked line in `/etc/crontabs/root`
 (`0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate`),
@@ -111,9 +118,10 @@ The apk-native conflict is a negative dependency, so the Makefile appends
 Package/vpnmanager/DEPENDS += $(comma)!xray-core
 ```
 
-Task 140 builds with the SDK 25.12.6 tool the APK metadata
-`depends: libc, logrotate, !xray-core`, 25 paths, `/usr/bin/xray` 0755 with the
-pinned SHA-256, `/etc/logrotate.d/vpnmanager` 0644 and no `vpmtestctl`.
+Task 146 builds with the SDK 25.12.6 tool the APK metadata
+`depends: libc, logrotate, !xray-core`, 26 paths (Task 140 had 25; Task 146 adds
+`/www/luci-static/resources/view/vpnmanager/logs.js`), `/usr/bin/xray` 0755 with
+the pinned SHA-256, `/etc/logrotate.d/vpnmanager` 0644 and no `vpmtestctl`.
 Negative SDK builds with missing Xray, wrong Xray SHA-256 and missing logrotate
 stanza fail before packaging. Task 115 separately proved the `!xray-core`
 refusal in an isolated apk root; the conflict refusal was not repeated in

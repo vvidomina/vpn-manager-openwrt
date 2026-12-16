@@ -443,8 +443,27 @@ warning was a missing feed configuration, and the pinned OpenWrt 25.12 packages
 feed contains `utils/logrotate` 3.22.0. Host Go, shell, package-hook and SDK
 build checks pass. Target execution of the expanded matrix remains
 **BLOCKED — owner authorization required**; the `domain`/`suffix` semantics
-remain an open owner decision (M-10). Phase 4 remains not accepted, not merged
-and not target-verified. Report: `analysis/144`.
+remained an open owner decision (M-10) at the time of Task 144. Phase 4 remains
+not accepted, not merged and not target-verified. Report: `analysis/144`.
+
+**Status change, 2026-12-16 (Task 146):** `vpnmand` now creates and writes the
+approved `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, directory `0755`)
+while keeping stderr/system logging; failure is reported through stderr and
+does not stop the daemon; `copytruncate` rotation keeps the writer valid without
+restarting the daemon. The read-only `vpnmanager.logs` API (`list`, `tail`,
+`get_rotation`) serves only `vpnmanager.log`, `access.log` and `error.log` with
+bounded reads, symlink/path protection, stable errors and secret redaction. LuCI
+adds a dedicated Logs page with manual refresh, empty/error/stale states and
+read-only ACL methods; the package, menu, allowlist and lifecycle tests include
+the new view. The owner-approved M-10 semantics are implemented: `domain` is
+exact match mapped to Xray `full:`, `suffix` is the specified domain and all
+subdomains mapped to Xray `domain:`; boundary matching is mandatory; malformed
+domains and matcher prefixes are rejected; no `keyword`/`regexp` types are
+added. This supersedes the earlier M-10 open-decision wording. Host Go, LuCI,
+package-hook, lifecycle and SDK checks pass within their scope; AX3000T target
+tests remain **BLOCKED — owner authorization required** (matrix in
+`analysis/146`). Phase 4 remains not accepted, not merged and not target-verified.
+Reports: `analysis/146`, `analysis/147`.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.

@@ -64,11 +64,17 @@ The package installs exactly one marked line in `/etc/crontabs/root`:
 
 ### 2.3 M-10 — `domain` and `suffix`
 
-No product change. Both rule types still compile to Xray `domain:`; `suffix`
-accepts an optional leading dot and `domain` does not. Pinned Xray v26.11.9
-matches the domain itself and its subdomains with `domain:` and only the exact
-domain with `full:`. The owner must decide whether the types are aliases or map
-to distinct matchers.
+**Task 144 historical state:** no product change. Both rule types still compiled
+to Xray `domain:`; `suffix` accepted an optional leading dot and `domain` did
+not. Pinned Xray v26.11.9 matches the domain itself and its subdomains with
+`domain:` and only the exact domain with `full:`. The owner had not yet decided
+whether the types were aliases or mapped to distinct matchers.
+
+**Correction (Task 146, 2026-12-16; supersedes this section):** the owner
+approved the semantics and Task 146 implemented them. `domain` is exact match
+mapped to Xray `full:`; `suffix` is the domain and all subdomains mapped to Xray
+`domain:`; boundary matching is mandatory; validation rejects malformed domains
+and matcher prefixes; no `keyword`/`regexp` types are added. See `analysis/146`.
 
 ### 2.4 Dependencies and feed
 
@@ -144,8 +150,11 @@ verified feed.
 
 ## 7. Open owner decisions and remaining risks
 
-- **M-10:** decide whether `domain` and `suffix` are aliases or distinct
-  matchers. No product change before that decision.
+- **M-10 (closed in Task 146; supersedes the Task 144 open item):** the owner
+  approved `domain` = exact = Xray `full:` and `suffix` = domain and subdomains
+  = Xray `domain:`, with boundary validation and no `keyword`/`regexp`; this is
+  implemented and host-verified in Task 146. Target routing validation remains
+  blocked.
 - **Geodata delivery:** decide whether and how `geoip.dat`/`geosite.dat` will
   be delivered. The current behavior only reports the missing asset.
 - **Target authorization:** W-15 log rotation, all four strategies,

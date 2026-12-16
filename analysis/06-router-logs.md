@@ -1,5 +1,7 @@
 # Документ №6. Анализ логов и состояния устройства
 
+> **Historical document (22.11.2026).** This is a read-only pre-design device log study, not a normative source. Current log paths, rotation, bounded logs API and the LuCI Logs page are defined in `analysis/12` §3.10, `analysis/13` §8, `analysis/52` §9.6 and `analysis/146`.
+
 Дата: 22.11.2026
 Целевое устройство: Xiaomi Mi Router AX3000T, OpenWrt 25.12.6
 Статус: **только чтение. На устройстве ничего не запускалось, не изменялось, не перезапускалось.**

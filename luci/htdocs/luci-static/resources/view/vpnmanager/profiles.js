@@ -208,7 +208,7 @@ return view.extend({
 		]);
 		var globalInput = E('input', { 'type': 'checkbox', 'checked': true });
 		var directArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': '4', 'placeholder': 'domain:example.org' });
-		var proxyArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': '4', 'placeholder': 'geosite:netflix' });
+		var proxyArea = E('textarea', { 'class': 'cbi-input-textarea', 'rows': '4', 'placeholder': 'suffix:example.org\ngeosite:netflix' });
 		var editing = null;
 
 		function resetForm() {
@@ -388,6 +388,8 @@ return view.extend({
 			E('h2', {}, _('VPN Manager: профили')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Профиль задаёт правила маршрутизации. Сервер выбирается отдельно на странице состояния.')),
+			E('p', { 'class': 'cbi-section-descr' },
+				_('Тип domain:example.org означает только точный домен (Xray full:). Тип suffix:example.org означает example.org и все его поддомены (Xray domain:). Границы домена обязательны: notexample.org не совпадает с example.org.')),
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Правила geoip и geosite поддерживаются. Файлы geoip.dat и geosite.dat не входят в пакет: профиль с такими правилами нельзя активировать, пока файлы отсутствуют в /usr/share/xray.')),
 			E('div', { 'class': 'cbi-section' }, [ applicationNote ]),
