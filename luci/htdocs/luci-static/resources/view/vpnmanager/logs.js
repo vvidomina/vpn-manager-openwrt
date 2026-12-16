@@ -310,11 +310,11 @@ return view.extend({
 		function renderLog() {
 			var lines = (state.loadedSource === state.source && state.entries) ? state.entries : null;
 			if (!lines || lines.length === 0) {
-				logEl.attrs.style = LOG_STYLE + 'display: none;';
+				logEl.style.cssText = LOG_STYLE + 'display: none;';
 				logEl.replaceChildren('');
 				return;
 			}
-			logEl.attrs.style = LOG_STYLE;
+			logEl.style.cssText = LOG_STYLE;
 			logEl.replaceChildren(lines.join('\n'));
 		}
 

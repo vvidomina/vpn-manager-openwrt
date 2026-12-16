@@ -48,7 +48,24 @@ function viewPath(name) {
 }
 
 function element(tag, attrs, children) {
-	const el = { tag, attrs: attrs || {}, children: [], parent: null };
+	const rawAttrs = attrs || {};
+	let styleText = rawAttrs.style || '';
+	// LuCI E() creates a real DOM element: there is no `.attrs` property, and
+	// inline styles are updated through the element's `style` object. Keep
+	// `attrs` for the host assertions, but make attrs.style read-only and expose
+	// a DOM-like style.cssText so an `.attrs.style = ...` assignment fails here
+	// as it does in the browser.
+	Object.defineProperty(rawAttrs, 'style', {
+		get: () => styleText,
+		set: () => { throw new TypeError('attrs.style is read-only; use element.style.cssText'); },
+		enumerable: true,
+		configurable: false
+	});
+	const el = { tag, attrs: rawAttrs, children: [], parent: null };
+	el.style = {
+		get cssText() { return styleText; },
+		set cssText(value) { styleText = String(value); }
+	};
 	el.appendChild = (child) => {
 		// LuCI's E() creates a text node from a null or undefined child, so the
 		// page shows the literal word "null". The sandbox must do the same,
