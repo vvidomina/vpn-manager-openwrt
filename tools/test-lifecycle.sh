@@ -732,6 +732,8 @@ printf 'retained-log\n' > "$R/var/log/vpnmanager/vpnmanager.log"
 install_ok "log retention"
 expect "ordinary removal preserves logs" 0 run_remove
 assert_content "$R/var/log/vpnmanager/vpnmanager.log" retained-log "user logs preserved by ordinary removal"
+install_ok "log retention --all"
+assert_content "$R/var/log/vpnmanager/vpnmanager.log" retained-log "logs preserved by reinstall"
 expect "all removes logs" 0 run_remove --all --confirm-delete-data
 assert_absent /var/log/vpnmanager/vpnmanager.log "logs removed only by --all"
 
