@@ -209,6 +209,7 @@ return view.extend({
 				state.entries = null;
 				state.loadedSource = null;
 				state.tailError = null;
+				state.lastSuccess = null;
 				state.stale = false;
 				return refresh();
 			}

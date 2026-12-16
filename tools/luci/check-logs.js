@@ -204,6 +204,38 @@ async function main() {
 	assert.ok(staleText.indexOf('VM_ERR_INTERNAL') >= 0, 'refresh error shown');
 	assertNoNull(stale.tree, 'stale state');
 
+	// 8b. Switching source clears the previous source's entries and refresh
+	// timestamp; a failed request for the new source must not present the old
+	// timestamp as a successful refresh of the new source.
+	let switchFail = false;
+	const switchHandlers = baseHandlers({
+		'vpnmanager.logs.tail': (file) => {
+			if (file === 'access.log' && switchFail)
+				return { code: 'VM_ERR_INTERNAL', message: 'access log could not be read' };
+			if (file === 'access.log')
+				return { lines: [ 'access line 1' ] };
+			return { lines: [ 'daemon line 1' ] };
+		}
+	});
+	const switched = await renderView('logs', switchHandlers);
+	assert.ok(text(switched.tree).indexOf('Последнее успешное обновление:') >= 0,
+		'initial source shows its refresh timestamp');
+	switchFail = true;
+	const switchedSelect = findSelect(switched.tree, 'access.log');
+	switchedSelect.value = 'access.log';
+	await switchedSelect.attrs.change();
+	const switchedText = text(switched.tree);
+	assert.ok(switchedText.indexOf('daemon line 1') < 0,
+		'previous source entries are cleared on source switch');
+	assert.ok(switchedText.indexOf('Показанные данные могут быть устаревшими') < 0,
+		'failed new source is not shown as stale data from the previous source');
+	assert.ok(switchedText.indexOf('Не удалось загрузить журнал') >= 0 &&
+		switchedText.indexOf('access log could not be read') >= 0,
+		'new source failure is shown as an error');
+	assert.ok(switchedText.indexOf('Последнее успешное обновление:') < 0,
+		'previous source timestamp is cleared after source switch');
+	assertNoNull(switched.tree, 'source-switch failure state');
+
 	// 9. Rotation status failure is visible but does not hide logs.
 	const rotationFailed = await renderView('logs', baseHandlers({
 		'vpnmanager.logs.get_rotation': () => Promise.reject(new Error('VM_ERR_INTERNAL: unavailable'))
