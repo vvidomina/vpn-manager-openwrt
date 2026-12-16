@@ -234,6 +234,7 @@ The window is not executed: there is no individual DNS attribution, DNS filterin
 | Criterion | package available in the official feed and installed as a dependency; exactly one marked VPN Manager entry in `/etc/crontabs/root`; unrelated entries preserved; repeated install/upgrade does not duplicate; removal deletes only the owned entry; a running `crond` is reloaded and a stopped one is not started; `vpnmanager.log` is actually written by `vpnmand` at mode `0600`; rotation no more than once per day and only when threshold is exceeded; `size` is not used; `vpnmand` and Xray are not restarted; logs remain retrievable through the API/UI during and after rotation; on insufficient space the log remains intact; threshold range confirmed |
 | Rollback | restore rotation configuration and previous threshold |
 | Risk | insufficient space; loss of part of records in the `copytruncate` window |
+| Status | **PASS with limitations on AX3000T (16.12.2026, final `daf0d21` Test Build)** — `logrotate 3.22.0-r1` installed by `apk add`; marked command rotated three >1 MB logs into valid `.1.gz` archives, truncated active files kept inodes, `vpnmand` PID unchanged, API reads bounded and post-rotation writes continued without restart; unrelated cron line preserved and executed by `crond`. Xray was stopped, so its PID check is N/A; first invocation with absent `/var/lib/logrotate.status` initializes daily state and skips until the next day (test dated prior state entries to simulate the next daily run). See `analysis/146` §7. |
 
 ### 4.1 Admission conditions (U9)
 
@@ -283,13 +284,13 @@ There is no approved behaviour; TCP rules are not transferred to UDP. In U9 the 
 | T-06 | Staged apply/rollback | W-04 | not executed |
 | T-07 | Restricted JSON | stage 3 (without a window, if formats exist) | not executed |
 | T-08 | Third-party components | preflight, read-only | partially (stage 1) |
-| T-09 | Logging (application log and two Xray logs; bounded API and LuCI Logs page) | W-15 | not executed |
+| T-09 | Logging (application log and two Xray logs; bounded API and LuCI Logs page) | W-15 | **PASS on AX3000T (16.12.2026)** for application log, real browser LuCI page and Logs API; rotation PASS with limitations (Xray stopped, first-run `daily` state semantics); see `analysis/146` §7 |
 | T-10 | Backup/restore | W-08 | not executed |
 | T-11 | Conntrack — **superseded U9** | not executed | not executed |
 | T-12 | Flowtable | W-02 | not executed |
 | T-13 | Subscriptions and auto-update | W-06 / stage 3 | not executed on the target; host tests implemented in Task 104: parsing, import, update, remove, IDs and override, long-operation lifecycle, scheduling, redirect and secret handling, persistence failure injection |
 | T-14 | VPN states (including `FALLBACK_*`) | stage 3 + W-04/W-05 | not executed |
-| — | `logrotate` of application and two Xray logs, retrieval during/after rotation, real `crond` | W-15 | not executed |
+| — | `logrotate` of application and two Xray logs, retrieval during/after rotation, real `crond` | W-15 | **PASS with limitations on AX3000T (16.12.2026)**; see W-15 and `analysis/146` §7 |
 | — | Router traffic exclusion | read-only audit (§4.2) | not executed |
 
 **Removed:** W-12 (Blocklists), W-14 (DNS-to-device accuracy) — windows are not executed, functions excluded. **Also removed:** W-07 (ring journal) — there is no common event journal in v1; logging is checked by W-15.
@@ -1130,7 +1131,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Expected result | all three fixed sources listed with `name`, `size`, optional `mtime`, `available`; missing sources report `available:false`; tail returns at most requested lines, maximum 100 lines and 256 KiB, with secret patterns/UUIDs masked; invalid source/limit returns `VM_ERR_INVALID_ARGUMENT`; missing file `VM_ERR_NOT_FOUND`; symlink/traversal/unreadable `VM_ERR_FORBIDDEN`; unsupported method `VM_ERR_UNSUPPORTED`; no arbitrary path can be read; unauthorized calls are rejected; reads never block indefinitely |
 | Success signs | stable documented errors; bounded response; no symlink follow; no secret disclosed; API remains responsive during writes/rotation |
 | Failure signs | arbitrary file read; unbounded memory use; symlink followed; secret in response; wrong error class; unauthorized call succeeds |
-| Status | **not executed** [Т] (host Go/API/ubus tests implemented in Task 146; target row BLOCKED) |
+| Status | **PASS on AX3000T (16.12.2026)** — final `daf0d21` Test Build, 41 target assertions passed; see `analysis/146` §7 |
 | Related | REQ-006, REQ-014, REQ-136, REQ-137; No. 12 §3.10, §6, §9; No. 13 §8.1; `analysis/146` |
 
 #### 159. LuCI Logs page interaction and states
@@ -1142,7 +1143,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Expected result | dedicated Logs menu item and page title; three fixed sources and 20/50/100 selection; manual refresh only, no automatic polling; bounded `pre` display with wrapping for long/multiline entries; explicit empty, missing, error and stale indications; rotation threshold/status shown read-only; backend errors shown clearly, not as empty success; no credential in DOM or console; no file browse/delete/edit/search controls |
 | Success signs | all three sources render; errors and stale state visible; no polling timer; no secret or debug output |
 | Failure signs | dialogs/console errors; literal `null`; errors shown as empty; stale data unmarked; horizontal overflow from long lines; automatic polling |
-| Status | **not executed** [Т] (host LuCI integration tests implemented in Task 146; target browser row BLOCKED) |
+| Status | **PASS on AX3000T in real Chrome (16.12.2026)** — final `daf0d21` Test Build; DOM `attrs.style` Major and source-switch timestamp Minor fixed and regression-tested; see `analysis/146` §7 |
 | Related | REQ-005, REQ-136, REQ-138; No. 12 §3.10; `analysis/146` |
 
 #### 160. M-10 exact domain versus suffix routing
@@ -1154,7 +1155,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Expected result | `domain` matches only `example.com`; `suffix` matches `example.com` and all subdomains; `notexample.com` and `example.org` match neither; boundary matching holds; no `keyword`/`regexp`; invalid/trailing-dot/prefix input rejected with `VM_ERR_VALIDATION`; generated config shows distinct `full:` and `domain:` entries |
 | Success signs | distinct config and routing results for every table row; validation rejects malformed input; mixed case preserved |
 | Failure signs | both types compile identically; boundary-less suffix matches `notexample.com`; trailing dot or matcher prefix accepted; routing leaks to VPN/DIRECT contrary to rule |
-| Status | **not executed** [Т] (host compiler/validation tests implemented in Task 146; target routing BLOCKED) |
+| Status | **PARTIAL on AX3000T (16.12.2026)** — target profile validation (13 invalid cases rejected), mixed-case `full:`/`domain:` compiled output and pinned `xray run -test` (`Configuration OK`) PASS; real traffic routing **BLOCKED** (no test server/harness; network/firewall changes not authorized); see `analysis/146` §7 |
 | Related | No. 12 §3.5; No. 13 §4.3; No. 18; `analysis/146` |
 
 #### 161. Application log, real crond rotation and package lifecycle
@@ -1166,7 +1167,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Expected result | `vpnmanager.log` created at mode `0600` in directory `0755`, same lines also in `logread`; rotation rotates the application log without restarting `vpnmand`/Xray; logs readable during/after rotation; exactly one cron line preserved across upgrades; removal deletes package files/menu/ACL/cron line only, preserves user data and logs per policy; reinstall works; unsafe removal refuses; permission/missing errors are reported and do not crash silently |
 | Success signs | real file contents, PIDs unchanged, clean UI/ACL/crontab after removal, data retained, reinstall succeeds |
 | Failure signs | log absent; rotation restarts daemon; duplicate crontab line; dangling menu/ACL; user logs deleted contrary to policy; unsafe removal proceeds |
-| Status | **not executed** [Т] (host lifecycle/logrotate/package-hook tests implemented; AX3000T row BLOCKED — owner authorization required) |
+| Status | **PARTIAL on AX3000T (16.12.2026)** — application logging/open-failure recovery, real rotation with documented limitations, API/LuCI and Test Build install/idempotent reinstall/ordinary removal with data/log preservation/final reinstall PASS; production APK install/upgrade/remove/reinstall **NOT RUN / BLOCKED**; see `analysis/146` §7 |
 | Related | REQ-136, REQ-137, REQ-138; No. 52 §9.6, §11.4; No. 71 §8, Appendix A.1; W-15; `analysis/146` |
 
 ---

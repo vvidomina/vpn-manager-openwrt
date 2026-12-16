@@ -465,6 +465,25 @@ tests remain **BLOCKED — owner authorization required** (matrix in
 `analysis/146`). Phase 4 remains not accepted, not merged and not target-verified.
 Reports: `analysis/146`, `analysis/147`.
 
+**Status change, 2026-12-16 (Task 146 follow-up):** the follow-up fixed the
+source-switch refresh timestamp (Minor) and the real-LuCI-DOM `logEl.attrs.style`
+TypeError (Major, now `style.cssText`); the regression tests fail on the old
+view and the sandbox rejects `attrs.style` writes. The final Test Build was
+rebuilt at `daf0d21` (`build_sha256` `4420280f...`, 14 files) and the SDK APK
+at `7c4d37a4...` (15,682,493 bytes; not installed). Authorized AX3000T tests:
+application file logging and controlled open-failure recovery, Logs API (41
+assertions), real Chrome Logs page, real `logrotate`/`crond` rotation with
+documented Xray-stopped/first-run-`daily` limitations, and Test Build
+install/idempotent reinstall/ordinary removal preserving data/logs/final
+reinstall **PASS**; M-10 profile validation, `full:`/`domain:` output and
+pinned `xray run -test` **PASS** while real traffic routing is **BLOCKED** (no
+test server/harness, network changes not authorized); production APK lifecycle
+is **NOT RUN / BLOCKED**. Final Test Build is installed on AX3000T, `vpnmand`
+running, Xray stopped, autostart absent, `/etc/config` hashes match preflight;
+temporary test paths removed (`/tmp/vpmtools` preserved). Phase 4 remains not
+accepted and not merged into `main`. Reports: `analysis/146` §7,
+`analysis/147` §6.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

@@ -159,3 +159,91 @@ Accepted residual risks/limitations (not audit defects):
 Task 146 is complete for the authorized host/build scope and ready for normal
 review on `work`. It is not target-verified, not accepted for release and not
 merged into `main`.
+
+## 6. Follow-up audit (16.12.2026, authorized target execution)
+
+This section audits the follow-up on `work` after independent real-browser and
+target execution. It supersedes the host-only target limitations in §4; §2
+findings A-146-01…07 remain closed.
+
+### 6.1 New findings
+
+- **A-146-F1 — Minor, fixed.** After a successful refresh of one Logs source, a
+  failed switch to another source retained the previous success timestamp.
+  `logs.js` now clears `state.lastSuccess` when the source changes; the
+  regression in `tools/luci/check-logs.js` fails on the old view. Commit
+  `8460b951ae1e05290080a7d05ea110ef3fc5f222`.
+- **A-146-F2 — Major, fixed.** The Logs view assigned `logEl.attrs.style`; in
+  the real LuCI browser DOM `<pre>` has no `attrs` object and rendering threw.
+  The view now assigns `logEl.style.cssText`. The LuCI sandbox exposes a
+  read-only `attrs.style` and rejects writes to it, matching the browser; the
+  regression fails on the old code. Commit
+  `daf0d214326399ab75e66774603e6dc9e4384ef3`.
+- **A-146-F3 — Minor, resolved without code extension.** The owner authorized
+  full Test Build cleanup even without a manifest. Verification showed the
+  router state already clean (no manifest/payload/roots/processes), so the
+  reviewed `test-remove.sh --all --confirm-delete-data` returned 0 with
+  `чистое состояние: удалять нечего`. No manifestless deletion extension was
+  added: `--all` still fails closed with exit 6 when roots exist without a
+  manifest, and only removes the stale owned cron line in a clean state.
+- **A-146-F4 — Minor, documentation/provenance resolved.** The host-only
+  report cited the earlier SDK APK `933202ad...` (15,682,491 bytes at `6e31a39`)
+  and an intermediate APK `75ec2b68...` at `85c282e` / Test Build at `8460b95`.
+  The final artifact is the `daf0d21` Test Build
+  (`BUILD_ID=20261216T133625Z-daf0d21`,
+  `build_sha256=4420280fd3856b41873defc1f373f54663ff6097c5e2117c7daf693b0356ff86`,
+  14 files, `BUILD` SHA-256
+  `c8acad35aa26538668e7fc250fe5728ec4480db6d85e8c3529b321698f154427`, manifest
+  SHA-256
+  `889b4a6b9e6cfc4d8319b81faa95397d8994385ed32978d8870a6acfae0787ca`) and SDK APK `7c4d37a4...` (15,682,493 bytes).
+  Report 146 preserves the old values explicitly as historical artifacts and
+  records that the old artifact was not reinstalled.
+
+### 6.2 Target scope audited
+
+- Final Test Build installed from `daf0d21`; 14 payload files verified against
+  manifest SHA-256/mode/owner; installed manifest status `installed`.
+- T-09: application log mode `0600` in directory `0755`, matching system log
+  lines, controlled open-failure warning with daemon/API alive, normal recovery.
+- T-10: target API 41/41 assertions — fixed sources, line bounds, error classes,
+  redaction, method-level ACL denials, read-only methods, concurrent reads.
+- T-11: real Chrome session — all Logs states, source switch, line limits,
+  wrapping/narrow view, secret hygiene, read-only controls, zero page errors;
+  the Major DOM defect and Minor timestamp defect are fixed and regression-
+  tested.
+- T-12: controlled >1 MB logs rotated by exact marked logrotate command using
+  installed config/status; `.1.gz` archives valid with matching sizes, active
+  inodes and `vpnmand` PID unchanged, API reads bounded during rotation and
+  after, daemon continued writing without restart, unrelated cron line and
+  marker preserved exactly once. Xray was stopped, so its PID check is N/A;
+  first-run missing-state `daily` behavior is documented.
+- T-13: target profile API accepted mixed-case domain/suffix and rejected 13
+  invalid forms with `VM_ERR_VALIDATION`; generated matchers were
+  `full:Example.ORG`, `domain:Example.NET`, `domain:MixedCase.Example`,
+  `full:Exact.Sub.Example`; target pinned Xray 26.11.9 `run -test` reported
+  `Configuration OK`. Real traffic routing remains **BLOCKED** (no test server /
+  harness; enabling VPN would change network/firewall outside the window).
+- T-14: Test Build lifecycle PASS (idempotent reinstall, ordinary removal
+  preserving `/etc/vpnmanager` byte-for-byte and log files/archives, owned cron
+  line removal/preservation, reinstall final and manual start). Production APK
+  lifecycle on router is **NOT RUN / BLOCKED**.
+- Final state: `vpnmand` running (PID 31407 observed), Xray stopped, 13 ubus
+  objects, cron marker once, config hashes identical to preflight
+  (`network bbe52b60...`, `firewall 552ad5f7...`, `wireless 74437a31...`,
+  `dhcp 024d98b7...`, `uhttpd 139afe79...`), WAN `178.66.70.101` via
+  `95.55.24.1`, no reboot, no WAN/Wi-Fi/firewall/DNS/UDP changes. `logrotate`
+  and its dependencies were the only packages added. Temporary test paths were
+  removed; `/tmp/vpmtools` was preserved.
+
+### 6.3 Follow-up open findings and decision
+
+No open Critical or Major findings remain in the authorized scope. Residual
+limitations are: real M-10 traffic routing is **BLOCKED**; production APK
+install/upgrade/remove/reinstall on the router is **NOT RUN**; Xray was stopped
+so the Xray PID check during rotation is N/A; first invocation with a missing
+logrotate status file adopts standard `daily` state initialization and skips
+rotation until the next day; `copytruncate` retains the approved small loss
+window; `/var` logs are RAM-backed; no reboot/autostart was exercised.
+
+Task 146 follow-up is complete for the authorized target scope. Phase 4 is
+not accepted for release and `main` is unchanged.

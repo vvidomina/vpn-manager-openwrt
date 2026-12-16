@@ -1428,6 +1428,24 @@ evidence matrix in `analysis/141`.
   boundary matching is mandatory; malformed domains and matcher prefixes are
   rejected; no `keyword`/`regexp`; stored profiles are not rewritten.
   Supersedes the Task 144 M-10 wording in Appendices F and G and report 144.
+- **Task 146 follow-up (16.12.2026):** final Test Build `daf0d21` was
+  installed on AX3000T and left installed (`vpnmand` running, Xray stopped,
+  autostart absent). Manifest and 14 payload hashes/modes/owners verified;
+  repeated install was a no-op (`уже установлена; изменений нет`); ordinary
+  removal removed payload, manifest, service and the owned cron line while
+  preserving `/etc/vpnmanager` byte-for-byte and `/var/log/vpnmanager` active
+  files/archives; reinstall of the final build succeeded and the service was
+  started manually (installer does not start it or enable autostart). Real
+  Chrome Logs UI fixed the Major `logEl.attrs.style` DOM defect (`style.cssText`)
+  and Minor source-switch refresh timestamp (`state.lastSuccess` cleared); the
+  shared sandbox now rejects `attrs.style` writes. Manifestless `--all`
+  decision: no extension was added — `--all` without a manifest stays
+  fail-closed (exit 6) with roots present, and is a no-op exit 0 only in a
+  completely clean state. After the owner-authorized cleanup check, the router
+  was already clean and `test-remove.sh --all --confirm-delete-data` returned 0
+  with `чистое состояние: удалять нечего`. Production APK install/upgrade/
+  remove/reinstall on the router is **NOT RUN / BLOCKED**. See `analysis/146`
+  §7 and `analysis/147` §6.
 
 Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
 stage 1 placeholder, duplicated the Services menu with a top-level node and

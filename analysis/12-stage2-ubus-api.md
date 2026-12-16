@@ -255,6 +255,18 @@ files are refused and reads do not follow symlinks. There is no manual clearing,
 deletion, threshold change or Xray restart for rotation; `set_rotation` does not
 exist in the API.
 
+**Task 146 follow-up validation (16.12.2026, final `daf0d21` Test Build):** target
+API tests passed 41 assertions (fixed sources, 20/50/100 bounds, stable errors,
+traversal/symlink refusal, method-level ACL denials, redaction and bounded
+concurrent reads), and the Logs page passed in real Chrome on AX3000T. The
+browser run found a Major DOM defect: `logEl.attrs.style` threw because the real
+LuCI DOM has no `attrs` object; it is fixed to `logEl.style.cssText` and the
+shared sandbox now rejects `attrs.style` writes. A Minor source-switch stale
+refresh timestamp was also fixed (`state.lastSuccess` cleared on source
+change). Both regressions fail on the old view. Rotation status `last_run` was
+verified to change after real target rotation; Xray was stopped, so its PID
+check is N/A. Details: `analysis/146` §7.
+
 ### 3.11 `vpnmanager.diagnostics`
 
 | Method | Request | Response |
@@ -549,7 +561,7 @@ Rules:
 | Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); Task 134 adds three methods (51 total) and host contract tests; verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
-| Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; end-to-end through real `ubusd`/rpcd and target browser checks — [Т] (`analysis/146`) |
+| Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; **PASS on AX3000T** for target API and real Chrome browser checks (16.12.2026, final `daf0d21` Test Build); full rpcd login ACL remains W-11/L-2 scope (`analysis/146` §7) |
 | Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |
 | `servers.get_strategy` / `set_strategy` / `set_override` and `vpnmanager.enable` / `disable` | Implemented in the Phase 4 `work` branch; `enable` builds, validates and publishes the configuration before starting the owned process. Target and real-provider checks — [Т] (`analysis/105`) |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |

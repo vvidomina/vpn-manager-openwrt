@@ -248,7 +248,7 @@ the pinned binary.
   full `./internal/xray` race reruns passed with no code change to that
   process code.
 
-### 3.4 Blocked / not run
+### 3.4 Blocked / not run (host-only stage; superseded by §7 for the authorized follow-up)
 
 - **BLOCKED — owner authorization required:** all AX3000T target checks:
   actual application file logging, LuCI Logs page/backend in a real browser,
@@ -294,4 +294,111 @@ Prepared in `analysis/141` §2.2 (T-09 application file logging; T-10 Logs API
 bounds/redaction/ACL; T-11 LuCI Logs page states; T-12 real `crond` rotation and
 retrieval during/after; T-13 M-10 routing; T-14 package install/upgrade/remove/
 reinstall with Logs integration) and `analysis/23` scenarios 158–161. Every
-target row is **BLOCKED — owner authorization required**.
+target row was **BLOCKED — owner authorization required** at the host-only
+stage. The authorized Task 146 follow-up below supersedes that target status.
+
+## 7. Task 146 follow-up — UI DOM correction, build provenance and target execution (16.12.2026)
+
+### 7.1 UI defects fixed on `work`
+
+- **Minor (source-switch timestamp):** after a successful refresh of one source,
+a failed switch to another source kept the previous `lastSuccess` and could show
+a stale refresh timestamp. `luci/htdocs/luci-static/resources/view/vpnmanager/logs.js`
+now clears `state.lastSuccess` when the source changes; the regression test in
+`tools/luci/check-logs.js` fails on the old view and passes on the fix. Commit
+`8460b951ae1e05290080a7d05ea110ef3fc5f222`.
+- **Major (real LuCI DOM):** the Logs page set `logEl.attrs.style = ...`. In a
+real LuCI DOM the `<pre>` element has no `attrs` object, so the page threw a
+TypeError in the browser. The fix assigns `logEl.style.cssText` instead and
+keeps the bounded wrapping styles. The shared LuCI sandbox now exposes a
+read-only `attrs.style` and rejects writes to it, matching the browser failure;
+the regression test fails against the old code. Commit
+`daf0d214326399ab75e66774603e6dc9e4384ef3` (final HEAD for the target build).
+
+### 7.2 Final artifact provenance (resolved)
+
+The final Test Build was rebuilt from `daf0d21` with the pinned Xray binary:
+
+- `BUILD_ID=20261216T133625Z-daf0d21`, `VERSION=0.2.0-lifecycle`,
+  `SOURCE_COMMIT=daf0d214326399ab75e66774603e6dc9e4384ef3`,
+  `BUILT_AT=2026-12-16T13:36:28Z`.
+- `build_sha256=4420280fd3856b41873defc1f373f54663ff6097c5e2117c7daf693b0356ff86`,
+  14 files. `BUILD` file SHA-256
+  `c8acad35aa26538668e7fc250fe5728ec4480db6d85e8c3529b321698f154427`; install
+  manifest SHA-256
+  `889b4a6b9e6cfc4d8319b81faa95397d8994385ed32978d8870a6acfae0787ca`
+  (installed manifest `build_sha256` matched).
+- Payload hashes: `vpnmand`
+  `f2aca43451fa84bd8a229d28d52faa88713c3aa8f08f4da1dbc45d1139e2cf5d`; `xray`
+  `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`;
+  `vpmtestctl`
+  `e44930bc430de9c423dbf76ecda8b2b90e4caca69cc219ffd741c4f434b63ae8`;
+  `logs.js`
+  `b0fbd26047b25029647809fa6a29fed5e85f9a6925e26e14325357771060d389`.
+- SDK APK rebuilt at `daf0d21`: 15,682,493 bytes, SHA-256
+  `7c4d37a4d12da75c716816b4907b06a808dd418fa37a68011a6adaa854fa4dd6`;
+  `vpnmanager 0.2.0-r3`, `aarch64_cortex-a53`, depends
+  `libc, logrotate, !xray-core`, 25 path records, `logs.js` present, no
+  `vpmtestctl`. The APK was not installed on the router.
+- **Earlier artifact discrepancy:** the host-only report recorded SDK APK
+  `933202ad167dc5555d1f7ce08fb8870e88aeef6a4aa5a2ef4557ba2f8c8b176b`
+  (15,682,491 bytes at `6e31a39`) and an intermediate SDK APK
+  `75ec2b68...` at `85c282e`; the intermediate Test Build at `8460b95` had
+  `build_sha256=b78036343625f64fa78c257b675def8848093889c11262fe2fb8e4c472142f4b`.
+  Those are historical pre-follow-up artifacts, not the final target build.
+  The final installed artifact is the `daf0d21` build above.
+
+### 7.3 Authorized target execution on AX3000T
+
+The router was used only after the owner's explicit follow-up authorization.
+`logrotate 3.22.0-r1` was installed with `apk add logrotate` (related
+dependencies `libattr 2.5.2-r3`, `libacl 2.3.2-r2`, `libpopt0 1.19-r1`); this is
+the required T-12 dependency. No other packages were added.
+
+**Final installed state:** Test Build `20261216T133625Z-daf0d21` is installed
+(`/etc/vpnmanager-test/manifest.json` status `installed`, 0600 root in 0700
+root dir), 14 payload files verified against manifest SHA-256/mode/owner;
+`vpnmand` is running (final PID observed `31407`), Xray is stopped, autostart is
+absent, 13 `vpnmanager*` ubus objects are registered, and `/etc/crontabs/root`
+contains exactly the marked logrotate line (0600 root). `/etc/vpnmanager` is
+0700 with restored `profiles.json` (SHA-256
+`89139879c5e75d3662b6daf8b0e345db5856e0a4ac998d59aa39b8efa47bdb60`, 775 bytes)
+and `settings.json`; `/var/log/vpnmanager` is 0755, `vpnmanager.log` is 0600
+with startup entries, and both Xray logs are clean empty 0600 files.
+
+| Case | Result | Evidence and limitations |
+|---|---|---|
+| T-09 / scenario 161 (logging part) | **PASS** | Application log exists at `0600` in directory `0755`; `logread` receives the same daemon lines; startup/shutdown events are written. Controlled open-failure test: service stopped, log path replaced by a 0700 directory, service started; `vpnmand` stayed up (PID 19541), 13 ubus objects stayed available, one warning `application log file is not available; using system logging only` was logged through system logging, and `logs.list` reported app log `available:false` while Xray logs stayed available. Path restored and normal start recreated the file. Write-failure injection was left to host tests to avoid risking router stability. |
+| T-10 / scenario 158 | **PASS** | `target_api.js` on the final build: 41 assertions passed — three fixed sources and metadata, default 20 and 20/50/100 line tails, bounds rejections `10/0/101/-5`, invalid sources/traversal refused, exactly `list`/`tail`/`get_rotation` exposed and `set_rotation` unsupported, missing/invalid/ungranted SID and method-level grant denials, empty/missing/symlink/directory source cases, `token=***`/`uuid=***` masking, bounded concurrent reads (max 335 ms), and rotation threshold 1 MB. |
+| T-11 / scenario 159 | **PASS** | Real Chrome session against HTTP 200 LuCI on the final build: three sources, 20/50/100, manual refresh only, missing/empty/stale/rotation-error states, source-switch failure cleared old entries and timestamp, 100/50 line limits, 5000-character line wrapping and 420 px narrow view without horizontal overflow, no raw secret/UUID, only the refresh control, read-only RPCs; `pageErrors=0`, console errors were only the intentional failure cases. This run found and verified the fix for the Major `attrs.style` DOM defect above. Screenshots: `logs-source-switch-error.png`, `logs-empty-state.png`, `logs-long-narrow.png`, `logs-stale-state.png`, `logs-final.png`. |
+| T-12 | **PASS with documented limitations** | Marked command `/usr/sbin/logrotate /etc/logrotate.d/vpnmanager` under the installed config and standard `crond`. `crond` executed a temporary unrelated cron line (removed after the test), and the line plus the VPN Manager marker were preserved exactly once after rotation. Controlled logs >1 MB each (final pass: 1,343,152 / 1,258,000 / 1,241,000 bytes) rotated to `.1.gz` files that passed `gzip -t` and had matching uncompressed sizes; active files were truncated to 0 and kept the same inodes; `vpnmand` PID remained `19641`; Xray was not running by design, so its PID check is **N/A**. Fifteen API tail calls issued during rotation stayed successful and bounded (max 233 ms); status recorded current timestamps; `get_rotation.last_run` changed from `2026-12-15T16:54:39Z` to `2026-12-16T16:55:20Z`; a SIGHUP probe logged to the truncated active application log through the same inode without restart and the API read the new line. **First-run semantics:** with `/var/lib/logrotate.status` absent, the first invocation initializes state and `daily` skips rotation until the next day; the test simulated the next daily run by dating prior state entries to `2026-12-15`, then invoked the exact marked command. Test status/log artifacts were removed before final reinstall. |
+| T-13 / scenario 160 | **PARTIAL — routing BLOCKED** | Target profile API accepted mixed-case `domain`/`suffix` and leading-dot `suffix`, preserved stored mixed case, rejected 13 invalid cases (trailing dot, `full:`/`domain:` prefixes, leading dot on `domain`, wildcard, space, leading underscore, empty labels, bare dot, `keyword` type) with `VM_ERR_VALIDATION`, and restored `profiles.json` byte-for-byte. Generated config at `daf0d21` contained `full:Example.ORG`, `domain:Example.NET`, `domain:MixedCase.Example`, `full:Exact.Sub.Example`; target `/usr/bin/xray run -test -config` (Xray 26.11.9) reported `Configuration OK`, exit 0. Real routing/access checks for representative domains are **BLOCKED**: no test server/harness was available and enabling VPN would require network/firewall changes outside the authorized window. |
+| T-14 / scenario 161 (lifecycle part) | **PARTIAL — Test Build PASS; APK lifecycle NOT RUN** | Manifest and 14 files verified; repeated install reported no changes and kept PID/data; ordinary removal removed payload, manifest, service and owned cron line, removed ubus objects, and preserved `/etc/vpnmanager` data byte-for-byte and `/var/log/vpnmanager` active files/archives; reinstall of final build succeeded, service was manually started (installer intentionally does not start it or enable autostart), 13 ubus objects returned, cron marker is single and logs are clean. Manifestless `--all` behavior: fail-closed exit 6 with roots present; clean state with all roots absent returns 0 (`чистое состояние: удалять нечего`); no manifestless deletion extension was added. Production APK install/upgrade/remove/reinstall on the router was **NOT RUN / BLOCKED** (SDK inspection only). |
+
+Additional checks: Build manifest validation helper passed; all 14 payload files matched installed manifest
+SHA-256/mode/owner; config hashes unchanged (`/etc/config/network`
+`bbe52b60...`, `firewall` `552ad5f7...`, `wireless` `74437a31...`,
+`dhcp` `024d98b7...`, `uhttpd` `139afe79...`); WAN stayed `178.66.70.101`
+via `95.55.24.1`; default route and LAN route unchanged; router uptime rose
+from `381380.01` to `387643.02` without reboot (boot time unchanged);
+memory 76,436 kB used of 239,024 kB, load ~0.10; gateway ping 0% loss, DNS
+resolution works, static `logs.js` returned HTTP 200, `/cgi-bin/luci/` returned
+authentication-gated HTTP 403. Test temporary paths
+`/tmp/vpm146-followup`, `/tmp/vpm146-tools`, `/tmp/vpm146-debug-line` and
+`/tmp/luci-test.html` were removed; `/tmp/vpmtools` was left untouched.
+
+Target failures were harness/setup issues, not product defects: the first
+API rerun assumed browser-reset log line counts; the first rotation invocation
+hit standard missing-state `daily` behavior; earlier rotation/lifecycle
+harness assertions expected the wrong JSON keys/modes and were corrected before
+the recorded PASS runs.
+
+### 7.4 Follow-up decision
+
+Authorized target checks T-09, T-10 and T-11 pass; T-12 passes for the
+application log and both Xray log files with the stated Xray-process/daily-state
+limitations; T-13 is PARTIAL because real traffic routing is BLOCKED; T-14 is
+PARTIAL because production APK lifecycle is NOT RUN. The final Test Build is
+installed and `vpnmand` is running with Xray stopped; interface/firewall/DNS
+configuration is unchanged; no reboot or WAN changes were made. Phase 4 is
+still not accepted and `main` is unchanged.
