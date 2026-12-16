@@ -79,6 +79,7 @@ resolve_out() {
 	OUT_ABS="$out_probe_phys$out_rest/$out_base"
 	[ "$OUT_ABS" = "/" ] && die_out "путь указывает на корень"
 
+	[ -L "$OUT_ABS" ] && die_out "symlink в пути вывода: $OUT_ABS"
 	out_walk=$OUT_ABS
 	while [ "$out_walk" != "/" ]; do
 		out_walk=${out_walk%/*}
