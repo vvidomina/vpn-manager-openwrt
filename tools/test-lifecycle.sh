@@ -40,7 +40,7 @@ cp files/lib/upgrade/keep.d/vpnmanager "$SRC/root/lib/upgrade/keep.d/vpnmanager"
 cp files/etc/logrotate.d/vpnmanager "$SRC/root/etc/logrotate.d/vpnmanager"
 cp luci/acl.d/luci-app-vpnmanager.json "$SRC/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$SRC/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
-for luci_view in overview profiles subscriptions server logs; do
+for luci_view in overview profiles subscriptions server logs datetime; do
 	cp "luci/htdocs/luci-static/resources/view/vpnmanager/$luci_view.js" \
 		"$SRC/root/www/luci-static/resources/view/vpnmanager/$luci_view.js"
 done
@@ -51,7 +51,7 @@ for p in usr/sbin/vpnmand etc/init.d/vpnmanager etc/logrotate.d/vpnmanager usr/s
 	usr/share/rpcd/acl.d/luci-app-vpnmanager.json usr/share/luci/menu.d/luci-app-vpnmanager.json \
 	www/luci-static/resources/view/vpnmanager/overview.js www/luci-static/resources/view/vpnmanager/profiles.js \
 	www/luci-static/resources/view/vpnmanager/subscriptions.js www/luci-static/resources/view/vpnmanager/server.js \
-	www/luci-static/resources/view/vpnmanager/logs.js; do
+	www/luci-static/resources/view/vpnmanager/logs.js www/luci-static/resources/view/vpnmanager/datetime.js; do
 	case "$p" in usr/sbin/vpnmand|etc/init.d/vpnmanager|usr/libexec/vpnmanager/vpmtestctl) m=0755;; *) m=0644;; esac
 	printf '/%s|%s|0|0|%s|%s\n' "$p" "$m" "$(sha256sum "$SRC/root/$p" | awk '{print $1}')" "$p" >> "$SRC/install-manifest.txt"
 done
@@ -703,7 +703,7 @@ expect "non-numeric uid from successful commands fails" 1 uid_probe "$U/garbage"
 # ACL file are installed at the menu routes, removed with the package, and
 # preserved when their content changed.
 install_ok "LuCI artifacts"
-for luci_view in overview profiles subscriptions server logs; do
+for luci_view in overview profiles subscriptions server logs datetime; do
 	assert_present "/www/luci-static/resources/view/vpnmanager/$luci_view.js" "view installed: $luci_view.js"
 done
 assert_present /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry installed"
@@ -714,12 +714,13 @@ grep -Fq '/var/log/vpnmanager/vpnmanager.log' "$R/etc/logrotate.d/vpnmanager" &&
 grep -Fq '/var/log/vpnmanager/xray/access.log' "$R/etc/logrotate.d/vpnmanager" && grep -Fq '/var/log/vpnmanager/xray/error.log' "$R/etc/logrotate.d/vpnmanager" && ok "logrotate covers both Xray logs" || bad "logrotate does not cover Xray logs"
 [ "$(grep -Fc '"admin/services/vpnmanager/logs"' "$R/usr/share/luci/menu.d/luci-app-vpnmanager.json")" = "1" ] && ok "Logs menu entry installed once" || bad "Logs menu entry count is not one"
 grep -Eq '"vpnmanager\.logs": \["list", "tail", "get_rotation"\]' "$R/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" && ok "read ACL grants the logs methods" || bad "read ACL does not grant the logs methods"
+grep -Eq '"luci": \["getTimezones"\]' "$R/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" && ok "read ACL grants luci.getTimezones" || bad "read ACL does not grant luci.getTimezones"
 if grep -Fq 'set_rotation' "$R/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"; then bad "ACL must not grant set_rotation"; else ok "ACL grants no set_rotation"; fi
 assert_absent /usr/share/ucode/luci/controller/vpnmanager.uc "legacy ucode controller not installed"
 mkdir -p "$R/etc/vpnmanager"
 printf 'keep-me\n' > "$R/etc/vpnmanager/settings.json"
 expect "ordinary removal of LuCI artifacts" 0 run_remove
-for luci_view in overview profiles subscriptions server logs; do
+for luci_view in overview profiles subscriptions server logs datetime; do
 	assert_absent "/www/luci-static/resources/view/vpnmanager/$luci_view.js" "view removed: $luci_view.js"
 done
 assert_absent /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry removed"

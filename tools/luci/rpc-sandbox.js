@@ -39,12 +39,77 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
-const DEFAULT_VIEW_DIR = path.join(__dirname, '..', '..', 'luci', 'htdocs',
-	'luci-static', 'resources', 'view', 'vpnmanager');
+const RESOURCE_ROOT = path.join(__dirname, '..', '..', 'luci', 'htdocs',
+	'luci-static', 'resources');
+const DEFAULT_VIEW_DIR = path.join(RESOURCE_ROOT, 'view', 'vpnmanager');
 
 function viewPath(name) {
 	const dir = process.env.VPNM_LUCI_VIEW_DIR || DEFAULT_VIEW_DIR;
 	return path.join(dir, name + '.js');
+}
+
+function installFormat(sandbox) {
+	// LuCI translates() returns a string with a format() helper. The helper is
+	// installed inside the sandbox realm, where the view's strings live.
+	vm.runInNewContext(
+		'String.prototype.format = function() { var args = arguments, i = 0; ' +
+		'return String(this).replace(/%s/g, function() { var next = args[i++]; ' +
+		'return next === undefined ? "" : String(next); }); };',
+		sandbox);
+}
+
+function createRpc(calls, handlers) {
+	return {
+		declare(cfg) {
+			return function () {
+				const args = Array.prototype.slice.call(arguments);
+				const key = cfg.object + '.' + cfg.method;
+				calls.push({ key, args, expect: cfg.expect });
+				const handler = handlers[key];
+				let result;
+				try {
+					result = handler ? handler.apply(null, args) : {};
+				} catch (err) {
+					return Promise.reject(err);
+				}
+				return Promise.resolve(result).then((value) => applyExpect(value, cfg.expect));
+			};
+		}
+	};
+}
+
+function loadModule(moduleName, sandbox) {
+	const modulePath = path.join(RESOURCE_ROOT,
+		moduleName.replace(/\./g, '/') + '.js');
+	const source = fs.readFileSync(modulePath, 'utf8');
+	const wrapped = '(function(view, rpc, ui, E, _, L, window) {\n' + source + '\n})';
+	const factory = vm.runInNewContext(wrapped, sandbox, { filename: modulePath });
+	return factory(sandbox.view, sandbox.rpc, sandbox.ui, sandbox.E,
+		sandbox._, sandbox.L, sandbox.window);
+}
+
+// Load a LuCI helper module (for example view.vpnmanager.datetime) with a
+// minimal RPC sandbox so its functions can be tested directly.
+function loadViewModule(moduleName, handlers) {
+	const calls = [];
+	const rpc = createRpc(calls, handlers || {});
+	const sandbox = {
+		view: { extend: (def) => def },
+		rpc,
+		ui: { addNotification: () => {} },
+		E: element,
+		_: (value) => String(value),
+		L: {
+			resolveDefault: (value, fallback) => Promise.resolve(value).then(
+				(res) => (res == null ? fallback : res)),
+			url: (target) => String(target),
+			env: {}
+		},
+		window: { setTimeout: () => {}, location: { reload: () => {} } },
+		console
+	};
+	installFormat(sandbox);
+	return loadModule(moduleName, sandbox);
 }
 
 function element(tag, attrs, children) {
@@ -146,24 +211,7 @@ function createSession(kind, handlers) {
 	const src = fs.readFileSync(srcPath, 'utf8');
 	const calls = [];
 	const notifications = [];
-
-	const rpc = {
-		declare(cfg) {
-			return function () {
-				const args = Array.prototype.slice.call(arguments);
-				const key = cfg.object + '.' + cfg.method;
-				calls.push({ key, args, expect: cfg.expect });
-				const handler = handlers[key];
-				let result;
-				try {
-					result = handler ? handler.apply(null, args) : {};
-				} catch (err) {
-					return Promise.reject(err);
-				}
-				return Promise.resolve(result).then((value) => applyExpect(value, cfg.expect));
-			};
-		}
-	};
+	const rpc = createRpc(calls, handlers);
 
 	const sandbox = {
 		view: { extend: (def) => def },
@@ -190,13 +238,15 @@ function createSession(kind, handlers) {
 		console
 	};
 
-	// LuCI translates() returns a string with a format() helper. The helper is
-	// installed inside the sandbox realm, where the view's strings live.
-	vm.runInNewContext(
-		'String.prototype.format = function() { var args = arguments, i = 0; ' +
-		'return String(this).replace(/%s/g, function() { var next = args[i++]; ' +
-		'return next === undefined ? "" : String(next); }); };',
-		sandbox);
+	installFormat(sandbox);
+
+	// Local LuCI helper modules use a classic require directive with an alias:
+	// `'require view.vpnmanager.datetime as datetime';`. Load them into the same
+	// sandbox so the view resolves the alias exactly as the browser loader does.
+	const aliasRe = /^'require\s+([^'\s]+)\s+as\s+([A-Za-z_$][\w$]*)';/gm;
+	let alias;
+	while ((alias = aliasRe.exec(src)) !== null)
+		sandbox[alias[2]] = loadModule(alias[1], sandbox);
 
 	const wrapped = '(function(view, rpc, ui, E, _, L, window) {\n' + src + '\n})';
 	const factory = vm.runInNewContext(wrapped, sandbox, { filename: srcPath });
@@ -228,6 +278,7 @@ module.exports = {
 	findButton,
 	findSelect,
 	hasButton,
+	loadViewModule,
 	renderView,
 	text,
 	viewPath,

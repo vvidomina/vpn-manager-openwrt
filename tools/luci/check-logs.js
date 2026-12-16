@@ -18,7 +18,7 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { findButton, findSelect, renderView, text } = require('./rpc-sandbox');
+const { collect, findButton, findSelect, renderView, text } = require('./rpc-sandbox');
 
 const ROOT = path.join(__dirname, '..', '..');
 const VIEW_DIR = path.join(ROOT, 'luci', 'htdocs', 'luci-static', 'resources',
@@ -38,6 +38,10 @@ const ROTATION_OK = { threshold_mb: 1, last_run: '2026-12-16T04:00:00Z' };
 
 function baseHandlers(overrides) {
 	return Object.assign({
+		'luci.getTimezones': () => ({
+			UTC: { tzstring: 'UTC0', active: false },
+			'Europe/Moscow': { tzstring: 'MSK-3', active: true }
+		}),
 		'vpnmanager.logs.list': () => LIST_OK,
 		'vpnmanager.logs.tail': (file) => {
 			if (file === 'access.log')
@@ -83,6 +87,8 @@ async function main() {
 		if (group.indexOf('luci-app-vpnmanager') === 0) {
 			assert.deepStrictEqual(read, [ 'list', 'tail', 'get_rotation' ],
 				group + ' must grant exactly the three read-only logs methods');
+			assert.deepStrictEqual((((acl[group] || {}).read || {}).ubus || {})['luci'],
+				[ 'getTimezones' ], group + ' must grant only read-only luci.getTimezones');
 			assert.ok(!((((acl[group] || {}).write || {}).ubus) || {})['vpnmanager.logs'],
 				group + ' must not grant write methods for logs');
 		}
@@ -105,7 +111,12 @@ async function main() {
 	assert.ok(initial.text.indexOf('VPN Manager (журнал демона)') >= 0, 'source label');
 	assert.ok(initial.text.indexOf('daemon line 1') >= 0, 'entries shown');
 	assert.ok(initial.text.indexOf('Порог ротации: 1 МБ') >= 0, 'rotation threshold shown');
-	assert.ok(initial.text.indexOf('2026-12-16 04:00:00 UTC') >= 0, 'last rotation shown');
+	assert.ok(initial.text.indexOf('16.12.2026 07:00:00 UTC+3') >= 0,
+		'last rotation shown in router timezone');
+	assert.ok(initial.text.indexOf('изменение: 16.12.2026 07:00:00 UTC+3') >= 0,
+		'file mtime shown in router timezone');
+	assert.ok(initial.text.indexOf('2026-12-16T04:00:00Z') < 0,
+		'raw ISO timestamp must not be displayed');
 	assert.ok(initial.text.indexOf('только вручную') >= 0, 'manual refresh explained');
 	assert.ok(hasLeaf(initial.tree, '20') && hasLeaf(initial.tree, '50') && hasLeaf(initial.tree, '100'),
 		'line limits 20/50/100 must be offered');
@@ -220,6 +231,8 @@ async function main() {
 	const switched = await renderView('logs', switchHandlers);
 	assert.ok(text(switched.tree).indexOf('Последнее успешное обновление:') >= 0,
 		'initial source shows its refresh timestamp');
+	assert.ok(/\d{2}\.\d{2}\.\d{4} \d{2}:\d{2}:\d{2} UTC\+3/.test(text(switched.tree)),
+		'refresh timestamp uses the shared format and router timezone');
 	switchFail = true;
 	const switchedSelect = findSelect(switched.tree, 'access.log');
 	switchedSelect.value = 'access.log';
@@ -267,7 +280,72 @@ async function main() {
 	assert.ok(large.text.indexOf('secret') < 0, 'no unmasked secret');
 	assertNoNull(large.tree, 'long/multiline state');
 
-	console.log('PASS logs view integration (menu, ACL, sources, errors, stale, wrapping)');
+	// 11. Unknown router timezone falls back to explicit UTC, never browser time.
+	const noZone = await renderView('logs', baseHandlers({
+		'luci.getTimezones': () => Promise.reject(new Error('VM_ERR_FORBIDDEN: denied'))
+	}));
+	assert.ok(noZone.text.indexOf('16.12.2026 04:00:00 UTC') >= 0,
+		'failed router timezone RPC falls back to explicit UTC');
+	assert.ok(noZone.text.indexOf('UTC+3') < 0,
+		'fallback must not invent a positive offset');
+	const noActive = await renderView('logs', baseHandlers({
+		'luci.getTimezones': () => ({ 'Europe/Moscow': { tzstring: 'MSK-3' } })
+	}));
+	assert.ok(noActive.text.indexOf('16.12.2026 04:00:00 UTC') >= 0,
+		'missing active timezone falls back to explicit UTC');
+
+	// 12. Invalid or missing metadata timestamps are shown safely.
+	const invalidMeta = await renderView('logs', baseHandlers({
+		'vpnmanager.logs.list': () => ({
+			files: [{ name: 'vpnmanager.log', size: 10, mtime: 0, available: true }]
+		}),
+		'vpnmanager.logs.get_rotation': () => ({ threshold_mb: 1, last_run: 'not-a-date' })
+	}));
+	assert.ok(invalidMeta.text.indexOf('not-a-date') < 0,
+		'invalid rotation timestamp must not be shown raw');
+	assert.ok(invalidMeta.text.indexOf('изменение: —') >= 0,
+		'missing mtime is shown as a placeholder');
+	assert.ok(invalidMeta.text.indexOf('Последний запуск: —') >= 0,
+		'invalid rotation timestamp is shown as a placeholder');
+
+	// 13. Raw Xray entries (and raw daemon log entries) are displayed unchanged.
+	const rawAccess = [
+		'2026/12/16 04:00:00 from 192.0.2.10:1234 accepted tcp:example.org:443',
+		'2026-12-16T04:00:00Z raw ISO-like payload in access log'
+	];
+	const rawError = [
+		'2026/12/16 04:00:01 [Warning] something at 2026-12-16T04:00:00Z'
+	];
+	const rawApp = [
+		'2026-12-16T04:00:00Z INF daemon line with timestamp',
+		'2026/12/16 04:00:01 another raw line'
+	];
+	function preText(result) {
+		const pre = collect(result.tree, (node) => node.tag === 'pre');
+		assert.strictEqual(pre.length, 1, 'one pre element must render the log');
+		return text(pre[0]);
+	}
+	const rawView = await renderView('logs', baseHandlers({
+		'vpnmanager.logs.tail': (file) => {
+			if (file === 'access.log') return { lines: rawAccess };
+			if (file === 'error.log') return { lines: rawError };
+			return { lines: rawApp };
+		}
+	}));
+	assert.strictEqual(preText(rawView), rawApp.join('\n'),
+		'application log lines must remain byte-for-byte unchanged');
+	const rawAccessSelect = findSelect(rawView.tree, 'access.log');
+	rawAccessSelect.value = 'access.log';
+	await rawAccessSelect.attrs.change();
+	assert.strictEqual(preText(rawView), rawAccess.join('\n'),
+		'Xray access log lines must remain byte-for-byte unchanged');
+	const rawErrorSelect = findSelect(rawView.tree, 'error.log');
+	rawErrorSelect.value = 'error.log';
+	await rawErrorSelect.attrs.change();
+	assert.strictEqual(preText(rawView), rawError.join('\n'),
+		'Xray error log lines must remain byte-for-byte unchanged');
+
+	console.log('PASS logs view integration (menu, ACL, sources, errors, stale, wrapping, timezone, raw lines)');
 }
 
 main().catch((err) => {

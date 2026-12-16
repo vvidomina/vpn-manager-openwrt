@@ -8,12 +8,13 @@
  * Covered:
  *   - every menu entry of type "view" has a view file in luci/htdocs and that
  *     file is copied by tools/build-test.sh;
- *   - every view file in the repository is installed, so no Phase 4 page is
- *     silently left out of the package;
+ *   - every view and shared helper file in the repository is installed, so no
+ *     Phase 4 page or helper is silently left out of the package;
  *   - menu paths are unique and their ACL groups are declared;
  *   - every rpc.declare object used by an installed view is in an ACL group;
  *   - the read ACL group and the write ACL groups do not overlap;
- *   - the ACL grants only application ubus methods (no UCI, no file, no shell);
+ *   - the ACL grants only application ubus methods and read-only LuCI
+ *     timezone discovery (no UCI, no file, no shell);
  *   - every allowlist source is a real repository file or a generated binary,
  *     and every allowlist target has a mapping rule, so a removal rule cannot
  *     reference a path that is no longer shipped;
@@ -99,7 +100,10 @@ check(menuPaths.length === new Set(menuPaths).size,
 check(menuKeys.some((key) => key === 'admin/services/vpnmanager'),
 	'the overview is registered under admin/services (LuCI Services)');
 
-const viewFiles = fs.readdirSync(VIEW_DIR).filter((name) => name.endsWith('.js')).sort();
+const allFiles = fs.readdirSync(VIEW_DIR).filter((name) => name.endsWith('.js')).sort();
+const viewFiles = allFiles.filter((name) =>
+	/\breturn\s+view\.extend\s*\(/.test(read(path.join(VIEW_DIR, name))));
+const helperFiles = allFiles.filter((name) => viewFiles.indexOf(name) < 0);
 const installedViews = menuPaths.slice();
 
 for (const viewPath of menuPaths) {
@@ -112,7 +116,7 @@ for (const viewPath of menuPaths) {
 const buildScript = read(BUILD_SCRIPT);
 const common = read(COMMON_SH);
 
-for (const name of viewFiles) {
+for (const name of allFiles) {
 	const src = 'www/luci-static/resources/view/vpnmanager/' + name;
 	check(buildScript.indexOf(src) >= 0, 'build-test.sh copies ' + src);
 	check(common.indexOf(src) >= 0, 'Test Build allowlist contains ' + src);
@@ -120,7 +124,8 @@ for (const name of viewFiles) {
 
 check(viewFiles.length === installedViews.length,
 	'every view file has exactly one menu route (' + viewFiles.length + ' files, ' +
-	installedViews.length + ' routes); hidden routes: ' + hiddenPaths.length);
+	installedViews.length + ' routes, ' + helperFiles.length + ' helpers); hidden routes: ' +
+	hiddenPaths.length);
 check(hiddenPaths.length === 1 && hiddenPaths[0] === 'vpnmanager/server',
 	'only the server detail page is a hidden route');
 
@@ -159,6 +164,9 @@ check(readMethods.size > 0 && writeMethods.size > 0,
 	'read and write ACL groups are both populated');
 
 for (const group of aclGroups) {
+	const read = methods(group, 'read');
+	check(read.indexOf('luci.getTimezones') >= 0,
+		'ACL group ' + group + ' grants read-only luci.getTimezones for router time display');
 	const sections = Object.keys(acl[group]).filter((key) => key !== 'description');
 	for (const section of sections) {
 		check(section === 'read' || section === 'write',
@@ -181,7 +189,7 @@ const rpcObjects = new Set();
 const rpcMethods = new Set();
 const rpcRe = /rpc\.declare\(\{\s*object:\s*'([^']+)'\s*,\s*method:\s*'([^']+)'/g;
 
-for (const name of viewFiles) {
+for (const name of allFiles) {
 	const src = read(path.join(VIEW_DIR, name));
 	let match;
 	while ((match = rpcRe.exec(src)) !== null) {
@@ -256,7 +264,7 @@ for (const pair of targetPairs) {
 // ---- internal navigation ------------------------------------------------
 
 const menuRouteSet = new Set(menuKeys);
-for (const name of viewFiles) {
+for (const name of allFiles) {
 	const src = read(path.join(VIEW_DIR, name));
 	const re = /L\.url\('([^']+)'/g;
 	let match;

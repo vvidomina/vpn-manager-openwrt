@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require ui';
+'require view.vpnmanager.datetime as datetime';
 
 /*
  * Logs. Read-only, bounded log viewer for the three fixed approved sources:
@@ -107,15 +108,6 @@ function formatBytes(size) {
 	return (n / (1024 * 1024)).toFixed(2) + ' МБ';
 }
 
-function isoTime(value) {
-	if (value == null || value === '')
-		return '—';
-	var d = new Date(value);
-	if (isNaN(d.getTime()))
-		return String(value);
-	return d.toISOString().replace('T', ' ').slice(0, 19) + ' UTC';
-}
-
 function foundFile(files, name) {
 	for (var i = 0; i < files.length; i++) {
 		if (files[i] && files[i].name === name)
@@ -133,9 +125,10 @@ return view.extend({
 		return Promise.all([
 			settle(callList()),
 			settle(callTail(SOURCE_APP, 20)),
-			settle(callRotation())
+			settle(callRotation()),
+			datetime.load()
 		]).then(function(res) {
-			return { list: res[0], tail: res[1], rotation: res[2] };
+			return { list: res[0], tail: res[1], rotation: res[2], zone: res[3] };
 		});
 	},
 
@@ -156,6 +149,7 @@ return view.extend({
 			loading: false
 		};
 		var requestSeq = 0;
+		var zone = (initial && initial.zone) || 'UTC';
 
 		function applyList(res) {
 			if (res && res.ok && isValidList(res.data)) {
@@ -268,7 +262,7 @@ return view.extend({
 				nodes.push(E('p', { 'class': 'cbi-section-descr' },
 					_('Источник: %s (%s), размер: %s, изменение: %s.').format(
 						sourceLabel(state.source), info.name, formatBytes(info.size),
-						info.mtime ? isoTime(Number(info.mtime) * 1000) : '—')));
+						info.mtime ? datetime.format(Number(info.mtime) * 1000, zone) : '—')));
 			}
 			metaEl.replaceChildren.apply(metaEl, nodes);
 		}
@@ -286,7 +280,7 @@ return view.extend({
 			rotationEl.replaceChildren(E('p', { 'class': 'cbi-section-descr' },
 				_('Порог ротации: %s МБ на каждый из трёх файлов; ротация выполняется logrotate по расписанию. Последний запуск: %s.').format(
 					String(state.rotation.threshold_mb),
-					state.rotation.last_run ? isoTime(state.rotation.last_run) : _('данных нет'))));
+					state.rotation.last_run ? datetime.format(state.rotation.last_run, zone) : _('данных нет'))));
 		}
 
 		function renderNotices() {
@@ -294,7 +288,7 @@ return view.extend({
 			if (state.stale) {
 				nodes.push(E('p', { 'class': 'alert-message warning' },
 					_('Показанные данные могут быть устаревшими. Последнее успешное обновление: %s. Ошибка обновления: %s.').format(
-						isoTime(state.lastSuccess), errorText(state.tailError))));
+						datetime.format(state.lastSuccess, zone), errorText(state.tailError))));
 			} else if (state.tailError) {
 				nodes.push(E('p', { 'class': 'alert-message danger' },
 					_('Не удалось загрузить журнал %s: %s.').format(
@@ -325,7 +319,7 @@ return view.extend({
 			}
 			if (state.lastSuccess) {
 				statusEl.replaceChildren(_('Последнее успешное обновление: %s. Обновление выполняется только вручную.').format(
-					isoTime(state.lastSuccess)));
+					datetime.format(state.lastSuccess, zone)));
 				return;
 			}
 			statusEl.replaceChildren(_('Обновление выполняется только вручную.'));

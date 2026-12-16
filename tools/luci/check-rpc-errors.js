@@ -23,7 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
-const { applyExpect } = require('./rpc-sandbox');
+const { applyExpect, loadViewModule } = require('./rpc-sandbox');
 
 const VIEWS = {
 	profiles: path.join(__dirname, '..', '..', 'luci', 'htdocs', 'luci-static',
@@ -97,6 +97,9 @@ async function renderView(kind, handlers) {
 		window: { setTimeout: () => {}, location: { reload: () => {} }, confirm: () => true, scrollTo: () => {} },
 		console
 	};
+	sandbox.datetime = loadViewModule('view.vpnmanager.datetime', {
+		'luci.getTimezones': () => ({})
+	});
 
 	vm.runInNewContext(
 		'String.prototype.format = function() { var args = arguments, i = 0; ' +

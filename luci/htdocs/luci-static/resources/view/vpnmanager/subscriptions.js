@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require ui';
+'require view.vpnmanager.datetime as datetime';
 
 /*
  * Subscriptions and the server registry. Every value on this page comes from
@@ -218,9 +219,10 @@ return view.extend({
 	load: function() {
 		return Promise.all([
 			settle(callList()),
-			settle(callGetAuto())
+			settle(callGetAuto()),
+			datetime.load()
 		]).then(function(res) {
-			return { list: res[0], auto: res[1] };
+			return { list: res[0], auto: res[1], zone: res[2] };
 		});
 	},
 
@@ -239,6 +241,7 @@ return view.extend({
 		var subs = (listResult.data && listResult.data.items) || [];
 		var autoResult = (data && data.auto) || { ok: false, error: null };
 		var auto = autoResult.ok ? (autoResult.data || {}) : {};
+		var zone = (data && data.zone) || 'UTC';
 		var autoEditable = autoResult.ok;
 		var self = this;
 
@@ -511,7 +514,7 @@ return view.extend({
 				cell(sub.name),
 				cell(sub.state),
 				cell(String(sub.servers || 0)),
-				cell(sub.updated_at),
+				cell(datetime.format(sub.updated_at, zone)),
 				cell(sub.last_error),
 				E('td', { 'class': 'td' }, [
 					E('button', { 'class': 'btn cbi-button', 'click': function() { updateSubscription(sub.id); } }, _('Обновить')),

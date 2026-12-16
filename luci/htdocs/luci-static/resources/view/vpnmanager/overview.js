@@ -2,6 +2,7 @@
 'require view';
 'require rpc';
 'require ui';
+'require view.vpnmanager.datetime as datetime';
 
 /*
  * Overview. Every value comes from the application's own ubus methods. The
@@ -184,7 +185,8 @@ return view.extend({
 		return Promise.all([
 			settle(callStatus()),
 			settle(callServers()),
-			settle(callStrategy())
+			settle(callStrategy()),
+			datetime.load()
 		]);
 	},
 
@@ -200,6 +202,7 @@ return view.extend({
 			]);
 		}
 		var status = statusResult.data || {};
+		var zone = (data && data[3]) || 'UTC';
 		var serversResult = (data && data[1]) || { ok: false, error: null };
 		var servers = serversResult.ok ? ((serversResult.data && serversResult.data.items) || []) : [];
 		var strategyResult = (data && data[2]) || { ok: false, error: null };
@@ -354,7 +357,7 @@ return view.extend({
 				row(_('Режим выбора'), selection.mode === 'manual'
 					? _('вручную: %s').format(nameByID[selection.override_server_id] || selection.override_server_id)
 					: selection.mode === 'auto' ? _('автоматически') : _('нет данных')),
-				row(_('Наблюдение за состоянием'), status.observed_at || '—')
+				row(_('Наблюдение за состоянием'), datetime.format(status.observed_at, zone))
 			]),
 			pendingNote,
 			E('p', { 'class': 'cbi-section-descr' },
