@@ -7,6 +7,12 @@ implementation is complete and host/SDK-build verified; target verification
 and two owner-level prerequisites remain open. `main` was not changed and no
 merge was done.
 
+**Task 144 update (15.12.2026).** M-06 now installs the standard `crond` entry
+through `postinst`/`postrm`; the pinned packages feed provides `logrotate`, and
+GeoIP/GeoSite diagnostics are implemented without bundled geodata. The
+remaining target rows and owner decisions are recorded in `analysis/144` and
+`analysis/145`. The Task 140 statements below remain as its historical evidence.
+
 ## 1. Implementation versus target completion
 
 | Area | Implementation | Host/SDK evidence | Target status |
