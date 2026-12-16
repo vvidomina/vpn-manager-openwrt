@@ -1,0 +1,297 @@
+# Task No. 146 — Logging, Logs API/LuCI, Lifecycle and M-10 Completion Report
+
+**Date:** 16.12.2026. **Branch:** `work`. **Base HEAD:**
+`37c4583fb62b07de239733a988d539777bf41046` (Task 144). **Main:** unchanged
+(`4652df690ad83a3323c0f4e9ad917ddf88a85d6f`).
+
+Implementation commits on `work`:
+
+- `e56be25e193235ff9180212850fb77103c31e60c` — application log writer, logs
+  API/UI, ACL/menu/package/lifecycle integration, M-10, normative docs.
+- `6e31a396a98271914486d6870fbcfcff303226bb` — lifecycle `--all` log test
+  reinstall correction.
+- The final documentation/audit commit contains this report; its hash is
+  reported in the task response.
+
+## 1. Completed work
+
+### 1.1 Application log writer (M-LOG-01)
+
+`vpnmand` now creates and writes `/var/log/vpnmanager/vpnmanager.log` while
+keeping stderr for OpenWrt system logging (`procd` `stdout 1`/`stderr 1`).
+
+- File mode `0600`; log directory mode `0755`. The daemon creates a missing
+  directory and file safely and refuses a symlinked/non-regular directory or
+  file. On Unix the final open uses `O_NOFOLLOW | O_CLOEXEC` (and `O_APPEND |
+  O_CREAT`) to close the final-component symlink race; the existing file is
+  re-checked as regular and chmodded to `0600`.
+- The same formatted UTC RFC 3339 line is written to stderr and the file under
+  one mutex; derived loggers share the same sink.
+- Open failure: a warning is sent through the existing stderr/system logging
+  path (`application log file is not available; using system logging only`) and
+  the daemon continues; it does not claim file logging is available.
+- Write failure: stderr logging continues; the first failure is reported once
+  to stderr; later writes are retried and a recovery notice is emitted when the
+  file is writable again. No crash or restart loop occurs.
+- Shutdown closes the attached file through `defer`; after close, stderr logging
+  still works and a write failure is reported.
+- `logrotate copytruncate` keeps the same inode and the open writer stays valid;
+  rotation does not restart `vpnmand` or Xray. No custom logging daemon,
+  rotation process or scheduler was added.
+- Secret handling: `Sanitize` masks sensitive structured keys (`token`,
+  `password`, `secret`, `key`, `uuid`, `privatekey`, `url`); `RedactSecrets`
+  masks secret query/pair values, Bearer tokens, UUIDs, proxy-scheme URIs and
+  URIs with userinfo before writing. Error paths in the subscription fetch code
+  do not include the subscription URL.
+- Xray log paths were not changed:
+  `/var/log/vpnmanager/xray/access.log` and `error.log`.
+
+### 1.2 Logs API (M-LOG-02)
+
+`vpnmanager.logs` implements the existing method names in
+`internal/api/logs.go` and `internal/logs`:
+
+| Method | Request | Response |
+|---|---|---|
+| `list` | `{}` | `{files:[{name,size,mtime?,available}]}` for all three fixed sources |
+| `tail` | `{file, lines?}` | `{lines:[...]}`; `lines` defaults to 20 and accepts only 20/50/100 |
+| `get_rotation` | `{}` | `{threshold_mb:1, last_run?}` |
+
+- Fixed source names: `vpnmanager.log`, `access.log`, `error.log`. Callers
+  never provide a path; traversal, unknown names and arbitrary files are
+  refused.
+- Bounds: at most 100 lines and 256 KiB read from the end of the file; the whole
+  file is never loaded. A partial first line from a mid-line seek is dropped.
+  Empty, missing, CRLF, partially written, large and concurrently truncated
+  files are handled.
+- Path safety: symlinked directories/files and non-regular files are refused;
+  Unix opens use `O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK` and the opened file is
+  checked as regular. A FIFO swapped in cannot block the management API.
+- Stable errors: invalid source/limit `VM_ERR_INVALID_ARGUMENT`; missing file
+  `VM_ERR_NOT_FOUND`; symlink/traversal/unreadable `VM_ERR_FORBIDDEN`;
+  unimplemented/unknown method and nil logs service `VM_ERR_UNSUPPORTED`;
+  canceled context `VM_ERR_TIMEOUT`; other I/O `VM_ERR_INTERNAL`.
+- Returned lines pass through `logging.RedactSecrets` as defense in depth. Raw
+  Xray files remain untouched and sensitive.
+- `get_rotation` returns the fixed `threshold_mb: 1`; optional `last_run` is
+  parsed from the fixed `/var/lib/logrotate.status` (regular, non-symlink,
+  bounded 1 MiB) for entries matching the three approved paths, formatted in
+  RFC 3339. It never modifies rotation or accepts arbitrary status paths.
+- `set_rotation` does not exist in the API, ACL or UI. ACL tests confirm
+  `vpnmanager.logs` allows exactly `list`, `tail`, `get_rotation` in the three
+  read groups, no write grant, and rejects denied/missing-SID calls.
+
+### 1.3 LuCI Logs page (M-LOG-03)
+
+New view `luci/htdocs/luci-static/resources/view/vpnmanager/logs.js` and menu
+node `admin/services/vpnmanager/logs` (title `Логи`, order 40, view
+`vpnmanager/logs`).
+
+- Three sources: `vpnmanager.log` (VPN Manager daemon log), `access.log` and
+  `error.log` (Xray access/error), with labels and concise descriptions.
+- Manual refresh only; changing source or line count triggers one request.
+  No timers or high-frequency polling.
+- 20/50/100 lines selector; bounded display using a wrapping `<pre>` element so
+  long and multiline entries do not break layout; narrow-screen friendly.
+- Explicit empty state (`Записей нет. Журнал пуст.`), missing/unavailable source
+  text, error state with first-line sanitized backend/transport error, and stale
+  warning that keeps the last successful entries when a refresh fails.
+- Read-only rotation display (fixed threshold and optional last run); rotation
+  failure is shown as unavailable, not as success.
+- No arbitrary file browse, delete, edit, search, log configuration editing,
+  shell execution, charts or debug console output.
+- Existing profiles page help and placeholder explain `domain` exact and
+  `suffix` domain and subdomains.
+
+`tools/luci/check-logs.js` exercises the view in the shared LuCI test sandbox
+through RPC stubs: menu route/ACL read-only methods, all sources, limits,
+refresh, empty/missing/permission/invalid/backend errors, stale state, rotation
+failure, long/multiline wrapping, masked token and absence of polling/console
+output. `check-artifacts.js` checks the exact read-only logs ACL methods.
+
+### 1.4 Package, ACL, menu and lifecycle (M-LOG-04, M-LOG-05)
+
+- ACL already declares the three read-only logs methods; no write method or
+  `set_rotation` is granted. No UCI or file access was added.
+- `tools/build-test.sh` copies and chmods `logs.js` (0644); `tools/lib/common.sh`
+  maps and allowlists it for Test Build install/remove.
+- `tools/test-lifecycle.sh` verifies five view files, one Logs menu entry, read
+  ACL methods without `set_rotation`, logrotate configuration mode 0644 and
+  coverage of all three logs, ordinary removal preserves logs, `--all` removes
+  the log root, and unrelated crontab entries remain unchanged. Existing
+  package-hook, install/remove and cron tests were preserved and rerun.
+- The package payload still excludes `vpmtestctl` in production; no image
+  items or custom services were added.
+
+### 1.5 M-10 domain matching
+
+- `domain` means exact domain match, compiled to Xray `full:`.
+- `suffix` means the specified domain and all subdomains, compiled to Xray
+  `domain:`; one optional leading dot is accepted and removed.
+- Domain boundary matching is mandatory (`notexample.com` matches neither
+  `full:example.org` nor `domain:example.org`).
+- Validation enforces per-label DNS boundaries (non-empty labels, at most 63
+  characters per label and 253 total, labels start/end alphanumeric, internal
+  hyphen and underscore allowed, trailing dot rejected, matcher prefixes and
+  path/space/colon characters rejected). `keyword` and `regexp` rule types are
+  not added.
+- Mixed case is preserved in stored data and compiled values; no migration or
+  rewrite of stored profiles is performed.
+- Verified against pinned Xray v26.11.9, commit
+  `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`: `common/geodata/rule_parser.go`
+  selects `Domain_Full` for `full:` and `Domain_Domain` for `domain:`;
+  `common/geodata/domain_matcher.go` lowercases both pattern types and
+  `app/router/condition.go` lowercases the requested domain;
+  `common/geodata/strmatcher/matchers.go` implements exact equality for `full:`
+  and dot-boundary suffix matching for `domain:`.
+- Compiler and validation regression tests cover exact, root+subdomains,
+  boundary-less suffix, different TLD, mixed case, trailing dot, malformed
+  values, matcher prefixes and distinct generated matchers. No target routing
+  test was executed.
+
+## 2. Files and components changed
+
+- Logging: `internal/logging/logging.go`, `redact.go`, `open_unix.go`,
+  `open_windows.go`, `logging_file_test.go`.
+- Logs service: `internal/logs/logs.go`, `open_unix.go`, `open_windows.go`,
+  `logs_test.go`.
+- API/ubus: `internal/api/logs.go`, `logs_test.go`, `api.go`, `features.go`,
+  `internal/ubus/logs_auth_test.go`.
+- Daemon: `cmd/vpnmand/main.go`, `main_test.go`.
+- M-10: `internal/profiles/model.go`, `profiles_test.go`,
+  `internal/xray/compiler.go`, `compiler_test.go`.
+- LuCI: `luci/htdocs/luci-static/resources/view/vpnmanager/logs.js`,
+  `profiles.js`, `luci/menu.d/luci-app-vpnmanager.json`.
+- Package/tests: `tools/build-test.sh`, `tools/lib/common.sh`,
+  `tools/luci/check-artifacts.js`, `tools/luci/check-logs.js`,
+  `tools/test-lifecycle.sh`, `tools/test-logrotate.sh`,
+  `packaging/vpnmanager/README.md`.
+- Documentation: `analysis/00-README.md`, `06-router-logs.md`,
+  `10-stage2-architecture.md`, `11-stage2-component-contracts.md`,
+  `12-stage2-ubus-api.md`, `13-stage2-data-models.md`,
+  `14-stage2-decisions.md`, `17-requirements-matrix.md`, `23-test-plan.md`,
+  `52-runtime-integration-plan.md`, `71-lifecycle-scripts-spec.md`,
+  `141-phase4-target-evidence-matrix.md`,
+  `144-phase4-corrective-completion-report.md`,
+  `145-task144-audit-report.md`, `ROADMAP.md`, plus reports 146/147.
+
+Protected untracked files `.wsl_tmp_config` and
+`task77-documentation-corrections.patch` were preserved and not committed.
+
+## 3. Verification results
+
+### 3.1 Passed
+
+| Check | Environment | Result |
+|---|---|---|
+| `gofmt -l cmd internal` | Windows host and WSL | No output |
+| `go vet ./...` | Windows host and WSL | Pass |
+| Focused Go tests (`logging`, `logs`, `api`, `ubus`, `xray`, `profiles`) | Windows host | Pass |
+| `go test -count=1 ./...` | WSL Ubuntu, commit `6e31a39` | All packages pass |
+| `go test -race -count=1` on `logging`, `logs`, `api`, `ubus`, `xray`, `profiles`, `cmd/vpnmand` | WSL Ubuntu | Pass (one transient failure in an unchanged xray process-timeout test on the first combined run; focused rerun and full `./internal/xray` race rerun passed) |
+| ARM64 static build (`CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0`, `-trimpath -buildvcs=false -ldflags "-s -w"`) | WSL Ubuntu | Pass; ELF 64-bit ARM aarch64 statically linked, stripped |
+| `node --check logs.js` | Windows host | Pass |
+| `node tools/luci/check-logs.js` | Windows host | Pass (menu, ACL, sources, errors, stale, wrapping) |
+| `node tools/luci/check-artifacts.js` | Windows host | Pass (5 views/menu routes, read-only logs ACL) |
+| `node tools/luci/test-artifacts.js` | Windows host | `RESULT pass=5 fail=0` |
+| `node tools/luci/check-rpc-errors.js`, `check-ui-hygiene.js` | Windows host | Pass |
+| `sh -n tools/test-lifecycle.sh tools/build-test.sh tools/lib/common.sh tools/test-logrotate.sh` | Windows host and WSL | Pass |
+| `sh tools/test-package-prerm.sh` | WSL Ubuntu | `PASS=70 FAIL=0` |
+| `sh tools/test-lifecycle.sh` | WSL Ubuntu, commit `6e31a39` | `RESULT pass=443 fail=0 blocked=1` |
+| `sh tools/test-logrotate.sh` | WSL Ubuntu | `PASS=46 FAIL=0 BLOCKED=0` |
+| `sh tools/test-build-guard.sh` | WSL Ubuntu | `PASS=78 FAIL=0 BLOCKED=1` |
+| `git diff --check` | Windows host | Pass |
+
+The single lifecycle blocked row is the pre-existing symlinked-crontab case
+when the test platform cannot create the test symlink; it is not a code
+failure. The build-guard blocked row is the positive pinned-Xray control when
+`XRAY_BIN` is not supplied to that test; the actual pinned SDK build below used
+the pinned binary.
+
+### 3.2 SDK/package evidence (WSL Ubuntu, commit `6e31a39`)
+
+- `tools/build-test.sh` with
+  `XRAY_BIN=/home/user/work/task78-work/build/openwrt-arm64/xray` produced the
+  Test Build layout; Xray 30,015,648 bytes SHA-256
+  `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`.
+- SDK: `openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64`;
+  `make package/vpnmanager/compile V=s` produced
+  `bin/packages/aarch64_cortex-a53/base/vpnmanager-0.2.0-r3.apk`
+  (15,682,491 bytes, SHA-256
+  `933202ad167dc5555d1f7ce08fb8870e88aeef6a4aa5a2ef4557ba2f8c8b176b`).
+- `apk adbdump`: `name: vpnmanager`, `version: 0.2.0-r3`, `arch:
+  aarch64_cortex-a53`, `license: MIT`, `depends: libc, logrotate,
+  !xray-core`, `paths: 25 items` with five view files under
+  `www/luci-static/resources/view/vpnmanager/` (`logs.js` 0644, 12,013 bytes;
+  `overview.js`, `profiles.js`, `server.js`, `subscriptions.js`), `vpnmand`
+  0755 (12,583,072 bytes, hash
+  `0f8ffdc35caf0ed65287a66f01bcd754dac4e0722758e4fc287cc89e2cb2102a`),
+  `/usr/bin/xray` 0755 (30,015,648 bytes, hash
+  `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`),
+  `/etc/logrotate.d/vpnmanager` 0644 and no `vpmtestctl`.
+- Both packaged binaries are static ARM aarch64 ELFs; `readelf -d` reported no
+  `NEEDED` entries.
+
+### 3.3 Failed checks and corrections
+
+- First lifecycle run (`e56be25`) failed two assertions: `--all` after ordinary
+  removal is correctly refused with exit 6 because ordinary removal deletes the
+  Test Build manifest while runtime data remains. The test was corrected in
+  `6e31a39` to reinstall before testing `--all`; rerun passed
+  `443/0/1`.
+- The static `set_rotation` check in `tools/test-logrotate.sh` initially
+  matched the new API test literal; it was scoped to production source
+  (`--exclude="*_test.go"`), preserving the intent that no production UI/API
+  contains or grants `set_rotation`.
+- The first combined `-race` invocation hit the unchanged xray process test
+  `TestStopReportsTimeoutAndEscalatesToKill` under parallel load; focused and
+  full `./internal/xray` race reruns passed with no code change to that
+  process code.
+
+### 3.4 Blocked / not run
+
+- **BLOCKED — owner authorization required:** all AX3000T target checks:
+  actual application file logging, LuCI Logs page/backend in a real browser,
+  real `crond` logrotate, retrieval during/after rotation, real rpcd ACL,
+  M-10 routing with representative domains, package install/upgrade/remove/
+  reinstall. Prepared as `analysis/141` T-09…T-14 and `analysis/23` scenarios
+  158–161.
+- **BLOCKED / not run:** real authenticated browser or `ubusd`/rpcd end-to-end
+  UI check; the LucI test runs in the repository's Node sandbox with RPC stubs.
+  Real `apk` transaction/hooks on a router and real `crond` were not run.
+- **NOT RUN:** Windows `cmd/vpnmand` tests are not a Linux runtime proof; they
+  fail on the Windows host baseline due to missing kernel `flock` support, so
+  full daemon tests were run under WSL Linux. No router command was executed.
+
+## 4. Documentation and traceability
+
+Updated `analysis/00`, `06`, `10`, `11`, `12` §2/§3.5/§3.10/§8, `13`
+§4.3/§8.1, `14` Task 146 note, `17` REQ-136/REQ-137 and Task 146 traceability,
+`23` W-15/T-09/scenarios 158–161, `52` §7.2/§9.6/§11.4, `71` §8.1/Appendix A.1/
+Appendices G–H, `141` C-15 and §2.2, Task 144 completion/audit reports
+(correction notes superseding the old M-10 open state), `ROADMAP.md` and
+`packaging/vpnmanager/README.md`. `analysis/06` is marked historical and links
+to current logging contracts.
+
+## 5. Remaining risks and accepted limitations
+
+- `/var` maps to `/tmp` (RAM) on standard OpenWrt; application and Xray logs
+  are lost on reboot by design (approved Q-4). Actual flash/RAM behavior and
+  rotation while running on AX3000T remain W-15 and unmeasured.
+- `copytruncate` can lose records written between copy and truncate; this is
+  accepted and documented. A failed write/open does not stop the daemon by
+  design; diagnostics stay in stderr/system logging.
+- `logs.tail` returns bounded recent lines; lines longer than the byte window
+  can be absent/truncated by design. Underscore inside labels remains accepted
+  for compatibility with existing internal names; boundary labels still start
+  and end alphanumeric.
+- No target execution was authorized; all target verification remains
+  blocked. Phase 4 is not accepted and is not merged into `main`.
+
+## 6. Target validation cases
+
+Prepared in `analysis/141` §2.2 (T-09 application file logging; T-10 Logs API
+bounds/redaction/ACL; T-11 LuCI Logs page states; T-12 real `crond` rotation and
+retrieval during/after; T-13 M-10 routing; T-14 package install/upgrade/remove/
+reinstall with Logs integration) and `analysis/23` scenarios 158–161. Every
+target row is **BLOCKED — owner authorization required**.

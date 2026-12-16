@@ -119,9 +119,10 @@ Package/vpnmanager/DEPENDS += $(comma)!xray-core
 ```
 
 Task 146 builds with the SDK 25.12.6 tool the APK metadata
-`depends: libc, logrotate, !xray-core`, 26 paths (Task 140 had 25; Task 146 adds
-`/www/luci-static/resources/view/vpnmanager/logs.js`), `/usr/bin/xray` 0755 with
-the pinned SHA-256, `/etc/logrotate.d/vpnmanager` 0644 and no `vpmtestctl`.
+`depends: libc, logrotate, !xray-core`, 25 path records with five LuCI view files
+including `/www/luci-static/resources/view/vpnmanager/logs.js`, `/usr/bin/xray`
+0755 with the pinned SHA-256, `/etc/logrotate.d/vpnmanager` 0644 and no
+`vpmtestctl`.
 Negative SDK builds with missing Xray, wrong Xray SHA-256 and missing logrotate
 stanza fail before packaging. Task 115 separately proved the `!xray-core`
 refusal in an isolated apk root; the conflict refusal was not repeated in

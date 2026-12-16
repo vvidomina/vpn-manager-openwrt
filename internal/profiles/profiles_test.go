@@ -199,6 +199,8 @@ func TestDomainAndSuffixValidation(t *testing.T) {
 		{Type: RuleDomain, Value: ".example.com"},
 		{Type: RuleDomain, Value: "example.com."},
 		{Type: RuleDomain, Value: "example..com"},
+		{Type: RuleDomain, Value: "_example.com"},
+		{Type: RuleDomain, Value: "example_.com"},
 		{Type: RuleDomain, Value: "-example.com"},
 		{Type: RuleDomain, Value: "example-.com"},
 		{Type: RuleDomain, Value: "a.-b.com"},

@@ -213,7 +213,7 @@ func validDomainName(value string) bool {
 		for i := 0; i < len(label); i++ {
 			c := label[i]
 			alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-			if alnum || c == '_' || (c == '-' && i > 0 && i < len(label)-1) {
+			if alnum || ((c == '_' || c == '-') && i > 0 && i < len(label)-1) {
 				continue
 			}
 			return false
