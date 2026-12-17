@@ -64,14 +64,16 @@ type Rotation struct {
 
 // Options configures the logs service.
 type Options struct {
-	LogDir     string
-	StatusPath string
+	LogDir       string
+	StatusPath   string
+	TimezoneFile string
 }
 
 // Service implements the fixed, read-only logs API.
 type Service struct {
-	logDir     string
-	statusPath string
+	logDir       string
+	statusPath   string
+	timezoneFile string
 }
 
 // New validates and creates the logs service.
@@ -87,7 +89,11 @@ func New(opts Options) (*Service, error) {
 	if statusPath == "" {
 		statusPath = defaultStatusPath
 	}
-	return &Service{logDir: logDir, statusPath: filepath.Clean(statusPath)}, nil
+	timezoneFile := opts.TimezoneFile
+	if timezoneFile == "" {
+		timezoneFile = defaultTZPath
+	}
+	return &Service{logDir: logDir, statusPath: filepath.Clean(statusPath), timezoneFile: filepath.Clean(timezoneFile)}, nil
 }
 
 // Sources returns the fixed approved source names in display order.
@@ -240,6 +246,7 @@ func (s *Service) lastRotation() (string, bool) {
 			allowed[p] = true
 		}
 	}
+	zone := loadRouterZone(s.timezoneFile)
 	var newest time.Time
 	sc := bufio.NewScanner(io.LimitReader(f, maxStatusBytes+1))
 	for sc.Scan() {
@@ -255,8 +262,8 @@ func (s *Service) lastRotation() (string, bool) {
 		if !allowed[path] {
 			continue
 		}
-		t, err := time.ParseInLocation("2006-1-2-15:4:5", fields[1], time.Local)
-		if err != nil {
+		t, ok := statusTimestamp(fields[1], zone)
+		if !ok {
 			continue
 		}
 		if newest.IsZero() || t.After(newest) {

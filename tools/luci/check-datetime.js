@@ -88,6 +88,8 @@ async function main() {
 	// 2. Standard conversion and explicit offset suffix.
 	assert.strictEqual(dt.format('2026-12-16T14:10:26Z', 'Europe/Moscow'),
 		'16.12.2026 17:10:26 UTC+3');
+	assert.strictEqual(dt.format('2026-12-16T20:00:00+03:00', 'Europe/Moscow'),
+		'16.12.2026 20:00:00 UTC+3', 'router-local RFC3339 offset displays the original wall time');
 	assert.strictEqual(dt.format(1797430226000, 'Europe/Moscow'),
 		'16.12.2026 17:10:26 UTC+3');
 	assert.strictEqual(dt.format(new Date('2026-12-16T14:10:26Z'), 'Europe/Moscow'),

@@ -150,6 +150,33 @@ func TestLogsRotationMethod(t *testing.T) {
 	}
 }
 
+func TestLogsRotationRouterLocalTimezone(t *testing.T) {
+	dir := t.TempDir()
+	tzPath := filepath.Join(dir, "TZ")
+	if err := os.WriteFile(tzPath, []byte("MSK-3\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	logSvc, err := logs.New(logs.Options{
+		LogDir:       dir,
+		StatusPath:   filepath.Join(dir, "logrotate.status"),
+		TimezoneFile: tzPath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := New(nil)
+	svc.SetLogs(logSvc)
+	writeLogFile(t, filepath.Join(dir, "logrotate.status"),
+		fmt.Sprintf("logrotate state -- version 2\n\"%s\" 2026-12-16-20:0:0\n", filepath.Join(dir, logs.SourceVPNManager)))
+	res, err := svc.Invoke(context.Background(), "vpnmanager.logs", "get_rotation", map[string]any{})
+	if err != nil {
+		t.Fatalf("get_rotation: %v", err)
+	}
+	if run, ok := res["last_run"].(string); !ok || run != "2026-12-16T20:00:00+03:00" {
+		t.Fatalf("last_run = %#v, want 2026-12-16T20:00:00+03:00", res["last_run"])
+	}
+}
+
 func TestLogsTailBoundedAndRedacted(t *testing.T) {
 	svc, dir := newLogsService(t)
 	path := filepath.Join(dir, logs.SourceVPNManager)

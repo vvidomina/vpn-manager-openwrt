@@ -118,6 +118,13 @@ async function main() {
 	assert.ok(initial.text.indexOf('2026-12-16T04:00:00Z') < 0,
 		'raw ISO timestamp must not be displayed');
 	assert.ok(initial.text.indexOf('только вручную') >= 0, 'manual refresh explained');
+	const offsetRotation = await renderView('logs', baseHandlers({
+		'vpnmanager.logs.get_rotation': () => ({ threshold_mb: 1, last_run: '2026-12-16T20:00:00+03:00' })
+	}));
+	assert.ok(offsetRotation.text.indexOf('Последний запуск: 16.12.2026 20:00:00 UTC+3') >= 0,
+		'router-local rotation instant must display the original wall time');
+	assert.ok(offsetRotation.text.indexOf('23:00:00') < 0,
+		'corrected rotation display must not show the old +3 shift');
 	assert.ok(hasLeaf(initial.tree, '20') && hasLeaf(initial.tree, '50') && hasLeaf(initial.tree, '100'),
 		'line limits 20/50/100 must be offered');
 	const sourceSelect = findSelect(initial.tree, 'vpnmanager.log');

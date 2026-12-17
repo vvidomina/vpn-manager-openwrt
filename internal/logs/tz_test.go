@@ -1,0 +1,229 @@
+package logs
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func newTimezoneService(t *testing.T, tzContent string) (*Service, string) {
+	t.Helper()
+	dir := t.TempDir()
+	tzPath := filepath.Join(dir, "TZ")
+	if err := os.WriteFile(tzPath, []byte(tzContent), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	svc, err := New(Options{
+		LogDir:       dir,
+		StatusPath:   filepath.Join(dir, "logrotate.status"),
+		TimezoneFile: tzPath,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return svc, dir
+}
+
+func writeStatusForApp(t *testing.T, dir, when string) {
+	t.Helper()
+	path := filepath.Join(dir, SourceVPNManager)
+	body := fmt.Sprintf("logrotate state -- version 2\n\"%s\" %s\n", path, when)
+	if err := os.WriteFile(filepath.Join(dir, "logrotate.status"), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func rotationFor(t *testing.T, tzContent, when string) string {
+	t.Helper()
+	svc, dir := newTimezoneService(t, tzContent)
+	writeStatusForApp(t, dir, when)
+	res, err := svc.Rotation(context.Background())
+	if err != nil {
+		t.Fatalf("Rotation: %v", err)
+	}
+	return res.LastRun
+}
+
+func TestRotationLocalTimestampBecomesCorrectInstant(t *testing.T) {
+	got := rotationFor(t, "MSK-3\n", "2026-12-16-20:0:0")
+	if got != "2026-12-16T20:00:00+03:00" {
+		t.Fatalf("last_run = %q, want 2026-12-16T20:00:00+03:00", got)
+	}
+	parsed, err := time.Parse(time.RFC3339, got)
+	if err != nil {
+		t.Fatalf("RFC3339 parse: %v", err)
+	}
+	want := time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC)
+	if !parsed.Equal(want) {
+		t.Fatalf("instant = %s, want %s", parsed.UTC().Format(time.RFC3339), want.Format(time.RFC3339))
+	}
+}
+
+func TestRotationSameWallTimeTwoRouterTimezones(t *testing.T) {
+	moscow := rotationFor(t, "MSK-3", "2026-12-16-20:0:0")
+	newYork := rotationFor(t, "EST5", "2026-12-16-20:0:0")
+	if moscow != "2026-12-16T20:00:00+03:00" {
+		t.Fatalf("Moscow last_run = %q", moscow)
+	}
+	if newYork != "2026-12-16T20:00:00-05:00" {
+		t.Fatalf("New York last_run = %q", newYork)
+	}
+	m, err := time.Parse(time.RFC3339, moscow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ny, err := time.Parse(time.RFC3339, newYork)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Equal(ny) {
+		t.Fatalf("different router zones produced the same instant: %s", m.UTC())
+	}
+	if !m.Equal(time.Date(2026, 12, 16, 17, 0, 0, 0, time.UTC)) {
+		t.Fatalf("Moscow instant = %s", m.UTC())
+	}
+	if !ny.Equal(time.Date(2026, 12, 17, 1, 0, 0, 0, time.UTC)) {
+		t.Fatalf("New York instant = %s", ny.UTC())
+	}
+	// Fractional POSIX offset.
+	india := rotationFor(t, "IST-5:30", "2026-12-16-20:0:0")
+	if india != "2026-12-16T20:00:00+05:30" {
+		t.Fatalf("India last_run = %q", india)
+	}
+}
+
+func TestRotationDSTTransition(t *testing.T) {
+	// Europe/Berlin rules in POSIX form: CET-1CEST, last Sunday March/October.
+	const berlinTZ = "CET-1CEST,M3.5.0,M10.5.0/3"
+	cases := []struct {
+		wall string
+		want string
+	}{
+		{"2026-3-29-1:30:0", "2026-03-29T01:30:00+01:00"},
+		{"2026-3-29-3:30:0", "2026-03-29T03:30:00+02:00"},
+		{"2026-10-25-1:30:0", "2026-10-25T01:30:00+02:00"},
+		{"2026-10-25-3:30:0", "2026-10-25T03:30:00+01:00"},
+	}
+	berlin, berlinErr := time.LoadLocation("Europe/Berlin")
+	for _, tc := range cases {
+		got := rotationFor(t, berlinTZ, tc.wall)
+		if got != tc.want {
+			t.Fatalf("wall %s: last_run = %q, want %q", tc.wall, got, tc.want)
+		}
+		parsed, err := time.Parse(time.RFC3339, got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Verify the wall clock survives the round trip and the instant is
+		// consistent with the system timezone database when one is available.
+		wallParsed, err := time.ParseInLocation("2006-1-2-15:4:5", tc.wall, time.UTC)
+		if err != nil {
+			t.Fatalf("parse test wall %q: %v", tc.wall, err)
+		}
+		if parsed.Year() != wallParsed.Year() || parsed.Month() != wallParsed.Month() ||
+			parsed.Day() != wallParsed.Day() || parsed.Hour() != wallParsed.Hour() ||
+			parsed.Minute() != wallParsed.Minute() || parsed.Second() != wallParsed.Second() {
+			t.Fatalf("wall %s: parsed local fields = %s", tc.wall, parsed.Format(time.RFC3339))
+		}
+		if berlinErr == nil {
+			want := time.Date(parsed.Year(), parsed.Month(), parsed.Day(), parsed.Hour(),
+				parsed.Minute(), parsed.Second(), 0, berlin)
+			if !parsed.Equal(want) {
+				t.Fatalf("wall %s: instant %s differs from Europe/Berlin %s", tc.wall,
+					parsed.UTC().Format(time.RFC3339), want.UTC().Format(time.RFC3339))
+			}
+		}
+	}
+}
+
+func TestRotationInvalidAndMissingStatusPreserveBehavior(t *testing.T) {
+	ctx := context.Background()
+	svc, dir := newTimezoneService(t, "MSK-3")
+	res, err := svc.Rotation(ctx)
+	if err != nil || res.ThresholdMB != ThresholdMB || res.LastRun != "" {
+		t.Fatalf("missing status: %+v err=%v", res, err)
+	}
+
+	bad := fmt.Sprintf("logrotate state -- version 2\n\"%s\" not-a-date\n\"%s\" 2026-13-40-99:99:99\n\"/etc/other\" 2027-1-1-0:0:0\n",
+		filepath.Join(dir, SourceVPNManager), filepath.Join(dir, SourceVPNManager))
+	if err := os.WriteFile(filepath.Join(dir, "logrotate.status"), []byte(bad), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res, err = svc.Rotation(ctx)
+	if err != nil || res.LastRun != "" {
+		t.Fatalf("invalid status entries: %+v err=%v", res, err)
+	}
+
+	// Missing or malformed /etc/TZ must keep the previous time.Local behavior.
+	for _, tc := range []struct {
+		name    string
+		content string
+		missing bool
+	}{
+		{"invalid", "not a timezone\n", false},
+		{"missing", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			tzPath := filepath.Join(dir, "TZ")
+			if !tc.missing {
+				if err := os.WriteFile(tzPath, []byte(tc.content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			svc, err := New(Options{
+				LogDir:       dir,
+				StatusPath:   filepath.Join(dir, "logrotate.status"),
+				TimezoneFile: tzPath,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeStatusForApp(t, dir, "2026-12-16-4:0:0")
+			res, err := svc.Rotation(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := time.Date(2026, 12, 16, 4, 0, 0, 0, time.Local).Format(time.RFC3339)
+			if res.LastRun != want {
+				t.Fatalf("fallback last_run = %q, want %q", res.LastRun, want)
+			}
+		})
+	}
+}
+
+func TestParsePosixTZ(t *testing.T) {
+	for _, tc := range []struct {
+		in        string
+		stdOffset int
+		dstOffset int
+		hasDST    bool
+	}{
+		{"UTC0", 0, 0, false},
+		{"MSK-3", 3 * 3600, 0, false},
+		{"EST5", -5 * 3600, 0, false},
+		{"IST-5:30", 5*3600 + 30*60, 0, false},
+		{"CET-1CEST,M3.5.0,M10.5.0/3", 3600, 7200, true},
+		{"EST5EDT,M3.2.0,M11.1.0", -5 * 3600, -4 * 3600, true},
+		{"<+03>-3", 3 * 3600, 0, false},
+	} {
+		z, err := parsePosixTZ(tc.in)
+		if err != nil {
+			t.Fatalf("%q: %v", tc.in, err)
+		}
+		if z.stdOffset != tc.stdOffset || z.hasDST != tc.hasDST {
+			t.Fatalf("%q: got std=%d dst=%v, want std=%d dst=%v", tc.in, z.stdOffset, z.hasDST, tc.stdOffset, tc.hasDST)
+		}
+		if tc.hasDST && z.dstOffset != tc.dstOffset {
+			t.Fatalf("%q: dst offset = %d, want %d", tc.in, z.dstOffset, tc.dstOffset)
+		}
+	}
+	for _, bad := range []string{"", "MSK", "MSK-99", "CET-1CEST", "EST5EDT,M3.2.0", "EST5EDT,BAD", "UTC0junk"} {
+		if _, err := parsePosixTZ(bad); err == nil {
+			t.Fatalf("invalid timezone %q accepted", bad)
+		}
+	}
+}
