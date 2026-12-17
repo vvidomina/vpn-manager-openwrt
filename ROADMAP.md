@@ -4,8 +4,11 @@
 `77f72d82aee7e9fd6b4afab1f46ed81d7f116737`. Phase 2 (Xray runtime and process
 ownership) and Phase 3 (subscription import and server registry) are accepted.
 Phase 3, Task 104, is merged into `main`. Phase 4 (profile model and Xray
-configuration compiler) is implemented and host-verified in `work`; it is not
-yet accepted, not merged into `main`, and not target-verified.
+configuration compiler) is implemented and host-verified in `work`; target
+checks for M-10, Hysteria2 and Task 152 strategy/fallback are recorded, but
+Task 152 leaves T-01–T-04 PARTIAL and T-05 FAIL due to the unresolved
+`OBS-152-01` product defect. Phase 4 is not accepted and not merged into
+`main`.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -67,8 +70,8 @@ the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). They are not merged into `main` and not target-verified. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
-- Profile persistence and compilation and real server/profile selection are implemented in the Phase 4 `work` branch and host-verified; they are not merged and not target-verified.
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). Generated configurations were target-exercised in Tasks 148, 150 and 152; Task 152 found `OBS-152-01` (missing `observability` in `vpnmanager.status`), so T-05 is FAIL and T-01–T-04 remain PARTIAL. They are not merged into `main` and are not accepted. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
+- Profile persistence and compilation and real server/profile selection are implemented in the Phase 4 `work` branch and host-verified; they were target-exercised in Tasks 148, 150 and 152 with the limitations recorded there, and are not merged or accepted.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
 - Transaction execution, trial, commit, rollback, and crash recovery.
@@ -577,6 +580,37 @@ remained, temporary `/tmp/vpm150` removed and `/tmp/vpmtools` preserved; no
 reboot or unrelated change. No code changes or product defects; independent
 audit accepted Task 150. Phase 4 remains not accepted, not merged into `main`.
 Reports: `analysis/150`, `analysis/151`.
+
+**Status change, 2026-12-17 (Task 152 — Xray strategies, Observatory and fallback target verification):**
+T-01–T-04 are **PARTIAL**, not PASS. On AX3000T, product-generated configs for
+`random`, `roundRobin`, `leastPing` and `leastLoad` (two imported servers,
+selector `["srv-"]`, no DIRECT/blackhole in selector) passed pinned `xray run
+-test`; disposable loopback-SOCKS harness copies produced real HTTPS traffic
+and access-log attribution: `random` used the reachable VLESS outbound after
+the unavailable Hysteria probe reported `alive=false, delay=99999999` (an early
+unobserved random pick failed on Hysteria with no DIRECT line); `roundRobin`
+alternated exactly 6/6 across 12 requests; `leastPing` selected the lower
+Observatory delay (216 vs 275 ms) in 8/8 requests; `leastLoad` with only
+`{"type":"leastLoad"}` selected the lower delay (194 vs 272 ms) in 8/8 and
+the UI label is “По доступной оценке Xray” with no invented load metric.
+T-05 is **FAIL**: raw Observatory `no_data`/`ok`/dead records, product
+`DEGRADED/ENGINE_DOWN` process state after child termination/recovery, and a
+fail-closed `blackhole` test-copy run (curl 35, no DIRECT access line/egress)
+were verified, but the installed `vpnmanager.status` omits the entire
+`observability` block (Major product defect `OBS-152-01`: `internal/api`
+places `engine.ObservatoryView` in the result, while the ubus encoder
+silently skips Go structs). Consequently state distinctions, fallback claims,
+C-03–C-05 diagnostics and T-01–T-04 diagnostics remain unverified; no code fix
+was authorized. Dynamic T-03 selected-server loss, target stale/API-error/
+unreadable-settings branches and product-generated `direct_on_failure=false`
+were not safely induced (host tests cover stale/settings/compiler; a test copy
+used `fallbackTag:blackhole`). All five `/etc/vpnmanager` hashes were restored
+byte-for-byte, `assignments.json` absent, `/etc/config` and crontab hashes
+unchanged, `vpnmand` PID 8766 running, Xray/harness stopped, `/tmp/vpm152`
+removed, ubus session destroyed and `/tmp/vpmtools` preserved; no reboot.
+Task 150/151 base SHA was corrected to `f8918d8ad2166e1df34fac9b8a8db2d3486f95f7`.
+Phase 4 remains not accepted, not merged into `main`; separate code-fix
+authorization is required. Reports: `analysis/152`, `analysis/153`.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.

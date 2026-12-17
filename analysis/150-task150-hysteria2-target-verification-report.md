@@ -1,7 +1,7 @@
 # Task No. 150 — Real Hysteria2 QUIC Tunnel Verification on AX3000T Report
 
 **Date:** 17.12.2026. **Branch:** `work`. **Base HEAD:**
-`f8918d8ad2166e1df34fac9b8a8db2d3468f95f7` (same as `origin/work`). **Main:**
+`f8918d8ad2166e1df34fac9b8a8db2d3486f95f7` (verified parent of Task 150 commit `eb6deddb83f4b1c42be80f503330b1cc784b2781`). **Main:**
 unchanged (`4652df690ad83a3323c0f4e9ad917ddf88a85d6f`). No code changes were
 made in Task 150. Only repository documentation is changed.
 

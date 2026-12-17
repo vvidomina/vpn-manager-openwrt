@@ -2,7 +2,7 @@
 
 **Date:** 17.12.2026. **Branch:** `work`. **Audited task:** Task 150, real
 Hysteria2/QUIC tunnel verification on AX3000T. **Base HEAD:**
-`f8918d8ad2166e1df34fac9b8a8db2d3468f95f7`. **Main:** unchanged
+`f8918d8ad2166e1df34fac9b8a8db2d3486f95f7` (verified parent of Task 150 commit `eb6deddb83f4b1c42be80f503330b1cc784b2781`). **Main:** unchanged
 (`4652df690ad83a3323c0f4e9ad917ddf88a85d6f`). No code changes were in scope.
 
 ## 1. Audit scope and method
