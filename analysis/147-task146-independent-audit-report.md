@@ -428,3 +428,14 @@ verified AX3000T API/UI behavior is unchanged (the target test was not repeated
 because no target-specific regression was identified). Production APK lifecycle
 and M-10 real traffic routing remain outside this task; Phase 4 remains not
 accepted for release and `main` is unchanged.
+
+## 9. Task 148 follow-up — M-10 real traffic verification audit (17.12.2026)
+
+Task 149 independently audited Task 148's AX3000T evidence. The earlier M-10
+real-traffic BLOCKED status is superseded: actual HTTPS trace traffic proved
+exact (`full:`) and suffix (`domain:`) matching, label-boundary negatives,
+distinct VPN/DIRECT egress, matching Xray access-log decisions, failure
+recovery and byte-for-byte baseline restoration. No Critical, Major or Minor
+product defect was found; three informational/accepted observations are
+recorded in `analysis/149`. **Recommendation: ACCEPT Task 148.** Phase 4
+remains not accepted for release and `main` is unchanged.

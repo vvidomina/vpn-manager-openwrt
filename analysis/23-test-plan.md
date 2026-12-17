@@ -1155,8 +1155,8 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 | Expected result | `domain` matches only `example.com`; `suffix` matches `example.com` and all subdomains; `notexample.com` and `example.org` match neither; boundary matching holds; no `keyword`/`regexp`; invalid/trailing-dot/prefix input rejected with `VM_ERR_VALIDATION`; generated config shows distinct `full:` and `domain:` entries |
 | Success signs | distinct config and routing results for every table row; validation rejects malformed input; mixed case preserved |
 | Failure signs | both types compile identically; boundary-less suffix matches `notexample.com`; trailing dot or matcher prefix accepted; routing leaks to VPN/DIRECT contrary to rule |
-| Status | **PARTIAL on AX3000T (16.12.2026)** — target profile validation (13 invalid cases rejected), mixed-case `full:`/`domain:` compiled output and pinned `xray run -test` (`Configuration OK`) PASS; real traffic routing **BLOCKED** (no test server/harness; network/firewall changes not authorized); see `analysis/146` §7 |
-| Related | No. 12 §3.5; No. 13 §4.3; No. 18; `analysis/146` |
+| Status | **PASS on AX3000T (17.12.2026, Task 148)** — real traffic through the new subscription server `srv_3f780010a56f` verified: `domain:cloudflare.com` matched apex only (`cloudflare.com` -> VPN `45.136.116.241` `LT`), with `www.cloudflare.com`, `blog.cloudflare.com` and `notcloudflare.com` -> DIRECT (`178.66.70.101` `RU`); `suffix:cloudflare.com` matched apex and both subdomains -> VPN, with `notcloudflare.com` -> DIRECT; Xray access log named `srv-srv-3f780010a56f` or `direct` and trace `ip`/`loc` agreed; missing destination failed without destabilizing Xray and recovery succeeded; baseline restored byte-for-byte. Earlier Task 146 validation/config evidence remains valid. See `analysis/148`, `analysis/149` |
+| Related | No. 12 §3.5; No. 13 §4.3; No. 18; `analysis/146` §7; `analysis/148`; `analysis/149` |
 
 #### 161. Application log, real crond rotation and package lifecycle
 

@@ -685,3 +685,20 @@ M-10 real traffic routing remain outside this corrective task; Phase 4 is
 not accepted and `main` is unchanged. This section supersedes the
 `get_rotation.last_run` limitation recorded in §8.4–§8.5; the earlier
 observations remain historical.
+
+## 10. Task 148 follow-up — real M-10 traffic routing on AX3000T (17.12.2026)
+
+The Task 146 T-13 BLOCKED state for real M-10 routing is superseded. Task 148
+used the owner-imported subscription `sub_6ab25742` server
+`srv_3f780010a56f` (VLESS TCP REALITY) and two temporary product-API profiles
+for `cloudflare.com` (`domain` and `suffix`, `global_proxy:false`) to generate
+`full:`/`domain:` rules with an explicit DIRECT catch-all. Test-only loopback
+SOCKS copies (balancer `fallbackTag` `blackhole`, Task 119 method) ran under
+`vpmtestctl serve`; real HTTPS trace requests proved exact apex -> VPN and
+subdomains/lookalike -> DIRECT, and suffix apex plus `www`/`blog` subdomains ->
+VPN with lookalike -> DIRECT. VPN egress `45.136.116.241` (`LT`) differed from
+DIRECT `178.66.70.101` (`RU`), and the access log named the selected outbound
+or `direct` for every request. A missing destination failed without
+instability and recovery succeeded. All persistent hashes matched baseline
+after cleanup; no code changes or reboot. See `analysis/148` and
+`analysis/149`. Phase 4 remains not accepted; `main` is unchanged.

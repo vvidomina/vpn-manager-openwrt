@@ -476,8 +476,9 @@ assertions), real Chrome Logs page, real `logrotate`/`crond` rotation with
 documented Xray-stopped/first-run-`daily` limitations, and Test Build
 install/idempotent reinstall/ordinary removal preserving data/logs/final
 reinstall **PASS**; M-10 profile validation, `full:`/`domain:` output and
-pinned `xray run -test` **PASS** while real traffic routing is **BLOCKED** (no
-test server/harness, network changes not authorized); production APK lifecycle
+pinned `xray run -test` **PASS** while real traffic routing was **BLOCKED** (no
+test server/harness, network changes not authorized; later target-verified in
+Task 148 below); production APK lifecycle
 is **NOT RUN / BLOCKED**. Final Test Build is installed on AX3000T, `vpnmand`
 running, Xray stopped, autostart absent, `/etc/config` hashes match preflight;
 temporary test paths removed (`/tmp/vpmtools` preserved). Phase 4 remains not
@@ -536,6 +537,25 @@ findings; Test Build is installed, `vpnmand` running, Xray stopped, temporary
 status and paths removed, config/data hashes unchanged and `/tmp/vpmtools`
 preserved. Phase 4 remains not accepted, not merged and not target-verified.
 Reports: `analysis/146` §9, `analysis/147` §8.
+
+**Status change, 2026-12-17 (Task 148 — real M-10 domain routing verification):**
+real traffic on AX3000T verified the approved `domain`/`suffix` semantics using
+the new subscription server `srv_3f780010a56f` and temporary product-API
+profiles for `cloudflare.com`. Generated configs contained `full:cloudflare.com`
+and `domain:cloudflare.com` plus an explicit DIRECT catch-all; Task 119-style
+loopback SOCKS test copies passed pinned `xray run -test` and ran under
+`vpmtestctl serve`. Actual HTTPS `/cdn-cgi/trace` requests proved: exact apex ->
+VPN (`45.136.116.241`, `LT`), exact subdomains and `notcloudflare.com` -> DIRECT
+(`178.66.70.101`, `RU`); suffix apex, `www` and `blog` -> VPN, lookalike ->
+DIRECT. Xray access-log tags (`srv-srv-3f780010a56f` / `direct`) matched trace
+egress for every case. A missing destination failed without killing Xray;
+recovery, WAN and DNS succeeded. All `/etc/vpnmanager` and `/etc/config` hashes
+were restored byte-for-byte, `assignments.json` is absent again, Xray/harness
+are stopped, `vpnmand` PID 8766 remained running, temporary `/tmp/vpm148` was
+removed and `/tmp/vpmtools` preserved; no reboot or unrelated change occurred.
+No code changes or product defects; independent audit accepted Task 148.
+Phase 4 remains not accepted, not merged into `main`. Reports: `analysis/148`,
+`analysis/149`.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
