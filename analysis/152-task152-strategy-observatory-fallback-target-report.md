@@ -29,7 +29,7 @@ Task 152 found a product defect in the target `vpnmanager.status` response: the 
 - Only protected untracked files `.wsl_tmp_config` and `task77-documentation-corrections.patch` were present; they were not touched.
 - Task 150 was explicitly accepted by the owner before Task 152.
 - Git parent verification: `git rev-parse eb6deddb83f4b1c42be80f503330b1cc784b2781^` = `f8918d8ad2166e1df34fac9b8a8db2d3486f95f7`.
-- Corrected the wrong base SHA (`f8918d8ad2166e1df34fac9b8a8db2d3468f95f7`) in `analysis/150` and `analysis/151` headers only; `git grep -n d3468f95f7` now returns no match. No commit history was rewritten and Task 150 was not retested.
+- Corrected the erroneous base-commit SHA (one wrong character in the final segment of the header hash) in `analysis/150` and `analysis/151` headers only. The repository now contains no occurrence of the old erroneous SHA. No commit history was rewritten and Task 150 was not retested.
 
 ## 4. Target environment, baseline and server fixtures
 
