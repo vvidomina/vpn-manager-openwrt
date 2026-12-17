@@ -3,8 +3,10 @@ package logs
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -45,6 +47,44 @@ func rotationFor(t *testing.T, tzContent, when string) string {
 		t.Fatalf("Rotation: %v", err)
 	}
 	return res.LastRun
+}
+
+func requireLastRun(t *testing.T, got, want, wantUTC string, wantOffset int) {
+	t.Helper()
+	if got != want {
+		t.Fatalf("last_run = %q, want %q", got, want)
+	}
+	parsed, err := time.Parse(time.RFC3339, got)
+	if err != nil {
+		t.Fatalf("parse last_run %q: %v", got, err)
+	}
+	if gotUTC := parsed.UTC().Format(time.RFC3339); gotUTC != wantUTC {
+		t.Fatalf("last_run UTC instant = %q, want %q", gotUTC, wantUTC)
+	}
+	if _, offset := parsed.Zone(); offset != wantOffset {
+		t.Fatalf("last_run offset = %d, want %d", offset, wantOffset)
+	}
+}
+
+type countingSpaceReader struct {
+	remaining int
+	total     int
+}
+
+func (r *countingSpaceReader) Read(p []byte) (int, error) {
+	if r.remaining <= 0 {
+		return 0, io.EOF
+	}
+	n := len(p)
+	if n > r.remaining {
+		n = r.remaining
+	}
+	for i := 0; i < n; i++ {
+		p[i] = ' '
+	}
+	r.remaining -= n
+	r.total += n
+	return n, nil
 }
 
 func TestRotationLocalTimestampBecomesCorrectInstant(t *testing.T) {
@@ -92,6 +132,88 @@ func TestRotationSameWallTimeTwoRouterTimezones(t *testing.T) {
 	india := rotationFor(t, "IST-5:30", "2026-12-16-20:0:0")
 	if india != "2026-12-16T20:00:00+05:30" {
 		t.Fatalf("India last_run = %q", india)
+	}
+}
+
+func TestRotationDSTJulianJRule(t *testing.T) {
+	// J60 is March 1 in every year; J300 is October 27. Leap days are not
+	// counted by the J form.
+	const tz = "STD-1DST,J60,J300/2"
+	cases := []struct {
+		wall       string
+		want       string
+		wantUTC    string
+		wantOffset int
+	}{
+		// 2028 is a leap year: February 29 is still standard time.
+		{"2028-2-29-3:0:0", "2028-02-29T03:00:00+01:00", "2028-02-29T02:00:00Z", 3600},
+		{"2028-3-1-1:30:0", "2028-03-01T01:30:00+01:00", "2028-03-01T00:30:00Z", 3600},
+		{"2028-3-1-3:0:0", "2028-03-01T03:00:00+02:00", "2028-03-01T01:00:00Z", 7200},
+		{"2028-10-27-1:0:0", "2028-10-27T01:00:00+02:00", "2028-10-26T23:00:00Z", 7200},
+		{"2028-10-27-2:30:0", "2028-10-27T02:30:00+01:00", "2028-10-27T01:30:00Z", 3600},
+		// Non-leap year: J60 remains March 1.
+		{"2027-2-28-3:0:0", "2027-02-28T03:00:00+01:00", "2027-02-28T02:00:00Z", 3600},
+		{"2027-3-1-3:0:0", "2027-03-01T03:00:00+02:00", "2027-03-01T01:00:00Z", 7200},
+	}
+	for _, tc := range cases {
+		got := rotationFor(t, tz, tc.wall)
+		requireLastRun(t, got, tc.want, tc.wantUTC, tc.wantOffset)
+	}
+}
+
+func TestRotationDSTJulianNRule(t *testing.T) {
+	// N59 is zero-based day 59: February 29 in a leap year and March 1 in a
+	// non-leap year. N300 is October 27 in a leap year and October 28 in a
+	// non-leap year because leap days are counted.
+	const tz = "STD-1DST,59,300/2"
+	cases := []struct {
+		wall       string
+		want       string
+		wantUTC    string
+		wantOffset int
+	}{
+		// Leap year: DST starts on February 29 at 02:00 standard time.
+		{"2028-2-28-12:0:0", "2028-02-28T12:00:00+01:00", "2028-02-28T11:00:00Z", 3600},
+		{"2028-2-29-1:30:0", "2028-02-29T01:30:00+01:00", "2028-02-29T00:30:00Z", 3600},
+		{"2028-2-29-3:30:0", "2028-02-29T03:30:00+02:00", "2028-02-29T01:30:00Z", 7200},
+		// Non-leap year: N59 starts on March 1, not February 28.
+		{"2027-2-28-12:0:0", "2027-02-28T12:00:00+01:00", "2027-02-28T11:00:00Z", 3600},
+		{"2027-3-1-1:30:0", "2027-03-01T01:30:00+01:00", "2027-03-01T00:30:00Z", 3600},
+		{"2027-3-1-3:0:0", "2027-03-01T03:00:00+02:00", "2027-03-01T01:00:00Z", 7200},
+		// Non-leap year: N300 ends on October 28, not October 27.
+		{"2027-10-27-1:0:0", "2027-10-27T01:00:00+02:00", "2027-10-26T23:00:00Z", 7200},
+		{"2027-10-28-1:0:0", "2027-10-28T01:00:00+02:00", "2027-10-27T23:00:00Z", 7200},
+		{"2027-10-28-2:30:0", "2027-10-28T02:30:00+01:00", "2027-10-28T01:30:00Z", 3600},
+	}
+	for _, tc := range cases {
+		got := rotationFor(t, tz, tc.wall)
+		requireLastRun(t, got, tc.want, tc.wantUTC, tc.wantOffset)
+	}
+}
+
+func TestRotationDSTSouthernHemisphere(t *testing.T) {
+	// Australia/Sydney rules: DST starts first Sunday in October at 02:00
+	// standard time and ends first Sunday in April at 03:00 DST. The interval
+	// crosses the calendar year boundary.
+	const tz = "AEST-10AEDT,M10.1.0,M4.1.0/3"
+	cases := []struct {
+		wall       string
+		want       string
+		wantUTC    string
+		wantOffset int
+	}{
+		// 2026-10-04 is the first Sunday in October.
+		{"2026-10-4-1:30:0", "2026-10-04T01:30:00+10:00", "2026-10-03T15:30:00Z", 10 * 3600},
+		{"2026-10-4-3:30:0", "2026-10-04T03:30:00+11:00", "2026-10-03T16:30:00Z", 11 * 3600},
+		// New Year's Day is inside the DST interval.
+		{"2027-1-1-12:0:0", "2027-01-01T12:00:00+11:00", "2027-01-01T01:00:00Z", 11 * 3600},
+		// 2027-04-04 is the first Sunday in April.
+		{"2027-4-4-1:30:0", "2027-04-04T01:30:00+11:00", "2027-04-03T14:30:00Z", 11 * 3600},
+		{"2027-4-4-3:30:0", "2027-04-04T03:30:00+10:00", "2027-04-03T17:30:00Z", 10 * 3600},
+	}
+	for _, tc := range cases {
+		got := rotationFor(t, tz, tc.wall)
+		requireLastRun(t, got, tc.want, tc.wantUTC, tc.wantOffset)
 	}
 }
 
@@ -192,6 +314,83 @@ func TestRotationInvalidAndMissingStatusPreserveBehavior(t *testing.T) {
 				t.Fatalf("fallback last_run = %q, want %q", res.LastRun, want)
 			}
 		})
+	}
+}
+
+func TestRouterZoneBoundedReadAndFallback(t *testing.T) {
+	const valid = "MSK-3"
+	atLimit := valid + strings.Repeat(" ", maxTZBytes-len(valid))
+	if len(atLimit) != maxTZBytes {
+		t.Fatalf("at-limit fixture length = %d, want %d", len(atLimit), maxTZBytes)
+	}
+	overLimit := valid + strings.Repeat(" ", maxTZBytes-len(valid)+1)
+	if len(overLimit) != maxTZBytes+1 {
+		t.Fatalf("over-limit fixture length = %d, want %d", len(overLimit), maxTZBytes+1)
+	}
+
+	// Input exactly at the limit still follows normal parser rules.
+	requireLastRun(t, rotationFor(t, atLimit, "2026-12-16-20:0:0"),
+		"2026-12-16T20:00:00+03:00", "2026-12-16T17:00:00Z", 3*3600)
+
+	dir := t.TempDir()
+	overPath := filepath.Join(dir, "TZ-over")
+	if err := os.WriteFile(overPath, []byte(overLimit), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if zone := loadRouterZone(overPath); zone != nil {
+		t.Fatal("oversized timezone file accepted")
+	}
+
+	// Missing and unreadable paths return nil and keep the time.Local fallback.
+	missingPath := filepath.Join(dir, "missing-TZ")
+	if zone := loadRouterZone(missingPath); zone != nil {
+		t.Fatal("missing timezone file accepted")
+	}
+	unreadablePath := filepath.Join(dir, "TZ-dir")
+	if err := os.Mkdir(unreadablePath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if zone := loadRouterZone(unreadablePath); zone != nil {
+		t.Fatal("unreadable timezone path accepted")
+	}
+	for _, tc := range []struct {
+		name string
+		path string
+	}{
+		{"missing", missingPath},
+		{"unreadable", unreadablePath},
+		{"oversized", overPath},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svcDir := t.TempDir()
+			svc, err := New(Options{
+				LogDir:       svcDir,
+				StatusPath:   filepath.Join(svcDir, "logrotate.status"),
+				TimezoneFile: tc.path,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeStatusForApp(t, svcDir, "2026-12-16-4:0:0")
+			res, err := svc.Rotation(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := time.Date(2026, 12, 16, 4, 0, 0, 0, time.Local).Format(time.RFC3339)
+			if res.LastRun != want {
+				t.Fatalf("fallback last_run = %q, want %q", res.LastRun, want)
+			}
+		})
+	}
+
+	// A reader with far more than the limit must not be consumed past the
+	// bounded read window.
+	r := &countingSpaceReader{remaining: maxTZBytes * 16}
+	if zone := readRouterZone(r); zone != nil {
+		t.Fatal("oversized reader accepted")
+	}
+	if r.total != maxTZBytes+1 {
+		t.Fatalf("read %d bytes, want exactly %d bounded bytes", r.total, maxTZBytes+1)
 	}
 }
 

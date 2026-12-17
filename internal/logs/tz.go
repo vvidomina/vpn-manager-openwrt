@@ -2,6 +2,7 @@ package logs
 
 import (
 	"errors"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -47,13 +48,25 @@ type posixRule struct {
 }
 
 // loadRouterZone reads the router's effective POSIX timezone from path.
-// Missing, oversized or malformed data returns nil so the caller keeps the
-// previous time.Local behavior.
+// Missing, unreadable, oversized or malformed data returns nil so the caller
+// keeps the previous time.Local behavior.
 func loadRouterZone(path string) *posixZone {
 	if path == "" {
 		path = defaultTZPath
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	return readRouterZone(f)
+}
+
+// readRouterZone reads the timezone file with an actual bounded read. It reads
+// at most maxTZBytes+1 bytes so an oversized file is rejected without loading
+// it into memory.
+func readRouterZone(r io.Reader) *posixZone {
+	data, err := io.ReadAll(io.LimitReader(r, maxTZBytes+1))
 	if err != nil || len(data) > maxTZBytes {
 		return nil
 	}
