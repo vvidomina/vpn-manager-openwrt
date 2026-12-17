@@ -1208,6 +1208,7 @@ import slice. It does not mark target verification.
 | Pinned Xray `run -test` of nine generated configurations, including Hysteria2 and both Vision flows | Xray 26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`, WSL2 amd64 binary | 9/9 `Configuration OK` |
 | Full Go suite, race detector, static checks, ARM64 cross-build | recorded in `analysis/134` | See report |
 
-Not executed: any AX3000T installation, process launch, network change, real
-Hysteria2 tunnel or target test. That remains **BLOCKED/PENDING** until the owner
-authorizes the exact operation and test window (REQ-180).
+Not executed in Task 134: any AX3000T installation, process launch, network
+change, real Hysteria2 tunnel or target test. That was **BLOCKED/PENDING** at
+that time (REQ-180); Task 150 later verified the Hysteria2 target tunnel on
+AX3000T (`analysis/150`, `analysis/151`).

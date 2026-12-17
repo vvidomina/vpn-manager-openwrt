@@ -61,7 +61,7 @@ remains separate and is not claimed here.
 | VLESS | yes | yes | yes | yes | yes | existing TCP/REALITY and XHTTP loopback evidence; new fields host-only |
 | VMess | yes | yes | yes | yes | yes | existing WS/TLS loopback evidence |
 | Trojan | yes | yes | yes | yes | yes | existing TLS loopback evidence |
-| Hysteria2 | `hysteria2://`, `hy2://` | `protocol: "hysteria"` v2 | yes | yes | yes | **not target-verified**; target test BLOCKED/PENDING |
+| Hysteria2 | `hysteria2://`, `hy2://` | `protocol: "hysteria"` v2 | yes | yes | yes | **target-verified** in Task 150 (17.12.2026; real HTTPS over QUIC through imported server on AX3000T; see `analysis/150`); earlier BLOCKED/PENDING superseded |
 | RAW/TCP | `type=tcp/raw` | `network: "tcp"` | yes | yes | yes | existing evidence |
 | WebSocket | `type=ws` | `network: "ws"` | yes | yes | yes | existing evidence |
 | gRPC | `type=grpc/gun` | `network: "grpc"` | yes (service, authority, multiMode) | yes | yes | host-only |

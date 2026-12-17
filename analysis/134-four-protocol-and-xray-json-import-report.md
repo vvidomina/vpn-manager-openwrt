@@ -3,7 +3,7 @@
 **Date:** 2026-12-14
 **Branch:** `work` (not merged)
 **Starting HEAD:** `df96cd6d66d1d98f590d9233b9b359e953f69111` — Task 133: record 10-hour tunnel stability report
-**Final decision:** **PASS for host and build scope.** Target Hysteria2 traffic verification is **BLOCKED/PENDING** because the owner did not authorize the exact AX3000T operation and test window.
+**Final decision:** **PASS for host and build scope.** Target Hysteria2 traffic verification is **BLOCKED/PENDING** in this task because the owner did not authorize the exact AX3000T operation and test window at that time; this was later superseded by Task 150 target verification (§13, `analysis/150`).
 
 This report records what actually works and what remains unverified. It does not
 claim target verification, owner acceptance or independent external audit.
@@ -444,3 +444,16 @@ No Critical or Major finding remains known.
 **BLOCKED/PENDING** for the AX3000T Hysteria2 runtime test and for owner
 acceptance. Do not mark the feature target-verified or merge it before the owner
 authorizes the exact operation and test window and accepts the diff.
+
+## 13. Task 150 follow-up — target Hysteria2/QUIC verification (17.12.2026)
+
+The earlier target Hysteria2 BLOCKED/PENDING state is superseded for the
+Hysteria2 transport check. Task 150 verified real Hysteria2/QUIC HTTPS traffic
+on AX3000T through imported `srv_9d03e7828e6d`: generated config had only the
+`protocol: hysteria` v2 / `network: hysteria` TLS+auth outbound, passed pinned
+Xray `run -test`, ran under `vpmtestctl serve`, showed actual UDP conntrack
+packets to `45.136.116.241:443`, distinct VPN egress `45.136.116.241` (`LT`)
+versus DIRECT `178.66.70.101` (`RU`), matching access-log outbound tag and
+matching static payload SHA-256, with failure/recovery and byte-for-byte
+baseline restoration. No code changes; Phase 4 remains not accepted and `main`
+unchanged. See `analysis/150` and `analysis/151`.

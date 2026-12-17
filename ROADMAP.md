@@ -221,7 +221,7 @@ build is Build-verified. No Phase 3 target-router test was run, the LuCI pages
 were not browser-tested, and real OpenWrt `crond` behaviour remains unverified
 (W-15). These limitations do not reopen the accepted Phase 3 host/build scope.
 
-**Task 134 extension (2026-12-14, `work`, not merged):** the approved scope is now four protocols — `vless://`, `vmess://`, `trojan://`, `hysteria2://`/`hy2://` — plus Xray JSON import through a typed conversion and a non-mutating preview/confirm flow. Host evidence: URI and JSON parser tests, preview/confirmation tests, persistence round-trip, compiler tests, and nine generated configurations accepted by pinned Xray `v26.11.9` (`xray run -test`). Status is `Implemented` and `Host-verified` only; target Hysteria2 verification is BLOCKED until the owner authorizes the exact AX3000T operation and test window. This extension does not change the accepted Phase 3 merge state.
+**Task 134 extension (2026-12-14, `work`, not merged):** the approved scope is now four protocols — `vless://`, `vmess://`, `trojan://`, `hysteria2://`/`hy2://` — plus Xray JSON import through a typed conversion and a non-mutating preview/confirm flow. Host evidence: URI and JSON parser tests, preview/confirmation tests, persistence round-trip, compiler tests, and nine generated configurations accepted by pinned Xray `v26.11.9` (`xray run -test`). Status is `Implemented` and `Host-verified` only; target Hysteria2 verification was BLOCKED at that time and was later target-verified in Task 150 (below). This extension does not change the accepted Phase 3 merge state.
 
 **Purpose:** Turn user input into real, validated server records.
 
@@ -556,6 +556,27 @@ removed and `/tmp/vpmtools` preserved; no reboot or unrelated change occurred.
 No code changes or product defects; independent audit accepted Task 148.
 Phase 4 remains not accepted, not merged into `main`. Reports: `analysis/148`,
 `analysis/149`.
+
+**Status change, 2026-12-17 (Task 150 — real Hysteria2 QUIC target verification):**
+T-06 is verified on AX3000T through imported server `srv_9d03e7828e6d` from
+`sub_6ab25742` (protocol `hysteria`, transport `hysteria`, TLS, SNI
+`vidomina.pasmaksot.lt`, ALPN `h3`, auth present). A temporary product-API
+profile generated only that Hysteria2 outbound with an explicit DIRECT
+catch-all; the Task 119/148-style loopback SOCKS test copy (`127.0.0.1:10810`,
+`fallbackTag:blackhole`) passed pinned `xray run -test` and ran under
+`vpmtestctl serve` (harness 10277, Xray 10285). Actual UDP was proved by an
+Xray-owned UDP socket plus conntrack flow `178.66.70.101:54891 ->
+45.136.116.241:443` with growing packet/byte counts and no Xray TCP connection
+to the server; HTTPS trace egress was `45.136.116.241` (`LT`, `VNO`) versus
+direct `178.66.70.101` (`RU`), and the Xray access log named
+`srv-srv-9d03e7828e6d`. Static `/robots.txt` SHA-256 matched the direct
+baseline before and after; failed matched traffic failed on Hysteria2 with no
+DIRECT fallback line, Xray stayed alive and recovery worked. All persistent
+hashes were restored byte-for-byte, Xray/harness stopped, `vpnmand` PID 8766
+remained, temporary `/tmp/vpm150` removed and `/tmp/vpmtools` preserved; no
+reboot or unrelated change. No code changes or product defects; independent
+audit accepted Task 150. Phase 4 remains not accepted, not merged into `main`.
+Reports: `analysis/150`, `analysis/151`.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.

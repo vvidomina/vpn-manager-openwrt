@@ -1245,5 +1245,6 @@ existing `xray/config.json` and the existing `ProcessManager` lifecycle. The
 Hysteria2 outer QUIC connection does not change Policy Manager ownership of
 nftables, fwmark, `ip rule` or routes, and it does not change the approved client
 UDP policy. Imported Xray system sections are never written into the runtime
-configuration. Target Hysteria2 traffic verification remains BLOCKED/PENDING
-until the owner authorizes the exact AX3000T operation and test window.
+configuration. Target Hysteria2 traffic verification was BLOCKED/PENDING at the
+time of Task 134; Task 150 later verified the real Hysteria2/QUIC target tunnel
+on AX3000T (`analysis/150`, `analysis/151`).
