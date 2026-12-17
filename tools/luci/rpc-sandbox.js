@@ -78,14 +78,30 @@ function createRpc(calls, handlers) {
 	};
 }
 
+function createBaseclass() {
+	function Base() {}
+	Base.extend = function(def) {
+		function Sub() {}
+		Sub.prototype = def || {};
+		Object.setPrototypeOf(Sub.prototype, Base.prototype);
+		return Sub;
+	};
+	return Base;
+}
+
 function loadModule(moduleName, sandbox) {
 	const modulePath = path.join(RESOURCE_ROOT,
 		moduleName.replace(/\./g, '/') + '.js');
 	const source = fs.readFileSync(modulePath, 'utf8');
-	const wrapped = '(function(view, rpc, ui, E, _, L, window) {\n' + source + '\n})';
+	const wrapped = '(function(view, rpc, ui, E, _, L, window, baseclass) {\n' + source + '\n})';
 	const factory = vm.runInNewContext(wrapped, sandbox, { filename: modulePath });
-	return factory(sandbox.view, sandbox.rpc, sandbox.ui, sandbox.E,
-		sandbox._, sandbox.L, sandbox.window);
+	const result = factory(sandbox.view, sandbox.rpc, sandbox.ui, sandbox.E,
+		sandbox._, sandbox.L, sandbox.window, sandbox.baseclass);
+	// LuCI requires every module factory to return a baseclass subclass; a plain
+	// object fails in the real loader with "factory yields invalid constructor".
+	if (typeof result !== 'function')
+		throw new TypeError('"' + moduleName + '" factory yields invalid constructor');
+	return new result();
 }
 
 // Load a LuCI helper module (for example view.vpnmanager.datetime) with a
@@ -95,6 +111,7 @@ function loadViewModule(moduleName, handlers) {
 	const rpc = createRpc(calls, handlers || {});
 	const sandbox = {
 		view: { extend: (def) => def },
+		baseclass: createBaseclass(),
 		rpc,
 		ui: { addNotification: () => {} },
 		E: element,
@@ -215,6 +232,7 @@ function createSession(kind, handlers) {
 
 	const sandbox = {
 		view: { extend: (def) => def },
+		baseclass: createBaseclass(),
 		rpc,
 		ui: {
 			addNotification: (_node, body, kind) => {

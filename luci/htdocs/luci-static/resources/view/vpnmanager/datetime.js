@@ -1,4 +1,5 @@
 'use strict';
+'require baseclass';
 'require rpc';
 
 /*
@@ -159,8 +160,8 @@ function format(value, zone) {
 	}
 }
 
-return {
+return baseclass.extend({
 	format: format,
 	load: load,
 	resolveZone: resolveZone
-};
+});

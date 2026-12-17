@@ -122,6 +122,14 @@ for (const name of allFiles) {
 	check(common.indexOf(src) >= 0, 'Test Build allowlist contains ' + src);
 }
 
+// LuCI module factories must return a baseclass subclass; a helper that returns
+// a plain object fails in the real browser loader.
+for (const name of helperFiles) {
+	const srcText = read(path.join(VIEW_DIR, name));
+	check(/'require\s+baseclass'/.test(srcText) && /\breturn\s+baseclass\.extend\s*\(/.test(srcText),
+		'helper ' + name + ' returns a LuCI baseclass constructor');
+}
+
 check(viewFiles.length === installedViews.length,
 	'every view file has exactly one menu route (' + viewFiles.length + ' files, ' +
 	installedViews.length + ' routes, ' + helperFiles.length + ' helpers); hidden routes: ' +
