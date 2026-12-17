@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -114,8 +115,10 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		res["process"] = map[string]any{"running": st.Running, "pid": int64(st.PID)}
 	}
 	// Observability is an observation of the native service, never proof that
-	// system traffic is routed through the tunnel.
-	res["observability"] = s.runtime.Observe(ctx)
+	// system traffic is routed through the tunnel. Convert it explicitly at
+	// this boundary: the ubus serializer accepts only maps, slices and
+	// primitives and silently drops Go structs.
+	res["observability"] = observatoryMap(s.runtime.Observe(ctx))
 	if view, err := s.runtime.Selection(ctx); err == nil {
 		selection := map[string]any{
 			"strategy":          view.Strategy,
@@ -143,6 +146,48 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		res["selection"] = selection
 	}
 	return res
+}
+
+// observatoryMap converts the engine view into ubus-supported values. Every
+// field is listed explicitly, so adding an engine field cannot silently drop
+// it from vpnmanager.status. Optional fields follow the API view tags.
+func observatoryMap(view engine.ObservatoryView) map[string]any {
+	servers := make([]any, 0, len(view.Servers))
+	for _, rec := range view.Servers {
+		servers = append(servers, observationMap(rec))
+	}
+	out := map[string]any{
+		"state":       view.State,
+		"error_code":  view.ErrorCode,
+		"last_ok_ts":  view.LastOKTS,
+		"observed_at": view.ObservedAt,
+		"cold_start":  view.ColdStart,
+		"strategy":    view.Strategy,
+		"engine_down": view.EngineDown,
+		"servers":     servers,
+	}
+	if view.Fallback != nil {
+		out["fallback"] = map[string]any{
+			"active": view.Fallback.Active,
+			"mode":   view.Fallback.Mode,
+			"source": view.Fallback.Source,
+			"basis":  view.Fallback.Basis,
+		}
+	}
+	return out
+}
+
+func observationMap(rec engine.Observation) map[string]any {
+	return map[string]any{
+		"server_id":    rec.ServerID,
+		"outbound_tag": rec.OutboundTag,
+		"alive":        rec.Alive,
+		"delay_ms":     rec.DelayMS,
+		"last_seen_ts": rec.LastSeen,
+		"last_try_ts":  rec.LastTry,
+		"fresh":        rec.Fresh,
+		"selected":     rec.Selected,
+	}
 }
 
 func (s *Service) operationResult(args map[string]any) (map[string]any, error) {

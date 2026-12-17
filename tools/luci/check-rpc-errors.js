@@ -14,7 +14,9 @@
  *     "Xray is not running", profile editing still available;
  *   - overview status: applied, pending_reconnect, unknown, not_applied;
  *   - overview status failure: explicit unavailable state, never "stopped";
- *   - overview status without a process or selection block: "no data".
+ *   - overview status without a process or selection block: "no data";
+ *   - overview observability: cold start, fresh/stale rows, API error,
+ *     engine down, and direct/blackhole fallback diagnostics.
  *
  * It does not run a browser or uhttpd/rpcd.
  */
@@ -281,7 +283,114 @@ async function main() {
 		'absent process data must not be presented as stopped');
 	assert.ok(noRuntime.text.indexOf('нет данных') >= 0, 'absent process data must be presented');
 
-	console.log('PASS LuCI RPC errors (profiles list, servers list, status states and failures)');
+	// 12-18. Overview observability states delivered by vpnmanager.status.
+	function withObservability(obs, extra) {
+		const processInfo = obs.engine_down
+			? { running: false, pid: 0 }
+			: { running: true, pid: 4211 };
+		return overviewHandlers(Object.assign({
+			'vpnmanager.status': () => ({
+				state: obs.engine_down ? 'DEGRADED' : 'ACTIVE',
+				process: processInfo,
+				selection: {
+					application_state: obs.engine_down ? 'not_applied' : 'applied',
+					strategy: obs.strategy || 'leastPing', mode: 'auto',
+					applied: { profile_id: 'prf_default', servers: 2 }
+				},
+				observability: obs
+			})
+		}, extra || {}));
+	}
+
+	const coldStart = await renderView('overview', withObservability({
+		state: 'no_data', error_code: '', last_ok_ts: 0, observed_at: 1797488372000,
+		cold_start: true, strategy: 'leastPing', engine_down: false, servers: [],
+		fallback: { active: true, mode: 'direct', source: 'derived', basis: 'cold_start' }
+	}));
+	assert.ok(coldStart.text.indexOf('холодный старт') >= 0, 'cold start must be presented');
+	assert.ok(coldStart.text.indexOf('DIRECT') >= 0, 'cold-start direct fallback must be presented');
+
+	const dueServerList = {
+		total: 2,
+		items: [
+			{ id: 'srv_1', name: 'Node A', host: 'a.example', port: 443, restricted: false },
+			{ id: 'srv_2', name: 'Node B', host: 'b.example', port: 443, restricted: false }
+		]
+	};
+	const fresh = await renderView('overview', withObservability({
+		state: 'ok', error_code: '', last_ok_ts: 1797488371000, observed_at: 1797488373000,
+		cold_start: false, strategy: 'roundRobin', engine_down: false,
+		servers: [
+			{ server_id: 'srv_1', outbound_tag: 'srv-srv_1', alive: true, delay_ms: 212,
+				last_seen_ts: 1797488370, last_try_ts: 1797488370, fresh: true, selected: true },
+			{ server_id: 'srv_2', outbound_tag: 'srv-srv_2', alive: false, delay_ms: 99999999,
+				last_seen_ts: 0, last_try_ts: 1797488369, fresh: true, selected: true }
+		]
+	}, { 'vpnmanager.servers.list': () => dueServerList }));
+	assert.ok(fresh.text.indexOf('данные получены') >= 0, 'fresh observations must be presented');
+	assert.ok(fresh.text.indexOf('Node A') >= 0 && fresh.text.indexOf('Node B') >= 0,
+		'observed server rows must be presented');
+	assert.ok(fresh.text.indexOf('212 ms') >= 0, 'a live observation must show its delay');
+	assert.ok(fresh.text.indexOf('99999999 ms') < 0,
+		'a dead observation must not present the probe-failure sentinel as a delay');
+	assert.ok(fresh.text.indexOf('недоступен') >= 0, 'a dead observation must be marked unavailable');
+
+	const stale = await renderView('overview', withObservability({
+		state: 'stale', error_code: '', last_ok_ts: 1797488371000, observed_at: 1797488833000,
+		cold_start: false, strategy: 'leastPing', engine_down: false,
+		servers: [
+			{ server_id: 'srv_1', outbound_tag: 'srv-srv_1', alive: true, delay_ms: 215,
+				last_seen_ts: 1797488370, last_try_ts: 1797488370, fresh: false, selected: true }
+		]
+	}));
+	assert.ok(stale.text.indexOf('данные устарели') >= 0, 'stale observations must be presented');
+	assert.ok(stale.text.indexOf('устарело') >= 0, 'a stale row must be marked stale');
+	assert.ok(stale.text.indexOf('DIRECT') < 0 && stale.text.indexOf('blackhole') < 0,
+		'stale observations must not claim fallback');
+
+	const apiError = await renderView('overview', withObservability({
+		state: 'error', error_code: 'deadline_exceeded', last_ok_ts: 0,
+		observed_at: 1797488840000, cold_start: false, strategy: '', engine_down: false,
+		servers: []
+	}));
+	assert.ok(apiError.text.indexOf('служба наблюдения недоступна (deadline_exceeded)') >= 0,
+		'an Observatory API error must show its error code');
+	assert.ok(apiError.text.indexOf('запущен') >= 0,
+		'an Observatory API error must not present the engine as down');
+
+	const engineDown = await renderView('overview', withObservability({
+		state: 'error', error_code: '', last_ok_ts: 0, observed_at: 1797488850000,
+		cold_start: false, strategy: '', engine_down: true, servers: []
+	}));
+	assert.ok(engineDown.text.indexOf('процесс Xray не запущен') >= 0,
+		'engine down must be presented as a stopped process');
+	assert.ok(engineDown.text.indexOf('служба наблюдения недоступна') < 0,
+		'engine down must not be presented as an Observatory API error');
+
+	const blockFallback = await renderView('overview', withObservability({
+		state: 'ok', error_code: '', last_ok_ts: 1797488830000, observed_at: 1797488831000,
+		cold_start: false, strategy: 'leastPing', engine_down: false,
+		servers: [
+			{ server_id: 'srv_1', outbound_tag: 'srv-srv_1', alive: false, delay_ms: 99999999,
+				last_seen_ts: 0, last_try_ts: 1797488830, fresh: true, selected: true }
+		],
+		fallback: { active: true, mode: 'block', source: 'derived', basis: 'no_alive_outbound' }
+	}));
+	assert.ok(blockFallback.text.indexOf('blackhole') >= 0, 'block fallback must be presented');
+	assert.ok(blockFallback.text.indexOf('DIRECT') < 0, 'block fallback must not mention DIRECT');
+
+	const directFallback = await renderView('overview', withObservability({
+		state: 'ok', error_code: '', last_ok_ts: 1797488830000, observed_at: 1797488831000,
+		cold_start: false, strategy: 'leastPing', engine_down: false,
+		servers: [
+			{ server_id: 'srv_1', outbound_tag: 'srv-srv_1', alive: false, delay_ms: 99999999,
+				last_seen_ts: 0, last_try_ts: 1797488830, fresh: true, selected: true }
+		],
+		fallback: { active: true, mode: 'direct', source: 'derived', basis: 'no_alive_outbound' }
+	}));
+	assert.ok(directFallback.text.indexOf('DIRECT') >= 0, 'direct fallback must be presented');
+
+	console.log('PASS LuCI RPC errors (profiles list, servers list, status states, observability and failures)');
 }
 
 main().catch((err) => {

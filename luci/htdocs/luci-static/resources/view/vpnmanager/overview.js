@@ -247,7 +247,7 @@ return view.extend({
 					E('td', { 'class': 'td left' }, nameByID[rec.server_id] || rec.server_id),
 					E('td', { 'class': 'td left' }, rec.selected ? _('выбран селектором') : _('не выбран селектором')),
 					E('td', { 'class': 'td left' }, rec.alive ? _('доступен') : _('недоступен')),
-					E('td', { 'class': 'td left' }, rec.delay_ms ? String(rec.delay_ms) + ' ms' : '—'),
+					E('td', { 'class': 'td left' }, rec.alive && rec.delay_ms ? String(rec.delay_ms) + ' ms' : '—'),
 					E('td', { 'class': 'td left' }, rec.fresh ? _('актуально') : _('устарело'))
 				]);
 			});
