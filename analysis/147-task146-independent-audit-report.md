@@ -335,10 +335,12 @@ formatter compatibility, target verification and documentation consistency.
 
 Checks reviewed:
 
-- `internal/logs/tz.go`: bounded `/etc/TZ` read; POSIX parser for fixed,
-fractional and DST rules (`M`, `J`, `N` and transition times); standard vs DST
-offset selection; `time.Local` fallback on missing/invalid timezone; no network,
-zoneinfo, daemon or dependency.
+- `internal/logs/tz.go`: POSIX parser for fixed, fractional and DST rules (`M`,
+`J`, `N` and transition times); standard vs DST offset selection; `time.Local`
+fallback on missing/invalid timezone; no network, zoneinfo, daemon or dependency.
+Follow-up `605f782` replaces `os.ReadFile` with `os.Open` plus
+`io.LimitReader(maxTZBytes+1)` in `readRouterZone`; files at or below 512 bytes
+are parsed, files above 512 bytes are rejected without reading the whole file.
 - `internal/logs/logs.go`: `TimezoneFile` injection defaults to `/etc/TZ`; only
 approved status entries are considered; invalid/unparseable entries are skipped;
 `last_run` remains RFC 3339 with the explicit offset; ordering compares actual
@@ -349,9 +351,31 @@ optional IANA `Europe/Berlin` comparison; invalid/missing status and
 missing/invalid `/etc/TZ` fallback; parser rejection cases; API response with
 router timezone; existing LuCI formatter/view assertions render
 `16.12.2026 20:00:00 UTC+3` and reject `23:00:00`.
-- Local/WSL evidence: focused `go test`, full WSL `go test ./...`, `go vet`,
-`gofmt`, `git diff --check`, `node check-datetime.js`, `node check-logs.js` all
-pass. Existing logging/rotation tests pass.
+- Follow-up tests (`605f782`): exact 512-byte timezone input is accepted and
+converted (`MSK-3`), 513-byte input is rejected; missing and unreadable paths
+retain `time.Local` fallback; a counting reader with 8192 bytes asserts that
+exactly 513 bytes are read, so an unbounded read fails the test. `J` rules
+are tested in leap year 2028 and non-leap year 2027 (J60 is March 1; February
+29 remains standard time in the leap year); `N` rules are tested with N59 and
+N300 across leap/non-leap years; a southern-hemisphere zone crosses New Year
+and is checked before/after both October and April transitions. Every new case
+asserts the RFC 3339 string, the UTC instant and the numeric offset; existing
+`M` and Europe/Berlin tests remain.
+- Local/WSL evidence: focused `go test` for `internal/logs` and API Logs tests,
+full WSL `go test ./... -count=1`, WSL `go vet ./...`, `gofmt`,
+`git diff --check`, `node check-datetime.js` and `node check-logs.js` all pass.
+Windows full `go test ./...` is limited only by the pre-existing
+non-Linux `cmd/vpnmand` kernel-flock tests; the focused Windows packages pass.
+WSL Test Build `build/test-605f782` was built from exact commit `605f782`
+(`BUILD_ID=20261217T044714Z-605f782`, `SOURCE_COMMIT`
+`605f782a35f5bd18c015c93598abd9bf05d6e5f0`, `vpnmand` SHA-256
+`eb9e75846bdc4efa525bb140e093a13cf25219cb2a1c502ce5b93e9b3929736e`,
+`BUILD` SHA-256
+`df6179fb96ca648a6fdc3d9f0e767a07b30da0c161bcf8e6e7a11a1dd489f944`,
+manifest SHA-256
+`5ea1856fba361c43bd8f39a9fc7d30f74fcaecd409049446e9ab0a0a941f18fa`). It
+was not installed on AX3000T because no target-specific regression was found
+and the previous AX3000T result remains valid for the unchanged target path.
 - Target evidence: actual `/var/lib/logrotate.status` content with
 `2026-12-16-20:0:0`; authenticated rpcd/ubus API returned
 `last_run: 2026-12-16T20:00:00+03:00`; real Chrome (browser timezone
@@ -362,18 +386,45 @@ hashes unchanged.
 
 ### 8.2 Findings
 
-- **Critical:** none.
-- **Major:** none.
-- **Minor:** none.
+Initial review of `19da809` found no Critical or Major findings. A focused
+follow-up independent review of `19da809` identified two Minor findings, both
+fixed in commit `605f782a35f5bd18c015c93598abd9bf05d6e5f0` and closed here:
+
+- **A-146-F9 — Minor, fixed. `/etc/TZ` was loaded before enforcing the size
+  limit.** `loadRouterZone()` used `os.ReadFile()` and checked
+  `len(data) > maxTZBytes` afterwards, so a large file could be allocated
+  before rejection despite the bounded-read claim. **Correction:** `605f782`
+  opens the configured path and reads through `io.LimitReader(r, maxTZBytes+1)`
+  in `readRouterZone`, rejecting more than 512 bytes without an unbounded
+  allocation. Missing, unreadable, empty, malformed and oversized inputs still
+  return nil and keep the `time.Local` fallback; no dependency or API change
+  was added. Tests cover exact-limit acceptance, oversized rejection, missing
+  and unreadable fallback, and a counting reader that fails if the file is
+  consumed without the effective bound.
+- **A-146-F10 — Minor, fixed. DST regression coverage missed `J`, `N` and
+  southern-hemisphere rules.** The parser implemented `J`, `N` and `M`
+  transitions, but tests covered only `M`/Europe/Berlin. **Correction:**
+  `605f782` adds focused tests for `J` leap-year/non-leap-year boundaries
+  (`J60` is March 1; February 29 stays standard), `N` zero-based boundaries
+  (`N59` is February 29 in a leap year and March 1 otherwise; `N300` shifts
+  between October 27/28), and southern-hemisphere DST (`AEST-10AEDT` with
+  October/April transitions and New Year inside DST). Every case asserts the
+  RFC 3339 string, UTC instant and offset. These tests fail if `J` counts a
+  leap day, if `N` excludes it, or if southern boundaries use the northern
+  interval check.
 
 Previous finding **A-146-F7** (Minor, accepted out-of-scope API timezone-basis
-limitation) is now fixed by this corrective commit and is no longer open.
+limitation) is now fixed by `19da809` and is no longer open.
 
 ### 8.3 Decision
 
-No open Critical, Major or Minor findings remain for this corrective scope. The
-implementation preserves the RFC 3339 API contract and unrelated behavior,
-uses the router's effective OpenWrt timezone without hardcoding or a custom
-subsystem, and passes focused/local checks and AX3000T API/UI verification.
-Production APK lifecycle and M-10 real traffic routing remain outside this
-task; Phase 4 remains not accepted for release and `main` is unchanged.
+No open Critical, Major or Minor findings remain after `605f782`. The two
+follow-up Minor findings A-146-F9 and A-146-F10 are fixed and rechecked on the
+host/WSL scope with focused tests, full WSL `go test ./...`, WSL `go vet ./...`,
+`gofmt`, `git diff --check` and the LuCI checks. The implementation preserves
+the RFC 3339 API contract and unrelated behavior, uses the router's effective
+OpenWrt timezone without hardcoding or a custom subsystem, and the previously
+verified AX3000T API/UI behavior is unchanged (the target test was not repeated
+because no target-specific regression was identified). Production APK lifecycle
+and M-10 real traffic routing remain outside this task; Phase 4 remains not
+accepted for release and `main` is unchanged.
