@@ -484,6 +484,34 @@ temporary test paths removed (`/tmp/vpmtools` preserved). Phase 4 remains not
 accepted and not merged into `main`. Reports: `analysis/146` §7,
 `analysis/147` §6.
 
+**Status change, 2026-12-17 (Task 146 follow-up — UI timestamps):** all
+user-visible VPN Manager timestamps now use `DD.MM.YYYY HH:mm:ss UTC±H[:MM]`
+(or `UTC`) from one shared LuCI helper, `view.vpnmanager.datetime`. The router
+timezone is the single `active: true` entry from native `luci.getTimezones`;
+if that RPC fails or yields no single valid IANA zone, views show explicit UTC
+and never browser time. API/stored timestamps and raw Xray `access.log` /
+`error.log` lines remain unchanged; all three read ACL groups grant only the
+additional read-only `luci.getTimezones`. Logs metadata mtime, rotation
+`last_run`, refresh/stale timestamps, Overview `observed_at` and Subscriptions
+`updated_at` use the helper. Focused tests cover offsets, DST, fallback,
+invalid values, view consistency and byte-for-byte raw Xray lines; the first
+real-browser run found a Major LuCI loader defect (plain object instead of a
+`baseclass` constructor), fixed in code commit `277cdd7` with sandbox and
+artifact guards. Real Chrome on AX3000T verified the Logs and Overview
+router-time strings, unchanged raw Xray lines and identical results under
+`America/New_York` and `Asia/Tokyo` browser timezones. Final Test Build
+`20261217T040726Z-277cdd7` (`build_sha256`
+`5a6d2b5ac5b7b6a33b75fc37c5029c8932df982c66b108bdba9b21ea06daabc4`, 15 files)
+is installed; `vpnmand` is running, Xray is stopped, configuration/data hashes
+match preflight, temporary paths were removed and `/tmp/vpmtools` preserved.
+Rotation `last_run` was verified after a standard `logrotate` run initialized
+status, then the test status file was removed to restore preflight. Stored
+subscriptions are empty, so live `updated_at` was covered by host tests;
+Overview supplied the second live timestamp. The existing
+`get_rotation.last_run` API time basis is unchanged per scope. Phase 4 remains
+not accepted, not merged and not target-verified. Reports: `analysis/146` §8,
+`analysis/147` §7.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

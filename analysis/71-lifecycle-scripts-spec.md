@@ -811,7 +811,8 @@ APK `vpnmanager` ships (the complete and maintained list is Appendix A.1):
 - `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
 - `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
 - the five LuCI views under `/www/luci-static/resources/view/vpnmanager/`
-  (`overview.js`, `profiles.js`, `subscriptions.js`, `logs.js`, `server.js`);
+  (`overview.js`, `profiles.js`, `subscriptions.js`, `logs.js`, `server.js`)
+  and the shared timestamp helper `datetime.js` (Task 146 follow-up);
 - `/lib/upgrade/keep.d/vpnmanager`;
 - `/etc/logrotate.d/vpnmanager` (0644, Task 140);
 - one marked line in `/etc/crontabs/root` (`# vpnmanager-logrotate`, Task 144), managed by `postinst`/`postrm`; it is not package payload and every unrelated line is preserved;
@@ -1147,7 +1148,7 @@ Each scenario must be executed in No. 72 on the target system or in a controlled
 | 30 | Interrupted full cleanup and re-run | Break after `removing`/part of data | Re-run `--all` | Continue only on allowed paths; no symlink escalation; exit 0/8; report | Manifest state; snapshot; log |
 | 31 | Unexpected Xray child termination while `vpnmand` alive (D-16) | `vpnmand` running, API/ubus available, Xray running and managed by Xray Manager, VPN policy applied, initial PIDs, state and network rules recorded | Terminate only the child Xray, not `vpnmand` | 1) `vpnmand` continues with same PID. 2) procd instance `vpnmanager` remains running. 3) API/ubus responds. 4) Xray Manager records the unexpected termination. 5) Core shows `DEGRADED`/`ENGINE_DOWN`. 6) Reason and exit code available for diagnostics in the contract-defined scope. 7) No automatic new Xray appears. 8) No hidden retry, timer-based restart or recovery-triggered Start. 9) Protective routing policy preserved. 10) VPN-intended traffic not automatically moved to DIRECT. 11) `intent` not changed to `disabled`. 12) After explicit administrative action, new start passes normal checks. 13) No second Xray created; singleton/lock observed. | `vpnmand` PID; procd log; API snapshot; lock; `pgrep`; network rules |
 
-| 32 | LuCI artifacts installed completely | Test Build source with the four views; no legacy controller in the payload | `test-install.sh`; read the menu and ACL files | Menu, ACL and four views installed; every menu view path resolves to an installed file; the server detail page is reachable from the subscriptions page | Installed file list; JSON parse; host check `tools/luci/check-artifacts.js` |
+| 32 | LuCI artifacts installed completely | Test Build source with the five views and the shared `datetime.js` helper; no legacy controller in the payload | `test-install.sh`; read the menu and ACL files | Menu, ACL, five views and helper installed; every menu view path resolves to an installed file; the server detail page is reachable from the subscriptions page | Installed file list; JSON parse; host check `tools/luci/check-artifacts.js` |
 | 33 | Normal removal of LuCI artifacts | Test Build installed; user data present | `test-remove.sh` | Menu, ACL and views removed; `/etc/vpnmanager/` preserved; a changed view is preserved and reported | Exit code; file list; data SHA |
 | 34 | Menu, RPC and ACL consistency | Repository state after a Phase 4 UI change | `tools/luci/check-artifacts.js` | Every view is shipped and reachable, every view RPC is in an ACL group, the read group grants no mutation | Script output |
 | 35 | LuCI RPC response contract | Every view that declares `expect`; responses with data, a valid empty result and an RPC failure | `tools/luci/check-rpc-contract.js`; the sandbox applies the target `rpc.js` `expect` transformation | A successful non-empty response renders its items; an empty response renders the empty state; a failure renders an explicit error and disables or withholds dependent controls; the test fails when a declaration returns an array to a consumer that reads `result.items` | Script output; a run against the previous view files must fail |
@@ -1346,6 +1347,7 @@ application; `runtime` — recreated on start; `test` — Test Build only.
 | `/www/luci-static/resources/view/vpnmanager/profiles.js` | `luci/htdocs/.../profiles.js` | profiles page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/subscriptions.js` | `luci/htdocs/.../subscriptions.js` | subscriptions and server list page | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/logs.js` | `luci/htdocs/.../logs.js` | Logs page for the three fixed approved sources; manual refresh, bounded display, read-only ACL (Task 146) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
+| `/www/luci-static/resources/view/vpnmanager/datetime.js` | `luci/htdocs/.../datetime.js` | shared timestamp formatter for Logs/Overview/Subscriptions; router timezone from `luci.getTimezones` active zone, explicit UTC fallback; raw Xray lines untouched (Task 146 follow-up) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/www/luci-static/resources/view/vpnmanager/server.js` | `luci/htdocs/.../server.js` | server detail page, opened from the server list through a hidden `wildcard` menu node (not shown in the menu) | package `vpnmanager` | 0644 | immutable | payload | removed | replaced on upgrade |
 | `/usr/libexec/vpnmanager/vpmtestctl` | `./cmd/vpmtestctl` | E-05 harness | Test Build | 0755 | test | Test Build payload only; removed from the APK payload by `Package/vpnmanager/install` | removed | not in the APK |
 | `/etc/vpnmanager/` | application | user data: settings, subscriptions, servers, profiles, assignments, devices, audit, `last-good/`, `backup/`, `xray/config.json` | application (Storage) | 0700 | user data | Bootstrap/Storage on first start | preserved | preserved by `keep.d` |
@@ -1446,6 +1448,13 @@ evidence matrix in `analysis/141`.
   with `чистое состояние: удалять нечего`. Production APK install/upgrade/
   remove/reinstall on the router is **NOT RUN / BLOCKED**. See `analysis/146`
   §7 and `analysis/147` §6.
+- **Task 146 timestamp follow-up (17.12.2026):** adds the shared LuCI helper
+  `www/luci-static/resources/view/vpnmanager/datetime.js` (15 Test Build
+  payload files) and read-only `luci.getTimezones` in all three ACL read
+  groups. The helper formats UI timestamps in the router timezone with explicit
+  UTC fallback; API/stored timestamps and raw Xray lines are unchanged. Final
+  Test Build `20261217T040726Z-277cdd7` is installed; the production APK was
+  not rebuilt for this follow-up. See `analysis/146` §8 and `analysis/147` §7.
 
 Removed in Task 114: `/usr/share/ucode/luci/controller/vpnmanager.uc`. It was a
 stage 1 placeholder, duplicated the Services menu with a top-level node and

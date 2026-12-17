@@ -267,6 +267,21 @@ change). Both regressions fail on the old view. Rotation status `last_run` was
 verified to change after real target rotation; Xray was stopped, so its PID
 check is N/A. Details: `analysis/146` §7.
 
+**Task 146 follow-up — UI timestamp presentation (17.12.2026, code commit
+`277cdd7`):** API and stored timestamps stay unchanged in RFC 3339 / Unix
+units. The shared LuCI helper `view.vpnmanager.datetime`
+(`luci/htdocs/luci-static/resources/view/vpnmanager/datetime.js`) converts
+`logs.list.mtime`, `logs.get_rotation.last_run`, `status.observed_at` and
+`subscriptions.list.updated_at` only for display to
+`DD.MM.YYYY HH:mm:ss UTC±H[:MM]` (or `UTC`). The router timezone is the single
+`active: true` entry returned by native `luci.getTimezones`; if that RPC fails,
+returns no single valid IANA zone, or the zone cannot be formatted, the views
+show explicit UTC. Browser timezone and hardcoded offsets are never used. Raw
+`access.log`/`error.log` lines are shown byte-for-byte unchanged and are never
+parsed or reformatted. All three read ACL groups grant read-only
+`luci.getTimezones`; no UCI or file permission is added. Details:
+`analysis/146` §8.
+
 ### 3.11 `vpnmanager.diagnostics`
 
 | Method | Request | Response |
@@ -459,7 +474,8 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.audit": ["list"],
         "vpnmanager.logs": ["list", "tail", "get_rotation"],
         "vpnmanager.diagnostics": ["report", "listeners"],
-        "vpnmanager.backup": ["list"]
+        "vpnmanager.backup": ["list"],
+        "luci": ["getTimezones"]
       }
     }
   },
@@ -479,7 +495,8 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.audit": ["list"],
         "vpnmanager.logs": ["list", "tail", "get_rotation"],
         "vpnmanager.diagnostics": ["report", "listeners"],
-        "vpnmanager.backup": ["list"]
+        "vpnmanager.backup": ["list"],
+        "luci": ["getTimezones"]
       }
     },
     "write": {
@@ -513,7 +530,8 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.audit": ["list"],
         "vpnmanager.logs": ["list", "tail", "get_rotation"],
         "vpnmanager.diagnostics": ["report", "listeners"],
-        "vpnmanager.backup": ["list"]
+        "vpnmanager.backup": ["list"],
+        "luci": ["getTimezones"]
       }
     },
     "write": {
@@ -527,7 +545,7 @@ The example below matches the §6 matrix: the read group contains all read metho
 ```
 
 Rules:
-1. Reading status does not grant the right to change. Read rights on `logs` include `list`/`tail`/`get_rotation`; `set_rotation` does not exist (O-2), so no group has rights to it.
+1. Reading status does not grant the right to change. Read rights on `logs` include `list`/`tail`/`get_rotation`; `set_rotation` does not exist (O-2), so no group has rights to it. The read block of each group also grants only the native read-only `luci.getTimezones` method for router timezone display; it grants no UCI or file access.
 2. Backup/restore and `devices.forget` are a separate group (the archive holds secrets; the record is deleted).
 3. The daemon re-checks the right for every protected method against the `ubus` session; on missing permission, missing SID, rpcd error or timeout — `VM_ERR_FORBIDDEN`.
    The uhttpd/rpcd check applies to the HTTP path only and does not replace the daemon check: a local `ubus call` passes through neither uhttpd nor the rpcd ACL, and `ubusd` does not apply ACLs to uid 0. The daemon calls `session.access` with a 2 s deadline, without automatic retries and without caching the result. Contract and identity model — §9.1.

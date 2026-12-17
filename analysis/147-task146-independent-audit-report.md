@@ -247,3 +247,76 @@ window; `/var` logs are RAM-backed; no reboot/autostart was exercised.
 
 Task 146 follow-up is complete for the authorized target scope. Phase 4 is
 not accepted for release and `main` is unchanged.
+
+## 7. Follow-up audit (17.12.2026 — UI timestamp formatting)
+
+### 7.1 Scope and method
+
+Independent review of the timestamp follow-up diff on `work` (`6980be9` and
+`277cdd7`) plus documentation, focused tests, the WSL2 Test Build and the real
+Chrome verification on AX3000T. Scope: format and timezone resolution, fallback,
+offset/DST handling, invalid values, view coverage, raw log-line preservation,
+ACL, build/test inventory and report/traceability consistency.
+
+### 7.2 Findings
+
+- **A-146-F5 — Major, fixed.** `datetime.js` initially returned a plain object
+  from its LuCI module factory. The real LuCI 25.12 loader requires a
+  `baseclass` constructor and failed on Logs/Overview/Subscriptions with
+  `TypeError: "view.vpnmanager.datetime" factory yields invalid constructor`.
+  **Correction:** commit `277cdd7` changes the helper to
+  `'require baseclass'` and `return baseclass.extend({...})`. Real Chrome then
+  loaded the pages with zero page errors; the final Test Build was rebuilt from
+  that commit.
+- **A-146-F6 — Minor, fixed.** The host sandbox accepted a plain object helper
+  and therefore did not model the real LuCI loader requirement.
+  **Correction:** `tools/luci/rpc-sandbox.js` now requires the module factory
+  to return a constructor and instantiates it like LuCI;
+  `check-artifacts.js` requires the helper to use `baseclass.extend`. This
+  guard fails for the old helper and passes for the final one.
+- **A-146-F7 — Minor, accepted out-of-scope backend issue.** The existing
+  `vpnmanager.logs.get_rotation` API serializes the `logrotate.status` wall
+  clock (`20:00` MSK) as `2026-12-16T20:00:00Z` because the daemon's Go
+  `time.Local` is UTC on the target. The UI correctly formats that API value as
+  UTC converted to router time (`23:00:00 UTC+3`). The task explicitly forbids
+  changing API/stored timestamps, so no backend change was made. This is a
+  pre-existing API timezone-basis limitation; a separate owner decision would
+  be required to change the API contract. Documented in `analysis/146` §8.4–
+  §8.5.
+- **A-146-F8 — Minor, verification limitation only.** Stored subscriptions on
+  AX3000T are empty, so the live `updated_at` cell was not rendered in the real
+  browser. Host view tests cover it, and Overview `observed_at` provided the
+  second live affected timestamp. No product defect found.
+
+### 7.3 Checks reviewed
+
+- Shared formatter: single `active: true` IANA zone; explicit UTC fallback on
+  RPC denial/failure/no active/multiple active/invalid zone; no browser time or
+  hardcoded offset; positive/negative/fractional offsets and DST verified;
+  missing/invalid/out-of-range/year 0 render `—`, epoch zero valid.
+- Views: Logs metadata mtime, rotation `last_run`, refresh timestamp and stale
+  warning use the helper; Overview `observed_at` and Subscriptions `updated_at`
+  use the same helper; Profiles/Server unchanged; API/stored timestamps and log
+  files unchanged; raw Xray access/error lines byte-for-byte unchanged.
+- ACL: all three read groups grant only read-only `luci.getTimezones`; no UCI or
+  file access; artifact checks verify all three groups.
+- Build/lifecycle: helper included in build copy, Test Build allowlist,
+  install/remove mapping and artifact inventory; final Test Build has 15 files
+  and matching manifest hashes.
+- Real Chrome on AX3000T: Logs HTTP 200; `America/New_York` and `Asia/Tokyo`
+  browser timezones produced identical router-time strings; Logs metadata,
+  rotation, refresh and stale timestamps formatted; raw app/access/error lines
+  matched byte-for-byte; Overview `observed_at` formatted; zero page errors;
+  controlled access.log restored; error.log unchanged.
+- Final router state: Test Build `20261217T040726Z-277cdd7` installed,
+  `vpnmand` running, Xray stopped, config/data hashes identical to preflight,
+  own temp paths removed and `/tmp/vpmtools` preserved; rotation test status
+  file removed to restore preflight.
+
+### 7.4 Decision
+
+No open Critical or Major findings remain. A-146-F5 and A-146-F6 are fixed and
+verified in real Chrome; A-146-F7 is a documented pre-existing API limitation
+left unchanged by explicit scope; A-146-F8 is a documented verification
+limitation. The timestamp follow-up is complete for the authorized scope. Phase 4
+remains not accepted for release and `main` is unchanged.

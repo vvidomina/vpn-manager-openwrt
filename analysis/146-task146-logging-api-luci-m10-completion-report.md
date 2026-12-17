@@ -402,3 +402,170 @@ PARTIAL because production APK lifecycle is NOT RUN. The final Test Build is
 installed and `vpnmand` is running with Xray stopped; interface/firewall/DNS
 configuration is unchanged; no reboot or WAN changes were made. Phase 4 is
 still not accepted and `main` is unchanged.
+
+## 8. Task 146 follow-up — UI timestamp formatting and router timezone (17.12.2026)
+
+### 8.1 Scope and implementation
+
+All user-visible VPN Manager timestamps now use one format:
+`DD.MM.YYYY HH:mm:ss UTC±H[:MM]` (or `UTC` when the offset is zero).
+
+The shared LuCI helper is
+`luci/htdocs/luci-static/resources/view/vpnmanager/datetime.js`. It is a LuCI
+`baseclass` module (the real loader rejects a plain object) and exposes
+`resolveZone`, `load` and `format`.
+
+- **Timezone source:** native `luci.getTimezones` (`rpc.declare`, empty-key
+  `expect`). The helper accepts only the single entry with `active: true` and a
+  valid IANA zone name. On AX3000T this is `Europe/Moscow` (`MSK-3`, UTC+3).
+- **Fallback:** if the RPC is denied or fails, if there is no single active
+  entry, or if the zone is invalid/unformattable, the helper returns `UTC` and
+  displays an explicit `UTC` suffix. It never uses browser time or a hardcoded
+  offset.
+- **Offsets/DST:** `Intl.DateTimeFormat` with the explicit router zone and
+  `hourCycle: 'h23'`; the offset is computed for the specific instant, so
+  positive, negative, fractional offsets and DST transitions are correct.
+- **Invalid values:** missing, empty, non-date, non-finite, out-of-range and
+  year 0 values render `—`; Unix epoch zero remains a valid timestamp.
+
+UI locations changed:
+
+| View | User-visible timestamp | Source field |
+|---|---|---|
+| Logs | source metadata `изменение` | `logs.list.mtime` (Unix seconds × 1000) |
+| Logs | rotation `Последний запуск` | `logs.get_rotation.last_run` |
+| Logs | `Последнее успешное обновление` | browser load/refresh time, formatted in router zone |
+| Logs | stale warning `Последнее успешное обновление` | last successful load time, formatted in router zone |
+| Overview | `Наблюдение за состоянием` | `status.observed_at` |
+| Subscriptions | `Обновлено` | `subscriptions.list.updated_at` |
+
+`profiles.js` and `server.js` have no user-visible timestamps and were not
+changed. Raw log lines in all three Logs sources are rendered unchanged;
+inside Xray `access.log`/`error.log` timestamps are never parsed or reformatted.
+API payloads, stored timestamps, log-file contents and protocol timestamps are
+unchanged; no Go/API code was modified.
+
+ACL: all three groups in `luci/acl.d/luci-app-vpnmanager.json` grant read-only
+`"luci": ["getTimezones"]`. No UCI or file permission was added.
+
+Build/test integration: `tools/build-test.sh`, `tools/lib/common.sh`,
+`tools/test-lifecycle.sh`, `tools/luci/check-artifacts.js` and the LuCI sandbox
+now include the helper; `check-artifacts.js` distinguishes view files from the
+helper and requires the helper to return a `baseclass` constructor.
+
+### 8.2 Tests and commits
+
+- `6980be9b7a3487add5775b8435f62d85a8c9c74a` — initial formatter, view
+  updates, ACL/build integration and focused tests.
+- `277cdd74df8395d9b6e965646a54749843c3cd74` — corrects the real-browser
+  Major: `datetime.js` now returns `baseclass.extend({...})`; the shared
+  sandbox rejects a non-constructor factory like LuCI does, and
+  `check-artifacts.js` guards the helper. This is the final code commit for the
+  installed Test Build.
+
+Focused tests added/updated:
+
+- `tools/luci/check-datetime.js`: standard conversion; router vs browser
+  timezone; positive/negative/fractional offsets; DST transitions; UTC fallback;
+  invalid/missing/out-of-range/year 0; all affected views; raw Xray lines
+  byte-for-byte unchanged; child process with `TZ=America/Los_Angeles`.
+- `tools/luci/check-logs.js`: Logs metadata/rotation/refresh/stale in router
+  timezone, UTC fallback, invalid metadata, raw app/access/error lines unchanged,
+  ACL `luci.getTimezones`.
+- `tools/luci/check-artifacts.js` / `test-artifacts.js`: helper inventory,
+  baseclass requirement, ACL permission in all three read groups.
+- `tools/luci/rpc-sandbox.js`: local helper loading and LuCI-compatible
+  constructor validation; `check-rpc-errors.js` injects the helper.
+
+Local checks passed on the final code: `node --check` on all affected
+JS/helper/test files; `check-datetime.js`, `check-logs.js`, `check-artifacts.js`,
+`test-artifacts.js` (5/5), `check-rpc-contract.js`, `check-rpc-errors.js`,
+`check-ui-hygiene.js`, `check-profile-state.js`, `check-profiles-assign.js`;
+`sh -n` on modified scripts; `git diff --check`. The old-view regression proof
+still fails on old `HEAD` views at the Logs metadata assertion.
+
+### 8.3 Final Test Build provenance
+
+Built in WSL2 from exact commit `277cdd7` with the pinned Xray binary:
+
+- `BUILD_ID=20261217T040726Z-277cdd7`, `VERSION=0.2.0-lifecycle`,
+  `SOURCE_COMMIT=277cdd74df8395d9b6e965646a54749843c3cd74`,
+  `BUILT_AT=2026-12-17T04:07:28Z`.
+- `build_sha256=5a6d2b5ac5b7b6a33b75fc37c5029c8932df982c66b108bdba9b21ea06daabc4`,
+  15 payload files. `BUILD` SHA-256
+  `3839e6a51dd2adc4a2bde0afe193f6393b5a572460734839f5cfada31e8869b2`; install
+  manifest SHA-256
+  `bf8677d1ab9c599fa07bc04b1f2c0827ed5cfdb70cc89495d1b46ece88505b12`.
+- Payload hashes: `datetime.js`
+  `9845895de72515d51e50b4cecfd36add1de9fb5d7a4cd98f682afa7ea1c69a63`; `logs.js`
+  `d44ab97abb034fbf065f17ebfa4abd01c6eb498241573fc1d0b3c7c38f4b4c44`;
+  `overview.js` `29234aee294160d7067f7c9fcabf5796b61b6f818729397d81d39ee6cc0cccff`;
+  `subscriptions.js`
+  `4de9b7eb4b1d7661a1875c4efdbf9459c02824a6b6d9b2854c9f2aced6445c69`; ACL
+  `9ee201af0982c66d895e258f33920a84362b9a6e399d83c5646dbb12b042d3cf`;
+  `vpnmand` `f2aca434...`; `xray` `1d2987a9...`; `vpmtestctl` `e44930bc...`.
+- The production SDK APK was not rebuilt for this follow-up; the APK hashes in
+  §7 are historical for `daf0d21` and were not installed.
+
+### 8.4 AX3000T verification (real Chrome)
+
+Preflight: router date `Thu Dec 17 07:10:21 MSK 2026` (`+0300`), `/etc/TZ`
+`MSK-3`, UCI `zonename=Europe/Moscow`, `timezone=MSK-3`, and
+`ubus call luci getTimezones` returned `Europe/Moscow` as the single
+`active: true` zone. The Test Build was installed with the standard ordinary
+remove/install scripts (data and logs preserved), `vpnmand` started manually
+(PID `5978`), Xray remained stopped.
+
+Real Chrome session through LuCI `http://192.168.1.1/cgi-bin/luci/admin/services/vpnmanager/logs`
+(HTTP 200), with browser timezone overridden to `America/New_York`, and a
+second page overridden to `Asia/Tokyo`:
+
+| Check | Observed value |
+|---|---|
+| Logs app metadata `mtime` | API `1797480531` → displayed `17.12.2026 07:08:51 UTC+3` in both browser zones |
+| Logs rotation `last_run` | API `2026-12-16T20:00:00Z` → displayed `16.12.2026 23:00:00 UTC+3` in both browser zones |
+| Logs access/error metadata | `17.12.2026 07:10:25 UTC+3` and `16.12.2026 17:49:09 UTC+3` |
+| Logs refresh timestamp | formatted `17.12.2026 07:10:31 UTC+3` (initial), `07:10:32` (error source), `07:10:36` (Tokyo load); no raw ISO in metadata |
+| Logs stale notice | after controlled tail abort: `Показанные данные могут быть устаревшими. Последнее успешное обновление: 17.12.2026 07:10:32 UTC+3.` |
+| Logs raw app lines | 20 lines matched `vpnmanager.logs.tail` byte-for-byte |
+| Logs raw access lines | controlled 2-line file matched byte-for-byte, including a raw ISO-looking line; restored to the original empty file |
+| Logs raw error lines | existing 128-byte file matched byte-for-byte and remained unchanged on the router |
+| Overview `Наблюдение за состоянием` | API `2026-12-17T04:08:51Z` → `17.12.2026 07:08:51 UTC+3` in both browser zones |
+| Subscriptions page | HTTP 200, empty stored list (`Подписок нет.`); no live `updated_at` row exists; formatting covered by host view tests |
+| Browser errors | `pageErrors=0`, console errors `0` |
+
+The rotation-display test initialized `/var/lib/logrotate.status` with a
+standard `/usr/sbin/logrotate /etc/logrotate.d/vpnmanager` run (`2026-12-16-20:0:0`
+for the three files; log files were below 1 MB and not rotated). The test status
+file was removed after verification to restore preflight. Note the pre-existing
+API representation: the status file recorded `20:00` MSK, while
+`vpnmanager.logs.get_rotation` returned `2026-12-16T20:00:00Z`; the UI formats
+that API value as UTC per contract, displaying `23:00:00 UTC+3`. API time
+handling was intentionally not changed in this task.
+
+Final router state: manifest `build_id=20261217T040726Z-277cdd7`, status
+`installed`, 15 files verified by the installer; `vpnmand` running (PID `5978`),
+Xray stopped; `vpnmanager.log` 7205 bytes, `access.log` 0 bytes, `error.log`
+128 bytes unchanged; config/data hashes identical to preflight (`network
+bbe52b60...`, `firewall 552ad5f7...`, `wireless 74437a31...`, `dhcp 024d98b7...`,
+`uhttpd 139afe79...`, `profiles 89139879...`, other `/etc/vpnmanager` files
+unchanged). Own temporary paths `/tmp/vpm-date-src` and `/tmp/vpm-date-tools`
+were removed; `/tmp/vpmtools` was preserved. No reboot, WAN/firewall/Wi-Fi/DNS
+change or new daemon/timer/dependency was made.
+
+### 8.5 Decision and remaining limitations
+
+UI timestamp formatting PASSES for the authorized AX3000T scope. The real
+browser run found and verified the fix for the Major baseclass-loader defect;
+all focused/local checks pass and the final Test Build is installed.
+
+Residual limitations:
+- live Subscriptions `updated_at` was not exercised on AX3000T because stored
+  subscriptions are empty; host view tests cover it and Overview provided the
+  second live timestamp;
+- the existing `get_rotation.last_run` API time representation (daemon
+  `time.Local` vs router MSK) is unchanged by explicit task constraint; the UI
+  displays the API value correctly as UTC converted to router time;
+- production APK lifecycle remains **NOT RUN / BLOCKED**; real M-10 traffic
+  routing remains **BLOCKED**; Phase 4 remains not accepted and `main` is
+  unchanged.

@@ -8,7 +8,10 @@ both the pinned Xray binary and `/etc/logrotate.d/vpnmanager` mandatory package
 artifacts. Task 144 adds the standard `crond` schedule through one marked
 `/etc/crontabs/root` line managed by `postinst` and `postrm`. Task 146 adds the
 fifth LuCI view `logs.js`, the Logs menu entry and the read-only `vpnmanager.logs`
-ACL methods (`list`, `tail`, `get_rotation`; no `set_rotation`).
+ACL methods (`list`, `tail`, `get_rotation`; no `set_rotation`). Task 146
+timestamp follow-up adds the shared LuCI helper `datetime.js` and read-only
+`luci.getTimezones` ACL permission for router-time display of Logs, Overview
+and Subscriptions timestamps.
 
 ## Payload
 
@@ -41,7 +44,8 @@ The payload contains:
 - `/usr/share/vpnmanager/defaults/settings.json`;
 - `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`;
 - `/usr/share/luci/menu.d/luci-app-vpnmanager.json`;
-- `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,logs,server}.js`;
+- `/www/luci-static/resources/view/vpnmanager/{overview,profiles,subscriptions,logs,server}.js`
+  and the shared helper `/www/luci-static/resources/view/vpnmanager/datetime.js`;
 - `/lib/upgrade/keep.d/vpnmanager`.
 
 `Package/vpnmanager/install` deletes the test helper `vpmtestctl` from the APK
@@ -51,7 +55,11 @@ creates `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, directory `0755`) and
 writes the same formatted line there and to stderr/OpenWrt system logging; a
 logging failure is reported through stderr and never stops the daemon. The
 approved Logs LuCI page and bounded read-only API expose only the three fixed
-sources (`vpnmanager.log`, `access.log`, `error.log`). The package
+sources (`vpnmanager.log`, `access.log`, `error.log`). User-visible timestamps
+use `DD.MM.YYYY HH:mm:ss UTC±H[:MM]` from the router timezone (`luci.getTimezones`
+active zone, explicit UTC fallback); stored/API timestamps and raw Xray log
+lines are unchanged. The timestamp follow-up built and verified the Test Build;
+the production APK was not rebuilt or installed for that follow-up. The package
 declares the `logrotate` dependency and ships the rotation stanza. `postinst`
 installs exactly one marked line in `/etc/crontabs/root`
 (`0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate`),
