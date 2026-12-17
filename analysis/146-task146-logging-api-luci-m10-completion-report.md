@@ -569,3 +569,119 @@ Residual limitations:
 - production APK lifecycle remains **NOT RUN / BLOCKED**; real M-10 traffic
   routing remains **BLOCKED**; Phase 4 remains not accepted and `main` is
   unchanged.
+
+## 9. Corrective task — logrotate `last_run` timezone conversion (17.12.2026)
+
+### 9.1 Root cause
+
+`logrotate` records status timestamps as router-local wall clock in
+`/var/lib/logrotate.status`, because it uses libc and OpenWrt's effective
+`/etc/TZ`. On the AX3000T preflight: router date `Thu Dec 17 07:29:03 MSK 2026`
+(`+0300`); `/etc/TZ -> /tmp/TZ` contains `MSK-3`; UCI `system.@system[0]` has
+`timezone='MSK-3'` and `zonename='Europe/Moscow'`; `/etc/localtime ->
+/tmp/localtime` is dangling because `/usr/share/zoneinfo` is absent; `vpnmand`'s
+environment has no `TZ`. Go's `time.Local` therefore resolves to UTC on the
+target.
+
+The old `internal/logs/logs.go` parsed the status wall clock with
+`time.ParseInLocation("2006-1-2-15:4:5", fields[1], time.Local)` and serialized
+it as RFC 3339. A local `20:00` status value became `2026-12-16T20:00:00Z`
+(an incorrect instant) and LuCI correctly displayed it as `23:00:00 UTC+3`. The
+defect was in the API-side conversion, not in the UI formatter. At the same
+time, `vpnmand` could not use `time.LoadLocation("Europe/Moscow")` as a
+portable target workaround without zoneinfo, and `time.LoadLocation` rejects the
+POSIX `MSK-3` string itself; the platform-native effective timezone is
+OpenWrt's `/etc/TZ`.
+
+### 9.2 Corrected conversion semantics
+
+- New `internal/logs/tz.go` reads a bounded (512-byte) `/etc/TZ` each rotation
+  query and parses the OpenWrt POSIX TZ string, including fixed and fractional
+  offsets, optional DST name/offset and `M`/`J`/`N` transition rules.
+- Status-file wall-clock fields are converted to the actual instant and
+  serialized as unchanged RFC 3339 with the explicit offset; local `20:00` under
+  `MSK-3` is `2026-12-16T20:00:00+03:00` (17:00Z). DST transitions use the
+  standard/dst offsets in effect on the requested date.
+- Missing, invalid and unparseable status entries are skipped exactly as before;
+  missing status file still returns the fixed threshold with no `last_run`.
+- Missing, oversized or malformed `/etc/TZ` keeps the previous `time.Local`
+  fallback behavior. No `Europe/Moscow`, UTC+3, fixed offset, browser timezone,
+  dependency, daemon, timer or timezone manager is hardcoded or added.
+- API schema, RFC 3339 contract, LuCI `datetime.js`/views, logrotate schedule,
+  policy and file format, and raw application/Xray logs are unchanged.
+
+### 9.3 Implementation and tests
+
+Code commit `19da809ae17168a924558ceca761dc4a715b7dac` on `work`:
+
+- `internal/logs/tz.go` — POSIX TZ parser and wall-time-to-instant conversion.
+- `internal/logs/logs.go` — optional `Options.TimezoneFile` (default `/etc/TZ`)
+  and status timestamp conversion.
+- `internal/logs/tz_test.go` — RFC 3339 instant/offset check, same wall time
+  under `MSK-3` and `EST5` (and fractional `IST-5:30`), DST on both sides of
+  spring/autumn transitions for `CET-1CEST,M3.5.0,M10.5.0/3` with optional
+  comparison against IANA `Europe/Berlin`, invalid/missing status entries and
+  missing/invalid timezone fallback, parser acceptance/rejection.
+- `internal/api/logs_test.go` — API `get_rotation` returns
+  `2026-12-16T20:00:00+03:00` for router-local status `20:00`.
+- `tools/luci/check-datetime.js` and `tools/luci/check-logs.js` — existing LuCI
+  formatter parses the API RFC 3339 offset value and renders
+  `16.12.2026 20:00:00 UTC+3`, not `23:00:00`.
+
+Local/WSL checks passed: focused Go and API tests, full `go test ./...` on WSL
+(all packages), `go vet` on `internal/logs`/`internal/api`, `node
+check-datetime.js`, `node check-logs.js`, `gofmt` and `git diff --check`.
+
+### 9.4 Final Test Build provenance
+
+Built in WSL2 from exact commit `19da809`:
+
+- `BUILD_ID=20261217T042831Z-19da809`, `VERSION=0.2.0-lifecycle`,
+  `SOURCE_COMMIT=19da809ae17168a924558ceca761dc4a715b7dac`,
+  `BUILT_AT=2026-12-17T04:28:33Z`.
+- `build_sha256=91869242c67cd8619c88bf022c9a7905466f4f8d9ecd5f1357d2d550ccdabb6b`,
+  15 payload files. `BUILD` SHA-256
+  `21965febec3d0ff0f93891aad283dda21a092c7c78e7757449f9b1010bdf5db3`; install
+  manifest SHA-256
+  `7935cdf2d0474ba55b8013e7459fa300531c00a62c9a22e4285e92c972c6589e`.
+- Payload hashes: `vpnmand`
+  `228ab1a04d1b4ae747f30240c48d48dd34de7b3507c661a57d99676b4e6e44a4`;
+  `xray` `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`;
+  `vpmtestctl` `e44930bc430de9c423dbf76ecda8b2b90e4caca69cc219ffd741c4f434b63ae8`.
+
+### 9.5 AX3000T verification
+
+Preflight: router date `Thu Dec 17 07:29:03 MSK 2026`, `/etc/TZ` `MSK-3`, UCI
+`zonename=Europe/Moscow`, `/etc/localtime` dangling, `/var/lib/logrotate.status`
+absent; config/data hashes recorded. The previous Test Build was removed
+ordinarily (data and logs preserved) and `20261217T042831Z-19da809` installed
+with the standard installer; `vpnmand` was started manually (PID `8766`), Xray
+remained stopped, and manifest hashes matched.
+
+Controlled status-file contents:
+
+```text
+logrotate state -- version 2
+"/var/log/vpnmanager/vpnmanager.log" 2026-12-16-20:0:0
+"/var/log/vpnmanager/xray/access.log" 2026-12-16-20:0:0
+"/var/log/vpnmanager/xray/error.log" 2026-12-16-20:0:0
+```
+
+- Actual API call through rpcd/ubus JSON-RPC (authenticated read session):
+  `{"threshold_mb":1,"last_run":"2026-12-16T20:00:00+03:00"}`. (An
+  unauthenticated local ubus CLI call correctly returned `VM_ERR_FORBIDDEN`.)
+- Real Chrome against the installed Logs page, with browser timezone overridden
+  to `America/New_York`: title `OpenWrt | Логи`; rendered line
+  `Порог ротации: 1 МБ на каждый из трёх файлов; ротация выполняется logrotate по расписанию. Последний запуск: 16.12.2026 20:00:00 UTC+3.`
+  `23:00:00` was absent; screenshot reviewed.
+- Test status file removed to restore preflight; temporary `/tmp/vpm19-src` and
+  `/tmp/vpm19-tools` removed; `/tmp/vpmtools` preserved; config/data hashes
+  identical to preflight; no reboot or WAN/Wi-Fi/firewall/DNS change.
+
+Final router state: manifest build `20261217T042831Z-19da809` `installed`
+(`build_sha256` above), `vpnmand` running (PID `8766`), Xray stopped, 13
+objects registered, temporary paths removed. Production APK lifecycle and
+M-10 real traffic routing remain outside this corrective task; Phase 4 is
+not accepted and `main` is unchanged. This section supersedes the
+`get_rotation.last_run` limitation recorded in §8.4–§8.5; the earlier
+observations remain historical.

@@ -512,6 +512,31 @@ Overview supplied the second live timestamp. The existing
 not accepted, not merged and not target-verified. Reports: `analysis/146` §8,
 `analysis/147` §7.
 
+**Status change, 2026-12-17 (Task 146 corrective — rotation `last_run` timezone):**
+`logs.get_rotation.last_run` now interprets the router-local wall clock in
+`/var/lib/logrotate.status` through OpenWrt's effective `/etc/TZ` POSIX
+timezone (`MSK-3` on AX3000T) and serializes the actual RFC 3339 instant with
+its offset. Root cause was Go `time.Local` resolving to UTC on the target
+(`/etc/localtime` dangling, no `/usr/share/zoneinfo`, no `TZ` in the daemon
+environment) while logrotate wrote router-local wall time, so local `20:00` was
+mislabeled as `20:00Z` and displayed as `23:00 UTC+3`. The fix adds only a
+bounded `/etc/TZ` POSIX converter in `internal/logs`, with the previous
+`time.Local` fallback and invalid/missing status behavior preserved; API
+schema, RFC 3339 contract, UI formatter, rotation schedule, raw logs and
+unrelated behavior are unchanged. Focused Go/API/LuCI regression tests cover
+fixed/fractional offsets, two router timezones, DST transitions and invalid
+input; full WSL `go test ./...` passes. Code commit `19da809` built as
+`20261217T042831Z-19da809` (`build_sha256`
+`91869242c67cd8619c88bf022c9a7905466f4f8d9ecd5f1357d2d550ccdabb6b`, 15 files)
+and verified on AX3000T: status `2026-12-16-20:0:0` → API
+`2026-12-16T20:00:00+03:00` → real Chrome Logs page
+`16.12.2026 20:00:00 UTC+3` (not `23:00:00`) under browser timezone
+`America/New_York`. Independent audit found no open Critical/Major/Minor
+findings; Test Build is installed, `vpnmand` running, Xray stopped, temporary
+status and paths removed, config/data hashes unchanged and `/tmp/vpmtools`
+preserved. Phase 4 remains not accepted, not merged and not target-verified.
+Reports: `analysis/146` §9, `analysis/147` §8.
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

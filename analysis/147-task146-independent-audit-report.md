@@ -320,3 +320,60 @@ verified in real Chrome; A-146-F7 is a documented pre-existing API limitation
 left unchanged by explicit scope; A-146-F8 is a documented verification
 limitation. The timestamp follow-up is complete for the authorized scope. Phase 4
 remains not accepted for release and `main` is unchanged.
+
+## 8. Corrective audit — logrotate `last_run` timezone conversion (17.12.2026)
+
+### 8.1 Scope and method
+
+Independent review of corrective commit
+`19da809ae17168a924558ceca761dc4a715b7dac` on `work`, its regression tests,
+reports and target evidence. Scope: router timezone discovery through OpenWrt's
+existing `/etc/TZ` mechanism, wall-time-to-instant semantics, offset/DST
+handling, API RFC 3339 contract, preservation of invalid/missing behavior,
+absence of hardcoded zones/offsets/browser time/dependency/subsystem, LuCI
+formatter compatibility, target verification and documentation consistency.
+
+Checks reviewed:
+
+- `internal/logs/tz.go`: bounded `/etc/TZ` read; POSIX parser for fixed,
+fractional and DST rules (`M`, `J`, `N` and transition times); standard vs DST
+offset selection; `time.Local` fallback on missing/invalid timezone; no network,
+zoneinfo, daemon or dependency.
+- `internal/logs/logs.go`: `TimezoneFile` injection defaults to `/etc/TZ`; only
+approved status entries are considered; invalid/unparseable entries are skipped;
+`last_run` remains RFC 3339 with the explicit offset; ordering compares actual
+instants.
+- Tests: correct instant/offset/RFC 3339; same wall time under `MSK-3` vs `EST5`
+and fractional `IST-5:30`; DST on both sides of spring/autumn transitions with
+optional IANA `Europe/Berlin` comparison; invalid/missing status and
+missing/invalid `/etc/TZ` fallback; parser rejection cases; API response with
+router timezone; existing LuCI formatter/view assertions render
+`16.12.2026 20:00:00 UTC+3` and reject `23:00:00`.
+- Local/WSL evidence: focused `go test`, full WSL `go test ./...`, `go vet`,
+`gofmt`, `git diff --check`, `node check-datetime.js`, `node check-logs.js` all
+pass. Existing logging/rotation tests pass.
+- Target evidence: actual `/var/lib/logrotate.status` content with
+`2026-12-16-20:0:0`; authenticated rpcd/ubus API returned
+`last_run: 2026-12-16T20:00:00+03:00`; real Chrome (browser timezone
+`America/New_York`) rendered `16.12.2026 20:00:00 UTC+3`, with `23:00:00`
+absent; screenshot reviewed; Test Build `20261217T042831Z-19da809` installed,
+`vpnmand` running, Xray stopped, temporary status/paths removed, config/data
+hashes unchanged.
+
+### 8.2 Findings
+
+- **Critical:** none.
+- **Major:** none.
+- **Minor:** none.
+
+Previous finding **A-146-F7** (Minor, accepted out-of-scope API timezone-basis
+limitation) is now fixed by this corrective commit and is no longer open.
+
+### 8.3 Decision
+
+No open Critical, Major or Minor findings remain for this corrective scope. The
+implementation preserves the RFC 3339 API contract and unrelated behavior,
+uses the router's effective OpenWrt timezone without hardcoding or a custom
+subsystem, and passes focused/local checks and AX3000T API/UI verification.
+Production APK lifecycle and M-10 real traffic routing remain outside this
+task; Phase 4 remains not accepted for release and `main` is unchanged.

@@ -250,10 +250,17 @@ sources and sets `available:false` for a missing source. Stable errors:
 traversal or unreadable file, `VM_ERR_UNSUPPORTED` for an unimplemented method
 and `VM_ERR_INTERNAL` for other I/O errors. `get_rotation` returns the fixed
 `threshold_mb: 1` and, when `/var/lib/logrotate.status` contains an entry for an
-approved log path, the newest `last_run` in RFC 3339. Symlinks and non-regular
-files are refused and reads do not follow symlinks. There is no manual clearing,
-deletion, threshold change or Xray restart for rotation; `set_rotation` does not
-exist in the API.
+approved log path, the newest `last_run` in RFC 3339. The status file records
+logrotate wall-clock time in the router's effective system timezone, so the
+daemon converts it through the OpenWrt `/etc/TZ` POSIX timezone (`MSK-3` on
+AX3000T) to the actual instant, including the offset in the RFC 3339 value
+(for example `2026-12-16T20:00:00+03:00` for local `20:00`). Missing or invalid
+status entries are skipped; if `/etc/TZ` is missing or invalid, the previous
+`time.Local` fallback behavior is preserved. No timezone, offset, dependency or
+custom subsystem is hardcoded or added. Symlinks and non-regular files are
+refused and reads do not follow symlinks. There is no manual clearing, deletion,
+threshold change or Xray restart for rotation; `set_rotation` does not exist in
+the API.
 
 **Task 146 follow-up validation (16.12.2026, final `daf0d21` Test Build):** target
 API tests passed 41 assertions (fixed sources, 20/50/100 bounds, stable errors,
@@ -281,6 +288,15 @@ show explicit UTC. Browser timezone and hardcoded offsets are never used. Raw
 parsed or reformatted. All three read ACL groups grant read-only
 `luci.getTimezones`; no UCI or file permission is added. Details:
 `analysis/146` §8.
+
+**Corrective follow-up — rotation timestamp timezone (17.12.2026, code commit
+`19da809`):** `logs.get_rotation.last_run` now interprets the logrotate status
+wall clock using the router's effective POSIX timezone from `/etc/TZ` and emits
+the actual RFC 3339 instant with its offset, rather than mislabeling router-local
+wall time as UTC through Go `time.Local`. The API schema, RFC 3339 contract,
+UI formatter, rotation schedule, file format and raw logs are unchanged.
+Focused Go/API/LuCI tests and AX3000T verification passed; details:
+`analysis/146` §9, audit: `analysis/147` §8.
 
 ### 3.11 `vpnmanager.diagnostics`
 
@@ -579,7 +595,7 @@ Rules:
 | Rights separation in a real LuCI session (including `logs.get_rotation`) | **PASSED within the W-11 scope** (12/12, 48 methods through `session.access`, №69 §17.4); Task 134 adds three methods (51 total) and host contract tests; verified through `session.grant`, a full login with the ACL file — [Т], L-2 |
 | ACL syntax for the new `logs`/`maintenance`/`audit` objects | statically verified against `luci/acl.d/luci-app-vpnmanager.json`; login loading — [Т], L-2 |
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
-| Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; **PASS on AX3000T** for target API and real Chrome browser checks (16.12.2026, final `daf0d21` Test Build); full rpcd login ACL remains W-11/L-2 scope (`analysis/146` §7) |
+| Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; **PASS on AX3000T** for target API and real Chrome browser checks (16.12.2026, final `daf0d21` Test Build); corrective timezone conversion for `get_rotation.last_run` verified on AX3000T on 17.12.2026 (`19da809` Test Build, `analysis/146` §9); full rpcd login ACL remains W-11/L-2 scope (`analysis/146` §7) |
 | Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |
 | `servers.get_strategy` / `set_strategy` / `set_override` and `vpnmanager.enable` / `disable` | Implemented in the Phase 4 `work` branch; `enable` builds, validates and publishes the configuration before starting the owned process. Target and real-provider checks — [Т] (`analysis/105`) |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |
