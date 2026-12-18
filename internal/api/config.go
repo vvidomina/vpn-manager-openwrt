@@ -56,7 +56,7 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"revision": saved.Revision, "config_state": "Saved"}, nil
+		return map[string]any{"revision": saved.Revision, "config_state": saved.ConfigState}, nil
 
 	case "validate":
 		view, err := cr.GetConfig(ctx)

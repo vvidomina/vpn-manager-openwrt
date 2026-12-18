@@ -90,5 +90,5 @@ func (e *Engine) SaveConfig(ctx context.Context, cfg config.Config, expectedRevi
 	if err != nil {
 		return ConfigView{}, err
 	}
-	return ConfigView{Revision: next, Settings: cfg, ConfigState: "Saved"}, nil
+	return ConfigView{Revision: next, Settings: cfg, ConfigState: e.configState(ctx)}, nil
 }

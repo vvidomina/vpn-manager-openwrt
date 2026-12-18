@@ -209,9 +209,14 @@ fail_removal() {
 }
 
 command -v pidof >/dev/null 2>&1 || fail_removal "pidof is unavailable; process ownership cannot be verified"
-if pidof vpnmand >/dev/null 2>&1; then
-	fail_removal "vpnmand is still running"
-fi
+# default_prerm stops the procd instance asynchronously; give vpnmand a short
+# bounded interval to exit before treating it as a live residual process.
+i=0
+while pidof vpnmand >/dev/null 2>&1; do
+	i=$$((i + 1))
+	[ "$$i" -lt 5 ] || fail_removal "vpnmand is still running"
+	sleep 1
+done
 if pidof xray >/dev/null 2>&1; then
 	fail_removal "xray is still running or has an unknown owner; orphan or foreign process requires intervention"
 fi

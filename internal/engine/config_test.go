@@ -62,8 +62,12 @@ func TestConfigSaveDoesNotRestartRunningChild(t *testing.T) {
 	}
 	cfg := view.Settings
 	cfg.DirectOnFail = false
-	if _, err := h.engine.SaveConfig(ctx, cfg, view.Revision); err != nil {
+	saved, err := h.engine.SaveConfig(ctx, cfg, view.Revision)
+	if err != nil {
 		t.Fatalf("SaveConfig: %v", err)
+	}
+	if saved.ConfigState != "PendingReconnect" {
+		t.Fatalf("SaveConfig state = %q, want PendingReconnect", saved.ConfigState)
 	}
 	after, err := h.engine.GetConfig(ctx)
 	if err != nil {
