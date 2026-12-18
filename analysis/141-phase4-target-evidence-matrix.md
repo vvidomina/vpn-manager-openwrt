@@ -40,7 +40,12 @@ be run only after an explicit owner authorization phrase and only in an
 isolated test window. Task 152 executed the C-03–C-05 diagnostic attempt on
 17.12.2026; Task 154 fixed `OBS-152-01` and re-verified C-03–C-05 product
 diagnostics on 17.12.2026 with the new Test Build as recorded in those rows
-(`analysis/154`, `analysis/156`); the other rows were not executed.
+(`analysis/154`, `analysis/156`); Task 157 verified operational reliability on
+18.12.2026, including dynamic server loss/recovery, manual override failure,
+unexpected child exit, harness traffic attribution, live LuCI overview and
+W-03 measurements (`analysis/157`, `analysis/158`). T-03 is PASS for the
+verified dynamic loss/recovery and `fallbackTag` scope; T-05, C-04 and C-05
+remain PARTIAL; the other rows were not executed.
 
 | ID | Finding / scenario | Exact target procedure | Expected result | Existing evidence / actual | Status |
 |---|---|---|---|---|---|
