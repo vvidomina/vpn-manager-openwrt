@@ -123,9 +123,10 @@ func TestClassifyErrorCodes(t *testing.T) {
 	}{
 		{codes.Unimplemented, ErrorUnimplemented},
 		{codes.DeadlineExceeded, ErrorDeadlineExceeded},
-		{codes.Canceled, ErrorDeadlineExceeded},
+		{codes.Canceled, ErrorAPI},
 		{codes.Unavailable, ErrorAPI},
 		{codes.Internal, ErrorAPI},
+		{codes.Aborted, ErrorAPI},
 	}
 	for _, tc := range cases {
 		res, err := classifyError(status.Error(tc.code, "test"))

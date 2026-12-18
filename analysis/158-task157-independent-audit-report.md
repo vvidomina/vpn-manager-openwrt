@@ -62,3 +62,34 @@ The restored `servers.json` contains three baseline servers (`srv_3f780010a56f`,
 **Task 157 verification is COMPLETE within its authorized scope.** No Critical or Major product defect was found in the Task 157 diff or target evidence. The operational reliability checks that could be safely performed passed: profile validation, subscription/override reconciliation, dynamic server loss/recovery, manual override failure/recovery, unexpected child exit, harness traffic attribution, live LuCI overview and baseline restoration.
 
 **Phase 4 is not accepted.** The missing product `direct_on_failure=false` workflow, target stale/API-error/unreadable-settings branches and open W-03 criteria remain non-PASS. `main` remains unchanged; no merge to `main` is authorized by this audit.
+
+## 5. Task 159 follow-up — original Minor findings and closure
+
+Task 159 was authorized to resolve the two Minor findings from the independent audit of Task 157 without repeating AX3000T verification. The historical Task 157 evidence above is unchanged.
+
+### 5.1 Original Minor findings
+
+- **A-157-M1 (Minor) — `codes.Canceled` misclassified as `deadline_exceeded`.** `internal/xray/observatory.go` mapped both `codes.DeadlineExceeded` and `codes.Canceled` to `ErrorDeadlineExceeded`. The normative contract in `analysis/12-stage2-ubus-api.md` §4.1 maps only `DeadlineExceeded` to `deadline_exceeded`; other Observatory RPC errors while Xray is running map to `api_error`. Cancellation can occur during daemon shutdown or caller-context cancellation and must not be reported as a deadline expiry.
+- **A-157-M2 (Minor) — Roadmap introductory status stale.** The `ROADMAP.md` introductory status still described the Task 154 state (`T-03` PARTIAL) and did not reflect Task 157 evidence: `T-03` PASS for the verified dynamic server loss/recovery and `fallbackTag` scope, `T-05`/`C-04`/`C-05` PARTIAL, `W-03` PARTIAL, and Phase 4 BLOCKED. The active “not implemented” bullet also repeated the old `T-03` PARTIAL wording.
+
+### 5.2 Corrections
+
+- **Code (`internal/xray/observatory.go`):** `classifyError` now maps only `codes.DeadlineExceeded` to `ErrorDeadlineExceeded`; `codes.Canceled` and other non-`Unimplemented` RPC errors fall through to `ErrorAPI`. No general error-handling redesign was made. `Engine.Observe` still checks process state first: process absence returns `engine_down` before any Observatory call, so an Xray process failure is not reported as an API error. Cancellation while the process is running is reported as `api_error`, not `deadline_exceeded` and not `engine_down`.
+- **Tests (`internal/xray/observatory_test.go`):** `TestClassifyErrorCodes` now expects `codes.Canceled` → `api_error`; `codes.DeadlineExceeded` remains `deadline_exceeded`; `codes.Unimplemented` remains `unimplemented`; `codes.Unavailable`, `codes.Internal` and added `codes.Aborted` map to `api_error`.
+- **Tests (`internal/engine/observe_test.go`):** added `TestObserveEngineDownTakesPrecedenceOverObservatoryError`, which sets the process to not running while the Observatory source returns `api_error` and verifies `engine_down=true`, no RPC error code, no servers and no fallback. Existing `TestObserveObservatoryErrorWhileProcessAliveIsNotEngineDown` continues to cover `api_error`, `deadline_exceeded` and `unimplemented` while the process runs.
+- **Documentation (`ROADMAP.md`):** the introductory status now records Task 157 evidence and the active “not implemented” bullet no longer says `T-03` is PARTIAL. Historical Task 154 and Task 157 status blocks are preserved. `analysis/141` and the Task 157 report were not changed and remain consistent with this wording.
+
+### 5.3 Checks performed
+
+- `go test ./internal/xray ./internal/engine -count=1` — PASS (`internal/xray` and `internal/engine`).
+- `go test ./internal/xray -run TestClassifyErrorCodes -count=1 -v` — PASS.
+- `go test ./internal/engine -run 'TestObserveObservatoryErrorWhileProcessAliveIsNotEngineDown|TestObserveEngineDownTakesPrecedenceOverObservatoryError' -count=1 -v` — PASS, including all three alive-error subtests and the engine-down precedence test.
+- `gofmt -l` on the three changed Go files — no output.
+- `git diff --check` — clean.
+- Diff review: only `internal/xray/observatory.go`, `internal/xray/observatory_test.go`, `internal/engine/observe_test.go`, `ROADMAP.md`, this audit report and the Task 159 report changed. No router tests were repeated; no target claim was added.
+
+### 5.4 Closure and remaining limitations
+
+- **A-157-M1: CLOSED** — `codes.Canceled` is no longer classified as `deadline_exceeded`; `DeadlineExceeded` remains correctly classified; process absence remains distinct as `engine_down`; focused regression tests pass.
+- **A-157-M2: CLOSED** — `ROADMAP.md` introductory status and active wording now match Task 157 evidence, `analysis/141`, and the Task 157 report.
+- **Remaining limitations unchanged:** product `direct_on_failure=false` workflow is missing (`vpnmanager.config` returns `VM_ERR_UNSUPPORTED`); target stale >312 s, API-error-while-alive, deadline-exceeded-while-alive and unreadable-settings branches were not induced; `C-04`, `C-05`, `T-05` and `W-03` remain PARTIAL. **Phase 4 remains BLOCKED, not accepted and not merged into `main`.**

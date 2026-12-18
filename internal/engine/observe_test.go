@@ -277,6 +277,22 @@ func TestObserveObservatoryErrorWhileProcessAliveIsNotEngineDown(t *testing.T) {
 	}
 }
 
+func TestObserveEngineDownTakesPrecedenceOverObservatoryError(t *testing.T) {
+	f := observeHarness(t, "leastPing", true, "", "srv_1", "srv_2")
+	f.setObservation(xray.Result{State: xray.ObservabilityError, ErrorCode: xray.ErrorAPI})
+	f.h.runner.running = false
+	view := f.eng.Observe(context.Background())
+	if !view.EngineDown {
+		t.Fatal("process absence must be reported as engine_down")
+	}
+	if view.State != xray.ObservabilityError || view.ErrorCode != "" {
+		t.Fatalf("state=%q error_code=%q, want error with no RPC error code", view.State, view.ErrorCode)
+	}
+	if len(view.Servers) != 0 || view.Fallback != nil {
+		t.Fatalf("view = %+v, want no servers or fallback while engine is down", view)
+	}
+}
+
 func TestObserveSettingsReadFailureSuppressesFallbackClaim(t *testing.T) {
 	f := observeHarness(t, "leastPing", true, "", "srv_1")
 	f.setObservation(xray.Result{State: xray.ObservabilityNoData, Statuses: []xray.OutboundStatus{}})

@@ -142,7 +142,7 @@ func classifyError(err error) (Result, error) {
 	switch st.Code() {
 	case codes.Unimplemented:
 		res.ErrorCode = ErrorUnimplemented
-	case codes.DeadlineExceeded, codes.Canceled:
+	case codes.DeadlineExceeded:
 		res.ErrorCode = ErrorDeadlineExceeded
 	default:
 		res.ErrorCode = ErrorAPI

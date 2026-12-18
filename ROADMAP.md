@@ -7,10 +7,12 @@ Phase 3, Task 104, is merged into `main`. Phase 4 (profile model and Xray
 configuration compiler) is implemented and host-verified in `work`; target
 checks for M-10, Hysteria2 and strategy/fallback are recorded. Task 154 fixed
 `OBS-152-01` (missing `observability` in `vpnmanager.status`) and re-verified
-product diagnostics on AX3000T: C-03 and T-01/T-02/T-04 are PASS, while T-03,
-T-05, C-04 and C-05 remain PARTIAL and other mandatory criteria remain open.
-The Task 154 Phase 4 closure recommendation is **BLOCKED**. Phase 4 is not
-accepted and not merged into `main`.
+product diagnostics on AX3000T: C-03 and T-01/T-02/T-04 are PASS. Task 157
+verified operational reliability on AX3000T: T-03 is PASS for the verified
+dynamic server loss/recovery and `fallbackTag` scope; T-05, C-04 and C-05
+remain PARTIAL; W-03 remains PARTIAL; other mandatory criteria remain open.
+The Phase 4 closure recommendation is **BLOCKED**. Phase 4 is not accepted and
+not merged into `main`.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -72,7 +74,7 @@ the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). Generated configurations were target-exercised in Tasks 148, 150, 152 and 154; Task 154 fixed `OBS-152-01` and delivered product `observability` status, with T-01/T-02/T-04 PASS and T-03/T-05 PARTIAL. They are not merged into `main` and are not accepted. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). Generated configurations were target-exercised in Tasks 148, 150, 152, 154 and 157; Task 154 fixed `OBS-152-01` and delivered product `observability` status; Task 157 verified dynamic loss/recovery and `fallbackTag` behavior (T-03 PASS for that scope), with T-01/T-02/T-04 PASS and T-05 PARTIAL. They are not merged into `main` and are not accepted. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
 - Profile persistence and compilation and real server/profile selection are implemented in the Phase 4 `work` branch and host-verified; they were target-exercised in Tasks 148, 150 and 152 with the limitations recorded there, and are not merged or accepted.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
