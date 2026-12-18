@@ -5,10 +5,12 @@
 ownership) and Phase 3 (subscription import and server registry) are accepted.
 Phase 3, Task 104, is merged into `main`. Phase 4 (profile model and Xray
 configuration compiler) is implemented and host-verified in `work`; target
-checks for M-10, Hysteria2 and Task 152 strategy/fallback are recorded, but
-Task 152 leaves T-01–T-04 PARTIAL and T-05 FAIL due to the unresolved
-`OBS-152-01` product defect. Phase 4 is not accepted and not merged into
-`main`.
+checks for M-10, Hysteria2 and strategy/fallback are recorded. Task 154 fixed
+`OBS-152-01` (missing `observability` in `vpnmanager.status`) and re-verified
+product diagnostics on AX3000T: C-03 and T-01/T-02/T-04 are PASS, while T-03,
+T-05, C-04 and C-05 remain PARTIAL and other mandatory criteria remain open.
+The Task 154 Phase 4 closure recommendation is **BLOCKED**. Phase 4 is not
+accepted and not merged into `main`.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -70,7 +72,7 @@ the Phase 2 exit gate is met** (`analysis/103` §5.4–§5.5, `analysis/104`).
 
 The following are **not implemented** in current `main` and must not be treated as working features:
 
-- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). Generated configurations were target-exercised in Tasks 148, 150 and 152; Task 152 found `OBS-152-01` (missing `observability` in `vpnmanager.status`), so T-05 is FAIL and T-01–T-04 remain PARTIAL. They are not merged into `main` and are not accepted. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
+- Xray configuration generation, `xray run -test` validation, and the Observatory gRPC client are implemented in the Phase 4 `work` branch and host-verified with the pinned Xray binary (`analysis/105`). Generated configurations were target-exercised in Tasks 148, 150, 152 and 154; Task 154 fixed `OBS-152-01` and delivered product `observability` status, with T-01/T-02/T-04 PASS and T-03/T-05 PARTIAL. They are not merged into `main` and are not accepted. The process lifecycle — the launcher and `ProcessManager` (`flock` singleton, Start/Stop/Status, D-16 handling) — **is implemented** and merged into `main` (Task 79, merge `995cece`). Since Task 103 the product path `procd → vpnmand → Component.Start() → ProcessManager.Start() → Xray` is implemented and `Target-verified` for the executed E-05 scenarios (`analysis/103` §4.3, §5.2).
 - Profile persistence and compilation and real server/profile selection are implemented in the Phase 4 `work` branch and host-verified; they were target-exercised in Tasks 148, 150 and 152 with the limitations recorded there, and are not merged or accepted.
 - Device discovery from OpenWrt and device-mode persistence.
 - nftables/fwmark/ip-rule/route policy implementation.
@@ -611,6 +613,23 @@ removed, ubus session destroyed and `/tmp/vpmtools` preserved; no reboot.
 Task 150/151 base SHA was corrected to `f8918d8ad2166e1df34fac9b8a8db2d3486f95f7`.
 Phase 4 remains not accepted, not merged into `main`; separate code-fix
 authorization is required. Reports: `analysis/152`, `analysis/153`.
+
+**Status change, 2026-12-18 (Task 154 — `OBS-152-01` fix and Phase 4 closure):**
+Fixed the Major product defect `OBS-152-01`: `vpnmanager.status` now returns an
+explicit `observability` map (`state`, `error_code`, `last_ok_ts`,
+`observed_at`, `cold_start`, `strategy`, `engine_down`, `servers[]`,
+optional `fallback`); the ubus boundary regression test fails on the old code
+(7/7 subtests) and passes after the fix; LuCI hides the dead-probe sentinel
+delay. Code commit `748dee0` on `work`. On AX3000T with Test Build
+`20261217T065958Z-748dee0`, product diagnostics were target-verified: cold
+start/dead/fallback and all four strategies; manual override pin/clear C-03 is
+**PASS**; T-01, T-02 and T-04 are **PASS** (Task 152 traffic evidence reused);
+T-03 and T-05 are **PARTIAL** (dynamic selected-server loss not safely
+induced; target stale/API-error/unreadable-settings not induced; product
+`direct_on_failure=false` path missing); C-04 and C-05 remain **PARTIAL**.
+Baseline restored byte-for-byte, no reboot or package install. Phase 4 closure
+recommendation is **BLOCKED** (`analysis/154`, `analysis/155`, `analysis/156`).
+Phase 4 remains not merged into `main`.
 
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
