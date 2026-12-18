@@ -3,6 +3,9 @@ package xray
 import (
 	"testing"
 	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 func appendVarint(dst []byte, v uint64) []byte {
@@ -110,6 +113,28 @@ func TestFreshnessTTLIs312Seconds(t *testing.T) {
 	}
 	if !(OutboundStatus{LastTry: now.Add(time.Second).Unix()}).Fresh(now) {
 		t.Fatal("clock skew forward must not make an observation stale")
+	}
+}
+
+func TestClassifyErrorCodes(t *testing.T) {
+	cases := []struct {
+		code codes.Code
+		want string
+	}{
+		{codes.Unimplemented, ErrorUnimplemented},
+		{codes.DeadlineExceeded, ErrorDeadlineExceeded},
+		{codes.Canceled, ErrorDeadlineExceeded},
+		{codes.Unavailable, ErrorAPI},
+		{codes.Internal, ErrorAPI},
+	}
+	for _, tc := range cases {
+		res, err := classifyError(status.Error(tc.code, "test"))
+		if err == nil {
+			t.Fatalf("%s: expected an error", tc.code)
+		}
+		if res.State != ObservabilityError || res.ErrorCode != tc.want {
+			t.Fatalf("%s: state=%q error_code=%q, want error/%s", tc.code, res.State, res.ErrorCode, tc.want)
+		}
 	}
 }
 

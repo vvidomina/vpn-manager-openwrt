@@ -631,6 +631,8 @@ Baseline restored byte-for-byte, no reboot or package install. Phase 4 closure
 recommendation is **BLOCKED** (`analysis/154`, `analysis/155`, `analysis/156`).
 Phase 4 remains not merged into `main`.
 
+**Status change, 2026-12-18 (Task 157 — operational reliability verification):** On AX3000T with Test Build `20261217T065958Z-748dee0`, product-owned Xray verified profile validation, subscription/override reconciliation, dynamic server loss/recovery, manual override failure/recovery, unexpected child exit (`DEGRADED/ENGINE_DOWN`, no restart, recovery), harness traffic attribution (loss → B, recovery → A, manual failure → DIRECT, blackhole fail-closed), live authenticated LuCI overview in four states, and W-03 resource/cycle measurements. Host tests added for Observatory API/deadline/unimplemented errors while alive and gRPC classification. `direct_on_failure=false` product workflow remains missing (`vpnmanager.config` returns `VM_ERR_UNSUPPORTED`); target stale/API-error/unreadable-settings branches were not induced; W-03 remains PARTIAL. T-03 is PASS for dynamic loss/recovery and fallbackTag behavior; T-05, C-04, C-05 remain PARTIAL. Baseline restored byte-for-byte, no reboot or package install. Phase 4 remains **BLOCKED**, not accepted, not merged into `main` (`analysis/157`, `analysis/158`).
+
 Work:
 - Implement profile persistence, validation, assignment, and pending/applied semantics from the approved model.
 - Implement a deterministic Xray config compiler using the approved architecture and U9 scope.

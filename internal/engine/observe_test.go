@@ -258,6 +258,25 @@ func TestObserveFreshAliveRecovery(t *testing.T) {
 	}
 }
 
+func TestObserveObservatoryErrorWhileProcessAliveIsNotEngineDown(t *testing.T) {
+	for _, code := range []string{xray.ErrorAPI, xray.ErrorDeadlineExceeded, xray.ErrorUnimplemented} {
+		t.Run(code, func(t *testing.T) {
+			f := observeHarness(t, "leastPing", true, "", "srv_1", "srv_2")
+			f.setObservation(xray.Result{State: xray.ObservabilityError, ErrorCode: code})
+			view := f.eng.Observe(context.Background())
+			if view.State != xray.ObservabilityError || view.ErrorCode != code {
+				t.Fatalf("state=%q error_code=%q, want error/%s", view.State, view.ErrorCode, code)
+			}
+			if view.EngineDown {
+				t.Fatal("observatory error while the process runs must not be reported as engine_down")
+			}
+			if view.ColdStart || view.Fallback != nil {
+				t.Fatalf("view = %+v, want no cold_start or fallback on observatory error", view)
+			}
+		})
+	}
+}
+
 func TestObserveSettingsReadFailureSuppressesFallbackClaim(t *testing.T) {
 	f := observeHarness(t, "leastPing", true, "", "srv_1")
 	f.setObservation(xray.Result{State: xray.ObservabilityNoData, Statuses: []xray.OutboundStatus{}})
