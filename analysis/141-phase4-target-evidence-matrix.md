@@ -150,3 +150,9 @@ Host evidence alone is not target proof.
   the earlier evidence.
 - Earlier target evidence in §1 stays valid only for the earlier builds it
   actually exercised; it does not close Task 144 rows.
+
+## Task 160 additions (2026-12-18)
+
+- Workstream A / C-05 / T-05: product `direct_on_failure` path is now implemented and target-verified through `vpnmanager.config` (Test Build `20261218T170000Z-e5db718`): saved `false`, Xray PID unchanged, `PendingReconnect`, then applied `fallbackTag:blackhole` after disable/enable.
+- Workstream C / T-14: production APK `vpnmanager-0.2.0-r3.apk` (SHA-256 `7060c0cb...`) installed, started, served `vpnmanager.config`, and removed cleanly; no `vpmtestctl`; no residual process.
+- Workstreams B and D: stale >312 s, API-error-while-alive, deadline-exceeded-while-alive and unreadable-settings branches were not safely induced; W-03 remains PARTIAL with Task 157 measurements. Host tests pass.

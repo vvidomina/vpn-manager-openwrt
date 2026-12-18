@@ -1212,3 +1212,12 @@ Not executed in Task 134: any AX3000T installation, process launch, network
 change, real Hysteria2 tunnel or target test. That was **BLOCKED/PENDING** at
 that time (REQ-180); Task 150 later verified the Hysteria2 target tunnel on
 AX3000T (`analysis/150`, `analysis/151`).
+
+## Task 160 target evidence (2026-12-18, `work` branch, not merged)
+
+- Test Build: `20261218T170000Z-e5db718`, commit `e5db718`, Xray `1d2987a9...`.
+- Production APK: `vpnmanager-0.2.0-r3.apk`, SHA-256 `7060c0cb5a32e049fa85ee14f1052ac8aafd7b162b5bed08e97e6146cab0ea3e`, vpnmand `6428691cca9e696be55d657dd11d9ac6ca030c57ab7700e82258a0f4ab835d36`.
+- Workstream A: `vpnmanager.config.get/set` target-verified; saved `direct_on_failure=false`, Xray PID unchanged, `PendingReconnect`; after disable/enable `fallbackTag:blackhole` and `application_state:applied`.
+- Workstream C: production APK installed, started, served `vpnmanager.config`, removed cleanly; no `vpmtestctl`; no residual vpnmand/Xray.
+- Host: `go test ./internal/api ./internal/engine ./internal/ubus ./internal/config -count=1` pass.
+- Not induced on target: stale >312 s, API-error-while-alive, deadline-exceeded-while-alive, unreadable settings; W-03 remains PARTIAL with Task 157 measurements.
