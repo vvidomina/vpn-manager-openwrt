@@ -56,6 +56,17 @@ var callDisable = rpc.declare({
 	method: 'disable'
 });
 
+var callConfigGet = rpc.declare({
+	object: 'vpnmanager.config',
+	method: 'get'
+});
+
+var callConfigSet = rpc.declare({
+	object: 'vpnmanager.config',
+	method: 'set',
+	params: [ 'patch', 'expected_revision' ]
+});
+
 var callOpStatus = rpc.declare({
 	object: 'vpnmanager.operation',
 	method: 'status',
@@ -186,7 +197,8 @@ return view.extend({
 			settle(callStatus()),
 			settle(callServers()),
 			settle(callStrategy()),
-			datetime.load()
+			datetime.load(),
+			settle(callConfigGet())
 		]);
 	},
 
@@ -206,6 +218,11 @@ return view.extend({
 		var serversResult = (data && data[1]) || { ok: false, error: null };
 		var servers = serversResult.ok ? ((serversResult.data && serversResult.data.items) || []) : [];
 		var strategyResult = (data && data[2]) || { ok: false, error: null };
+		var configResult = (data && data[4]) || { ok: false, error: null };
+		var configData = configResult.ok ? (configResult.data || {}) : {};
+		var configSettings = (configData.settings && typeof configData.settings === 'object') ? configData.settings : null;
+		var configKnown = !!configSettings && typeof configSettings.direct_on_failure === 'boolean';
+		var directOnFailure = configKnown ? configSettings.direct_on_failure : false;
 		var savedStrategy = strategyResult.ok ? (strategyResult.data || {}) : {};
 		var runtimeSelection = status.selection || null;
 		var selection = runtimeSelection || savedStrategy;
@@ -297,6 +314,23 @@ return view.extend({
 			}, s.name);
 		})));
 
+		var directOnFailureCheckbox = E('input', {
+			'type': 'checkbox',
+			'checked': directOnFailure ? 'checked' : null,
+			'disabled': configKnown ? null : 'disabled'
+		});
+
+		function saveConfig() {
+			if (!configKnown) {
+				notifyError(new Error(_('Настройки недоступны.')));
+				return;
+			}
+			checked(callConfigSet({ direct_on_failure: !!directOnFailureCheckbox.checked }, configData.revision)).then(function(res) {
+				ui.addNotification(null, E('p', {}, _('Настройка сохранена. Она вступит в силу после остановки и запуска Xray.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
 		function saveSelection() {
 			if (!selectionControls) {
 				ui.addNotification(null, E('p', {}, _('Выбор сервера недоступен: данные состояния не загружены.')), 'warning');
@@ -367,6 +401,29 @@ return view.extend({
 				' ',
 				E('button', { 'class': 'btn cbi-button cbi-button-reset', 'click': function() { engineAction('disable'); } }, _('Остановить Xray'))
 			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('При недоступности серверов')),
+				!configResult.ok
+					? E('p', { 'class': 'alert-message warning' },
+						_('Настройки недоступны: %s').format(errorText(configResult.error)))
+					: null,
+				!configKnown
+					? E('p', { 'class': 'alert-message warning' },
+						_('Сохранённое значение direct_on_failure не загружено; изменение недоступно.'))
+					: null,
+				E('div', { 'class': 'cbi-value' }, [
+					E('label', { 'class': 'cbi-value-title' }, _('Направлять трафик напрямую (DIRECT)')),
+					directOnFailureCheckbox
+				]),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Если флажок снят, при недоступности всех серверов трафик направляется в blackhole. Сохранённое значение не считается применённым до остановки и запуска Xray.')),
+				E('div', { 'class': 'cbi-page-actions' },
+					E('button', {
+						'class': 'btn cbi-button cbi-button-save',
+						'disabled': configKnown ? null : 'disabled',
+						'click': saveConfig
+					}, _('Сохранить настройку')))
+			].filter(isPresent)),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('Выбор сервера')),
 				!strategyResult.ok

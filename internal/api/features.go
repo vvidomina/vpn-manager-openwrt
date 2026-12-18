@@ -76,6 +76,8 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 			}
 			return map[string]any{"op_id": opID}, nil
 		}
+	case "vpnmanager.config":
+		return s.configCall(ctx, method, args)
 	case "vpnmanager.profiles":
 		return s.profileCall(ctx, method, args)
 	case "vpnmanager.logs":
