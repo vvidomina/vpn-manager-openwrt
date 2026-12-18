@@ -1,6 +1,6 @@
 # Task No. 161 — Independent Audit Report
 
-**Date:** 18.12.2026. **Branch:** `work`. **HEAD:** `715ae14f03d3a922c438b875e68e73fd68558f5b`.
+**Date:** 18.12.2026. **Branch:** `work`. **HEAD reviewed:** `61d451e6db64b666a4ee02e5ccbefafcda44d7e5` (Task 161 final; previous state `715ae14f03d3a922c438b875e68e73fd68558f5b`).
 
 ## 1. Scope
 
@@ -14,7 +14,7 @@ Audited the Task 161 changes: the C-12 correction in `analysis/141-phase4-target
 - Workstream A: confirmed `config.apply` and `config.discard` are `VM_ERR_UNSUPPORTED` in `internal/api/config.go` (fall-through branch) and that `internal/txn`/`internal/policy` are stage-1 stubs. The conflict report in the completion report matches the approved contract (`analysis/12` §3.2, D-06). No code change was made; no regression.
 - Workstream C/D: no router operation was performed; the reports state this explicitly and do not substitute host tests for target evidence. Consistent with AGENTS.md §4 and the OpenWrt workflow skill.
 - Host checks: `go test ./internal/api ./internal/engine ./internal/ubus ./internal/config -count=1` pass; `gofmt`; `git diff --check` pass (no Go change in this task).
-- Git: branch `work`, HEAD `715ae14`, `main` unchanged, protected untracked files preserved.
+- Git: branch `work`, HEAD `61d451e6db64b666a4ee02e5ccbefafcda44d7e5` (previous state `715ae14f03d3a922c438b875e68e73fd68558f5b`), `main` unchanged, protected untracked files preserved. The Task 161 changes are contained in `61d451e`; the audit findings refer to that final revision, not the earlier intermediate state.
 
 ## 3. Findings
 

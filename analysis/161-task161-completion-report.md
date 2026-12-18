@@ -107,9 +107,13 @@ Re-verification of `/etc/vpnmanager` content and SHA-256, `/etc/config`, crontab
 
 ## 8. Git
 
-- Branch: `work`. No commit was created in this task beyond documentation; the documentation changes will be committed and pushed as part of task closure if authorized.
-- `main` unchanged. No merge, rebase, force-push or branch deletion performed.
-- Protected untracked files `.wsl_tmp_config` and `task77-documentation-corrections.patch` preserved.
+- Branch: `work`. Task 161 documentation changes were committed as
+  `61d451e6db64b666a4ee02e5ccbefafcda44d7e5` and pushed to `origin/work`.
+  The commit contains documentation only; no code change.
+- `main` unchanged (`4652df690ad83a3323c0f4e9ad917ddf88a85d6f`). No merge,
+  rebase, force-push or branch deletion performed.
+- Protected untracked files `.wsl_tmp_config` and
+  `task77-documentation-corrections.patch` preserved.
 
 ## 9. Conclusion
 
