@@ -440,6 +440,8 @@ normative force.
 | 154 | Fix and verification report | `current` | Task 154 `OBS-152-01` fix: explicit observability serialization, ubus boundary regression test, LuCI sentinel fix, host/WSL checks and AX3000T product re-verification (C-03 PASS, T-01/T-02/T-04 PASS, T-03/T-05/C-04/C-05 PARTIAL), restoration |
 | 155 | Audit report | `current` | Task 154 independent audit of the fix, regression proof, target evidence, cleanup and scope; restoration verified, Phase 4 closure inputs |
 | 156 | Phase 4 closure report | `current` | Task 154 closure audit: full mandatory criteria classification (PASS/PARTIAL/BLOCKED/NOT TESTED/NOT APPLICABLE) and final Phase 4 recommendation **BLOCKED** |
+| 165 | Task completion report | `current` | Task 165 Phase 4 final closure attempt: D-06 Phase 6 boundary, target Observatory faults, current-build LuCI, package/process lifecycle, W-03 measurements, host checks, restoration and final **BLOCKED** recommendation |
+| 166 | Audit report | `current` | Task 165 independent audit of documentation, target evidence, lifecycle/security findings, traceability and Phase 4 exit criteria; **BLOCKED** recommendation |
 
 ## 4. Where the constraints are defined
 

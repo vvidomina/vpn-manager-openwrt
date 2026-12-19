@@ -2,6 +2,8 @@
 
 **U9 actualization (2026-11-26, rev. 2).** Active components: Core/Supervisor, Policy Manager, Xray Manager (Observatory, balancer, `fallbackTag`, manual override generation), Subscription Manager, Profile Manager, Device Manager, Transaction Manager, Storage, audit, API/ACL, LuCI. **DNS Manager, Failover Manager and Blocklists Manager are absent from the architecture**; their descriptions in §4 are historical. There is no general event journal, analytics or resource monitoring in v1. The application does not store server availability state: the source is Xray Observatory (§5). The §8.4 diagram concerns removed failover and is historical; current behavior is in №20 §3.
 
+**D-06 Phase boundary (owner Option 1, Task 165, 2026-12-19).** The Transaction Manager and full D-06 staged apply/trial/commit/rollback are **Phase 6** components and are not implemented in Phase 4. Phase 4 does not provide a partial Transaction Manager; until Phase 6, `vpnmanager.config.apply` and `vpnmanager.config.discard` return `VM_ERR_UNSUPPORTED`. Stop/Start is not an approved substitute for D-06.
+
 Date: 2026-11-22
 Basis: owner authorization for Stage 2 (architecture and contracts). Coding, build, installation and router modification **were not performed and are not authorized**.
 Agreed with: D-01…D-16 (document №7), Stage 1 (document №8), plan (document №4).

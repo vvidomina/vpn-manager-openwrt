@@ -18,7 +18,7 @@ No coding was performed and the router was not modified.
 | D-03 | Manual selection immediately; auto-return 3 × 5 min; failure does not break the current one | [У]; **reworded by U9**: manual selection is an override of one server (№18 §7.4); there is no auto-return timer |
 | D-04 | VLESS+REALITY, VMess, Trojan work in v1 (historical wording, 22.11.2026). **Extended 14.12.2026:** Hysteria2 (`hysteria2://`, `hy2://`, Xray `protocol: hysteria` version 2 over the Hysteria transport with TLS) is the fourth v1 protocol. Xray JSON import is approved only as a parse → typed-model conversion; arbitrary Xray configuration execution remains outside v1 | [У] (historical part confirmed by D-15; extension approved by the owner on 14.12.2026) |
 | D-05 | ubus/rpcd + ACL, no network port | [У] |
-| D-06 | Staged apply: validation, preflight, trial with traffic verification, commit/rollback | [У] |
+| D-06 | Staged apply: validation, preflight, trial with traffic verification, commit/rollback | [У]; **phase boundary fixed 2026-12-19 (Task 165, Option 1):** full staged apply/trial/commit/rollback is assigned to Phase 6 with the Transaction Manager; Phase 4 does not implement it; `config.apply`/`config.discard` return `VM_ERR_UNSUPPORTED` until Phase 6; Stop/Start is not a substitute (see §1.5) |
 | D-07 | Restricted — an explicit flag or the user's choice, without heuristics | [У] (formats — [Т]) |
 | D-08 | Pre-flight only detects; cleanup is separate, with confirmation and a backup | [У] |
 | D-09 | RAM — detailed logs; Flash — a 256 KB ring + 1, rate limit, no secrets | [У] (volume — [Т]); **partially superseded by U9**: the Flash ring journal is replaced by the log model of O-2/№20 §7 (three rotated files, one compressed copy, no event ring) |
@@ -69,6 +69,15 @@ No coding was performed and the router was not modified.
 | D-15 | Xray is shipped only as the complete standard upstream build `XTLS/Xray-core` (`v26.11.9`, commit `676eaf66…`, registry `main/distro/all`, no local patches); trimmed builds, including the Minimal one from №73, are rejected; the product component is called `xray` | [У] (2026-12-01, details — §12) |
 | D-16 | Unexpected Xray child-process termination strategy: `vpnmand` survives, no automatic Xray restart, state becomes `DEGRADED/ENGINE_DOWN`, recovery only by explicit admin action; fail-closed preserved; no automatic DIRECT; parent/child restart semantics are closed — `vpnmand` stays alive, no indirect respawn via parent exit | [У] (2026-12-02, details — §13) |
 
+### 1.5 D-06 Phase 6 boundary (owner Option 1, Task 165, 2026-12-19)
+
+D-06 remains approved. Its full staged apply/trial/commit/rollback functionality is assigned to Phase 6, together with the Transaction Manager:
+
+- Phase 4 does not implement a partial Transaction Manager and does not claim D-06 is satisfied or implemented in Phase 4.
+- Until Phase 6, `vpnmanager.config.apply` and `vpnmanager.config.discard` remain explicitly unsupported and must return the documented predictable `VM_ERR_UNSUPPORTED` result (`method is not implemented in this phase`). They must not pretend to apply staged configuration.
+- Stop/Start (`vpnmanager.disable`/`vpnmanager.enable`) is the Phase 4 lifecycle for applying saved settings; it is **not** an approved substitute for `config.apply`/`config.discard` or D-06 semantics.
+- The existing Phase 6 Transaction Manager scope is preserved (prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, rollback, journal/last-good recovery).
+
 ---
 
 ## 2. Contradictions and unresolved points
@@ -117,7 +126,7 @@ No coding was performed and the router was not modified.
 | Client IPv6 egress **is not restricted** (risk accepted) | — | the risk is recorded in the documentation; there is no mandatory IPv6 UI warning in v1 | №21 R3-01 |
 | Absence of a route is not protection (S1-01) | — (Guard outside v1) | not tracked in v1; protection is not provided, the risk is accepted | — (T-01 not executed) |
 | Internal IPv6 unchanged (D-01) | — | the project writes no IPv6 settings; LAN→LAN IPv6 keeps working | review + UCI snapshot |
-| Staged apply with trial and rollback (D-06) | Transaction, Xray, Policy | the new configuration is not persistent before success; rollback works | T-06 |
+| Staged apply with trial and rollback (D-06) | Transaction, Xray, Policy | **OUT OF PHASE for Phase 4 — assigned to Phase 6 (Option 1, Task 165):** the new configuration is not persistent before success; rollback works; Phase 4 provides no partial Transaction Manager and `config.apply`/`config.discard` return `VM_ERR_UNSUPPORTED` | T-06 (Phase 6) |
 | No traffic to a dead port (B-05) | Policy, Xray | no rule pointing at a closed port | T-06 |
 | ubus/rpcd + ACL (D-05) | API | no network port; rights are separated | T-05 |
 | Secrets do not leak (spec §17.1) | API, Journal, Backup | no secrets in API/logs/reports | T-09 |

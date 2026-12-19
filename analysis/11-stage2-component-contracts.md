@@ -339,6 +339,8 @@ guessed. Removal publishes assignments before profiles. Evidence: `analysis/106`
 
 ## 11. Staged Apply and rollback (Transaction Manager)
 
+**Phase boundary (owner Option 1, Task 165, 2026-12-19).** This contract belongs to the Phase 6 Transaction Manager and is not implemented in Phase 4. Phase 4 does not provide a partial Transaction Manager; until Phase 6, `vpnmanager.config.apply` and `vpnmanager.config.discard` return `VM_ERR_UNSUPPORTED`. Stop/Start is not an approved substitute for D-06 staged apply/trial/commit/rollback.
+
 **Responsibility and boundaries.** Running the "configuration + policy + process" transaction through phases P0–P8 (document №10 §7), the phase journal, the last-good snapshot, recovery after failure and reboot, loop protection. It does not generate the config and does not write rules itself.
 
 **Inputs.** An apply/switch/restore request with the configuration revision; the current last-good; snapshots of previous rules.

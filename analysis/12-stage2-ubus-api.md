@@ -88,10 +88,12 @@ Error codes:
 | `get` | `{}` | `{revision, settings, config_state}` |
 | `set` | `{patch, expected_revision, client_token?}` | `{revision, config_state:"Saved"}` |
 | `validate` | `{settings?}` | `{valid, errors[]}` |
-| `apply` | `{expected_revision, canary_mac?, client_token?}` | `{op_id}` |
-| `discard` | `{expected_revision}` | `{revision}` |
+| `apply` | `{expected_revision, canary_mac?, client_token?}` | `{op_id}` — **Phase 6 only; not implemented in Phase 4** |
+| `discard` | `{expected_revision}` | `{revision}` — **Phase 6 only; not implemented in Phase 4** |
 
 `apply` with `expected_revision` ≠ current → `VM_ERR_CONFLICT`. Success means `Applied` only after the trial (D-06).
+
+**D-06 Phase boundary (owner Option 1, Task 165, 2026-12-19).** Full D-06 staged apply/trial/commit/rollback belongs to Phase 6, together with the Transaction Manager. Phase 4 does not implement a partial Transaction Manager. Until Phase 6, `vpnmanager.config.apply` and `vpnmanager.config.discard` remain explicitly unsupported and return the documented predictable application error `VM_ERR_UNSUPPORTED` (`method is not implemented in this phase`); they must not pretend to apply staged configuration. Stop/Start (`vpnmanager.disable`/`vpnmanager.enable`) is the Phase 4 lifecycle for applying saved settings; it is **not** an approved substitute for `config.apply`/`config.discard` or D-06 staged apply/trial/commit/rollback. The Phase 6 method contract above is preserved.
 
 ### 3.3 `vpnmanager.servers`
 
