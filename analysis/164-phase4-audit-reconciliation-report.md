@@ -45,7 +45,6 @@ No PASS in this report means only "implementation exists" or "host tests pass." 
 - C-15 M-10 `domain`/`suffix` semantics: PASS (Task 148 real target traffic).
 - C-16 Hysteria2 / four-protocol tunnel: PASS for Hysteria2 (Task 150); VMess/Trojan target tunnels remain separate and NOT TESTED.
 - T-01 `random`, T-02 `roundRobin`, T-04 `leastLoad`: PASS.
-- T-03 `leastPing`: PASS for dynamic loss/recovery and `fallbackTag` behavior (Task 157; Task 152 traffic reused).
 - T-06 Hysteria2 QUIC real tunnel: PASS (Task 150).
 - T-09, T-10, T-11: PASS (Task 146).
 - T-12: PASS with documented limitations.
@@ -59,6 +58,7 @@ No PASS in this report means only "implementation exists" or "host tests pass." 
 - C-07 Default/Restricted deletion: PARTIAL (target verified built-in protection and removal refusal; Default edit acceptance recorded by host tests only).
 - C-09 logrotate artifact/cron/W-15: PASS with limitations.
 - C-10 mandatory Xray package artifact: PARTIAL (target Xray hash exact; production APK lifecycle not run).
+- T-03 `leastPing`: **PARTIAL** (Task 157; Task 160). Task 157 verified dynamic selected-server loss/recovery and manual override failure/recovery with product-owned Xray, plus `fallbackTag` behavior. Task 160 verified the product `direct_on_failure=false` setting, saved-only/`PendingReconnect` behavior and application of `fallbackTag:blackhole`. Actual fail-closed traffic through that exact product-generated configuration is NOT VERIFIED, so overall T-03 remains PARTIAL against its normative definition (no DIRECT when `direct_on_failure=false`).
 - T-05 health/fallback boundaries: PARTIAL.
 - T-07 populated LuCI workflow: PARTIAL (browser validation on an earlier build; current-build sandbox only).
 - T-08 package lifecycle and cron: PARTIAL.
@@ -94,12 +94,22 @@ Historical reports were not rewritten to pretend that later evidence existed at 
 
 Confirmed facts:
 
-- The API contract names `apply` and `discard`.
-- D-06 requires staged apply.
-- Current code does not implement them.
-- Phase 6 explicitly includes the transaction subsystem.
+1. The overall API contract defines `config.apply` and `config.discard`.
+2. D-06 defines staged apply/trial behavior, including commit/rollback expectations.
+3. The current implementation returns `VM_ERR_UNSUPPORTED` for `apply` and `discard`.
+4. The Phase 6 Roadmap explicitly assigns Transaction Manager functionality to Phase 6.
+5. The existence of a Phase 6 implementation plan does not automatically amend the API contract or D-06.
+6. Stop/Start is not an approved replacement for staged apply/trial behavior.
 
-Interpretation: the contract may describe the overall product API while the Roadmap schedules implementation across phases. The available documents do not contain an explicit owner decision stating that Phase 4 must implement staged apply. Therefore Task 164 does not treat this as a silently resolved Phase 4 blocker, does not modify the contract, and does not implement the subsystem. The smallest owner decision needed is whether Phase 4 requires `apply`/`discard` implementation or whether explicit Stop/Start remains the approved Phase 4 apply mechanism until Phase 6.
+**Confirmed implementation gap:** `config.apply` and `config.discard` are defined by the overall API contract but currently return `VM_ERR_UNSUPPORTED`. Approved decision D-06 defines staged apply/trial behavior, including commit and rollback expectations.
+
+**Phase ownership is not yet formally resolved:** Phase 6 explicitly schedules the Transaction Manager, but this scheduling does not by itself amend the normative API contract or D-06. Therefore, the current documentation does not justify silently treating the missing implementation as compliant, nor does it conclusively establish that the full Transaction Manager must be implemented in Phase 4.
+
+**Stop/Start is not an approved substitute** for D-06 staged apply/trial behavior.
+
+**Owner decision required:** either formally assign implementation of the complete D-06 contract to Phase 6 and explicitly document the unsupported state before that phase, or expand Phase 4 to include the required staged apply/trial implementation. No implementation or requirement change is authorized by this analysis.
+
+Blocker classification until the owner decides: **Owner decision required — API contract / phase ownership mismatch.** This is not accepted, not implemented, not not-applicable, and not automatically excluded from Phase 4.
 
 ## 8. Confirmed implementation defects
 
@@ -110,7 +120,7 @@ No confirmed mandatory implementation defect was found during Task 164. The prev
 The remaining mandatory target evidence is:
 
 1. Observatory fault branches: stale beyond 312 s, API error while Xray is alive, finite deadline expiry while alive, unreadable settings, and correct status/fallback suppression for each.
-2. T-03 dynamic selected-server loss using a safe sanctioned method.
+2. Verify actual fail-closed traffic using the exact product-generated configuration with `direct_on_failure=false`, without manually modifying the generated configuration. Dynamic selected-server loss/recovery is already verified in Task 157 and must not be repeated without new technical evidence that the existing test was invalid.
 3. Production APK upgrade, separately verified reinstall, unsafe-removal/prerm matrix, failed upgrade recovery, configuration/data retention, and sysupgrade behavior.
 4. Live authenticated browser validation of the current build, including observability states and populated workflow.
 5. Process lifecycle C-13/C-14: `vpnmand` crash with live Xray, orphan detection, second-start behavior, procd respawn exhaustion and counter reset.
@@ -137,7 +147,7 @@ Task 160 reported restoration to the pre-test state: `/etc/vpnmanager` hashes ma
 - MINOR-164-01: The historical Task 154 summary in `analysis/141` stated that the product `direct_on_failure=false` path was absent. This was corrected to reflect Task 160.
 - MINOR-164-02: C-06 was still marked `HOST VERIFIED ONLY` although Task 157 provided target evidence. Corrected to PASS for the exact Task 157 scope.
 - MINOR-164-03: C-07 was still marked `HOST VERIFIED ONLY` although Task 157 provided partial target evidence. Corrected to PARTIAL with the exact limitation.
-- MAJOR-164-01: Mandatory Phase 4 target evidence remains incomplete for Observatory fault branches, T-03 dynamic loss, production APK lifecycle, LuCI current-build browser validation, C-13/C-14 and W-03.
+- MAJOR-164-01: Mandatory Phase 4 target evidence remains incomplete for Observatory fault branches, actual fail-closed traffic through the exact product-generated `direct_on_failure=false` configuration, production APK lifecycle, LuCI current-build browser validation, C-13/C-14 and W-03.
 - MAJOR-164-02: `config.apply`/`config.discard` remain unsupported and require an owner decision on the Phase 4/Phase 6 boundary.
 
 No Critical finding was identified.
@@ -145,19 +155,33 @@ No Critical finding was identified.
 ## 15. Accepted limitations and unresolved owner decisions
 
 - No numeric CPU/RAM/cycle threshold is approved for W-03.
-- The staged-apply versus Stop/Start decision for `config.apply`/`config.discard` remains unresolved.
+- Owner decision required — API contract / phase ownership mismatch for `config.apply`/`config.discard`. Stop/Start is not an approved substitute for D-06.
 - Production APK upgrade/reinstall/unsafe-removal/sysupgrade evidence remains missing.
 - `/tmp/vpm160-backup` and `/tmp/vpmtools` remain unreviewed.
 
 ## 16. Exact remaining acceptance checklist
 
 1. Authorize and run the Observatory fault-branch target procedure (stale, API error while alive, deadline expiry, unreadable settings).
-2. Provide a safe sanctioned T-03 dynamic selected-server loss test and record next-cycle selection, fallback and recovery.
+2. Verify actual fail-closed traffic using the exact product-generated configuration with `direct_on_failure=false`, without manually modifying the generated configuration. Do not repeat the already-verified dynamic server loss/recovery scenario.
 3. Run the production APK lifecycle matrix: upgrade, reinstall, unsafe removal, failed upgrade recovery, data/configuration retention, sysupgrade.
 4. Run live authenticated browser validation of the current build, including observability states and populated workflow.
 5. Run C-13/C-14 process lifecycle procedures.
 6. Complete W-03 measurements or record the owner decision that no numeric threshold is required while still recording actual measurements.
 7. Record the owner decision on `config.apply`/`config.discard` phase ownership.
+
+## Owner Review Corrections
+
+Independent owner review of Task 164 identified the following inconsistencies. All corrections are documentation-only and use existing Task 157 and Task 160 evidence.
+
+| Inconsistency | Exact correction | Evidence used | Acceptance status changed? |
+|---|---|---|---|
+| Matrix T-03 row still said dynamic selected-server loss was unverified and the product `direct_on_failure=false` path was missing; the row was PASS despite the normative T-03 definition requiring no DIRECT when `direct_on_failure=false`. | T-03 row and related summary text now use the required evidence wording: dynamic selected-server loss/recovery (A → B, B → A) and manual override failure/recovery verified in Task 157; product `direct_on_failure=false` setting, saved-only/`PendingReconnect` and applied `fallbackTag:blackhole` verified in Task 160; actual fail-closed traffic through the exact product-generated configuration NOT VERIFIED (Task 157 blackhole proof used a modified disposable harness copy). Overall T-03 set to **PARTIAL** against its normative definition. | `analysis/157`, `analysis/160`, matrix T-03 expected/pass definition (no DIRECT when `direct_on_failure=false`) | Yes: T-03 changes from PASS to PARTIAL; no other criterion changed. |
+| ROADMAP Phase 4 summary did not distinguish verified dynamic loss/recovery and `direct_on_failure=false` handling from the unverified exact product-generated fail-closed traffic, and implied T-03 was PASS. | Phase 4 summary now states each item separately, records the exact fail-closed traffic gap, sets T-03 PARTIAL, and keeps Phase 4 BLOCKED. Task 164 Roadmap entry updated to remove "T-03 dynamic loss method" from the remaining gaps. | `analysis/157`, `analysis/160`, matrix T-03 definition | No: Phase 4 remains BLOCKED. |
+| Report listed dynamic selected-server loss as missing target evidence and in the remaining checklist. | Replaced with the exact gap: verify actual fail-closed traffic using the exact product-generated configuration with `direct_on_failure=false`, without modifying the generated configuration. The already-verified dynamic loss/recovery test is not scheduled again. | `analysis/157`, `analysis/160` | No: T-03 remains PARTIAL. |
+| D-06 / Phase 4–Phase 6 wording suggested Stop/Start could be an approved Phase 4 apply mechanism until Phase 6. | Replaced with the required conclusion: confirmed implementation gap (`config.apply`/`config.discard` return `VM_ERR_UNSUPPORTED`; D-06 defines staged apply/trial with commit/rollback); phase ownership not formally resolved; Stop/Start is not an approved substitute; owner decision required. Blocker classified as "Owner decision required — API contract / phase ownership mismatch". | `analysis/12` §3.2 (not modified), D-06 (not modified), Phase 6 Roadmap, current `VM_ERR_UNSUPPORTED` behavior | No implementation or requirement change; Phase 4 remains BLOCKED and the decision is explicitly open. |
+| T-14 row said "fresh installation" although Task 160 evidence does not explicitly establish a clean/fresh installation. | T-14 evidence now uses the exact required wording: Task 160 verified production APK installation, service start, `vpnmanager.config` API response and ordinary removal without residual `vpnmand` or `vpmtestctl`; the report does not explicitly establish a clean/fresh installation; upgrade, separately verified reinstall, unsafe-removal/prerm scenarios and remaining failure/recovery and sysupgrade-retention cases are NOT VERIFIED. | `analysis/160` | No: T-14 remains PARTIAL. |
+
+Remaining owner decisions: the Phase 4 / Phase 6 ownership of `config.apply`/`config.discard` (D-06), and the authorized router test window for the remaining mandatory target evidence.
 
 ## 17. Final acceptance recommendation
 

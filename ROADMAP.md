@@ -8,11 +8,21 @@ configuration compiler) is implemented and host-verified in `work`; target
 checks for M-10, Hysteria2 and strategy/fallback are recorded. Task 154 fixed
 `OBS-152-01` (missing `observability` in `vpnmanager.status`) and re-verified
 product diagnostics on AX3000T: C-03 and T-01/T-02/T-04 are PASS. Task 157
-verified operational reliability on AX3000T: T-03 is PASS for the verified
-dynamic server loss/recovery and `fallbackTag` scope; T-05, C-04 and C-05
-remain PARTIAL; W-03 remains PARTIAL; other mandatory criteria remain open.
-The Phase 4 closure recommendation is **BLOCKED**. Phase 4 is not accepted and
-not merged into `main`.
+verified operational reliability on AX3000T: dynamic server loss/recovery and
+manual override failure/recovery are verified with product-owned Xray. Task 160
+verified the product `direct_on_failure=false` setting, saved-only/`PendingReconnect`
+behavior and application of a generated configuration containing
+`fallbackTag:blackhole`. Actual fail-closed traffic through that exact
+product-generated configuration is NOT VERIFIED (Task 157's blackhole traffic
+test used a modified disposable harness copy). T-03 therefore remains
+**PARTIAL** against its normative definition, which requires no DIRECT when
+`direct_on_failure=false`; `config.apply`/`config.discard` remain unsupported
+and the Phase 4/Phase 6 ownership question requires an owner decision
+(Stop/Start is not an approved substitute for D-06). T-14 remains PARTIAL; the
+Task 160 production APK evidence does not explicitly establish a clean/fresh
+installation. T-05, C-04, C-05 and W-03 remain PARTIAL; other mandatory criteria
+remain open. The Phase 4 closure recommendation is **BLOCKED**. Phase 4 is not
+accepted and not merged into `main`.
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -769,4 +779,4 @@ This is a sequencing document, not a substitute for the normative requirements a
 
 The roadmap does not authorize implementation, package installation, or router-side testing. Each task and each target-device test window still requires the owner's explicit approval.
 
-**Status change, 2026-12-18 (Task 164 — Phase 4 audit reconciliation):** Reconciled the Phase 4 evidence baseline after Tasks 148–163. Updated `analysis/141` to reflect the Task 160 product `direct_on_failure=false` verification, Task 157 target evidence for C-06/C-07, and the remaining PARTIAL/BLOCKED statuses. `config.apply`/`config.discard` remain unsupported and are classified as a Phase 4/Phase 6 boundary question requiring an owner decision; no owner decision was invented. Remaining mandatory gaps are Observatory fault branches, T-03 dynamic loss method, production APK lifecycle, LuCI current-build browser validation, process lifecycle C-13/C-14, and W-03 measurements. Phase 4 remains **BLOCKED**, not accepted, not merged into `main` (`analysis/164-phase4-audit-reconciliation-report.md`).
+**Status change, 2026-12-18 (Task 164 — Phase 4 audit reconciliation):** Reconciled the Phase 4 evidence baseline after Tasks 148–163. Updated `analysis/141` to reflect the Task 160 product `direct_on_failure=false` verification, Task 157 target evidence for C-06/C-07, and the remaining PARTIAL/BLOCKED statuses. `config.apply`/`config.discard` remain unsupported and are classified as a Phase 4/Phase 6 boundary question requiring an owner decision; no owner decision was invented. Remaining mandatory gaps include Observatory fault branches, actual fail-closed traffic through the exact product-generated `direct_on_failure=false` configuration (dynamic server loss/recovery is already verified in Task 157), production APK lifecycle, LuCI current-build browser validation, process lifecycle C-13/C-14, and W-03 measurements. `config.apply`/`config.discard` are an owner decision required — API contract / phase ownership mismatch; Stop/Start is not an approved substitute for D-06. Phase 4 remains **BLOCKED**, not accepted, not merged into `main` (`analysis/164-phase4-audit-reconciliation-report.md`).
