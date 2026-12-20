@@ -25,12 +25,17 @@ verification methods until release and a pre-release reassessment; no
 apk-tools change or workaround was made. T-08/T-14 remain PARTIAL under their
 normative expected results (unsafe-removal refusal not met; full
 sysupgrade/reboot and previous-release upgrade are Phase 8/9 scope).
-Phase 4 remains **BLOCKED** for owner acceptance on remaining mandatory target
-rows: C-01 and C-02 (BLOCKED, not run), C-07 (PARTIAL, Default edit acceptance
-host-only), C-08 (HOST VERIFIED ONLY), C-10 (HOST VERIFIED ONLY/SDK), and
-T-08/T-14 PARTIAL; the minimum Phase 4 engine-slice exit gate is satisfied.
-Phase 4 is not accepted and not merged into `main` (`analysis/141`,
-`analysis/169`).
+Task 168 (20.12.2026) completed safe target verification on the production APK:
+C-01, C-02, C-07, C-08 and C-10 are PASS within their recorded scopes, the
+historical Task 152 blackhole wording is clarified (disposable harness copy
+with test-only modified `fallbackTag`, not product-generated
+`direct_on_failure=false`), and the router was restored and verified. Phase 4
+remains **BLOCKED** for owner acceptance only on T-08/T-14 PARTIAL (normative
+unsafe-removal refusal expectation not met; accepted external `apk-tools`
+platform limitation retained, with historical C-11 FAIL and Phase 8/9
+scope); the minimum Phase 4 engine-slice exit gate is satisfied. Phase 4 is
+not accepted and not merged into `main` (`analysis/141`, `analysis/171`,
+`analysis/172`).
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -625,8 +630,13 @@ silently skips Go structs). Consequently state distinctions, fallback claims,
 C-03–C-05 diagnostics and T-01–T-04 diagnostics remain unverified; no code fix
 was authorized. Dynamic T-03 selected-server loss, target stale/API-error/
 unreadable-settings branches and product-generated `direct_on_failure=false`
-were not safely induced (host tests cover stale/settings/compiler; a test copy
-used `fallbackTag:blackhole`). All five `/etc/vpnmanager` hashes were restored
+were not safely induced (host tests cover stale/settings/compiler; **historical
+clarification:** the blackhole fail-closed run used a disposable harness copy
+with a test-only modified `fallbackTag:blackhole`, because the product
+`vpnmanager.config` API was unimplemented then; it did **not** verify the
+product-generated `direct_on_failure=false` configuration, which was tested
+separately in Task 160/Task 165-F1, `analysis/167` §4; Task 152 results are
+unchanged). All five `/etc/vpnmanager` hashes were restored
 byte-for-byte, `assignments.json` absent, `/etc/config` and crontab hashes
 unchanged, `vpnmand` PID 8766 running, Xray/harness stopped, `/tmp/vpm152`
 removed, ubus session destroyed and `/tmp/vpmtools` preserved; no reboot.
@@ -673,6 +683,8 @@ Work:
 **Status change, 2026-12-20 (Task 165-F1 — closure evidence and C-11 owner decision):** fail-closed exact product config (`cbdc29ae...`) tested with only one loopback SOCKS inbound (`127.0.0.1:10810`): healthy VPN egress vs direct, all-servers-down blackhole with no WAN leak, recovery; T-03/C-05/T-05 PASS. C-14 full 19,862 s stable reset with respawn after 5 s PASS. Current-build LuCI Observatory fault states (8 scenarios, zero console/page/RPC errors) and current recovery PASS; C-04/T-07 PASS. W-03 criteria 1–9 individually PASS with target empty/nonmatching selector, sequential, large-list concurrency/cycle, open-connection and resource measurements; numeric resource threshold remains an unapproved owner question (OUT OF PHASE, not invented). Upgrade/sysupgrade scope reconciled: no upgrade/sysupgrade/restore/reboot performed; those tests are OUT OF PHASE for Phase 4 and remain Phase 8/9 obligations; T-08/T-14 PARTIAL only for C-11. C-11 source investigation complete: `apk-tools 3.0.5` `src/database.c:3222–3230` ignores `pre-deinstall` exit in purge; OpenWrt `prerm` docs promise abort, exact implementation does not; Options A/B/C evaluated, recommendation Option C revised wording + Option B residual-risk acceptance; **owner decision required**, no apk-tools modification. Router restored to baseline; `main` unchanged. Phase 4 remains **BLOCKED** on C-11 and acceptance criterion 11/12; not accepted (`analysis/167-task165-f1-completion-report.md`, `analysis/168-task165-f1-independent-audit-report.md`).
 
 **Status change, 2026-12-20 (Task 167 — Task 165-F1 accepted; C-11 external platform decision):** Task 165-F1 is accepted (commit `93c512e`, reports 167/168; `analysis/14` §1.6, `analysis/169`). C-11's original target result remains historically FAIL; the owner classified the target `apk-tools` `pre-deinstall` behavior as an external platform issue, not a VPN Manager implementation defect, and accepted it as an external platform limitation for the current development stage (not a PASS); no custom package manager, removal workaround or `apk-tools` change; residual risk retained; test-install/test-uninstall required for package lifecycle verification until release; reassess target package-manager behavior before release without assuming a fix. T-08/T-14 remain PARTIAL under their normative definitions; previous-release upgrade/sysupgrade/reboot remain OUT OF PHASE (Phase 8/9). Task 165-F1 closure checks (T-03, C-04, C-05, C-14, T-05, T-07, W-03 criteria 1–9) are closed and not outstanding. Phase 4 remains **BLOCKED** on remaining mandatory non-PASS rows C-01, C-02, C-07, C-08, C-10 (and T-08/T-14 PARTIAL); no Phase 4 acceptance is claimed (`analysis/169-task167-completion-report.md`, `analysis/170-task167-consistency-audit-report.md`).
+
+**Status change, 2026-12-20 (Task 168 — final Phase 4 target verification and Task 152 wording correction):** On AX3000T with production APK `vpnmanager-0.2.0-r3` (SHA-256 `7060c0cb…`): C-01 **PASS** (disabled intent with saved config across service restarts: no Xray, `DISABLED_BY_USER`, saved config preserved, no orphan/held lock); C-02 **PASS** (service-restart path with disabled intent and saved config: no brief Xray start, running owned Xray reported by process state never `DISABLED_BY_USER`, Profile Manager/preflight before Xray; package-upgrade ordering remains Phase 8/T-08 scope); C-07 **PASS** (API + real LuCI: Default/Restricted removal and Restricted edit refused `VM_ERR_FORBIDDEN` with unchanged `profiles.json`; Default edit/revert and temporary profile create/edit/delete work; baseline restored); C-08 **PASS** (bounded target concurrency/lifecycle tests, no status contradiction or duplicate process, `VM_ERR_BUSY` for overlapping operations, recovery; host `go test -race` clean at `e5db718`); C-10 **PASS** (installed `/usr/bin/xray` exact 0755 30,015,648 B `1d2987a9…` arm64, package `aarch64_cortex-a53` deps `libc logrotate !xray-core`, no `vpmtestctl`, `logrotate-3.22.0-r1` resolves; external `xray-core` co-installation refusal not separately attempted on target). Historical Task 152 wording corrected: direct/blackhole traffic was verified with disposable harness copies and a test-only modified `fallbackTag`; it did not verify product-generated `direct_on_failure=false` (tested separately in Task 160/Task 165-F1). Router restored and verified; `main` unchanged. Remaining mandatory non-PASS rows: **T-08 and T-14 (PARTIAL)** under their normative expected results; Phase 4 readiness is **BLOCKED — only T-08/T-14 remain**, not READY FOR OWNER ACCEPTANCE; no Phase 4 acceptance or merge (`analysis/171-task168-completion-report.md`, `analysis/172-task168-independent-audit-report.md`).
 
 ### Phase 5 — Device Manager
 
@@ -819,3 +831,5 @@ The roadmap does not authorize implementation, package installation, or router-s
 **Status change, 2026-12-20 (Task 165-F1 — closure evidence and C-11 owner decision):** fail-closed exact product config, C-14 full 19,862 s reset, current-build LuCI fault states and W-03 remaining criteria are target-verified; upgrade/sysupgrade scope reconciled with Phase 8/9 ownership and no prohibited operations performed. C-11 remains **FAIL on target** because `apk-tools 3.0.5` ignores `pre-deinstall` exit in purge; Options A/B/C and recommendation Option C revised wording + Option B residual-risk acceptance require the owner's explicit decision. Router restored; `main` unchanged; Phase 4 remains **BLOCKED** on acceptance criterion 11/12 (`analysis/167-task165-f1-completion-report.md`, `analysis/168-task165-f1-independent-audit-report.md`).
 
 **Status change, 2026-12-20 (Task 167 — Task 165-F1 accepted; C-11 external platform decision):** Task 165-F1 accepted under commit `93c512e`; C-11 historical FAIL preserved and recorded as an accepted external `apk-tools` platform limitation for the current development stage (not an implementation defect, not PASS); test-install/test-uninstall required for lifecycle verification until release and target package-manager behavior reassessed before release without assuming a fix. T-08/T-14 remain PARTIAL; Phase 8/9 scope unchanged. Phase 4 remains **BLOCKED** on remaining mandatory non-PASS rows C-01, C-02, C-07, C-08, C-10 and T-08/T-14 PARTIAL; no merge into `main` (`analysis/169-task167-completion-report.md`, `analysis/170-task167-consistency-audit-report.md`).
+
+**Status change, 2026-12-20 (Task 168 — final Phase 4 target verification):** C-01, C-02, C-07, C-08 and C-10 are now PASS target-verified within their recorded scopes on production APK `vpnmanager-0.2.0-r3`; Task 152 blackhole wording corrected (disposable harness/test-only `fallbackTag`, not product config); router restored byte-for-byte. Remaining mandatory non-PASS rows are **T-08 and T-14 (PARTIAL)**; Phase 4 remains **BLOCKED — not READY FOR OWNER ACCEPTANCE** on those two rows only. No production code change, no Phase 4 acceptance, no merge into `main` (`analysis/171-task168-completion-report.md`, `analysis/172-task168-independent-audit-report.md`).
