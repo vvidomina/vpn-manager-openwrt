@@ -5,20 +5,24 @@
 ownership) and Phase 3 (subscription import and server registry) are accepted.
 Phase 3, Task 104, is merged into `main`. Phase 4 (profile model and Xray
 configuration compiler) is implemented and host-verified in `work`; target
-checks are recorded in `analysis/141`. Task 165 (19.12.2026) completed the D-06
-Option 1 boundary (full staged apply/trial/commit/rollback and Transaction
-Manager belong to Phase 6; `config.apply`/`config.discard` remain
-`VM_ERR_UNSUPPORTED`; Stop/Start is not a substitute), verified target
-Observatory fault branches, the current-build LuCI workflow, C-13 and C-14
-scenario 153, clean reinstall/removal, startup-failure recovery, sysupgrade
-configuration retention and `r1` probe → `r3` upgrade mechanics. Phase 4
-remains **BLOCKED**: exact product-generated `direct_on_failure=false` client
-traffic cannot be tested because the Phase 4 product config has `inbounds: []`
-and no interception policy/listener; `apk-tools 3.0.5` ignores `pre-deinstall`
-exit 1 in the purge path, so C-11 unsafe removal fails on target (Major
-platform blocker); C-14 3600 s stable reset, current-build UI during Observatory
-faults, and several W-03 criteria remain NOT TESTED/PARTIAL. Phase 4 is not
-accepted and not merged into `main`.
+checks are recorded in `analysis/141`. Task 165 (19.12.2026) recorded the D-06 Option 1 boundary (full staged
+apply/trial/commit/rollback and Transaction Manager belong to Phase 6).
+Task 165-F1 (20.12.2026) added the target closure evidence in
+`analysis/167`: exact product-generated `direct_on_failure=false` traffic with
+only one approved loopback SOCKS inbound (healthy VPN, all-down blackhole, no
+WAN leak, recovery); C-14 full 19,862 s stable reset and respawn; current-build
+LuCI Observatory fault states (8 scenarios, 0 console errors); W-03 remaining
+criteria individually PASS with measurements and no invented threshold; and
+upgrade/sysupgrade scope reconciliation without any upgrade/sysupgrade/reboot
+operation. Phase 4 remains **BLOCKED** only by the open Major platform blocker
+C-11: installed `apk-tools 3.0.5` ignores `pre-deinstall` exit 1 in the purge
+path, so the original unsafe-removal requirement fails on target; Options A/B/C
+and a recommendation (Option C revised wording + Option B residual-risk
+acceptance) are recorded in `analysis/167` §5 and require an explicit owner
+decision. No apk-tools change was made. T-08/T-14 remain PARTIAL for C-11 only;
+full sysupgrade/reboot and previous-release upgrade are Phase 8/9 scope.
+Phase 4 is not accepted and not merged into `main` (`analysis/167`,
+`analysis/168`).
 **Target:** Xiaomi AX3000T, OpenWrt 25.12.6, `mediatek/filogic`, `aarch64_cortex-a53`, APK package ecosystem.
 **Product scope:** U9 v1. This roadmap sequences implementation; it does not amend approved requirements or authorize router-side changes.
 
@@ -656,7 +660,9 @@ Work:
 
 **Exit gate — first complete engine slice:** Import subscription → choose server/strategy/profile → generate config → validate with real Xray → start Xray → observe real process/outbound state. Use a loopback-only test path to verify a real connection before system-wide routing exists.
 
-**Status change, 2026-12-19 (Task 165 — Phase 4 final closure attempt):** D-06 Option 1 boundary recorded in `analysis/10`, `11`, `12`, `14`. Target-verified: Observatory stale >312 s, API error while alive, RPC deadline exceeded while alive, unreadable settings, cold-start/all-dead and recovery; current-build LuCI workflow (18 steps, 0 failures); C-13 vpnmand crash with orphan lock/procd respawn refusal/recovery; C-14 scenario 153 respawn exhaustion/recovery; clean production APK reinstall/ordinary removal/startup-failure refusal/recovery/`sysupgrade -l/-b` retention/`r1` probe → `r3` upgrade mechanics. Remaining blockers: exact product-generated `direct_on_failure=false` client traffic cannot be tested (`inbounds: []`, no interception policy/listener in Phase 4); C-11 unsafe removal FAIL because `apk-tools 3.0.5` ignores `pre-deinstall` failure in purge path; C-14 scenario 154 3600 s stable reset NOT TESTED; current-build UI during Observatory faults not browser-checked; W-03 remains PARTIAL (no numeric threshold invented); full sysupgrade restore/reboot and upgrade from a previous product release NOT TESTED. Router restored to baseline. Phase 4 remains **BLOCKED**, not accepted, `main` unchanged (`analysis/165-task165-completion-report.md`, `analysis/166-task165-independent-audit-report.md`).
+**Status change, 2026-12-19 (Task 165 — Phase 4 final closure attempt):** D-06 Option 1 boundary recorded in `analysis/10`, `11`, `12`, `14`. Target-verified: Observatory stale >312 s, API error while alive, RPC deadline exceeded while alive, unreadable settings, cold-start/all-dead and recovery; current-build LuCI workflow (18 steps, 0 failures); C-13 vpnmand crash with orphan lock/procd respawn refusal/recovery; C-14 scenario 153 respawn exhaustion/recovery; clean production APK reinstall/ordinary removal/startup-failure refusal/recovery/`sysupgrade -l/-b` retention/`r1` probe → `r3` upgrade mechanics. Remaining blockers at Task 165: exact product-generated `direct_on_failure=false` client traffic cannot be tested (`inbounds: []`, no interception policy/listener in Phase 4); C-11 unsafe removal FAIL because `apk-tools 3.0.5` ignores `pre-deinstall` failure in purge path; C-14 scenario 154 3600 s stable reset NOT TESTED; current-build UI during Observatory faults not browser-checked; W-03 remains PARTIAL (no numeric threshold invented); full sysupgrade restore/reboot and upgrade from a previous product release NOT TESTED. Router restored to baseline. Phase 4 remains **BLOCKED**, not accepted, `main` unchanged (`analysis/165-task165-completion-report.md`, `analysis/166-task165-independent-audit-report.md`).
+
+**Status change, 2026-12-20 (Task 165-F1 — closure evidence and C-11 owner decision):** fail-closed exact product config (`cbdc29ae...`) tested with only one loopback SOCKS inbound (`127.0.0.1:10810`): healthy VPN egress vs direct, all-servers-down blackhole with no WAN leak, recovery; T-03/C-05/T-05 PASS. C-14 full 19,862 s stable reset with respawn after 5 s PASS. Current-build LuCI Observatory fault states (8 scenarios, zero console/page/RPC errors) and current recovery PASS; C-04/T-07 PASS. W-03 criteria 1–9 individually PASS with target empty/nonmatching selector, sequential, large-list concurrency/cycle, open-connection and resource measurements; numeric resource threshold remains an unapproved owner question (OUT OF PHASE, not invented). Upgrade/sysupgrade scope reconciled: no upgrade/sysupgrade/restore/reboot performed; those tests are OUT OF PHASE for Phase 4 and remain Phase 8/9 obligations; T-08/T-14 PARTIAL only for C-11. C-11 source investigation complete: `apk-tools 3.0.5` `src/database.c:3222–3230` ignores `pre-deinstall` exit in purge; OpenWrt `prerm` docs promise abort, exact implementation does not; Options A/B/C evaluated, recommendation Option C revised wording + Option B residual-risk acceptance; **owner decision required**, no apk-tools modification. Router restored to baseline; `main` unchanged. Phase 4 remains **BLOCKED** on C-11 and acceptance criterion 11/12; not accepted (`analysis/167-task165-f1-completion-report.md`, `analysis/168-task165-f1-independent-audit-report.md`).
 
 ### Phase 5 — Device Manager
 
@@ -735,6 +741,17 @@ Work:
 **Evidence:** `verified in test environment` on the host only — isolated-root install/remove lifecycle 212 checks passed, harness 28 passed with 1 blocked, complete ten-entry ARM64 Test Build reproducible; `vpnmand` measured from source `b9b75c3` (tooling head `3b16e83`, merge `56f385c`) is 3 473 568 B with SHA-256 `eb5db8932c69cdeed37bc151d4f24389eb4d8b204ad72387f68026dde1cfb3c6`, and the pinned Task 78 Xray is recorded in `analysis/82` §13 (B-7 evidence exists; the tested commit is still to be frozen). At that point no router action and no E-05 had been performed, and the product still had no call of `ProcessManager.Start()` (B-2). **Not** `Target-verified` then; E-05 was executed later in Task 103. Report: `analysis/82-task72-testbuild-adaptation-report.md`.
 **Exit gate:** Reproducible APK; resolver and dependency checks pass; install/upgrade/remove/sysupgrade tests pass on the target; no missing payload files or orphaned system state.
 
+**Scope reconciliation (2026-12-20, Task 165-F1):** previous-release package
+upgrade, full sysupgrade preservation/restore, backup/restore and reboot
+recovery remain obligations of Phase 8 (with full boot/reboot/sysupgrade
+acceptance in Phase 9). They are OUT OF PHASE for Phase 4 and were not performed
+in Task 165-F1 (no upgrade, sysupgrade, restore or reboot). Existing Task 165
+`sysupgrade -l/-b` retention query and synthetic `r1` probe upgrade mechanics
+remain recorded; full restore/reboot and previous-product-release upgrade are
+NOT TESTED. This removes no requirement: the Phase 8/9 exit gates still require
+them. Phase 4 matrix rows T-08/T-14 remain PARTIAL only for C-11; see
+`analysis/167` §9.
+
 ### Phase 9 — Release candidate and target acceptance
 
 **Purpose:** Demonstrate that the complete product is safe and usable on the actual router.
@@ -782,3 +799,5 @@ The roadmap does not authorize implementation, package installation, or router-s
 **Status change, 2026-12-18 (Task 164 — Phase 4 audit reconciliation):** Reconciled the Phase 4 evidence baseline after Tasks 148–163. Updated `analysis/141` to reflect the Task 160 product `direct_on_failure=false` verification, Task 157 target evidence for C-06/C-07, and the remaining PARTIAL/BLOCKED statuses. `config.apply`/`config.discard` remain unsupported and are classified as a Phase 4/Phase 6 boundary question requiring an owner decision; no owner decision was invented. Remaining mandatory gaps include Observatory fault branches, actual fail-closed traffic through the exact product-generated `direct_on_failure=false` configuration (dynamic server loss/recovery is already verified in Task 157), production APK lifecycle, LuCI current-build browser validation, process lifecycle C-13/C-14, and W-03 measurements. `config.apply`/`config.discard` are an owner decision required — API contract / phase ownership mismatch; Stop/Start is not an approved substitute for D-06. Phase 4 remains **BLOCKED**, not accepted, not merged into `main` (`analysis/164-phase4-audit-reconciliation-report.md`).
 
 **Status change, 2026-12-19 (Task 165 — Phase 4 final closure attempt):** owner Option 1 D-06 boundary is now recorded in the normative API/architecture/decision documents: full staged apply/trial/commit/rollback and the Transaction Manager belong to Phase 6; Phase 4 keeps `config.apply`/`config.discard` as `VM_ERR_UNSUPPORTED`; Stop/Start is not a substitute. Target-verified: Observatory fault branches (stale >312 s, API error alive, deadline exceeded alive, unreadable settings, recovery); current-build LuCI workflow; C-13 vpnmand crash → orphan Xray holding lock → procd respawn refusal (`DEGRADED`, no duplicate) → explicit recovery; C-14 scenario 153 respawn exhaustion/recovery; production APK clean reinstall, ordinary removal, startup-failure refusal/recovery, `sysupgrade -l/-b` retention and `0.2.0-r1` test-probe → `0.2.0-r3` upgrade mechanics. Open technical blockers: (1) exact product-generated `direct_on_failure=false` client traffic is not testable because Phase 4 config has `inbounds: []`, loopback API only and no interception policy/listener; (2) C-11 unsafe removal FAIL — OpenWrt 25.12.6 `apk-tools 3.0.5` ignores `pre-deinstall` exit 1 in the purge path (`src/database.c` lines 3222–3230), removes package files and returns 0; (3) C-14 3600 s stable reset NOT TESTED; (4) current-build UI during Observatory faults not browser-checked; (5) W-03 PARTIAL with remaining target criteria and no approved numeric threshold; (6) full sysupgrade restore/reboot and previous-product-release upgrade NOT TESTED. Phase 4 recommendation: **BLOCKED**. Router restored to baseline, `main` unchanged (`analysis/165-task165-completion-report.md`, `analysis/166-task165-independent-audit-report.md`).
+
+**Status change, 2026-12-20 (Task 165-F1 — closure evidence and C-11 owner decision):** fail-closed exact product config, C-14 full 19,862 s reset, current-build LuCI fault states and W-03 remaining criteria are target-verified; upgrade/sysupgrade scope reconciled with Phase 8/9 ownership and no prohibited operations performed. C-11 remains **FAIL on target** because `apk-tools 3.0.5` ignores `pre-deinstall` exit in purge; Options A/B/C and recommendation Option C revised wording + Option B residual-risk acceptance require the owner's explicit decision. Router restored; `main` unchanged; Phase 4 remains **BLOCKED** on acceptance criterion 11/12 (`analysis/167-task165-f1-completion-report.md`, `analysis/168-task165-f1-independent-audit-report.md`).

@@ -5,7 +5,7 @@ Detailed specifications are not duplicated here; follow the links.
 
 | Parameter | Value |
 |---|---|
-| Date of this revision | 2026-12-18 (Task 157 operational reliability verification on `work`; Phase 4 remains BLOCKED) |
+| Date of this revision | 2026-12-20 (Task 165-F1 closure checks on `work`; Phase 4 remains BLOCKED on C-11 owner decision) |
 | Permanent branch | `main` |
 | Task 104 starting baseline | `bd3e234fab3ff1f13c769715701a758dac280164` (Task 103/E-05 merge; `main` before the Phase 3 merge) |
 | Current `main` | Phase 3 merge `--no-ff` `c57e1d524a23e6af20a46ab0da4a0a238f2afc3c`, then the post-merge metadata commit `b0af12e06539d38d0e60086fd912902e1cb1464b` and a one-line follow-up that records this SHA |
@@ -442,6 +442,8 @@ normative force.
 | 156 | Phase 4 closure report | `current` | Task 154 closure audit: full mandatory criteria classification (PASS/PARTIAL/BLOCKED/NOT TESTED/NOT APPLICABLE) and final Phase 4 recommendation **BLOCKED** |
 | 165 | Task completion report | `current` | Task 165 Phase 4 final closure attempt: D-06 Phase 6 boundary, target Observatory faults, current-build LuCI, package/process lifecycle, W-03 measurements, host checks, restoration and final **BLOCKED** recommendation |
 | 166 | Audit report | `current` | Task 165 independent audit of documentation, target evidence, lifecycle/security findings, traceability and Phase 4 exit criteria; **BLOCKED** recommendation |
+| 167 | Task completion report | `current` | Task 165-F1 closure verification: exact-config fail-closed traffic, C-11 decision table/recommendation, C-14 full 19,862 s reset, current-build LuCI fault states, W-03 individual results, upgrade/sysupgrade scope reconciliation, restoration and **BLOCKED** (C-11 owner decision) |
+| 168 | Audit report | `current` | Task 165-F1 independent audit of evidence, C-11 source conclusions, C-14, LuCI, W-03, scope classification, restoration and Phase 4 exit criteria; **BLOCKED** on open C-11 Major |
 
 ## 4. Where the constraints are defined
 
