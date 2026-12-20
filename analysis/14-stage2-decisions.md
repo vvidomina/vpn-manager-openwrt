@@ -78,6 +78,17 @@ D-06 remains approved. Its full staged apply/trial/commit/rollback functionality
 - Stop/Start (`vpnmanager.disable`/`vpnmanager.enable`) is the Phase 4 lifecycle for applying saved settings; it is **not** an approved substitute for `config.apply`/`config.discard` or D-06 semantics.
 - The existing Phase 6 Transaction Manager scope is preserved (prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, rollback, journal/last-good recovery).
 
+### 1.6 Task 165-F1 acceptance and C-11 `apk-tools` platform decision (owner, 2026-12-20; Task 167)
+
+- **Task 165-F1 is accepted** by the owner. Reference: commit `93c512e045f4ef48b4cebb7475bf4f5b593e774a` on `work`, completion report `analysis/167-task165-f1-completion-report.md`, independent audit `analysis/168-task165-f1-independent-audit-report.md`. Original test results and limitations are preserved unchanged.
+- C-11's original target test result remains historically **FAIL**. The original target expectation (unsafe package removal refuses with exit 1 and leaves files/data) was not met on OpenWrt 25.12.6 with `apk-tools 3.0.5`; this historical result is not rewritten as PASS.
+- The failure of `pre-deinstall` cancellation on the target OpenWrt `apk-tools` implementation is classified as an **external `apk-tools` platform issue, not a VPN Manager implementation defect**, and is accepted as an external platform limitation for the current development stage. This is not a claim that the original C-11 requirement passed.
+- Do not implement a custom package manager, package-removal workaround, or changes to `apk-tools` as part of VPN Manager. No `apk-tools` patch, rebuild, installation or upgrade is authorized.
+- Until release, use the available **test-install and test-uninstall workflows** (`tools/test-install.sh`, `tools/test-remove.sh` and the existing lifecycle tests) for package lifecycle verification.
+- Reassess the target package-manager behavior **before release**; do not assume that the issue has been fixed. Do not claim that Alpine Linux or a later `apk-tools` release has fixed it without exact-version source or reproducible test evidence.
+- Residual risk is retained and not silently removed: if an operator runs `apk del` in an unsafe state despite the `pre-deinstall` refusal, package files can be removed, `apk del` can return 0, and a live process can remain until stopped manually. User data and logs remain preserved, and the hook does not kill by PID file or delete lock/PID state.
+- Do not perform firmware upgrades, sysupgrade, package-manager upgrades, router reboots or destructive package-removal experiments for this decision.
+
 ---
 
 ## 2. Contradictions and unresolved points
