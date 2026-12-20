@@ -309,7 +309,7 @@ Events: `profile.saved`, `profile.compiled`, `profile.pending`, `profile.invalid
 3. Restricted forbids profile assignment but does not block subscription switching (D-13).
 4. Compilation is deterministic: same profile → same ruleset.
 
-**Implementation note (Phase 4, `work` branch, not merged).** The stub is
+**Implementation note (Phase 4; accepted by the owner on 20.12.2026 and merged into `main` by Task 169, `analysis/173`).** The stub is
 replaced by a real manager with `profiles.json` and `assignments.json`,
 revision checks, deterministic compilation and the protected Restricted
 profile. Server-to-profile assignments are reconciled when a subscription

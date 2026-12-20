@@ -56,7 +56,7 @@ delivery, not a built artifact.
   Host tests and AX3000T target API tests pass; the four LuCI views and the
   pasted-JSON import/update/remove flow are browser-tested (Task 138).
 
-### Implemented on the host in the Phase 4 `work` branch, not merged
+### Phase 4 — accepted by the owner and merged (2026-12-20, Task 169)
 
 - The profile model, persistence and assignments, server/profile assignment
   reconciliation, profile API and LuCI pages, including the server/profile
@@ -77,9 +77,17 @@ SHA-256, and the Observatory answers from a real process
 (`analysis/105`). The corrective task also verifies the complete
 `Engine.Enable` path with real storage, a real child process and a real
 loopback transfer, and confirms that the balancer contains only servers of the
-active profile (`analysis/106`). These items are not merged into `main` and are not
-target-verified. The LuCI pages are browser-tested against the Test Build;
-real-provider traffic tests remain separate.
+active profile (`analysis/106`). Phase 4 is accepted by the owner and merged into
+`main`; target evidence is recorded in `analysis/141` and `analysis/171`.
+C-01, C-02, C-07, C-08, C-09 (with limitations) and C-10 are PASS within their
+recorded scopes; C-11 remains a historical target FAIL (not a VPN Manager
+implementation defect; not relabelled PASS); T-08 and T-14 remain PARTIAL.
+Acceptance is with the accepted external `apk-tools 3.0.5` limitation
+(`analysis/14` §1.7, `analysis/173`). Residual risk: a failed `pre-deinstall`
+hook may not prevent package removal and a live process may remain. Before
+release, verify the exact target package-manager version and upstream fix
+status and repeat the relevant lifecycle test; acceptance does not claim the
+defect is fixed.
 
 ### Planned, not implemented or not verified
 
@@ -95,11 +103,12 @@ real-provider traffic tests remain separate.
   gate is met; reboot and autostart were not exercised and remain a separate
   release blocker.
 
-Xray configuration generation and `xray run -test` validation are not
-implemented. The final APK has not been built, so packaging and installation
-readiness remain incomplete. The product is not yet ready to install on a router
-as a finished package. Reboot and autostart remain untested and are a separate
-blocker. See the internal overview for the exact status and open blockers.
+Phase 4 is accepted and merged, but the product is not release-verified.
+System-wide traffic capture and network policy, the Phase 6 Transaction Manager,
+later phases and the Release Candidate gate remain incomplete. Reboot, autostart
+and full sysupgrade/restore remain separate release obligations. Phase 5 and
+later phases are not accepted. See the internal overview and `analysis/141` for
+the exact status and open limitations.
 
 ## Documentation
 

@@ -1172,7 +1172,7 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 
 ---
 
-## Phase 4 host evidence (2026-12-10, `work` branch, not merged)
+## Phase 4 host evidence (2026-12-10, `work` branch; historical host evidence — Phase 4 was accepted by the owner on 20.12.2026 and merged by Task 169)
 
 This section records executed evidence. It does not mark any scenario above as
 passed on a target device.

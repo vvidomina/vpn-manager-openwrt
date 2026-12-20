@@ -89,6 +89,14 @@ D-06 remains approved. Its full staged apply/trial/commit/rollback functionality
 - Residual risk is retained and not silently removed: if an operator runs `apk del` in an unsafe state despite the `pre-deinstall` refusal, package files can be removed, `apk del` can return 0, and a live process can remain until stopped manually. User data and logs remain preserved, and the hook does not kill by PID file or delete lock/PID state.
 - Do not perform firmware upgrades, sysupgrade, package-manager upgrades, router reboots or destructive package-removal experiments for this decision.
 
+### 1.7 Phase 4 acceptance (owner, 2026-12-20; Task 169)
+
+- **Phase 4 is ACCEPTED BY THE OWNER** on 2026-12-20. Acceptance covers the Phase 4 work merged from `work` into `main` by Task 169 (completion report `analysis/173-task169-completion-report.md`, independent audit `analysis/174-task169-independent-audit-report.md`). It does not accept Phase 5 or any later phase.
+- Acceptance is given **with the explicitly accepted external `apk-tools 3.0.5` limitation** recorded in §1.6. C-11's historical target result remains **FAIL** and is not relabelled PASS; it is not a VPN Manager implementation defect. T-08 and T-14 remain **PARTIAL** under their normative criteria; acceptance does not silently weaken those criteria or turn them PASS. Historical reports keep their time-of-writing results and recommendations.
+- **Residual risk retained:** a failed `pre-deinstall` hook may not prevent package removal on target `apk-tools 3.0.5`, and a live process may remain after package files are removed (user data and logs are preserved; the hook never kills by PID file or deletes lock/PID state).
+- **Before release:** verify the exact target package-manager version and the upstream fix status, and repeat the relevant package lifecycle test. Do not assume a fix or claim that the external defect is fixed. Acceptance does not claim the external defect has been fixed.
+- D-06 and the Phase 6 boundary in §1.5 are unchanged; the W-03 numeric resource threshold and other OUT OF PHASE items are not changed by this acceptance.
+
 ---
 
 ## 2. Contradictions and unresolved points
