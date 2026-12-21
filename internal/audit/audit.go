@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -140,10 +141,62 @@ var validAuditSources = map[string]bool{
 	"api":       true,
 }
 
+// checkDuplicateTopLevelKeys rejects ambiguous JSON objects that contain the
+// same top-level key more than once. Only the top-level audit object is
+// checked; nested structures are not part of the audit record contract.
+func checkDuplicateTopLevelKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+		if seen[key] {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has duplicate JSON key")
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	endDelim, ok := endTok.(json.Delim)
+	if !ok || endDelim != '}' {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err == nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	} else if err != io.EOF {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	return nil
+}
+
 // parseAuditRecord validates the JSON object structure and types of one audit
 // record, then decodes it into Entry. Required fields are mandatory; tx_id is
 // optional. Record contents are never included in errors.
 func parseAuditRecord(raw []byte) (Entry, error) {
+	if err := checkDuplicateTopLevelKeys(raw); err != nil {
+		return Entry{}, err
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil {
 		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
@@ -175,7 +228,10 @@ func parseAuditRecord(raw []byte) (Entry, error) {
 	if err := json.Unmarshal(fields["undoable"], &undoable); err != nil {
 		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid boolean field")
 	}
-	if txRaw, ok := fields["tx_id"]; ok && !isJSONNull(txRaw) {
+	if txRaw, ok := fields["tx_id"]; ok {
+		if isJSONNull(txRaw) {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a null optional field")
+		}
 		var txID string
 		if err := json.Unmarshal(txRaw, &txID); err != nil {
 			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid optional field")

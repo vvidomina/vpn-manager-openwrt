@@ -472,6 +472,7 @@ normative force.
 | 181 | Phase 5 owner-acceptance and merge record | `current` | Canonical Phase 5 owner-acceptance record in `analysis/14` §1.9: accepted fixes `587e274`/`5a92ce4`, quoting corrections in `analysis/179`, target report `analysis/180`; retained residual risks (dedicated-record mutation/audit, router-side v1 migration, real non-root accounts/live empty database, host-only fault injection, optional `bridge_fdb`); final candidate checks, `--no-ff` merge of `work` into `main`, verified refs and preserved `work`; no separate report file |
 | 182 | Audit log full-integrity validation | `current` | Fixed `Append()` to validate every non-empty record in `audit.jsonl` before append or rotation; added regression tests for corruption, invalid fields, duplicate/decreasing sequences, empty and rotation-boundary cases; updated `analysis/13` §8.2; host checks passed |
 | 183 | Validate required audit JSON fields | `current` | Closed Task 182 Minor finding by validating required JSON keys and types, including `old`, `new` and `undoable`; added focused regression tests; updated `analysis/13` §8.2 |
+| 184 | Reject ambiguous audit JSON records | `current` | Added top-level duplicate JSON key rejection and enforced `tx_id` string-only/null-rejected contract; added regression tests; updated `analysis/13` §8.2 |
 
 ## 4. Where the constraints are defined
 

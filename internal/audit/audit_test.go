@@ -583,3 +583,120 @@ func TestRequiredAuditJSONFieldsLeaveRotatedFileUnchanged(t *testing.T) {
 		t.Fatal("rotated audit changed")
 	}
 }
+
+func TestDuplicateTopLevelJSONKeyRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{
+			name: "invalid value first",
+			line: `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":1,"old":"a","new":"b","result":"ok","undoable":false}` + "\n",
+		},
+		{
+			name: "invalid value second",
+			line: `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","old":1,"new":"b","result":"ok","undoable":false}` + "\n",
+		},
+		{
+			name: "identical values",
+			line: `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","old":"a","new":"b","result":"ok","undoable":false}` + "\n",
+		},
+		{
+			name: "duplicate seq",
+			line: `{"seq":1,"seq":2,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(tc.line)
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("duplicate key accepted: %v", err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestDuplicateOptionalTxIDKeyRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	line := `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false,"tx_id":"a","tx_id":"b"}` + "\n"
+	before := []byte(line)
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("duplicate tx_id accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestDuplicateKeysLeaveRotatedFileUnchanged(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	rotated := []byte("rotated-original\n")
+	if err := st.WriteAtomic(RotatedFile, rotated, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	line := `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","old":"a","new":"b","result":"ok","undoable":false}` + "\n"
+	before := []byte(line)
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("duplicate key accepted: %v", err)
+	}
+	gotActive, _ := st.Read(FileName)
+	if string(gotActive) != string(before) {
+		t.Fatal("active audit changed")
+	}
+	gotRotated, _ := st.Read(RotatedFile)
+	if string(gotRotated) != string(rotated) {
+		t.Fatal("rotated audit changed")
+	}
+}
+
+func TestTxIDNullAndNonStringRejected(t *testing.T) {
+	cases := []struct {
+		name  string
+		value any
+	}{
+		{"null", nil},
+		{"number", 1},
+		{"boolean", true},
+		{"array", []any{"a"}},
+		{"object", map[string]any{"a": "b"}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(auditLineMap(1, func(m map[string]any) { m["tx_id"] = tc.value }))
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("invalid tx_id accepted: %v", err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
