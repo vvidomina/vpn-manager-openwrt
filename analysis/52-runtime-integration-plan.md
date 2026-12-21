@@ -39,7 +39,7 @@ Define a verifiable path from the accepted Go skeleton (stage 1, tasks No. 52–
 
 - Implementation of transport, ACL enforcement, singleton, launcher, Xray configuration generator.
 - Installation of Xray, APK/IPK build, any router changes.
-- Return of excluded U8/beta v1 functions: DNS Manager, Blocklists, Quick Block, custom failover/failback, IPv6 Guard, individual DNS attribution, user event feed, resource monitoring.
+- Return of excluded U8/beta v1 functions: Blocklists, Quick Block, custom failover/failback, IPv6 Guard, individual DNS attribution, user event feed, resource monitoring. (DNS Manager is no longer in this list: it is approved for v1 as Phase 7, owner decision `analysis/14` §1.11.)
 - Opening a TCP/UDP application port, HTTP API, own REST, arbitrary shell bridge, new user Unix socket as IPC.
 
 ### 1.4. Constraints in effect while reading this document
@@ -70,7 +70,7 @@ Any `[П]` item is **not** an agreed decision. A `[Т]` item does not allow a gu
 | State after task No. 55 | beta v1 and old VPN components removed; `xray-core` absent; `/etc/config` without `xray`, `forkop`, `bridger`, `v2raya`, `zapret.tmp`; crontab empty; `/root` empty; `/overlay` ≈ 55 724 kB free |
 | Preserved intentionally | `network.wan.type='bridge'`, three DNS entries (`/mask.icloud.com/`, `/mask-h2.icloud.com/`, `/use-application-dns.net/`), `inet fw4`, standard rules |
 | U9 / Xray / IPK | **not installed** |
-| U9 runtime checks | **not performed**: ubus object, procd cycle, `flock`, gRPC, nft, DNS |
+| U9 runtime checks | **not performed**: ubus object, procd cycle, `flock`, gRPC, nft, DNS (standard router DNS remains current; DNS Manager is Phase 7) |
 
 Consequences: (1) all technical claims in this plan about device behaviour are `[Т]`; (2) the Xray version for future installation is not inherited from beta v1 (`26.10.21-r1` was removed and is not the approved U9 version); (3) any work on the device requires a separate window and permission (No. 23, No. 45).
 
@@ -206,7 +206,7 @@ Mandatory properties:
 
 1. `vpnmanager.status` belongs only to the object `vpnmanager`.
 2. `vpnmanager.operation.status` and `vpnmanager.operation.cancel` belong to the **separate** object `vpnmanager.operation`.
-3. The following are not registered: `vpnmanager.version`, `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6`; stubs are not created. A missing ubus object → system `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is only an application error of an **existing** method that does not support the requested capability in v1 (for example, an unsupported Xray version in `servers.set_strategy`); it does not replace system errors for missing object or method.
+3. The following are not registered in the current build: `vpnmanager.version`, `vpnmanager.blocklists`, `vpnmanager.ipv6`; stubs are not created. `vpnmanager.dns` is not registered yet but is planned for Phase 7 (DNS Manager) and must not be treated as permanently absent. A missing ubus object → system `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is only an application error of an **existing** method that does not support the requested capability in v1 (for example, an unsupported Xray version in `servers.set_strategy`); it does not replace system errors for missing object or method.
 
 ### 5.2. ACL groups
 
@@ -216,7 +216,7 @@ Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (V
 2. `backup.create|restore` and `devices.delete` — `admin` only; `devices.rename` and `devices.set_mode` — `control` only; `devices.list` — read/control/admin. The old `devices.forget`/`devices.merge` methods, `default` mode and Temporary DIRECT methods are superseded/removed and absent. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
 3. `vpnmanager.operation.status` — in all groups; `cancel` — `control` only.
 4. Each group declares an object once; there are no duplicate keys.
-5. `dns`, `blocklists`, `ipv6` are absent from ACL.
+5. `blocklists` and `ipv6` are absent from ACL. `dns` is not yet in ACL but is planned for Phase 7 (DNS Manager) and must not be treated as permanently absent.
 6. The UI receives no `uci` write rights.
 7. The daemon re-checks the right and does not rely on rpcd ACL.
 8. The group file is `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json`; directory `/usr/share/acl.d/` (ACL of `ubusd` itself) is not used for project rights. In the repository the file lies in `luci/acl.d/luci-app-vpnmanager.json` and on installation goes into `/usr/share/rpcd/acl.d/`.
@@ -332,7 +332,7 @@ Conditions: target OpenWrt 25.12.6 on AX3000T, a test object with `read`/`contro
 
 | No. | Step | Expected result | What it confirms |
 |---|---|---|---|
-| 1 | `ubus -v list vpnmanager` and `vpnmanager.operation` | objects and methods match §5.1; `version`, `dns`, `blocklists`, `ipv6` absent | No. 12 §6 registry |
+| 1 | `ubus -v list vpnmanager` and `vpnmanager.operation` | objects and methods match §5.1; `version`, `blocklists`, `ipv6` absent; `dns` absent in current build but planned for Phase 7 | No. 12 §6 registry |
 | 2 | `ubus call vpnmanager status` as root **without SID** | rejection `VM_ERR_FORBIDDEN`; log `missing_sid`, `source=local`; `actor=root` is not accepted | SID is mandatory for local CLI |
 | 2a | The same call as root **with a valid read-SID** | `session.access` = true; call passes; `actor` is the username from `session.get` or `sid:<8>`, not UID | SID is the sole source of identity |
 | 3 | HTTP call from LuCI with a valid administrator session | success; `actor` = session user name | sid → `session.get` |
@@ -784,7 +784,29 @@ Only `v26.11.9` at commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` is the appr
 
 CLI syntax: official documentation describes `xray run [-c config.json] [-test] [-dump]`; the form `xray -test -config` historically worked as an implicit `run`, but **asserting** it for the target version is not allowed — `xray run -test -c <path>` is used `[Т]` until verified.
 
+### 10.7. DNS Manager runtime interaction (Phase 7, contract level)
+
+DNS Manager is approved for v1 as Phase 7 (owner decision `analysis/14` §1.11). The following contract-level interaction is defined; exact methods and fields remain open questions for Phase 7.
+
+| Runtime participant | Responsibility boundary |
+|---|---|
+| Policy Manager | Sole owner of nftables, fwmarks, `ip rule` and routing tables. DNS Manager must not directly modify these. If DNS interception requires firewall rules, DNS Manager uses the defined Policy Manager interface. |
+| DNS Manager | Owns DNS policy, DNS configuration and DNS runtime only. Does not become a competing network-policy owner. Does not assume write access to `/etc/config/dhcp` or general OpenWrt UCI configuration; integration with dnsmasq requires an approved mechanism. |
+| dnsmasq | Remains the system DNS baseline until Phase 7 specifies integration. No second owner for dnsmasq configuration. |
+| Xray | Owns Xray DNS only as already approved; DNS Manager does not silently convert Xray DNS into the v1 scheme. |
+
+Runtime interaction rules:
+
+- DNS query interception and routing-path selection are defined by the Phase 6 routing/DNS integration contract before Phase 6 implementation is finalized.
+- Local/DIRECT and Always DIRECT traffic uses the applicable DIRECT/local DNS path.
+- VPN-routed traffic uses DNS selected according to its routing policy.
+- Bootstrap resolves VPN server and DNS upstream hostnames without depending on the tunnel it helps establish.
+- DNS failure behavior is defined independently from traffic fallback; `PROXY_FALLBACK_DIRECT` is not silently inherited.
+- DNS cache behavior must not allow results obtained under one routing/DNS policy to leak into another.
+- No second daemon, timer, scheduler, health manager or dependency is added without a documented platform-capability gap.
+
 ---
+
 
 ## 11. Build and packaging
 

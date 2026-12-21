@@ -14,9 +14,11 @@ limitation; **meas** — only after measurements/a test window; **defer** — de
 
 **Change from U8:** project-owned Blocklists (AdBlock, Malware/Phishing, lists,
 whitelist, DNS filtering, statistics, Quick Block), P4/User BLOCK, P0 as a
-subsystem, System Protected List, DNS Manager, project-owned
+subsystem, System Protected List, project-owned
 failover/server_health/last_working_server and manual log clearing are **excluded
-completely**, not deferred. No "for the future" stubs for them exist.
+completely**, not deferred. DNS Manager is no longer excluded: it is approved for
+v1 as Phase 7 (owner decision `analysis/14` §1.11). No "for the future" stubs for
+excluded features exist.
 
 ---
 
@@ -24,7 +26,7 @@ completely**, not deferred. No "for the future" stubs for them exist.
 
 | Block | Content | Requirements |
 |---|---|---|
-| Daemon and ownership | one Go daemon, procd, single source of truth; Policy Manager (nft/fwmark/ip rule/route), Xray Manager, Storage, audit. **No DNS Manager and no general event log** | REQ-004, 007, 009 |
+| Daemon and ownership | one Go daemon, procd, single source of truth; Policy Manager (nft/fwmark/ip rule/route), Xray Manager, Storage, audit. DNS Manager is approved for Phase 7 and is not implemented yet; no general event log | REQ-004, 007, 009, REQ-188 |
 | API and security | ubus/rpcd without a network port, standard rpcd ACL, caller identity, idempotency, optimistic locking | REQ-006, 014, 103, 111 |
 | Configuration | JSON, atomic write, schema version and migrations, last-good, safe mode | REQ-100 |
 | States | D-14 (six attributes), `DISABLED_BY_USER`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT`, `MAINTENANCE`, `DEGRADED/*` (without server sub-reasons) | REQ-037–039 |
@@ -33,7 +35,7 @@ completely**, not deferred. No "for the future" stubs for them exist.
 | Server selection | standard Xray balancer: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; one strategy list in the UI; separate manual override of one server | REQ-130, REQ-131, REQ-133 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
 | `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
-| DNS | standard router DNS for all devices, including Always DIRECT; no DNS subsystem | REQ-140–142 |
+| DNS | Before Phase 7 acceptance: standard router DNS for all devices. After Phase 7 acceptance: DNS Manager applies the approved DNS policy (Local/DIRECT and Always DIRECT use the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy). DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
 | UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
 | Devices | MAC identity, offline records retained indefinitely, exactly `follow` / `always_direct`, rename, offline-only admin deletion; **no Temporary DIRECT in any form, groups, merge, device profile assignment, bulk operations, automatic cleanup or tombstone** | REQ-060, 061, 063, 064, 181–187 (062, 065, 066, 067, 068 superseded) |
 | Logs | daemon log and two Xray files, `logLevel`, 20/50/100 lines, standard `logrotate` (`daily` + `minsize`, fixed 1 MB threshold per file, O-2), one compressed copy, `copytruncate` without restart; threshold is not configurable | REQ-137, REQ-160–REQ-163 |
@@ -43,12 +45,13 @@ completely**, not deferred. No "for the future" stubs for them exist.
 | Reliability | Maintenance Mode, intent recovery, standard procd | REQ-101, 105 |
 | Backup | automatic before critical changes, manual, copy limit, unencrypted with a warning, integrity check | REQ-106, 107 |
 | Self-update | preflight, backup, post-install verification, rollback | REQ-108, 109 |
-| UI | tabs without separate sections for removed subsystems; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
+| UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
 | Routing | model 18: L1–L4, Always DIRECT, UDP, profiles, balancer; Dry Run | REQ-022, REQ-154 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without
-roles, without external integrations, without project-owned health/log/DNS
-managers and without promises that cannot be measured.
+roles, without external integrations, without project-owned health/log managers
+and without promises that cannot be measured. DNS Manager is approved for Phase 7
+and must not become a competing network-policy owner.
 
 ### 1.1 Protocol and transport capability matrix (Xray v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`)
 
@@ -131,7 +134,7 @@ cards remain in 23 as history only.
 |---|---|---|
 | **IPv6 Guard and global IPv6 detection** | specification §5 explicitly excludes it from v1; a prefix-emulation test is **forbidden** in v1 | a separate v2 requirements wave + its own test plan |
 | IPv6 VPN / TProxy / NAT66 | specification §5 | a separate requirements wave |
-| DNS architecture review (DoH, Xray native DNS vs `https-dns-proxy`, Google/Cloudflare/Quad9/Yandex, ISP DNS as fallback) | in v1 only standard router DNS | **non-blocking reminder before release**; a separate owner decision |
+| DNS Manager | v1 Phase 7 implementation (not deferred) | approved by owner decision `analysis/14` §1.11; standard router DNS remains current behavior until Phase 7 |
 | Event feed, Telegram/push, analytics | owner decision U9 | a separate decision + delivery channel |
 | RAM/CPU/conntrack monitoring, resource panel, automatic server limits, auto-disable | owner decision U9 | a separate decision |
 | Role-based access model | specification §14: not needed in v1 | role requirements |
@@ -158,10 +161,12 @@ configuration changes, not an event feed; it is not moved to `defer`.
    application feature. Only the requirement "router's own traffic does not go
    through the tunnel" remains.
 4. **System Protected List** and project-owned lists of system domains/IPs/mirrors.
-5. **DNS subsystem:** DNS Manager, Xray DNS as the v1 scheme, DoH/DoT
+5. **DNS subsystem (excluded parts):** Xray DNS as the v1 scheme, DoH/DoT
    interception and blocking, `https-dns-proxy`, project-owned DNS fallback,
-   project-owned cache and invalidation, DNS filtering, per-device DNS
-   attribution.
+   DNS filtering, per-device DNS attribution and DNS-level statistics, FakeIP.
+   DNS Manager itself is approved for v1 as Phase 7 and is not in this excluded
+   list; its scope restrictions are recorded in `analysis/14` §1.11 and
+   `ROADMAP.md` Phase 7.
 6. **Project-owned failover:** `server_priority`, ordered priority list,
    `server_health`, `last_working_server`, 2/3 failure thresholds, "3 × 5 minute"
    failback, per-device `proxy_fallback`.

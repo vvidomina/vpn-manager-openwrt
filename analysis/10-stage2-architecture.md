@@ -1,6 +1,6 @@
 # Document №10. Stage 2: Go daemon and subsystems architecture
 
-**U9 actualization (2026-11-26, rev. 2).** Active components: Core/Supervisor, Policy Manager, Xray Manager (Observatory, balancer, `fallbackTag`, manual override generation), Subscription Manager, Profile Manager, Device Manager, Transaction Manager, Storage, audit, API/ACL, LuCI. **DNS Manager, Failover Manager and Blocklists Manager are absent from the architecture**; their descriptions in §4 are historical. There is no general event journal, analytics or resource monitoring in v1. The application does not store server availability state: the source is Xray Observatory (§5). The §8.4 diagram concerns removed failover and is historical; current behavior is in №20 §3.
+**U9 actualization (2026-11-26, rev. 2), superseded in part by the owner decision recorded in `analysis/14` (DNS Manager approved for Phase 7).** Active components: Core/Supervisor, Policy Manager, Xray Manager (Observatory, balancer, `fallbackTag`, manual override generation), Subscription Manager, Profile Manager, Device Manager, Transaction Manager, Storage, audit, API/ACL, LuCI. **DNS Manager is approved for v1 as Phase 7** (after Phase 6 Routing & Policy Manager) and owns DNS policy, DNS configuration and DNS runtime only; it is not yet implemented. Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables. **Failover Manager and Blocklists Manager remain absent**; their descriptions in §4 are historical. There is no general event journal, analytics or resource monitoring in v1. The application does not store server availability state: the source is Xray Observatory (§5). The §8.4 diagram concerns removed failover and is historical; current behavior is in №20 §3.
 
 **D-06 Phase boundary (owner Option 1, Task 165, 2026-12-19).** The Transaction Manager and full D-06 staged apply/trial/commit/rollback are **Phase 6** components and are not implemented in Phase 4. Phase 4 does not provide a partial Transaction Manager; until Phase 6, `vpnmanager.config.apply` and `vpnmanager.config.discard` return `VM_ERR_UNSUPPORTED`. Stop/Start is not an approved substitute for D-06.
 
@@ -29,7 +29,7 @@ Decision statuses used in this document: **[У]** approved, **[П]** proposed, *
 | A4 | User intent is a separate entity | D-14 | `intent=disabled` is not an error |
 | A5 | Fail-safe by default: no traffic to a dead port | B-05; spec §13 | Order “port ready → rules → verification” |
 | A6 | No daemon network port | D-05 | Only ubus/rpcd; ACL + check inside daemon |
-| A7 | DNS is the standard OpenWrt mechanism; the application does not own DNS policy | B-03/B-04; spec §9; U9 (2026-11-26) | DNS Manager is not created: no own upstream, port 53 intercept, dnsmasq include-files or DNS states; DNS is outside `decide()` and outside Xray |
+| A7 | DNS policy is owned by the approved DNS Manager (Phase 7); platform-native OpenWrt mechanisms are preferred and no competing DNS owner is introduced | B-03/B-04; spec §9; U9 (2026-11-26) superseded for v1 scope by the new owner decision | DNS Manager is approved for Phase 7 and owns DNS policy, DNS configuration and DNS runtime only. Policy Manager remains sole owner of nftables/fwmark/`ip rule`/routing tables; DNS Manager must use the Policy Manager interface for any firewall rule it needs. No second dnsmasq owner, custom DNS daemon, DoH client, timer or dependency without a documented platform-capability gap. DNS remains outside `decide()` traffic decisions except through the approved routing/DNS integration contract |
 | A8 | Secrets do not leave the daemon | spec §17.1 | Masking in logs/API/diagnostics; files 0600 |
 | A9 | IPv4-only by external routing; IPv6 subsystem is not changed; IPv6 Guard and global IPv6 detection **are outside v1** | D-01 + decision №11 (spec §5) | No IPv6 chains, no IPv6 rules; bypass risk accepted (№21 R3-01) |
 | A10 | Idempotency and operation serialization | spec §17.3 | Operation queue, one mutex for network changes |
@@ -64,6 +64,7 @@ graph TD
         DEV[Device Manager]
         SUB[Subscription Manager]
         PROF[Profile Manager]
+        DNS[DNS Manager<br/>(Phase 7, planned)]
         ST[Storage / repositories]
         J[Audit + Diagnostics + Backup]
     end
@@ -74,6 +75,7 @@ graph TD
         XR[[xray process]]
         PROC[(/proc, netlink, ubus system)]
         FS[(/etc/vpnmanager, /tmp/vpnmanager)]
+        DNSINT[(approved system DNS<br/>integration mechanism<br/>(Phase 7))]
     end
 
     V1 & V2 & V3 & V4 & V5 & V6 --> ACL --> OBJ --> CORE
@@ -82,11 +84,16 @@ graph TD
     CORE --> DEV & SUB & PROF
     CORE --> ST & J
     POL --> NFT & RULE
+    CORE --> DNS
+    DNS -.-> POL
+    DNS --> DNSINT
     XM --> XR
     DEV --> PROC
     ST --> FS
     J --> FS
 ```
+
+**DNS Manager note.** DNS Manager is shown as planned Phase 7 architecture. Current pre-Phase 7 behavior uses standard OpenWrt DNS and does not include DNS Manager. DNS Manager does not directly modify Policy Manager-owned resources; it uses the Policy Manager contract for DNS-related network policy requirements. Policy Manager remains the sole writer of nftables, fwmarks, `ip rule` and routing tables.
 
 **Flows:**
 - UI → rpcd (ACL check) → ubus method → Core → operation queue → module → system adapter.
@@ -103,7 +110,7 @@ graph TD
 | Transaction Manager | staged apply, rollback, recovery | through modules | transaction journal, last-good |
 | Policy Manager | nft, fwmark, ip rule, route | **yes** | `inet vpnmanager`, table 1000, mark |
 | Xray Manager | config generation, process, validation, checks | **yes** | `/etc/vpnmanager/xray/config.json`, Xray process |
-| ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
+| DNS Manager | **approved Phase 7** — DNS policy, DNS configuration and DNS runtime; uses Policy Manager interface for firewall rules; does not own nftables/fwmark/`ip rule`/routing tables | **yes, through Policy Manager interface only** | DNS policy, DNS configuration, DNS runtime state |
 | ~~Blocklists Manager~~ | **superseded U9** — subsystem excluded | — | — |
 | ~~IPv6 Guard~~ | ~~global IPv6 detection, forward restriction~~ | — | **outside v1** (spec §5); component is not created |
 | Device Manager | read-only discovery and classification, MAC identity, persistent user label and permanent mode (`follow` / `always_direct`), device list/offline deletion | no (desired state only; Policy Manager enforces) | device model and desired device state |
@@ -137,7 +144,7 @@ Detailed contracts are in document №11; API is in №12; data is in №13.
 
 `DISABLED_BY_USER`, `STARTING`, `ACTIVE`, `DEGRADED`, `EMERGENCY_DIRECT`, `WAN_DOWN`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `APPLYING`, `ROLLING_BACK`, `STOPPING`, `MAINTENANCE`, `UNKNOWN`. The `SWITCHING` state was removed with own failover (U9): strategy change and manual override are a transaction `APPLYING`.
 
-`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application; DNS is standard and is outside states (№18 §6.1, №20 §3.1).
+`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7; until Phase 7, DNS is standard and is outside states (№18 §6.1, №20 §3.1, №14 §1.12).
 
 ### 5.2 Six signals (required minimum)
 
@@ -438,7 +445,7 @@ sequenceDiagram
 | Routing table 1000 | Policy Manager | Diagnostics | prev snapshot |
 | Xray process | Xray Manager | Supervisor, Diagnostics | stop/start, last-good config |
 | `/etc/vpnmanager/xray/config.json` | Xray Manager | Xray | temporary file, prev copy, atomic replacement |
-| `/etc/config/dhcp` (dnsmasq section) | **none** — DNS is standard (U9); former DNS Manager owner is abolished | dnsmasq, LuCI | not changed |
+| `/etc/config/dhcp` (dnsmasq section) | **OpenWrt system configuration owns this UCI file; VPN Manager components must not directly modify it.** DNS Manager owns VPN Manager DNS policy and its approved DNS runtime configuration only. Integration with dnsmasq requires an explicitly defined and approved mechanism without a second UCI writer or conflict with OpenWrt configuration ownership. Any proposal to modify `/etc/config/dhcp` requires a separate owner decision and architecture review. | dnsmasq, LuCI, DNS Manager | no direct UCI write; approved integration mechanism required |
 | ~~DNS policy include `/etc/vpnmanager/dnsmasq.d/*.conf`~~ | **not created** (U9) | — | — |
 | `/etc/config/network` | **none** (read-only) | Diagnostics | not changed |
 | `/etc/config/firewall` | **none** (read-only) | preflight, Diagnostics | not changed (D-08 — report only) |
@@ -473,8 +480,8 @@ No component may bypass Storage and write managed persistent files directly. The
 | nft error | `nft -c`/exit | do not apply | `DEGRADED/POLICY_NOT_APPLIED` | last-good | DIRECT with a warning is possible |
 | `ip rule`/route error | exit code | rollback the policy | `DEGRADED` | last-good | no dead port |
 | WAN/PPPoE down | netifd/ubus | do not hold the server responsible | `WAN_DOWN` | wait for WAN + verification | there is no internet over WAN |
-| DNS does not answer | external check (read-only) | do not intervene: DNS is outside Xray and outside the VPN states | the service state does not change; with unconfirmed traffic — `DEGRADED` | the standard OpenWrt DNS or a user action | sites do not open |
-| `dnsmasq` crashed | procd/ubus | outside the application's area: the application does not manage DNS | the VPN state does not change | standard OpenWrt | sites do not open |
+| DNS does not answer | external check (read-only) before Phase 7; DNS Manager diagnostics after Phase 7 | before Phase 7, do not intervene: DNS is standard OpenWrt DNS and outside VPN Manager DNS management; after Phase 7, DNS Manager handles it under the approved DNS contract | before Phase 7, the VPN service state does not change and DNS is outside VPN Manager states; after Phase 7, DNS state is owned by DNS Manager | before Phase 7, standard OpenWrt DNS or a user action; after Phase 7, DNS Manager recovery within its ownership boundary | sites do not open |
+| `dnsmasq` crashed | procd/ubus | before Phase 7, outside the application's area: the application does not manage DNS; after Phase 7, DNS Manager handles it under the approved DNS contract | the VPN state does not change | before Phase 7, standard OpenWrt; after Phase 7, DNS Manager recovery within its ownership boundary, using the Policy Manager interface for any network-policy change | sites do not open |
 | Daemon crash | procd | restart the daemon | `UNKNOWN` → recomputation | recovery from the transaction journal | the state may flicker |
 | Reboot during apply | phase journal | discard the unfinished transaction | `ROLLING_BACK` → `ACTIVE` or `DEGRADED/ENGINE_DOWN` | last-good | brief DIRECT |
 | No free space on Flash | statfs at prepare | reject the operation that needs Flash space; do not start cleanup | `DEGRADED/CONFIG_STALE` | refuse and report the available space and the reason; user data and backups are preserved; logs are RAM-backed (`/var/log` → `/tmp`), so deleting them does not free Flash; no automatic cleanup | none |
@@ -490,7 +497,7 @@ No component may bypass Storage and write managed persistent files directly. The
 ## 11. Concurrency and locking
 
 - One queue of change operations (enable/disable/apply/switch/restore); a parallel request receives `VM_ERR_BUSY` with `retry_after`.
-- One mutex for a network change (nft/rule/route/process). DNS is **not** part of this mutex: DNS is the standard OpenWrt mechanism and the application does not change it (U9, A7); the former DNS Manager and its include-files are abolished.
+- One mutex for a network change (nft/rule/route/process). DNS changes made by DNS Manager (Phase 7) are serialized through the same network-change ownership boundary where they touch Policy Manager-owned resources; DNS Manager must not write nftables/fwmark/`ip rule`/routing tables directly.
 - Monitoring and diagnostics — read-only, without the mutex.
 - Per-phase timeouts; on expiry — rollback rather than waiting indefinitely.
 - Forbidden: holding the lock during a network request to the server (preflight is moved outside the critical section, with a configuration revision check before commit).
@@ -542,7 +549,7 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Table number and fwmark | 1000 / `0x1000` proposed, availability to be checked | №14, preflight |
 | nft chain priority | `prerouting −150` only; `forward −5` is not applied (no Guard) | №14, W-02 |
 | Trial duration and rollback budget | requires testing (W-04) | №14 |
-| ~~DoH transport (own vs `https-dns-proxy`)~~ | **superseded U9**: there is no DNS subsystem; the DNS review is a non-blocking reminder (№22 §4) | — |
+| ~~DoH transport (own vs `https-dns-proxy`)~~ | **superseded U9, then superseded again 2026-12-21**: DNS Manager approved for v1 as Phase 7 (owner decision `analysis/14` §1.11); DoH/DoT handling remains an open question for Phase 7, not a reminder | `analysis/14` §1.11, ROADMAP Phase 7 |
 | Behavior under offload | requires testing (W-02) | №14 |
 | Exact entity limits | proposed, verify against RAM | №13 |
 | Priorities, Maintenance | **added** 2026-11-22 | №18, №20 |

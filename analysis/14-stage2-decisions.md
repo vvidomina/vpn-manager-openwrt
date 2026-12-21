@@ -136,6 +136,36 @@ These decisions are approved and are not reopened as ordinary design questions. 
 - Final verified refs: `main` and `origin/main` both `e0a531e96916c740c2964829159136636ee6ccb3`; `work` preserved at `2d50b1796058a65b655c113f108e7956d9f20896`, `origin/work` at `2d50b1796058a65b655c113f108e7956d9f20896`.
 - Historical reports for Tasks 182–184 and Task 185 retain their original conclusions and are not rewritten.
 
+### 1.11 DNS Manager included in v1 (owner decision, 2026-12-21; supersedes the former U9 DNS exclusion)
+
+**The previous U9 exclusion of DNS Manager from v1 is superseded.** DNS Manager is included in the v1 product scope and is scheduled for Phase 7, after Phase 6 Routing & Policy Manager and before Phase 8 product UX completion, Phase 9 packaging and Phase 10 Release Candidate acceptance. DNS Manager is an implementation phase, not a post-release reminder or a deferred v2 feature.
+
+**Phase 6 must define the routing/DNS integration contract before routing implementation is finalized. Phase 7 implements DNS Manager using the approved contract. Policy Manager remains the sole owner of nftables, fwmarks, ip rules and routing tables; DNS Manager must not become a competing network-policy owner.**
+
+**This decision does not restore Blocklists, AdBlock, Malware/Phishing filtering, DNS filtering, FakeIP or IPv6 functionality. It does not authorize implementation by itself; implementation remains subject to a separate approved task and its acceptance criteria.**
+
+Consequences recorded in the normative documents:
+- `AGENTS.md`, `README.md`, `ROADMAP.md`, `analysis/00-README.md`, `analysis/10`, `analysis/11`, `analysis/12`, `analysis/13`, `analysis/17`, `analysis/18`, `analysis/20`, `analysis/21`, `analysis/22`, `analysis/23`, `analysis/52` are reconciled to this decision.
+- The former U9 DNS exclusion (standard OpenWrt DNS for all v1 traffic; DNS Manager absent from architecture/API/model/scope) is explicitly superseded; historical documents retain their original evidence and meaning.
+- Retired requirement IDs REQ-040…REQ-049 are not reused; new DNS requirements receive new IDs after the latest active ID.
+- The former reminder-only decision to revisit DNS architecture before release is superseded by this implementation-phase decision.
+
+### 1.12 D-187-01 — DNS ownership and temporal behavior clarification (owner decision, 2026-12-21)
+
+**DNS Manager is included in v1 and scheduled for Phase 7. Until Phase 7 is implemented and accepted, standard OpenWrt DNS remains the current behavior and VPN Manager does not manage DNS.**
+
+**DNS Manager owns VPN Manager DNS policy and its approved DNS runtime configuration. It does not automatically acquire write access to `/etc/config/dhcp` or general OpenWrt UCI configuration. Any change to the existing UCI read-only ownership decision requires a separate owner decision.**
+
+**After Phase 7 acceptance, Local and Always DIRECT traffic use the approved DIRECT/local DNS path, while VPN-routed traffic uses the DNS path selected by the approved routing and DNS policy. Bootstrap is governed by a separately defined policy.**
+
+**DNS fallback is independent of traffic fallback. DNS Manager must not silently bypass a selected PROXY DNS policy by using DIRECT/WAN DNS.**
+
+**The existing navigation structure does not require a dedicated DNS top-level tab. DNS settings and diagnostics must be accessible in LuCI after Phase 7, with their placement determined during Phase 8 UX integration.**
+
+**The previous UCI read-only ownership decision, existing traffic-routing priorities, client DoT policy and other approved restrictions remain unchanged unless separately superseded by an explicit owner decision.**
+
+This decision clarifies D-186 and does not supersede it.
+
 ---
 
 ## 2. Contradictions and unresolved points

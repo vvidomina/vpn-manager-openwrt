@@ -1,6 +1,6 @@
 # Document №11. Stage 2: component contracts
 
-**U9 actualization (2026-11-26, rev. 2).** The DNS Manager (§4), Failover Manager (§10) and Blocklists Manager (§14) contracts are removed from the current architecture. Active components: Core/Supervisor, API/ACL, Policy Manager, Xray Manager (including Observatory/balancer generation and manual override), Device Manager, Subscription Manager, Profile Manager, Transaction Manager, Storage, audit, LuCI. There is no general event journal, analytics or resource monitoring. The §15 matrix is aligned with this list.
+**U9 actualization (2026-11-26, rev. 2), superseded in part by the owner decision recorded in `analysis/14` (DNS Manager approved for Phase 7).** The Failover Manager (§10) and Blocklists Manager (§14) contracts remain removed from the current architecture. DNS Manager (§4) is approved for v1 as Phase 7 and its contract is defined at the approved level; it is not yet implemented. Active components: Core/Supervisor, API/ACL, Policy Manager, Xray Manager (including Observatory/balancer generation and manual override), Device Manager, Subscription Manager, Profile Manager, Transaction Manager, Storage, audit, LuCI, and DNS Manager (Phase 7, not implemented). There is no general event journal, analytics or resource monitoring. The §15 matrix is aligned with this list.
 
 Date: 2026-11-22
 Basis: Stage 2 assignment, item 4. No coding was performed.
@@ -108,21 +108,33 @@ Events: `policy.applied`, `policy.removed`, `policy.mismatch`, `policy.apply_fai
 
 ---
 
-## 4. DNS — removed from the component set (**superseded U9**)
+## 4. DNS Manager — approved for Phase 7 (U9 DNS exclusion superseded)
 
-**Status: the component is not implemented.** In U9 DNS is the standard router/OpenWrt DNS for all devices, including Always DIRECT.
+**Status: approved component, not implemented.** The previous U9 exclusion of DNS Manager from v1 is superseded by the owner decision recorded in `analysis/14`. DNS Manager is a real Phase 7 implementation phase after Phase 6 Routing & Policy Manager and before Phase 8 product UX, Phase 9 packaging and Phase 10 Release Candidate acceptance. It is not a post-release reminder, research-only milestone or deferred v2 feature. Current product behavior remains standard OpenWrt DNS until Phase 7 is implemented.
 
-The DNS Manager contract (DoH/ISP/Remote chains, own DoH client, bootstrap, upstream switching, block response form, fallback state, `dns.*` events) **does not apply**. Not created: DNS Manager, own DNS fallback, `https-dns-proxy` as a v1 scheme, Xray DNS as the active scheme, a separate DNS cache and its invalidation, DNS filtering, per-device DNS attribution.
+**Responsibilities (Phase 7).** DNS Manager owns the approved DNS policy, DNS configuration and DNS runtime responsibilities: DNS query interception and integration required to direct queries through the correct DNS path; DNS selection according to the effective traffic-routing policy; Local/DIRECT and Always DIRECT DNS behavior; DNS behavior for VPN-routed traffic according to applicable profile/routing rules; bootstrap resolution for VPN server and DNS upstream hostnames with prevention of DNS dependency cycles; DNS transport and upstream configuration; DNS cache ownership and isolation where required by different DNS policies; DNS-specific fallback and failure behavior; DNS service health, meaningful operational states, diagnostics and recovery.
 
-**What remains:** the application does not intercept or override DNS; does not alter DNS responses; keeps no DNS state. The reminder to revisit the DNS architecture before release is non-blocking (№22 §4). The `vpnmanager.dns.*` methods are absent from the U9 API (№12).
+**Ownership boundary.** Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables. If DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface and must not directly modify Policy Manager-owned network resources. Do not create a second owner for dnsmasq configuration or another parallel system-DNS manager. Do not add a daemon, timer, scheduler, health manager or dependency without demonstrated need. Platform-native OpenWrt mechanisms and existing components must be assessed against the actual requirements and exact target versions before any custom component or dependency is proposed; a custom component or dependency is justified only by a documented capability gap.
 
-**Criteria:** no DNS TProxy/interception in the Xray or application configuration; no project DNS settings in the UI; changing a profile or subscription does not change DNS.
+**System DNS integration boundary.** DNS Manager does not own the OpenWrt DHCP configuration or the general dnsmasq configuration. It may integrate with dnsmasq through an approved runtime mechanism, but must not assume write access to `/etc/config/dhcp`. The selected integration mechanism must be documented, validated against the exact OpenWrt target version, and tested for reload, failure and recovery behavior. If a suitable integration mechanism cannot be established from existing evidence, record it as an open question; do not invent an implementation.
+
+**Temporal DNS behavior.** Before Phase 7 acceptance, VPN Manager does not manage or intercept DNS; all devices, including Always DIRECT devices, use existing standard OpenWrt DNS behavior. After Phase 7 acceptance, DNS Manager applies the approved DNS policy: Local and Always DIRECT traffic uses the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy; bootstrap follows its separately approved policy. The transition must not silently change approved traffic-routing priorities or introduce an unapproved VPN-to-DIRECT DNS fallback.
+
+**Phase 6 integration contract.** Before Phase 6 implementation is finalized, define the routing/DNS integration contract: the interface through which DNS policy can request or use the appropriate routing path. This preparation does not move DNS implementation into Phase 6.
+
+**Inputs.** Effective routing policy, device mode, profile/routing rules, VPN state, upstream configuration, bootstrap requirements. **Outputs.** DNS policy state, DNS configuration, DNS runtime health, DNS diagnostics, `dns.*` events (method details to be specified in Phase 7).
+
+**Unresolved contract details (open questions, not invented here).** Exact ubus method names and states, persistent model fields, cache isolation mechanism, DNS fallback semantics (independently defined from traffic fallback; `PROXY_FALLBACK_DIRECT` is not silently inherited), DoH/DoT handling, and platform-native capability assessment are recorded as open questions in `analysis/21` and must be closed before or during Phase 7. No API methods or model fields are invented in this document.
+
+**Scope restrictions (remain out of v1 unless separately approved).** AdBlock/AdGuard functionality and ads/tracker lists; Malware/Phishing filtering; domain blocking and DNS filtering; per-device DNS attribution and DNS-level statistics; FakeIP; IPv6 support, IPv6 Guard and IPv6 tests; broad claims that arbitrary DoH over HTTPS/443 can be blocked; any automatic DNS fallback that silently bypasses the selected VPN DNS policy.
+
+**Criteria (current).** Until Phase 7 is implemented: no DNS interception is added to the Xray or application configuration by Phase 4/5 work; no project DNS settings are claimed as implemented in the UI; changing a profile or subscription does not change DNS. After Phase 7: DNS Manager satisfies its approved contract and tests.
 
 ## 5. Xray Manager
 
 **Responsibility and boundaries.** Xray config generation for VLESS, VMess, Trojan and Hysteria2, `xray -test` validation, process start/stop/restart, listener checks, outbound preflight, trial verification of real traffic, server switching without a "dead port". The compiler consumes only the typed `Server` model and never an imported raw JSON document or arbitrary Xray section. It rejects unsupported protocol/transport/security combinations, missing mandatory fields, outbound chaining, listeners and user-provided routing/DNS/API/logging/policy before Xray starts. It does not own nft/route and does not decide when to enable the VPN (that is Core/Transaction).
 
-**Inputs.** Server + profile, UDP policy, TPROXY port, strategy/override settings and `direct_on_failure`. There is no DNS state: DNS is standard and is not part of the Xray configuration (U9); Guard is outside v1.
+**Inputs.** Server + profile, UDP policy, TPROXY port, strategy/override settings and `direct_on_failure`. DNS is not part of the Xray configuration; DNS Manager handles DNS in Phase 7, and until then standard OpenWrt DNS is used (U9); Guard is outside v1.
 **Outputs.** Config file, PID/process state, validation and probe results, `xray.*` event.
 
 **Public methods and events.**
@@ -516,11 +528,11 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 **Inputs.** `vpnmanager.event` events, method responses, user actions.
 **Outputs.** ubus calls; display of status, warnings, reports.
 
-**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1.
+**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1. DNS settings and diagnostics are added after Phase 7; their placement is determined during Phase 8 UX integration, and a dedicated top-level DNS tab is not mandatory.
 
 **Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling of `vpnmanager.status` and `vpnmanager.operation.status` — critical status every 2–5 s, components ~5 s (values to be confirmed on hardware), without parallel duplicate requests, and with a full status request after connectivity is restored. The former resource-monitoring interval (5–10 s) and secondary-statistics interval (30–60 s) are **superseded**: v1 has no resource monitoring and no statistics block. Transient ubus events only refresh the current status and are not history.
 
-**States and errors.** Displays all system states and `DEGRADED` reasons; API errors are human-readable with a code for diagnostics. Prominently and separately: `DISABLED_BY_USER` ("disabled by you"), `DEGRADED/POLICY_NOT_APPLIED` ("traffic goes direct"), `FALLBACK_DIRECT`/`FALLBACK_BLOCK`. There are no DNS states and no IPv6 Guard states in v1.
+**States and errors.** Displays all system states and `DEGRADED` reasons; API errors are human-readable with a code for diagnostics. Prominently and separately: `DISABLED_BY_USER` ("disabled by you"), `DEGRADED/POLICY_NOT_APPLIED` ("traffic goes direct"), `FALLBACK_DIRECT`/`FALLBACK_BLOCK`. DNS states are introduced by DNS Manager in Phase 7; until Phase 7 there are no DNS states. IPv6 Guard states remain outside v1.
 
 **Interaction.** rpcd/ACL → Core; does not access files or processes directly.
 
@@ -550,7 +562,7 @@ This subsection is the canonical LuCI behaviour for the Device Manager page. It 
 - readable `display_name` (user label, else current DHCP hostname, else MAC) with the MAC visible;
 - current IP if available and hostname if available; do not show `null` or a fake value;
 - permanent mode indicator: `Follow routing` or `Always DIRECT`;
-- for Always DIRECT, a clear explanation that the device bypasses VPN routing (does not receive VPN routing behaviour), DNS remains standard OpenWrt DNS and traffic is not blocked;
+- for Always DIRECT, a clear explanation that the device bypasses VPN routing (does not receive VPN routing behaviour); DNS uses standard OpenWrt DNS behavior before Phase 7 and the approved DIRECT/local DNS path after Phase 7; traffic is not blocked;
 - **Rename** action (label field, empty value allowed to clear the label);
 - permanent mode selection with exactly `Follow routing` and `Always DIRECT`;
 - delete control only on a confirmed-offline card (admin ACL permission); no delete control on online or unknown cards. Deletion requires explicit confirmation and explains that all device settings will be lost and re-discovery will create a new default record;
@@ -579,7 +591,7 @@ The historical description is №19 (not a normative document). Places where the
 | Core | queue, runtime | loss of signals | T-14 |
 | ubus API | objects, ACL | no permission / busy | T-05 |
 | Policy Manager | nft, rule, route | nft error | T-06, T-12 |
-| ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
+| DNS Manager | **approved Phase 7** — DNS policy, DNS configuration, DNS runtime; uses Policy Manager interface for firewall rules | Policy Manager (network resources), DNS Manager (DNS) | DNS policy, DNS configuration, DNS runtime state |
 | Xray Manager | config, process | crash / config error | T-04, T-06 |
 | ~~IPv6 Guard~~ | ~~`ipv6_guard`~~ — **outside v1** | not created | — |
 | Device Manager | device identity, persistent modes, discovery view, list/deletion; desired state to Policy | source loss, Storage failure, audit rollback, migration failure | host tests executed; target verification within `analysis/180` scope; residual scenarios retained under `analysis/14` §1.9 (185–199 superseded by D-21) |

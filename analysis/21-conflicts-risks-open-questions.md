@@ -70,9 +70,9 @@ The current U9 model in documents 18 and 20 remains normative. Historical append
 | **R3-14** | UI time estimates without measurements mislead | medium / low | prohibition on showing estimates before W-04 | — |
 | **R3-15** | Discrepancy between stated and actual state under manual intervention (S1-03) | medium / high | D-14, six signs | remains dependent on correctness of signs |
 | **R3-16** | Fail-open at the rule boundary: no catch-all rule or default outbound → DIRECT → leak with `direct_on_failure=false` | medium / **critical** | No. 18 §7.3.1 (G2, G6), REQ-166, scenario 101 | check on an isolated build and on the device not performed |
-| **R3-17** | `FALLBACK_BLOCK` wrongly interpreted as blocking DNS or all traffic → false promises in UI and documentation | medium / medium | No. 18 §6.1 and §7.3.1, No. 20 §7.1, REQ-167 | UI wording to be checked during implementation; prohibition recorded |
+| **R3-17** | `FALLBACK_BLOCK` wrongly interpreted as blocking DNS or all traffic → false promises in UI and documentation | medium / medium | No. 18 §6.2 and §7.3.1, No. 20 §7.1, REQ-167 | UI wording to be checked during implementation; prohibition recorded |
 | **R3-18** | Repeated capture of Xray's external connection or Observatory probes by a transparent proxy → loop and false “servers unavailable” picture | medium / **high** | No. 18 §3.2, REQ-165, scenario 103; warning exists in Xray documentation | exclusion mechanism not chosen, check [Т] |
-| **R3-19** | DNS names go to the upstream resolver; IP masking does not hide domains in logs and export | high / medium | No. 18 §6.1, No. 20 §7.1, REQ-171 | accepted as a v1 limitation; no automatic sending, export composition fixed |
+| **R3-19** | DNS names go to the upstream resolver; IP masking does not hide domains in logs and export | high / medium | No. 18 §6.2, No. 20 §7.1, REQ-171 | accepted as a v1 limitation; no automatic sending, export composition fixed |
 | **R3-20** | False picture of server availability with no data source or stale data → user makes decisions on wrong information | medium / medium | REQ-168 | OQ-14 B: availability published as an observation with freshness, `fallback` as derived; stale data not presented as current (No. 20 §7.2) |
 
 ---
@@ -281,7 +281,7 @@ Other OQ-13 parameters with previously approved decisions do not conflict: the r
 | Semantics of `leastLoad` | **confirmed against source, not measured** | with standard parameters selection by available delay, `HealthPing` absent | No. 18 §7.2.1, OQ-15, scenarios 126–130 |
 | Static generator checks | **not implemented** | G3 (113), G4 with prefix collisions (114), G5 with outbound existence (115), non-empty `subjectSelector` (110–111) | No. 18 §7.2/§7.3.1, REQ-166 |
 | Manual override mechanism | **checked against source, not on device** | `Balancer.PickOutbound`: override bypasses `fallbackTag`; variant with narrowing `selector` accepted | No. 18 §7.4.1, REQ-133, scenario 109 |
-| DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.1, REQ-167, scenario 102 |
+| DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.2, REQ-167, scenario 102 |
 | Repeated capture of probes and tunnel | **not checked** | Xray's external connection to the server and probes must not enter interception | No. 18 §3.2, scenario 103 |
 | Observatory observability | **not checked** | architectural source approved (OQ-14, variant B): gRPC `ObservatoryService` on loopback. `/debug/vars` and `metrics` are a **rejected historical alternative**, not the current variant | No. 21 §4.3, REQ-168, scenarios 119–121 |
 | `leastLoad` vs `leastPing` | **not checked** | difference with ordinary `observatory`; honest label when absent | OQ-15, W-03 |
@@ -437,7 +437,7 @@ The following conflicts were introduced by the U9 actualization and are current.
 #### C3.5. `FALLBACK_BLOCK` versus standard DNS
 
 - **Conflict.** When all VPN servers are unavailable with `direct_on_failure=false`, does standard DNS stop working?
-- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2 of this document's U9 model), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.1, §7.3.1). This depends on G1: router traffic must not be intercepted.
+- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2 of this document's U9 model), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.2, §7.3.1). This depends on G1: router traffic must not be intercepted.
 - **Status.** Closed as an architectural guarantee; the technical gate is G1 [Т].
 
 #### C3.6. `route_order` versus global order
@@ -607,6 +607,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | D-17…D-21 (Device Manager, 2026-12-20/21) | No. 14 §1.8, §1.9 | No. 11 §7/§13.1, No. 12 §3.6/§6, No. 13 §4.4/§9, No. 17 §6, No. 18 §3–§4, No. 20 §6, implementation and tests | Consistent (implemented, target-verified within `analysis/180` scope, accepted by owner; residual risks retained) |
 | Q-8 (orphaned Xray) | No. 14 §10 and No. 52 §8.2.1 | No. 20 §8.3 | Consistent |
 | U9 (owner decisions 26.11.2026) | No. 16 | No. 17, No. 18, No. 20, No. 21 | Consistent |
+| DNS Manager v1 scope (owner decision 2026-12-21) | No. 14 §1.11 | No. 10, 11, 12, 13, 17, 18, 20, 22, 52, ROADMAP, AGENTS, README | Consistent (Phase 7; historical DNS exclusion superseded) |
 
 ### 12.2 Consistency with scope
 
@@ -614,7 +615,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 |---|---|---|
 | IPv6 outside v1 | No. 22 §5 | Consistent with No. 18 §7.3.1, R3-01 |
 | Blocklists excluded | No. 22 §5 | Consistent: no Blocklists in No. 17, No. 18, No. 20 |
-| DNS filtering absent | No. 22 §5 | Consistent: no DNS level in `decide()` (No. 18 §6) |
+| DNS filtering absent (as approved v1 exclusion) | No. 22 §5 | Consistent: no DNS filtering/Blocklists in v1; DNS Manager is approved for Phase 7 (No. 18 §6) |
 | No user blocking | No. 22 §5 | Consistent: no P4/User BLOCK (No. 18 §1) |
 | No own failover | No. 22 §5 | Consistent: standard Xray only (No. 18 §7) |
 
@@ -645,7 +646,53 @@ All items listed in §9 remain [Т] and require verification on the target build
 
 None discovered during the Batch 2A corrective pass. If a contradiction is discovered later, it must be recorded here with exact source references rather than resolved by assumption.
 
-### 13.3 Remaining normative documents for translation
+### 13.3 DNS architecture open questions (Phase 6/7)
+
+The following are unresolved DNS architecture and integration questions introduced by the owner decision recorded in `analysis/14` §1.11. Each has an impact and a closure condition. They are not approved requirements and must not be silently resolved.
+
+| ID | Question | Impact | Closure condition | Affected phase |
+|---|---|---|---|---|
+| DQ-01 | Exact routing/DNS integration contract: interface through which DNS policy requests or uses the appropriate routing path | Phase 6 cannot be finalized without it; risk of redesigning Phase 6 | Owner-approved contract in `analysis/11`/`analysis/10` before Phase 6 implementation begins | Phase 6 |
+| DQ-02 | DNS interception mechanism and platform-native capability assessment (OpenWrt 25.12.6 dnsmasq, firewall, nftables) | Determines whether a custom component is justified | Documented capability gap assessment against exact target versions | Phase 7 |
+| DQ-03 | DNS cache ownership and isolation mechanism between policies | Prevents policy leakage | Specified and tested cache isolation | Phase 7 |
+| DQ-04 | DNS fallback semantics independent of traffic fallback | Avoids silently inheriting `PROXY_FALLBACK_DIRECT` | Explicitly defined DNS failure behavior | Phase 7 |
+| DQ-05 | Bootstrap resolution for VPN server and DNS upstream hostnames without dependency cycles | Prevents deadlocks during tunnel establishment | Bootstrap scenario tests pass | Phase 7 |
+| DQ-06A | Client DoT policy: how DNS Manager handles client-originated DNS-over-TLS traffic, including interaction with the previously approved client DoT blocking policy | Existing DoT policy may be affected | Identify existing approved DoT policy; verify OpenWrt capabilities and exact target behavior; define enforcement, exceptions and failure behavior; add tests; obtain owner approval for any change | Phase 7 |
+| DQ-06B | Client DoH policy: limits and supported enforcement mechanisms for client-originated DNS-over-HTTPS | Scope restriction; avoid overclaiming | Distinguish known DoH endpoints from arbitrary HTTPS; identify mechanisms and limitations; describe bypass/false-positive risks; define guarantees and non-guarantees; obtain owner approval | Phase 7 |
+| DQ-07 | Exact ubus method names, states, ACL groups and persistent model fields for DNS Manager | API and data model completeness | Specified during Phase 7 without inventing methods early | Phase 7 |
+| DQ-08 | DNS service health thresholds and retry policies | Avoid inventing numeric values | Defined with measurements, not guessed | Phase 7 |
+
+### DQ-06A — Client DoT policy
+
+Define how DNS Manager handles client-originated DNS-over-TLS traffic, including the interaction with the previously approved client DoT blocking policy. Verify the available OpenWrt mechanisms and their side effects. Preserve the existing policy unless a concrete technical limitation requires an owner decision.
+
+Closure conditions:
+
+- Identify the existing approved DoT policy and its source.
+- Verify the relevant OpenWrt capabilities and exact target-version behavior.
+- Define enforcement, exceptions and failure behavior.
+- Add test scenarios.
+- Obtain owner approval for any change to the existing policy.
+
+### DQ-06B — Client DoH policy
+
+Define the limits and supported enforcement mechanisms for client-originated DNS-over-HTTPS. Do not claim that arbitrary DoH over HTTPS/443 can be reliably blocked without a specific, technically verified mechanism.
+
+Closure conditions:
+
+- Distinguish known DoH endpoints from arbitrary HTTPS traffic.
+- Identify available mechanisms and their limitations.
+- Describe bypass possibilities and false-positive risks.
+- Define what the product can guarantee and what it cannot.
+- Obtain owner approval for the final policy.
+
+Do not automatically restore broad DoH blocking or introduce DPI, TLS interception or other new subsystems. Keep both questions assigned to Phase 7.
+
+### 13.4 Superseded DNS-exclusion conflicts
+
+The former DNS-exclusion conflicts (standard OpenWrt DNS as final v1 architecture; DNS Manager absent from architecture/API/model/scope; reminder-only DNS reconsideration) are superseded by the owner decision recorded in `analysis/14` §1.11. Historical documents retain their original evidence and meaning. No historical report is modified solely to eliminate text matches.
+
+### 13.5 Remaining normative documents for translation
 
 Documents 23, 52 and 71 remain for a subsequent translation batch (Task 77 Batch 3). Task 78 (historical documents) starts only after Task 77 is completed and accepted.
 

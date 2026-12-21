@@ -27,6 +27,8 @@ No coding was performed.
 
 **Removed entities (superseded U9, kept as history):** `DnsPolicy` and `dns.json`; `BlocklistSource`, `BlocklistVersion`, `BlocklistEntry`, `WhitelistEntry`, `SystemException`; `StatAggregate` and `stats/`; `JournalEvent` and `journal/events.log`. There are no corresponding files, fields or API (№17 §15, №22 §5).
 
+**DNS Manager persistence (approved Phase 7, not yet specified).** The former `DnsPolicy`/`dns.json` model is not restored. DNS Manager persistence, ownership, validation, defaults, migration and secret handling are to be defined to the level supported by approved requirements during Phase 7, using the Policy Manager interface for any firewall rule. DNS Manager must not assume direct write access to `/etc/config/dhcp` or general OpenWrt UCI configuration; any persistent DNS runtime configuration must use an approved integration mechanism. Unresolved persistence choices are recorded as open questions in `analysis/21`; no schema is invented here.
+
 **Removed device entities (superseded by D-17, D-18 and D-21, 2026-12-21):** `DeviceGroup` (no groups, group IDs, membership, group routing, group API/UI or bulk operations) and `Overlay`/Temporary DIRECT in all forms (removed completely from v1/Phase 5: no `temp_direct`, `expires_at`, temporary state, API, UI, timer, hotplug handler or runtime marker). These names remain as history only and are not fields, files or API methods.
 
 **Rule:** secrets (UUIDs, keys, URLs with a token) are stored only in `servers.json`/`subscriptions.json` with mode 0600 and never reach logs, reports or the API after saving.

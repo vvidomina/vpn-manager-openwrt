@@ -5,9 +5,9 @@ they live and how to work. Technical values live in canonical docs.
 
 ## 1. Purpose and governing principles
 
-VPN Manager is a simple, mobile-VPN-like manager for OpenWrt. The user adds a subscription, performs one clear action to start the VPN, and the program configures components, routing and standard OpenWrt DNS within the approved architecture. It uses standard OpenWrt DNS; no project-owned DNS subsystem or manager. Technical complexity stays inside the product.
+VPN Manager is a simple, mobile-VPN-like manager for OpenWrt. The user adds a subscription, performs one clear action to start the VPN, and the program configures components, routing and DNS policy within the approved architecture. DNS management is an approved v1 component scheduled for Phase 7, after Phase 6 Routing & Policy Manager; it is not a deferred or post-release feature. Technical complexity stays inside the product.
 
-- Do not promise every service works with every subscription or network. Use standard OpenWrt and Xray mechanisms before proposing new ones. No daemons, timers, health managers, DNS managers, log managers, event buses or generic abstractions without a proven, documented need. No optional or "just in case" features; prefer simple, observable, maintainable solutions for a constrained router.
+- Do not promise every service works with every subscription or network. Use standard OpenWrt and Xray mechanisms before proposing new ones. No daemons, timers, health managers, log managers, event buses or generic abstractions without a proven, documented need. A DNS Manager is approved for Phase 7, but any custom DNS daemon, DoH client, timer or dependency still requires a documented platform-capability gap. No optional or "just in case" features; prefer simple, observable, maintainable solutions for a constrained router.
 
 ### Platform-native mechanisms
 
@@ -88,8 +88,7 @@ it as a technical specification.
   system-owned resources.
 - **Fail-closed** behaviour and predictable recovery.
 - **No IPv6 policy, IPv6 Guard or IPv6 tests** in v1.
-- **Standard OpenWrt DNS** in v1; no DNS Manager, Xray DNS or DNS
-  interception.
+- **DNS Manager is approved for Phase 7** (v1). It owns DNS policy, DNS configuration and DNS runtime responsibilities only. Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables; DNS Manager must not become a competing network-policy owner. It does not restore Blocklists, AdBlock, Malware/Phishing filtering, DNS filtering, FakeIP or IPv6. DNS Manager implementation still requires a separate authorized task. The Phase 6 routing/DNS integration contract must be defined before routing implementation is finalized.
 - **No Blocklists, AdBlock, Malware/Phishing filtering** or other v1-excluded
   features.
 

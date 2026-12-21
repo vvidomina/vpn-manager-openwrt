@@ -139,6 +139,10 @@ state.
   were not tested; they remain a separate owner-approved window (B-9).
 - **Network policy.** nftables/fw4 rules, `ip rule`/`ip route`/fwmark, UDP
   allowlist, router-traffic exclusion: not implemented.
+- **DNS Manager.** Approved for v1 as Phase 7 (after Phase 6 Routing & Policy
+  Manager); not implemented. Current product uses standard OpenWrt DNS. DNS
+  Manager owns DNS policy, DNS configuration and DNS runtime only; Policy
+  Manager remains sole owner of nftables/fwmark/`ip rule`/routing tables.
 - **Release lifecycle.** The Test Build installer, remover, install manifest and
   the E-05 harness (`cmd/vpmtestctl`) are merged into `main` (`56f385c`, source
   `3b16e83`): `Implemented` and host-verified. The Test Build was installed and
@@ -293,8 +297,9 @@ The order is the repository's dependency order, not a schedule.
    target run (Task 109/111) has criteria 1–6, 8 and 9 as PASS; criterion 7 stays
    PARTIAL because the product configuration has no inbound.
 2. Observatory/gRPC client and honest observability states.
-3. Network policy implementation and its target test windows.
-4. Installed-router validation of the Task 114/115 lifecycle: an Xray-inclusive
+3. Network policy and routing implementation (Phase 6) and its target test windows.
+4. DNS Manager implementation (Phase 7) after the Phase 6 routing/DNS integration contract is defined.
+5. Installed-router validation of the Task 114/115 lifecycle: an Xray-inclusive
    release build, hook order and `apk upgrade` with the target `functions.sh`,
    the LuCI pages in a browser, rpcd ACL enforcement for a non-root login,
    `sysupgrade` retention, trial operation, Release Candidate. Real OpenWrt

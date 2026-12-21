@@ -1,5 +1,7 @@
 # Документ №4. План разработки VPN Manager
 
+> **Historical/superseded notice (2026-12-21).** This is a superseded historical development plan. The current phase sequence is defined by `ROADMAP.md` (Phases 6–10: Routing & Policy Manager + Transaction Manager; DNS Manager; Product UX/LuCI; Packaging; Release Candidate and target acceptance). The former U9 exclusion of DNS Manager from v1 is superseded by the owner decision recorded in `analysis/14` §1.11. Historical tasks and their original meaning are preserved; do not retroactively renumber them.
+
 **Актуализация U9 (26.11.2026, ред. 2).** Этапы 5–10 приведены к одной модели U9: три режима UDP, Quick Block, User BLOCK, Blocklists, собственный failover, conntrack-дашборд и общий журнал событий удалены; интерфейс — шесть вкладок; логи — два Xray-файла и штатный `logrotate`. Отдельного DNS Manager и собственного Failover Manager нет. Соответствие этапов и требований — №17 §16, приёмочные сценарии — №23 §9.
 
 Дата: 22.11.2026

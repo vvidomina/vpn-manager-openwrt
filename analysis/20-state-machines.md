@@ -2,9 +2,9 @@
 
 Date: 26.11.2026 (U9 revision).
 Basis: specification v1.0 §7 (VPN states), §13 (reliability, Maintenance Mode); owner decisions U9 (26.11.2026); D-14 and the six signs (No. 10 §5.2) are preserved.
-Status: **[У]** consolidated model. The previous U8 revision (server failover states, `last_working_server`, DNS states, Blocklists) has been replaced: these entities do not exist in U9.
+Status: **[У]** consolidated model. The previous U8 revision (server failover states, `last_working_server`, Blocklists) has been replaced: these entities do not exist in U9. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7 by the owner decision recorded in `analysis/14` §1.11; they are distinct from Xray and routing states.
 
-**What was removed from the model:** `server_health` and its transitions (1/2/3 failures), `SWITCHING`, `PROXY_FALLBACK_DIRECT` with per-device setting, “three successful checks × 5 minutes”, `last_working_server`, DNS states and DNS fallback, Blocklists states, “server health” as a stored entity. The source of server availability is the standard Xray Observatory; the application does not duplicate it.
+**What was removed from the model:** `server_health` and its transitions (1/2/3 failures), `SWITCHING`, `PROXY_FALLBACK_DIRECT` with per-device setting, “three successful checks × 5 minutes”, `last_working_server`, Blocklists states, “server health” as a stored entity. DNS states and DNS fallback were removed under U9 and are reintroduced for Phase 7 under the owner decision recorded in `analysis/14` §1.11; the source of server availability is the standard Xray Observatory; the application does not duplicate it.
 
 ---
 
@@ -223,7 +223,7 @@ Rules:
 1. `mode` is changed only by an explicit user API call and has exactly two values: `follow` and `always_direct`.
 2. Device Manager passes persisted desired state (`MAC`, `mode`) to Policy Manager and modifies no firewall/nftables/fwmark/ip rule/routing/DNS resource; Policy Manager reconciles from that state in its approved implementation phase.
 3. Deletion is allowed only for a confirmed-offline record and removes the complete device-owned state; online or unknown records cannot be deleted. There is no automatic cleanup or tombstone. A deleted MAC observed again starts in `follow` with empty label.
-4. There is no device DNS attribution: all devices use the router's standard DNS.
+4. There is no device DNS attribution as a separate Device Manager capability. Before Phase 7, devices use the existing standard OpenWrt DNS behavior. After Phase 7, DNS path selection is governed by DNS Manager and the effective routing/DNS policy, so different devices or traffic classes may use different DNS paths without introducing per-device DNS attribution into Device Manager.
 
 ### 6.3 Discovery source states
 
@@ -477,6 +477,22 @@ Status-refresh intervals remain **[Т]**: 2–5 s with an open operation window,
 | `STOPPING` | process and rules removed | `DISABLED_BY_USER` | — |
 | `STOPPING` | timeout | `DEGRADED` | `RESIDUAL` |
 | any | insufficient signs | `UNKNOWN` | not equated to failure |
+
+---
+
+## 10a. DNS Manager states (Phase 7, approved scope; distinct from Xray and routing states)
+
+DNS Manager states are approved at the contract level only; exact numeric thresholds, retry policies and method names are not invented here and remain open questions (`analysis/21`). DNS states are separate from Xray process states, routing/policy states and device states.
+
+| State | Meaning | Notes |
+|---|---|---|
+| `DNS_UNCONFIGURED` / `DNS_STANDARD` | DNS Manager not yet active; standard OpenWrt DNS is used | current behavior until Phase 7 |
+| `DNS_READY` | DNS Manager is configured and its runtime is healthy | normal operation |
+| `DNS_DEGRADED` | DNS upstream failure, Bootstrap failure or partial failure; degraded operation with diagnostics | includes upstream failure, Bootstrap failure, degraded operation and recovery |
+| `DNS_RECOVERING` | recovery in progress | after upstream/Bootstrap recovery |
+| `DNS_FAILED` | DNS Manager cannot operate and requires attention | safe failure; no silent bypass of selected VPN DNS policy |
+
+Transitions and retry/timeout parameters are to be specified during Phase 7 using platform-native mechanisms and the approved routing/DNS integration contract. DNS fallback semantics are defined independently from traffic fallback (`direct_on_failure`/`fallbackTag`).
 
 ---
 
