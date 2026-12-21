@@ -41,7 +41,7 @@ Each restriction is defined normatively in the named document; AGENTS states the
 - **Authorization:** SID-only, valid rpcd SID incl. local root; UID/GID, `SO_PEERCRED`, ubus attrs, `req.acl.*` grant no authority; loopback gRPC transport only.
 - **No secrets** in logs/reports/screenshots/commits/diagnostics.
 - **No unauthorized access** to UCI/firewall/routing/DNS/system resources.
-- **Fail-closed** behavior and predictable recovery.
+Fail-closed behavior applies to the failure scenarios explicitly defined by the approved requirements and decisions. Preserve the approved routing fallback policy, including FALLBACK_DIRECT when direct_on_failure=true and FALLBACK_BLOCK when direct_on_failure=false. Do not introduce an implicit DIRECT bypass or weaken protective routing. In particular, after an unexpected Xray child exit, D-16 requires VPN-bound traffic to remain protected, with no automatic Xray restart or recovery that starts Xray again; recovery requires explicit administrative action.
 - **No IPv6 policy/Guard/tests** in v1.
 - **DNS Manager Phase 7 (v1):** owns DNS policy/config/runtime only; Policy Manager sole owner of nftables/fwmarks/`ip rule`/routing tables; no competing network-policy owner; no Blocklists/AdBlock/Malware/Phishing/DNS filtering/FakeIP/IPv6; separate authorized task; routing/DNS contract before Phase 6 begins.
 - **No Blocklists/AdBlock/Malware/Phishing** or other v1-excluded features.
