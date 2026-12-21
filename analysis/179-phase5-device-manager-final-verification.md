@@ -201,7 +201,7 @@ and race tests do not claim target verification.
   comparison commands below.
 - **Writes flash or changes configuration:** creating/modifying `devices.json`,
   v1 migration fixture, `cp` backup/restore in `/etc/vpnmanager`, rename,
-  `set_mode`, `delete`, `service vpnmanager restart`.
+  `set_mode`, `delete`, `/etc/init.d/vpnmanager restart`.
 - **Disruptive network operations:** stopping/restarting Wi-Fi/hostapd, `wifi
   down/up`, `wifi reload`, changing firewall/network settings, rebooting. These
   require an explicitly approved safe window and must not be run casually.
@@ -286,7 +286,7 @@ Use separate read-only, control and admin sessions/accounts:
   valid labels and modes (`default` → `follow`, `always_direct` preserved),
   obsolete fields are gone, and a malformed/duplicate-key fixture is refused
   without overwriting. Restore the saved file afterwards.
-- **Persistence across restart:** `service vpnmanager restart`; verify the file
+- **Persistence across restart:** `/etc/init.d/vpnmanager restart`; verify the file
   hash and content are unchanged, labels/modes survive, and no write happens at
   startup or on the first `list`.
 - **Rename/mode/delete:** perform each through LuCI/`ubus call` with a session;
