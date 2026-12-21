@@ -71,7 +71,8 @@ Recorded in `analysis/21` §13.3 (DQ-01…DQ-08):
 - DQ-03: DNS cache ownership and isolation mechanism.
 - DQ-04: DNS fallback semantics independent of traffic fallback.
 - DQ-05: bootstrap resolution and DNS dependency cycle prevention.
-- DQ-06: DoH/DoT handling and scope of blocking arbitrary DoH over HTTPS/443.
+- DQ-06A: client DoT policy.
+- DQ-06B: client DoH policy and limits.
 - DQ-07: exact ubus method names, states, ACL groups and persistent model fields.
 - DQ-08: DNS service health thresholds and retry policies.
 

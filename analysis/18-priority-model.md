@@ -129,6 +129,14 @@ The previous three UDP modes (`controlled`, `block_all`, `all_vpn`) and Quick Bl
 
 Consequence: domain blocking, “ad blocking” and “phishing protection” at the DNS level are absent as approved v1 features except through separately approved scope.
 
+### 6.0 Temporal boundary for DNS behavior
+
+**Before Phase 7 acceptance:** VPN Manager does not manage or intercept DNS. Devices, including Always DIRECT devices, use the existing standard OpenWrt DNS behavior.
+
+**After Phase 7 acceptance:** DNS Manager applies the approved DNS policy. Local and Always DIRECT traffic uses the DIRECT/local DNS path. Traffic routed through VPN uses the DNS path selected by the effective routing and DNS policy. Bootstrap resolution follows its separately approved policy.
+
+The transition to DNS Manager must not silently change the approved traffic-routing priorities or introduce an unapproved VPN-to-DIRECT DNS fallback.
+
 ### 6.1 DNS route and `FALLBACK_BLOCK` boundaries
 
 | Request | Who processes it | Passes through Xray | Behavior under `FALLBACK_BLOCK` |

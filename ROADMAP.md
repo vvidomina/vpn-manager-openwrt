@@ -172,6 +172,8 @@ Every feature must be implemented through the layers it needs: business logic, p
 
 Keep the UI incremental: add the real screen and user flow alongside the feature, then refine navigation and visual consistency as the product grows. Do not postpone all UI work to a final phase.
 
+**Note on historical phase references.** Some historical task and phase notes use the phase numbering in effect when those records were written. Their original meaning is preserved. Current responsibilities and sequencing are defined by the active Phase 6–10 descriptions below.
+
 ## 4. Development phases
 
 Phases are ordered dependencies, not fixed task numbers. Each phase may be split into several small tasks. Later work must not start by assuming an earlier phase passed its exit gate.

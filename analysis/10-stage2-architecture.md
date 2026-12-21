@@ -64,6 +64,7 @@ graph TD
         DEV[Device Manager]
         SUB[Subscription Manager]
         PROF[Profile Manager]
+        DNS[DNS Manager<br/>(Phase 7, planned)]
         ST[Storage / repositories]
         J[Audit + Diagnostics + Backup]
     end
@@ -74,6 +75,7 @@ graph TD
         XR[[xray process]]
         PROC[(/proc, netlink, ubus system)]
         FS[(/etc/vpnmanager, /tmp/vpnmanager)]
+        DNSINT[(approved system DNS<br/>integration mechanism<br/>(Phase 7))]
     end
 
     V1 & V2 & V3 & V4 & V5 & V6 --> ACL --> OBJ --> CORE
@@ -82,11 +84,16 @@ graph TD
     CORE --> DEV & SUB & PROF
     CORE --> ST & J
     POL --> NFT & RULE
+    CORE --> DNS
+    DNS -.-> POL
+    DNS --> DNSINT
     XM --> XR
     DEV --> PROC
     ST --> FS
     J --> FS
 ```
+
+**DNS Manager note.** DNS Manager is shown as planned Phase 7 architecture. Current pre-Phase 7 behavior uses standard OpenWrt DNS and does not include DNS Manager. DNS Manager does not directly modify Policy Manager-owned resources; it uses the Policy Manager contract for DNS-related network policy requirements. Policy Manager remains the sole writer of nftables, fwmarks, `ip rule` and routing tables.
 
 **Flows:**
 - UI → rpcd (ACL check) → ubus method → Core → operation queue → module → system adapter.
@@ -137,7 +144,7 @@ Detailed contracts are in document №11; API is in №12; data is in №13.
 
 `DISABLED_BY_USER`, `STARTING`, `ACTIVE`, `DEGRADED`, `EMERGENCY_DIRECT`, `WAN_DOWN`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `APPLYING`, `ROLLING_BACK`, `STOPPING`, `MAINTENANCE`, `UNKNOWN`. The `SWITCHING` state was removed with own failover (U9): strategy change and manual override are a transaction `APPLYING`.
 
-`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application; DNS is standard and is outside states (№18 §6.1, №20 §3.1).
+`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7; until Phase 7, DNS is standard and is outside states (№18 §6.1, №20 §3.1, №14 §1.12).
 
 ### 5.2 Six signals (required minimum)
 
@@ -438,7 +445,7 @@ sequenceDiagram
 | Routing table 1000 | Policy Manager | Diagnostics | prev snapshot |
 | Xray process | Xray Manager | Supervisor, Diagnostics | stop/start, last-good config |
 | `/etc/vpnmanager/xray/config.json` | Xray Manager | Xray | temporary file, prev copy, atomic replacement |
-| `/etc/config/dhcp` (dnsmasq section) | **DNS Manager (Phase 7)** owns the approved DNS configuration; until Phase 7, standard OpenWrt DNS is used and the application does not change it | dnsmasq, LuCI, DNS Manager | not changed until Phase 7 |
+| `/etc/config/dhcp` (dnsmasq section) | **OpenWrt system configuration owns this UCI file; VPN Manager components must not directly modify it.** DNS Manager owns VPN Manager DNS policy and its approved DNS runtime configuration only. Integration with dnsmasq requires an explicitly defined and approved mechanism without a second UCI writer or conflict with OpenWrt configuration ownership. Any proposal to modify `/etc/config/dhcp` requires a separate owner decision and architecture review. | dnsmasq, LuCI, DNS Manager | no direct UCI write; approved integration mechanism required |
 | ~~DNS policy include `/etc/vpnmanager/dnsmasq.d/*.conf`~~ | **not created** (U9) | — | — |
 | `/etc/config/network` | **none** (read-only) | Diagnostics | not changed |
 | `/etc/config/firewall` | **none** (read-only) | preflight, Diagnostics | not changed (D-08 — report only) |

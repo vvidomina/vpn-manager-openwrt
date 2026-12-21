@@ -35,7 +35,7 @@ excluded features exist.
 | Server selection | standard Xray balancer: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; one strategy list in the UI; separate manual override of one server | REQ-130, REQ-131, REQ-133 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
 | `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
-| DNS | standard router DNS until Phase 7; DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
+| DNS | Before Phase 7 acceptance: standard router DNS for all devices. After Phase 7 acceptance: DNS Manager applies the approved DNS policy (Local/DIRECT and Always DIRECT use the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy). DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
 | UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
 | Devices | MAC identity, offline records retained indefinitely, exactly `follow` / `always_direct`, rename, offline-only admin deletion; **no Temporary DIRECT in any form, groups, merge, device profile assignment, bulk operations, automatic cleanup or tombstone** | REQ-060, 061, 063, 064, 181–187 (062, 065, 066, 067, 068 superseded) |
 | Logs | daemon log and two Xray files, `logLevel`, 20/50/100 lines, standard `logrotate` (`daily` + `minsize`, fixed 1 MB threshold per file, O-2), one compressed copy, `copytruncate` without restart; threshold is not configurable | REQ-137, REQ-160–REQ-163 |
@@ -45,7 +45,7 @@ excluded features exist.
 | Reliability | Maintenance Mode, intent recovery, standard procd | REQ-101, 105 |
 | Backup | automatic before critical changes, manual, copy limit, unencrypted with a warning, integrity check | REQ-106, 107 |
 | Self-update | preflight, backup, post-install verification, rollback | REQ-108, 109 |
-| UI | tabs without separate sections for removed subsystems; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
+| UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
 | Routing | model 18: L1–L4, Always DIRECT, UDP, profiles, balancer; Dry Run | REQ-022, REQ-154 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without

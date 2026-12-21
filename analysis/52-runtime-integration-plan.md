@@ -791,7 +791,7 @@ DNS Manager is approved for v1 as Phase 7 (owner decision `analysis/14` §1.11).
 | Runtime participant | Responsibility boundary |
 |---|---|
 | Policy Manager | Sole owner of nftables, fwmarks, `ip rule` and routing tables. DNS Manager must not directly modify these. If DNS interception requires firewall rules, DNS Manager uses the defined Policy Manager interface. |
-| DNS Manager | Owns DNS policy, DNS configuration and DNS runtime only. Does not become a competing network-policy owner. |
+| DNS Manager | Owns DNS policy, DNS configuration and DNS runtime only. Does not become a competing network-policy owner. Does not assume write access to `/etc/config/dhcp` or general OpenWrt UCI configuration; integration with dnsmasq requires an approved mechanism. |
 | dnsmasq | Remains the system DNS baseline until Phase 7 specifies integration. No second owner for dnsmasq configuration. |
 | Xray | Owns Xray DNS only as already approved; DNS Manager does not silently convert Xray DNS into the v1 scheme. |
 

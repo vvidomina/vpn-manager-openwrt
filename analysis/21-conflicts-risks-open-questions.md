@@ -657,15 +657,42 @@ The following are unresolved DNS architecture and integration questions introduc
 | DQ-03 | DNS cache ownership and isolation mechanism between policies | Prevents policy leakage | Specified and tested cache isolation | Phase 7 |
 | DQ-04 | DNS fallback semantics independent of traffic fallback | Avoids silently inheriting `PROXY_FALLBACK_DIRECT` | Explicitly defined DNS failure behavior | Phase 7 |
 | DQ-05 | Bootstrap resolution for VPN server and DNS upstream hostnames without dependency cycles | Prevents deadlocks during tunnel establishment | Bootstrap scenario tests pass | Phase 7 |
-| DQ-06 | DoH/DoT handling and whether arbitrary DoH over HTTPS/443 can be blocked | Scope restriction; avoid overclaiming | Owner decision if in scope | Phase 7 |
+| DQ-06A | Client DoT policy: how DNS Manager handles client-originated DNS-over-TLS traffic, including interaction with the previously approved client DoT blocking policy | Existing DoT policy may be affected | Identify existing approved DoT policy; verify OpenWrt capabilities and exact target behavior; define enforcement, exceptions and failure behavior; add tests; obtain owner approval for any change | Phase 7 |
+| DQ-06B | Client DoH policy: limits and supported enforcement mechanisms for client-originated DNS-over-HTTPS | Scope restriction; avoid overclaiming | Distinguish known DoH endpoints from arbitrary HTTPS; identify mechanisms and limitations; describe bypass/false-positive risks; define guarantees and non-guarantees; obtain owner approval | Phase 7 |
 | DQ-07 | Exact ubus method names, states, ACL groups and persistent model fields for DNS Manager | API and data model completeness | Specified during Phase 7 without inventing methods early | Phase 7 |
 | DQ-08 | DNS service health thresholds and retry policies | Avoid inventing numeric values | Defined with measurements, not guessed | Phase 7 |
+
+### DQ-06A — Client DoT policy
+
+Define how DNS Manager handles client-originated DNS-over-TLS traffic, including the interaction with the previously approved client DoT blocking policy. Verify the available OpenWrt mechanisms and their side effects. Preserve the existing policy unless a concrete technical limitation requires an owner decision.
+
+Closure conditions:
+
+- Identify the existing approved DoT policy and its source.
+- Verify the relevant OpenWrt capabilities and exact target-version behavior.
+- Define enforcement, exceptions and failure behavior.
+- Add test scenarios.
+- Obtain owner approval for any change to the existing policy.
+
+### DQ-06B — Client DoH policy
+
+Define the limits and supported enforcement mechanisms for client-originated DNS-over-HTTPS. Do not claim that arbitrary DoH over HTTPS/443 can be reliably blocked without a specific, technically verified mechanism.
+
+Closure conditions:
+
+- Distinguish known DoH endpoints from arbitrary HTTPS traffic.
+- Identify available mechanisms and their limitations.
+- Describe bypass possibilities and false-positive risks.
+- Define what the product can guarantee and what it cannot.
+- Obtain owner approval for the final policy.
+
+Do not automatically restore broad DoH blocking or introduce DPI, TLS interception or other new subsystems. Keep both questions assigned to Phase 7.
 
 ### 13.4 Superseded DNS-exclusion conflicts
 
 The former DNS-exclusion conflicts (standard OpenWrt DNS as final v1 architecture; DNS Manager absent from architecture/API/model/scope; reminder-only DNS reconsideration) are superseded by the owner decision recorded in `analysis/14` §1.11. Historical documents retain their original evidence and meaning. No historical report is modified solely to eliminate text matches.
 
-### 13.3 Remaining normative documents for translation
+### 13.5 Remaining normative documents for translation
 
 Documents 23, 52 and 71 remain for a subsequent translation batch (Task 77 Batch 3). Task 78 (historical documents) starts only after Task 77 is completed and accepted.
 

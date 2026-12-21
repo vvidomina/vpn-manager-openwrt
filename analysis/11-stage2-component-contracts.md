@@ -116,6 +116,10 @@ Events: `policy.applied`, `policy.removed`, `policy.mismatch`, `policy.apply_fai
 
 **Ownership boundary.** Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables. If DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface and must not directly modify Policy Manager-owned network resources. Do not create a second owner for dnsmasq configuration or another parallel system-DNS manager. Do not add a daemon, timer, scheduler, health manager or dependency without demonstrated need. Platform-native OpenWrt mechanisms and existing components must be assessed against the actual requirements and exact target versions before any custom component or dependency is proposed; a custom component or dependency is justified only by a documented capability gap.
 
+**System DNS integration boundary.** DNS Manager does not own the OpenWrt DHCP configuration or the general dnsmasq configuration. It may integrate with dnsmasq through an approved runtime mechanism, but must not assume write access to `/etc/config/dhcp`. The selected integration mechanism must be documented, validated against the exact OpenWrt target version, and tested for reload, failure and recovery behavior. If a suitable integration mechanism cannot be established from existing evidence, record it as an open question; do not invent an implementation.
+
+**Temporal DNS behavior.** Before Phase 7 acceptance, VPN Manager does not manage or intercept DNS; all devices, including Always DIRECT devices, use existing standard OpenWrt DNS behavior. After Phase 7 acceptance, DNS Manager applies the approved DNS policy: Local and Always DIRECT traffic uses the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy; bootstrap follows its separately approved policy. The transition must not silently change approved traffic-routing priorities or introduce an unapproved VPN-to-DIRECT DNS fallback.
+
 **Phase 6 integration contract.** Before Phase 6 implementation is finalized, define the routing/DNS integration contract: the interface through which DNS policy can request or use the appropriate routing path. This preparation does not move DNS implementation into Phase 6.
 
 **Inputs.** Effective routing policy, device mode, profile/routing rules, VPN state, upstream configuration, bootstrap requirements. **Outputs.** DNS policy state, DNS configuration, DNS runtime health, DNS diagnostics, `dns.*` events (method details to be specified in Phase 7).
@@ -130,7 +134,7 @@ Events: `policy.applied`, `policy.removed`, `policy.mismatch`, `policy.apply_fai
 
 **Responsibility and boundaries.** Xray config generation for VLESS, VMess, Trojan and Hysteria2, `xray -test` validation, process start/stop/restart, listener checks, outbound preflight, trial verification of real traffic, server switching without a "dead port". The compiler consumes only the typed `Server` model and never an imported raw JSON document or arbitrary Xray section. It rejects unsupported protocol/transport/security combinations, missing mandatory fields, outbound chaining, listeners and user-provided routing/DNS/API/logging/policy before Xray starts. It does not own nft/route and does not decide when to enable the VPN (that is Core/Transaction).
 
-**Inputs.** Server + profile, UDP policy, TPROXY port, strategy/override settings and `direct_on_failure`. There is no DNS state: DNS is standard and is not part of the Xray configuration (U9); Guard is outside v1.
+**Inputs.** Server + profile, UDP policy, TPROXY port, strategy/override settings and `direct_on_failure`. DNS is not part of the Xray configuration; DNS Manager handles DNS in Phase 7, and until then standard OpenWrt DNS is used (U9); Guard is outside v1.
 **Outputs.** Config file, PID/process state, validation and probe results, `xray.*` event.
 
 **Public methods and events.**
@@ -524,11 +528,11 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 **Inputs.** `vpnmanager.event` events, method responses, user actions.
 **Outputs.** ubus calls; display of status, warnings, reports.
 
-**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1.
+**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1. DNS settings and diagnostics are added after Phase 7; their placement is determined during Phase 8 UX integration, and a dedicated top-level DNS tab is not mandatory.
 
 **Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling of `vpnmanager.status` and `vpnmanager.operation.status` — critical status every 2–5 s, components ~5 s (values to be confirmed on hardware), without parallel duplicate requests, and with a full status request after connectivity is restored. The former resource-monitoring interval (5–10 s) and secondary-statistics interval (30–60 s) are **superseded**: v1 has no resource monitoring and no statistics block. Transient ubus events only refresh the current status and are not history.
 
-**States and errors.** Displays all system states and `DEGRADED` reasons; API errors are human-readable with a code for diagnostics. Prominently and separately: `DISABLED_BY_USER` ("disabled by you"), `DEGRADED/POLICY_NOT_APPLIED` ("traffic goes direct"), `FALLBACK_DIRECT`/`FALLBACK_BLOCK`. There are no DNS states and no IPv6 Guard states in v1.
+**States and errors.** Displays all system states and `DEGRADED` reasons; API errors are human-readable with a code for diagnostics. Prominently and separately: `DISABLED_BY_USER` ("disabled by you"), `DEGRADED/POLICY_NOT_APPLIED` ("traffic goes direct"), `FALLBACK_DIRECT`/`FALLBACK_BLOCK`. DNS states are introduced by DNS Manager in Phase 7; until Phase 7 there are no DNS states. IPv6 Guard states remain outside v1.
 
 **Interaction.** rpcd/ACL → Core; does not access files or processes directly.
 

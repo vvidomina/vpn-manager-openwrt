@@ -150,6 +150,22 @@ Consequences recorded in the normative documents:
 - Retired requirement IDs REQ-040…REQ-049 are not reused; new DNS requirements receive new IDs after the latest active ID.
 - The former reminder-only decision to revisit DNS architecture before release is superseded by this implementation-phase decision.
 
+### 1.12 D-187-01 — DNS ownership and temporal behavior clarification (owner decision, 2026-12-21)
+
+**DNS Manager is included in v1 and scheduled for Phase 7. Until Phase 7 is implemented and accepted, standard OpenWrt DNS remains the current behavior and VPN Manager does not manage DNS.**
+
+**DNS Manager owns VPN Manager DNS policy and its approved DNS runtime configuration. It does not automatically acquire write access to `/etc/config/dhcp` or general OpenWrt UCI configuration. Any change to the existing UCI read-only ownership decision requires a separate owner decision.**
+
+**After Phase 7 acceptance, Local and Always DIRECT traffic use the approved DIRECT/local DNS path, while VPN-routed traffic uses the DNS path selected by the approved routing and DNS policy. Bootstrap is governed by a separately defined policy.**
+
+**DNS fallback is independent of traffic fallback. DNS Manager must not silently bypass a selected PROXY DNS policy by using DIRECT/WAN DNS.**
+
+**The existing navigation structure does not require a dedicated DNS top-level tab. DNS settings and diagnostics must be accessible in LuCI after Phase 7, with their placement determined during Phase 8 UX integration.**
+
+**The previous UCI read-only ownership decision, existing traffic-routing priorities, client DoT policy and other approved restrictions remain unchanged unless separately superseded by an explicit owner decision.**
+
+This decision clarifies D-186 and does not supersede it.
+
 ---
 
 ## 2. Contradictions and unresolved points
