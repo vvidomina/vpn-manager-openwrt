@@ -99,7 +99,7 @@ D-06 remains approved. Its full staged apply/trial/commit/rollback functionality
 
 ### 1.8 Device Manager product decisions for Phase 5 (owner, 2026-12-20; updated 2026-12-21)
 
-These decisions are approved and are not reopened as ordinary design questions. They govern the Phase 5 Device Manager contract. Phase 5 implementation is present on `work` and host-tested; target-router validation is not executed and Phase 5 is **not accepted or release-ready**.
+These decisions are approved and are not reopened as ordinary design questions. They govern the Phase 5 Device Manager contract. The Phase 5 implementation was prepared and host-tested on `work`; at the time of §1.8 target-router validation had not been executed and Phase 5 was not accepted. The owner accepted Phase 5 on 2026-12-21 in §1.9.
 
 | № | Decision | Status |
 |---|---|---|
@@ -110,6 +110,20 @@ These decisions are approved and are not reopened as ordinary design questions. 
 | **D-21** | **Temporary DIRECT removed; SIGHUP correction.** Temporary DIRECT is excluded completely from v1 and Phase 5 under the owner decision of 2026-12-21: no `temp_direct`, `expires_at`, temporary state, activation/cancellation API, UI control, timer, NTP hotplug handler, runtime marker/boot ID, related audit or test; no dormant code or reserved methods. Discovery uses only the existing daemon lifecycle and manual/list refresh; the existing `waitForSignals()` SIGHUP handling is logged and ignored and is not a wake-up or reload mechanism. No SIGHUP behaviour change and no NTP hotplug handler are introduced. | **[У]** |
 
 **Superseded device provisions (history preserved, not active).** The following earlier provisions are replaced by D-17…D-21 and remain in the documents only as history: Temporary DIRECT in all forms (superseded by D-21; D-18 and OQ-04 variant A are historical); old temporary durations 5/15/30/60 minutes or unlimited and the old “temporary DIRECT without expiry” UI wording (superseded by D-18/D-21); manual MAC merging and the merge API (superseded by D-17); device groups and group bulk operations (superseded by D-17); device profile assignment through device records and bulk profile operations (superseded by D-17); 90-day offline cleanup, 30-day tombstone and S2-14 device retention (superseded by D-19); device DNS attribution and blocking references (already superseded by U9). Requirement IDs REQ-060…REQ-068, historical decisions №51–№57 and OQ-04 are preserved with superseded markers in the owning documents.
+
+### 1.9 Phase 5 acceptance (owner, 2026-12-21; Task 181)
+
+- **Phase 5 Device Manager is ACCEPTED BY THE OWNER** on 2026-12-21. The accepted source HEAD is `6ec0227c04ea6b8dc6c9b200590f69e304af48ec` on `work`, the nine-commit difference from `main` `2721d068f1c93a2056fdc319aedc0c709590647f`; Task 181 records this acceptance, verifies the final candidate and merges the accepted `work` into `main` with history preserved. Acceptance covers only Phase 5 and the reviewed fixes recorded below; it does not accept Phase 6 or any later phase.
+- The accepted implementation includes the fixes in commits `587e274` (sysfs `br-lan` symlink handling in LAN-scope discovery) and `5a92ce4` (stored XSS in the Devices view), together with their regression tests (`TestLanScopeFollowsSysfsSymlink`, `check-devices.js`/`rpc-sandbox.js`).
+- The shell quoting corrections in `analysis/179` are included (commits `0ef1b8a`, `9d44e21`): variable expansion and JSON quoting for device/Wi-Fi examples and `/etc/init.d/vpnmanager restart` commands.
+- AX3000T target verification is documented in `analysis/180` for the exact Test Build from `5a92ce4` (`20261221T045848Z-5a92ce4`, `build_sha256` `57a5f172…`); that report's execution-time conclusions are preserved unchanged.
+- The following remaining limitations are explicitly retained as **accepted residual verification risks** and are not silently reclassified as PASS:
+  1. Controlled successful rename, `set_mode` and offline deletion and their audit records were not performed on a dedicated test record.
+  2. Real router-side v1 migration was not performed because no genuine v1 fixture was available; migration remains host-tested only.
+  3. Separate real non-root LuCI accounts and a genuinely empty live database were not tested.
+  4. Destructive fault injection remains host-tested only and was not performed on the live router.
+  5. `bridge_fdb` (`/sbin/bridge`) is not installed on the target; it remains an optional discovery source reported as `not_installed` (`limited`).
+- Historical reports retain their original execution-time conclusions and are not rewritten to appear accepted at the time. This acceptance does not imply overall product release readiness or acceptance of later phases. D-06 and the Phase 6 boundary in §1.5 remain unchanged, and no Phase 6 work is authorized by this acceptance.
 
 ---
 

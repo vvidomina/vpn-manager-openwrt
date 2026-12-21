@@ -199,7 +199,7 @@ Events (v2 reserve only; not published in v1): `ipv6.present`, `ipv6.absent`, `i
 
 ## 7. Device Manager
 
-**Status.** Implemented on `work` and host-tested on 2026-12-21 under owner decisions D-17…D-21 (`analysis/14` §1.8). Temporary DIRECT is removed completely by D-21. Phase 5 is **not target-validated and not accepted**. This section is normative for the implementation.
+**Status.** Implemented and host-tested on 2026-12-21 under owner decisions D-17…D-21 (`analysis/14` §1.8), target-verified on AX3000T within the scope of `analysis/180`, and accepted by the owner on 2026-12-21 (`analysis/14` §1.9); residual verification risks are retained. Temporary DIRECT is removed completely by D-21. This section is normative for the implementation.
 
 ### 7.1 Responsibility and boundaries
 
@@ -322,7 +322,7 @@ Storage is the sole writer. `/etc/vpnmanager/devices.json` uses the schema and m
 7. Read-only users cannot mutate; unauthorized deletion is rejected; invalid requests cause no partial persistent change; audit entries identify the SID actor and contain no dynamic discovery data or secrets (scenarios 213–219).
 8. Device Manager and Policy Manager ownership is unambiguous: only desired device state crosses the boundary; Policy Manager reconciles stale policy after deletion; Device Manager owns no nftables/firewall/fwmark/ip rule/routing/DNS changes (scenarios 179–184, 200–207).
 
-**Verification map.** Phase 5 host tests were executed on 2026-12-21 (reports `analysis/177` and `analysis/178`); scenarios that require AX3000T hardware remain **not executed** in `analysis/23` §9. Source-verified platform behaviour is recorded in `analysis/175`; target execution remains pending.
+**Verification map.** Phase 5 host tests were executed on 2026-12-21 (reports `analysis/177` and `analysis/178`); target verification was executed on AX3000T within the scope of `analysis/180`, and Phase 5 was accepted by the owner with retained residual verification risks (`analysis/14` §1.9). Unexecuted scenarios remain unexecuted in `analysis/23` §9 and are not reclassified as PASS. Source-verified platform behaviour is recorded in `analysis/175`.
 
 ---
 
@@ -582,7 +582,7 @@ The historical description is №19 (not a normative document). Places where the
 | ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
 | Xray Manager | config, process | crash / config error | T-04, T-06 |
 | ~~IPv6 Guard~~ | ~~`ipv6_guard`~~ — **outside v1** | not created | — |
-| Device Manager | device identity, persistent modes, discovery view, list/deletion; desired state to Policy | source loss, Storage failure, audit rollback, migration failure | host tests executed; scenarios 162–219 target scenarios pending (185–199 superseded by D-21) |
+| Device Manager | device identity, persistent modes, discovery view, list/deletion; desired state to Policy | source loss, Storage failure, audit rollback, migration failure | host tests executed; target verification within `analysis/180` scope; residual scenarios retained under `analysis/14` §1.9 (185–199 superseded by D-21) |
 | Subscription Manager | subscriptions, servers | failed update | T-13 |
 | Profile Manager | profiles, assignments | invalid profile | tests №2–10 |
 | ~~Failover Manager~~ | **superseded U9** — availability is at Xray | — | W-03, W-05 |

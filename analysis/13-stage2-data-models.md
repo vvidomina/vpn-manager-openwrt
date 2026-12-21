@@ -318,7 +318,7 @@ Stale hints (DHCP lease, `STALE`/`PERMANENT`/`NOARP` neighbour, unauthorized hos
 | Servers | 512 | RAM/startup time | [П], to be verified |
 | Subscriptions | 16 | practice | [П] |
 | Profiles | 64 | practice | [П] |
-| Devices | 256 | DHCP pool/typical LAN; fixed v2 limit; host tests cover registration/limit; target RAM/startup verification scenario 212 pending | [У] implemented, target pending |
+| Devices | 256 | DHCP pool/typical LAN; fixed v2 limit; host tests cover registration/limit; target record-limit stress not performed and remains an accepted residual verification risk (`analysis/14` §1.9) | [У] implemented; accepted |
 | Offline device retention | indefinite; no TTL | D-19: records remain until explicit offline deletion | [У] implemented |
 | Offline cleanup / device tombstone | none | **superseded by D-19**: no 90-day cleanup candidates, no 30-day device tombstone | [У] |
 | Server tombstone | none | **superseded under U9**: `srv_id` is per current set, not cross-set persistent identity; removed server assignments are deleted, no tombstone is kept | [У] U9 |
@@ -435,9 +435,9 @@ Device Manager reads and validates `devices.json` under its mutex for each opera
 | `fsync`/`rename` behaviour on overlay | platform | [Т] |
 | ACL/ubus schema compatibility | T-05 | **PASSED within the W-11 scope** (13 objects/48 methods, №69 §17.4, №70); residual L-2 (login with the ACL file) — [Т] |
 | Exact match of the normalized configuration on update | W-05 | [Т] |
-| Device discovery sources on AX3000T (DHCP lease format, `ip neigh` states, hostapd/iwinfo ubus, optional `bridge` FDB, LAN scope) | Phase 5 implementation; scenarios 162–178 | source-verified in OpenWrt 25.12.6; **not yet verified on AX3000T** |
+| Device discovery sources on AX3000T (DHCP lease format, `ip neigh` states, hostapd/iwinfo ubus, optional `bridge` FDB, LAN scope) | Phase 5 implementation; scenarios 162–178 | source-verified in OpenWrt 25.12.6; **target-verified within the `analysis/180` scope** (`dhcp_leases`, `neighbors`, `wifi` OK; `bridge_fdb` `not_installed`; state `limited`); controlled mutation and other retained risks are recorded in `analysis/14` §1.9 |
 | Temporary DIRECT | removed by D-21; historical scenarios 185–199 | not applicable; no implementation or tests |
-| Device file migration and atomic write counts | Phase 5 implementation; scenarios 196–212 | host tests executed 2026-12-21; target aggregate scenarios 208–212 pending AX3000T |
+| Device file migration and atomic write counts | Phase 5 implementation; scenarios 196–212 | host tests executed 2026-12-21; target persistence/restart verified (`analysis/180`), while real router-side v1 migration and aggregate limit/flash stress remain accepted residual verification risks (`analysis/14` §1.9) |
 
 ---
 

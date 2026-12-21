@@ -202,7 +202,7 @@ stateDiagram-v2
 
 ## 6. Devices and discovery (Phase 5, D-17…D-21)
 
-Phase 5 is implemented on `work` and host-tested (2026-12-21); target validation is pending and Phase 5 is **not accepted**. Temporary DIRECT is removed completely by D-21. The canonical discovery algorithm is `analysis/11` §7.4; the persistent schema is `analysis/13` §4.4.
+Phase 5 is implemented and host-tested (2026-12-21), target-verified on AX3000T within the `analysis/180` scope, and accepted by the owner on 2026-12-21 (`analysis/14` §1.9); residual verification risks are retained. Temporary DIRECT is removed completely by D-21. The canonical discovery algorithm is `analysis/11` §7.4; the persistent schema is `analysis/13` §4.4.
 
 ### 6.1 Permanent device states
 

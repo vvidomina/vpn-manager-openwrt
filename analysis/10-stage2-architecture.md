@@ -560,5 +560,5 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Formal priority model (P0–P9, D0–D5) — **replaced by the L1–L4 model in U9** | №18 |
 | States `PROXY_FALLBACK_DIRECT`, `MAINTENANCE`, DNS, Blocklists — **replaced in U9 (`FALLBACK_*`) or removed** | №20 |
 | ~~Statistics (48 h/30 days)~~, settings audit, Undo, ~~threshold-based anomaly detection~~ — **anomaly detection superseded U9**; settings audit and Undo remain current | №13 §8–§10 |
-| Device groups, bulk operations, per-device profile assignment and MAC merging — **superseded by D-17 and excluded**; Temporary DIRECT — **superseded by D-21 (2026-12-21) and removed from v1/Phase 5**. Active model: `follow` / `always_direct` only, implemented on `work` and host-tested; target validation pending | №11 §7, №13 §4.4, №18 §4, №14 §1.8 |
+| Device groups, bulk operations, per-device profile assignment and MAC merging — **superseded by D-17 and excluded**; Temporary DIRECT — **superseded by D-21 (2026-12-21) and removed from v1/Phase 5**. Active model: `follow` / `always_direct` only; implemented, target-verified within the `analysis/180` scope, and accepted by the owner (`analysis/14` §1.9) | №11 §7, №13 §4.4, №18 §4, №14 §1.8 |
 | Requirements and v1 scope | №17, №22 |
