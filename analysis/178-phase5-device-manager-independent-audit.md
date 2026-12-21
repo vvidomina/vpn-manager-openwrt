@@ -54,3 +54,19 @@ The audit reviewed the full diff and new files against owner decisions D-17…D-
 - No open Critical or Major finding remains in the audited scope. Minor findings were fixed. The implementation is suitable for owner review, but this audit does **not** mark Phase 5 accepted.
 
 **Final status: `READY FOR OWNER REVIEW`**
+
+## 6. Dated correction (2026-12-21, follow-up verification)
+
+Follow-up source verification confirmed the findings and fixes recorded above.
+It additionally found a storage-outcome reporting defect left in the audit
+rollback path: published-unconfirmed writes were reported as unchanged, a
+successful rollback error still said the change was saved, failed rollbacks
+were not logged, and the audit writer discarded publication state. Fixed in
+commit `a927b29dfe13f24a5bde440d5d10caa801c843d1` with outcome-aware device,
+migration, rollback and audit writes and focused tests. Host checks were rerun;
+WSL2 race tests passed for `internal/devices`, `internal/audit`, `internal/api`
+and `internal/ubus` at the exact pushed commit. No open Critical or Major
+finding remains. Target verification remains **BLOCKED** pending an authorized
+AX3000T window and is not claimed as PASS. The complete final verification and
+target procedure are in `analysis/179`; the original audit text above is
+preserved.

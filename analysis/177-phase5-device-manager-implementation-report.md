@@ -112,3 +112,24 @@ Focused Device Manager host tests cover MAC/label validation, identity merge and
 `READY FOR OWNER REVIEW`
 
 Phase 5 remains **not accepted**. The owner review should include the independent audit report `analysis/178` and decide whether to authorize target validation and acceptance.
+
+## 8. Dated correction (2026-12-21, follow-up verification)
+
+Follow-up source verification confirmed the five Major fixes of Report 178 and
+found a remaining storage-outcome defect in this report's audit rollback design:
+`WriteAtomic` errors were collapsed into "device storage cannot be written", a
+successful rollback was still described as "device change was saved", failed
+rollbacks were not logged as documented, and the audit writer discarded the
+publication outcome. Fixed in commit
+`a927b29dfe13f24a5bde440d5d10caa801c843d1`: device, migration, rollback and
+audit writes use `WriteAtomicOutcome`; published-unconfirmed content is never
+reported as unchanged; audit append/rotation report the actual outcome; error
+messages and sanitized warning logs state the actual restore outcome; an audit
+entry already published without confirmed durability is not rolled back away
+from the device change. Focused outcome tests were added. Host checks were
+rerun and WSL2 race tests passed for `internal/devices`, `internal/audit`,
+`internal/api` and `internal/ubus` at the exact pushed commit. The cross-file
+residual risk remains accepted and is documented precisely in `analysis/179`
+§2.2, together with the final verification, audit and target-router procedure.
+The original text above is preserved as the implementation report at commit
+`5b953dba2be06c622a85e2e3f03511a3ab9e03be`.
