@@ -132,7 +132,8 @@ These decisions are approved and are not reopened as ordinary design questions. 
 - Independent audit result: no Critical or Major findings in the Task 185 scope.
 - Host and WSL2 verification reported PASS: `go test -count=1 ./internal/audit ./internal/devices ./internal/api ./internal/ubus`, `go test -race -count=1 ./internal/audit ./internal/devices`, `go vet ./...`, `gofmt -l` with no files listed, and `git diff --check`.
 - Target-router testing was not performed and is not claimed.
-- Merge commit and final verified refs are recorded by Task 186 after the merge and verification steps.
+- Merge commit: `e0a531e96916c740c2964829159136636ee6ccb3` (`--no-ff`), pushed to `origin/main`.
+- Final verified refs: `main` and `origin/main` both `e0a531e96916c740c2964829159136636ee6ccb3`; `work` preserved at `2d50b1796058a65b655c113f108e7956d9f20896`, `origin/work` at `2d50b1796058a65b655c113f108e7956d9f20896`.
 - Historical reports for Tasks 182–184 and Task 185 retain their original conclusions and are not rewritten.
 
 ---
