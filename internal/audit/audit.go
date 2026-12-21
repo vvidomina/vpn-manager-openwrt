@@ -81,9 +81,9 @@ func (w *Writer) Append(entry Entry) error {
 	var lastSeq int64
 	hasLastSeq := false
 	for _, line := range lines {
-		var prev Entry
-		if err := json.Unmarshal(line, &prev); err != nil {
-			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		prev, err := parseAuditRecord(line)
+		if err != nil {
+			return err
 		}
 		if err := validateEntry(prev); err != nil {
 			return err
@@ -138,6 +138,59 @@ var validAuditSources = map[string]bool{
 	"automatic": true,
 	"recovery":  true,
 	"api":       true,
+}
+
+// parseAuditRecord validates the JSON object structure and types of one audit
+// record, then decodes it into Entry. Required fields are mandatory; tx_id is
+// optional. Record contents are never included in errors.
+func parseAuditRecord(raw []byte) (Entry, error) {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+
+	required := []string{"seq", "ts", "actor", "source", "object", "field", "old", "new", "result", "undoable"}
+	for _, name := range required {
+		value, ok := fields[name]
+		if !ok {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a missing required field")
+		}
+		if isJSONNull(value) {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a null required field")
+		}
+	}
+
+	var seq int64
+	if err := json.Unmarshal(fields["seq"], &seq); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+	stringFields := []string{"ts", "actor", "source", "object", "field", "old", "new", "result"}
+	for _, name := range stringFields {
+		var value string
+		if err := json.Unmarshal(fields[name], &value); err != nil {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid string field")
+		}
+	}
+	var undoable bool
+	if err := json.Unmarshal(fields["undoable"], &undoable); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid boolean field")
+	}
+	if txRaw, ok := fields["tx_id"]; ok && !isJSONNull(txRaw) {
+		var txID string
+		if err := json.Unmarshal(txRaw, &txID); err != nil {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid optional field")
+		}
+	}
+
+	var entry Entry
+	if err := json.Unmarshal(raw, &entry); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	return entry, nil
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
 }
 
 // validateEntry checks one decoded audit record against the existing audit

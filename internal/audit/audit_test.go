@@ -406,3 +406,180 @@ func TestCorruptionAtRotationBoundaryLeavesBothFilesUnchanged(t *testing.T) {
 		t.Fatal("rotated audit changed")
 	}
 }
+
+func auditLineMap(seq int64, set func(map[string]any)) string {
+	m := map[string]any{
+		"seq":      seq,
+		"ts":       "2026-12-21T00:00:00Z",
+		"actor":    "alice",
+		"source":   "api",
+		"object":   "device:x",
+		"field":    "label",
+		"old":      "a",
+		"new":      "b",
+		"result":   "ok",
+		"undoable": false,
+	}
+	if set != nil {
+		set(m)
+	}
+	line, _ := json.Marshal(m)
+	return string(line) + "\n"
+}
+
+func TestRequiredAuditJSONFieldsMissing(t *testing.T) {
+	for _, field := range []string{"old", "new", "undoable"} {
+		t.Run(field, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(auditLineMap(1, func(m map[string]any) { delete(m, field) }))
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("missing %s accepted: %v", field, err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestRequiredAuditJSONFieldsNull(t *testing.T) {
+	for _, field := range []string{"old", "new", "undoable"} {
+		t.Run(field, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(auditLineMap(1, func(m map[string]any) { m[field] = nil }))
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("null %s accepted: %v", field, err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestRequiredAuditJSONFieldsWrongType(t *testing.T) {
+	cases := []struct {
+		field string
+		value any
+	}{
+		{"old", 1},
+		{"new", true},
+		{"undoable", "false"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.field, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(auditLineMap(1, func(m map[string]any) { m[tc.field] = tc.value }))
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("wrong type for %s accepted: %v", tc.field, err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestEmptyAuditStringFieldsAndFalseUndoableValid(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(auditLineMap(1, func(m map[string]any) {
+		m["old"] = ""
+		m["new"] = ""
+		m["undoable"] = false
+	}))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st.Read(FileName)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	var second Entry
+	if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	if second.Seq != 2 {
+		t.Fatalf("seq = %d", second.Seq)
+	}
+}
+
+func TestOptionalTxIDCompatibility(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	if err := st.WriteAtomic(FileName, []byte(auditLineMap(1, nil)), storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	// Replace the journal with a valid record that includes tx_id and append again.
+	if err := st.WriteAtomic(FileName, []byte(auditLineMap(1, func(m map[string]any) { m["tx_id"] = "tx-1" })), storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ = NewWriter(st)
+	if err := w.Append(Entry{Actor: "c", Source: "api", Object: "device:x", Field: "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st.Read(FileName)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	var first Entry
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.TxID != "tx-1" {
+		t.Fatalf("tx_id = %q", first.TxID)
+	}
+}
+
+func TestRequiredAuditJSONFieldsLeaveRotatedFileUnchanged(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	rotated := []byte("rotated-original\n")
+	if err := st.WriteAtomic(RotatedFile, rotated, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	before := []byte(auditLineMap(1, func(m map[string]any) { m["undoable"] = nil }))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("invalid record accepted: %v", err)
+	}
+	gotActive, _ := st.Read(FileName)
+	if string(gotActive) != string(before) {
+		t.Fatal("active audit changed")
+	}
+	gotRotated, _ := st.Read(RotatedFile)
+	if string(gotRotated) != string(rotated) {
+		t.Fatal("rotated audit changed")
+	}
+}

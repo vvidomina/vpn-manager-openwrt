@@ -471,6 +471,7 @@ normative force.
 | 180 | Phase 5 Device Manager AX3000T target verification report | `current` | Shell-quoting correction, exact Test Build `5a92ce4` on AX3000T, discovery/API/ACL/persistence/audit/LuCI/lifecycle/resource results, fixes for sysfs LAN-scope and Devices stored-XSS defects, blocked mutation/migration/account items, restoration and independent audit (READY FOR OWNER REVIEW; Phase 5 not accepted at that time) |
 | 181 | Phase 5 owner-acceptance and merge record | `current` | Canonical Phase 5 owner-acceptance record in `analysis/14` §1.9: accepted fixes `587e274`/`5a92ce4`, quoting corrections in `analysis/179`, target report `analysis/180`; retained residual risks (dedicated-record mutation/audit, router-side v1 migration, real non-root accounts/live empty database, host-only fault injection, optional `bridge_fdb`); final candidate checks, `--no-ff` merge of `work` into `main`, verified refs and preserved `work`; no separate report file |
 | 182 | Audit log full-integrity validation | `current` | Fixed `Append()` to validate every non-empty record in `audit.jsonl` before append or rotation; added regression tests for corruption, invalid fields, duplicate/decreasing sequences, empty and rotation-boundary cases; updated `analysis/13` §8.2; host checks passed |
+| 183 | Validate required audit JSON fields | `current` | Closed Task 182 Minor finding by validating required JSON keys and types, including `old`, `new` and `undoable`; added focused regression tests; updated `analysis/13` §8.2 |
 
 ## 4. Where the constraints are defined
 
