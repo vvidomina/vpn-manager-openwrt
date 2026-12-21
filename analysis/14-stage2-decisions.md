@@ -136,6 +136,20 @@ These decisions are approved and are not reopened as ordinary design questions. 
 - Final verified refs: `main` and `origin/main` both `e0a531e96916c740c2964829159136636ee6ccb3`; `work` preserved at `2d50b1796058a65b655c113f108e7956d9f20896`, `origin/work` at `2d50b1796058a65b655c113f108e7956d9f20896`.
 - Historical reports for Tasks 182–184 and Task 185 retain their original conclusions and are not rewritten.
 
+### 1.11 DNS Manager included in v1 (owner decision, 2026-12-21; supersedes the former U9 DNS exclusion)
+
+**The previous U9 exclusion of DNS Manager from v1 is superseded.** DNS Manager is included in the v1 product scope and is scheduled for Phase 7, after Phase 6 Routing & Policy Manager and before Phase 8 product UX completion, Phase 9 packaging and Phase 10 Release Candidate acceptance. DNS Manager is an implementation phase, not a post-release reminder or a deferred v2 feature.
+
+**Phase 6 must define the routing/DNS integration contract before routing implementation is finalized. Phase 7 implements DNS Manager using the approved contract. Policy Manager remains the sole owner of nftables, fwmarks, ip rules and routing tables; DNS Manager must not become a competing network-policy owner.**
+
+**This decision does not restore Blocklists, AdBlock, Malware/Phishing filtering, DNS filtering, FakeIP or IPv6 functionality. It does not authorize implementation by itself; implementation remains subject to a separate approved task and its acceptance criteria.**
+
+Consequences recorded in the normative documents:
+- `AGENTS.md`, `README.md`, `ROADMAP.md`, `analysis/00-README.md`, `analysis/10`, `analysis/11`, `analysis/12`, `analysis/13`, `analysis/17`, `analysis/18`, `analysis/20`, `analysis/21`, `analysis/22`, `analysis/23`, `analysis/52` are reconciled to this decision.
+- The former U9 DNS exclusion (standard OpenWrt DNS for all v1 traffic; DNS Manager absent from architecture/API/model/scope) is explicitly superseded; historical documents retain their original evidence and meaning.
+- Retired requirement IDs REQ-040…REQ-049 are not reused; new DNS requirements receive new IDs after the latest active ID.
+- The former reminder-only decision to revisit DNS architecture before release is superseded by this implementation-phase decision.
+
 ---
 
 ## 2. Contradictions and unresolved points

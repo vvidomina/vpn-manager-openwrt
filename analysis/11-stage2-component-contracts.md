@@ -1,6 +1,6 @@
 # Document №11. Stage 2: component contracts
 
-**U9 actualization (2026-11-26, rev. 2).** The DNS Manager (§4), Failover Manager (§10) and Blocklists Manager (§14) contracts are removed from the current architecture. Active components: Core/Supervisor, API/ACL, Policy Manager, Xray Manager (including Observatory/balancer generation and manual override), Device Manager, Subscription Manager, Profile Manager, Transaction Manager, Storage, audit, LuCI. There is no general event journal, analytics or resource monitoring. The §15 matrix is aligned with this list.
+**U9 actualization (2026-11-26, rev. 2), superseded in part by the owner decision recorded in `analysis/14` (DNS Manager approved for Phase 7).** The Failover Manager (§10) and Blocklists Manager (§14) contracts remain removed from the current architecture. DNS Manager (§4) is approved for v1 as Phase 7 and its contract is defined at the approved level; it is not yet implemented. Active components: Core/Supervisor, API/ACL, Policy Manager, Xray Manager (including Observatory/balancer generation and manual override), Device Manager, Subscription Manager, Profile Manager, Transaction Manager, Storage, audit, LuCI, and DNS Manager (Phase 7, not implemented). There is no general event journal, analytics or resource monitoring. The §15 matrix is aligned with this list.
 
 Date: 2026-11-22
 Basis: Stage 2 assignment, item 4. No coding was performed.
@@ -108,15 +108,23 @@ Events: `policy.applied`, `policy.removed`, `policy.mismatch`, `policy.apply_fai
 
 ---
 
-## 4. DNS — removed from the component set (**superseded U9**)
+## 4. DNS Manager — approved for Phase 7 (U9 DNS exclusion superseded)
 
-**Status: the component is not implemented.** In U9 DNS is the standard router/OpenWrt DNS for all devices, including Always DIRECT.
+**Status: approved component, not implemented.** The previous U9 exclusion of DNS Manager from v1 is superseded by the owner decision recorded in `analysis/14`. DNS Manager is a real Phase 7 implementation phase after Phase 6 Routing & Policy Manager and before Phase 8 product UX, Phase 9 packaging and Phase 10 Release Candidate acceptance. It is not a post-release reminder, research-only milestone or deferred v2 feature. Current product behavior remains standard OpenWrt DNS until Phase 7 is implemented.
 
-The DNS Manager contract (DoH/ISP/Remote chains, own DoH client, bootstrap, upstream switching, block response form, fallback state, `dns.*` events) **does not apply**. Not created: DNS Manager, own DNS fallback, `https-dns-proxy` as a v1 scheme, Xray DNS as the active scheme, a separate DNS cache and its invalidation, DNS filtering, per-device DNS attribution.
+**Responsibilities (Phase 7).** DNS Manager owns the approved DNS policy, DNS configuration and DNS runtime responsibilities: DNS query interception and integration required to direct queries through the correct DNS path; DNS selection according to the effective traffic-routing policy; Local/DIRECT and Always DIRECT DNS behavior; DNS behavior for VPN-routed traffic according to applicable profile/routing rules; bootstrap resolution for VPN server and DNS upstream hostnames with prevention of DNS dependency cycles; DNS transport and upstream configuration; DNS cache ownership and isolation where required by different DNS policies; DNS-specific fallback and failure behavior; DNS service health, meaningful operational states, diagnostics and recovery.
 
-**What remains:** the application does not intercept or override DNS; does not alter DNS responses; keeps no DNS state. The reminder to revisit the DNS architecture before release is non-blocking (№22 §4). The `vpnmanager.dns.*` methods are absent from the U9 API (№12).
+**Ownership boundary.** Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables. If DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface and must not directly modify Policy Manager-owned network resources. Do not create a second owner for dnsmasq configuration or another parallel system-DNS manager. Do not add a daemon, timer, scheduler, health manager or dependency without demonstrated need. Platform-native OpenWrt mechanisms and existing components must be assessed against the actual requirements and exact target versions before any custom component or dependency is proposed; a custom component or dependency is justified only by a documented capability gap.
 
-**Criteria:** no DNS TProxy/interception in the Xray or application configuration; no project DNS settings in the UI; changing a profile or subscription does not change DNS.
+**Phase 6 integration contract.** Before Phase 6 implementation is finalized, define the routing/DNS integration contract: the interface through which DNS policy can request or use the appropriate routing path. This preparation does not move DNS implementation into Phase 6.
+
+**Inputs.** Effective routing policy, device mode, profile/routing rules, VPN state, upstream configuration, bootstrap requirements. **Outputs.** DNS policy state, DNS configuration, DNS runtime health, DNS diagnostics, `dns.*` events (method details to be specified in Phase 7).
+
+**Unresolved contract details (open questions, not invented here).** Exact ubus method names and states, persistent model fields, cache isolation mechanism, DNS fallback semantics (independently defined from traffic fallback; `PROXY_FALLBACK_DIRECT` is not silently inherited), DoH/DoT handling, and platform-native capability assessment are recorded as open questions in `analysis/21` and must be closed before or during Phase 7. No API methods or model fields are invented in this document.
+
+**Scope restrictions (remain out of v1 unless separately approved).** AdBlock/AdGuard functionality and ads/tracker lists; Malware/Phishing filtering; domain blocking and DNS filtering; per-device DNS attribution and DNS-level statistics; FakeIP; IPv6 support, IPv6 Guard and IPv6 tests; broad claims that arbitrary DoH over HTTPS/443 can be blocked; any automatic DNS fallback that silently bypasses the selected VPN DNS policy.
+
+**Criteria (current).** Until Phase 7 is implemented: no DNS interception is added to the Xray or application configuration by Phase 4/5 work; no project DNS settings are claimed as implemented in the UI; changing a profile or subscription does not change DNS. After Phase 7: DNS Manager satisfies its approved contract and tests.
 
 ## 5. Xray Manager
 
@@ -579,7 +587,7 @@ The historical description is №19 (not a normative document). Places where the
 | Core | queue, runtime | loss of signals | T-14 |
 | ubus API | objects, ACL | no permission / busy | T-05 |
 | Policy Manager | nft, rule, route | nft error | T-06, T-12 |
-| ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
+| DNS Manager | **approved Phase 7** — DNS policy, DNS configuration, DNS runtime; uses Policy Manager interface for firewall rules | Policy Manager (network resources), DNS Manager (DNS) | DNS policy, DNS configuration, DNS runtime state |
 | Xray Manager | config, process | crash / config error | T-04, T-06 |
 | ~~IPv6 Guard~~ | ~~`ipv6_guard`~~ — **outside v1** | not created | — |
 | Device Manager | device identity, persistent modes, discovery view, list/deletion; desired state to Policy | source loss, Storage failure, audit rollback, migration failure | host tests executed; target verification within `analysis/180` scope; residual scenarios retained under `analysis/14` §1.9 (185–199 superseded by D-21) |

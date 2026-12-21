@@ -607,6 +607,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | D-17…D-21 (Device Manager, 2026-12-20/21) | No. 14 §1.8, §1.9 | No. 11 §7/§13.1, No. 12 §3.6/§6, No. 13 §4.4/§9, No. 17 §6, No. 18 §3–§4, No. 20 §6, implementation and tests | Consistent (implemented, target-verified within `analysis/180` scope, accepted by owner; residual risks retained) |
 | Q-8 (orphaned Xray) | No. 14 §10 and No. 52 §8.2.1 | No. 20 §8.3 | Consistent |
 | U9 (owner decisions 26.11.2026) | No. 16 | No. 17, No. 18, No. 20, No. 21 | Consistent |
+| DNS Manager v1 scope (owner decision 2026-12-21) | No. 14 §1.11 | No. 10, 11, 12, 13, 17, 18, 20, 22, 52, ROADMAP, AGENTS, README | Consistent (Phase 7; historical DNS exclusion superseded) |
 
 ### 12.2 Consistency with scope
 
@@ -614,7 +615,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 |---|---|---|
 | IPv6 outside v1 | No. 22 §5 | Consistent with No. 18 §7.3.1, R3-01 |
 | Blocklists excluded | No. 22 §5 | Consistent: no Blocklists in No. 17, No. 18, No. 20 |
-| DNS filtering absent | No. 22 §5 | Consistent: no DNS level in `decide()` (No. 18 §6) |
+| DNS filtering absent (as approved v1 exclusion) | No. 22 §5 | Consistent: no DNS filtering/Blocklists in v1; DNS Manager is approved for Phase 7 (No. 18 §6) |
 | No user blocking | No. 22 §5 | Consistent: no P4/User BLOCK (No. 18 §1) |
 | No own failover | No. 22 §5 | Consistent: standard Xray only (No. 18 §7) |
 
@@ -644,6 +645,25 @@ All items listed in §9 remain [Т] and require verification on the target build
 ### 13.2 Unresolved translation or source contradictions
 
 None discovered during the Batch 2A corrective pass. If a contradiction is discovered later, it must be recorded here with exact source references rather than resolved by assumption.
+
+### 13.3 DNS architecture open questions (Phase 6/7)
+
+The following are unresolved DNS architecture and integration questions introduced by the owner decision recorded in `analysis/14` §1.11. Each has an impact and a closure condition. They are not approved requirements and must not be silently resolved.
+
+| ID | Question | Impact | Closure condition | Affected phase |
+|---|---|---|---|---|
+| DQ-01 | Exact routing/DNS integration contract: interface through which DNS policy requests or uses the appropriate routing path | Phase 6 cannot be finalized without it; risk of redesigning Phase 6 | Owner-approved contract in `analysis/11`/`analysis/10` before Phase 6 implementation begins | Phase 6 |
+| DQ-02 | DNS interception mechanism and platform-native capability assessment (OpenWrt 25.12.6 dnsmasq, firewall, nftables) | Determines whether a custom component is justified | Documented capability gap assessment against exact target versions | Phase 7 |
+| DQ-03 | DNS cache ownership and isolation mechanism between policies | Prevents policy leakage | Specified and tested cache isolation | Phase 7 |
+| DQ-04 | DNS fallback semantics independent of traffic fallback | Avoids silently inheriting `PROXY_FALLBACK_DIRECT` | Explicitly defined DNS failure behavior | Phase 7 |
+| DQ-05 | Bootstrap resolution for VPN server and DNS upstream hostnames without dependency cycles | Prevents deadlocks during tunnel establishment | Bootstrap scenario tests pass | Phase 7 |
+| DQ-06 | DoH/DoT handling and whether arbitrary DoH over HTTPS/443 can be blocked | Scope restriction; avoid overclaiming | Owner decision if in scope | Phase 7 |
+| DQ-07 | Exact ubus method names, states, ACL groups and persistent model fields for DNS Manager | API and data model completeness | Specified during Phase 7 without inventing methods early | Phase 7 |
+| DQ-08 | DNS service health thresholds and retry policies | Avoid inventing numeric values | Defined with measurements, not guessed | Phase 7 |
+
+### 13.4 Superseded DNS-exclusion conflicts
+
+The former DNS-exclusion conflicts (standard OpenWrt DNS as final v1 architecture; DNS Manager absent from architecture/API/model/scope; reminder-only DNS reconsideration) are superseded by the owner decision recorded in `analysis/14` §1.11. Historical documents retain their original evidence and meaning. No historical report is modified solely to eliminate text matches.
 
 ### 13.3 Remaining normative documents for translation
 

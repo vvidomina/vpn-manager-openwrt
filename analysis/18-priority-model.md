@@ -111,18 +111,23 @@ The previous three UDP modes (`controlled`, `block_all`, `all_vpn`) and Quick Bl
 
 ---
 
-## 6. DNS: boundary of the model
+## 6. DNS: boundary of the model and Phase 7 ownership
 
-In v1 the router's/OpenWrt's **standard DNS** is used for all devices, including Always DIRECT.
+**Current behavior (until Phase 7):** the router's/OpenWrt's **standard DNS** is used for all devices, including Always DIRECT. DNS is not part of `decide()` traffic decisions and DNS answers are not changed by the traffic model.
 
-1. The model **contains no DNS level**: `decide()` makes no decisions by domain and does not change the DNS answer.
-2. There is no DNS Manager, own DNS fallback, switching DNS between providers, own DNS scripts, `https-dns-proxy` as the v1 scheme, separate DNS cache and own cache invalidation.
-3. Xray DNS as the active v1 scheme is not used.
-4. There is no DNS filtering, domain blocking and individual DNS attribution of devices.
-5. Before release a **non-blocking reminder** remains to reconsider DNS architecture as a separate decision: DoH, comparison of Xray native DNS and `https-dns-proxy`, candidates Google/Cloudflare/Quad9, for RU/Always DIRECT — Yandex, ISP DNS as a possible reserve. This is a list for future evaluation, not a provider choice and not permission to include additional DNS in v1.
-6. Ordinary caching of the standard DNS is OpenWrt's responsibility. A TTL of 300 seconds and any other own TTL are not approved.
+**Approved change (owner decision `analysis/14` §1.11, 2026-12-21):** DNS Manager is included in v1 as Phase 7, after Phase 6 Routing & Policy Manager. It is a real implementation phase, not a post-release reminder or deferred v2 feature. Until Phase 7 is implemented, standard OpenWrt DNS remains in force and no DNS subsystem is added by Phase 4/5 work.
 
-Consequence: domain blocking, “ad blocking” and “phishing protection” at the DNS level are absent in U9 as a function.
+1. The traffic model **contains no DNS level**: `decide()` makes no decisions by domain and does not change the DNS answer. DNS selection is governed by DNS Manager in Phase 7 through the approved routing/DNS integration contract, not by `decide()`.
+2. DNS Manager owns the approved DNS policy, DNS configuration and DNS runtime responsibilities (interception, selection according to effective routing policy, Local/DIRECT and Always DIRECT DNS behavior, VPN-routed DNS behavior, bootstrap, transport/upstream, cache ownership/isolation, DNS-specific fallback and failure, health, diagnostics, recovery). It does not own nftables, fwmarks, `ip rule` or routing tables.
+3. Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables. If DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface and must not directly modify Policy Manager-owned network resources.
+4. No second owner for dnsmasq configuration or another parallel system-DNS manager is introduced. No daemon, timer, scheduler, health manager or dependency is added without demonstrated need; platform-native OpenWrt mechanisms are assessed first.
+5. Blocklists, AdBlock, Malware/Phishing filtering, domain blocking and DNS filtering, per-device DNS attribution and DNS-level statistics, FakeIP, IPv6 and broad claims that arbitrary DoH over HTTPS/443 can be blocked remain out of v1 unless separately approved.
+6. DNS fallback semantics are defined independently from traffic fallback. `PROXY_FALLBACK_DIRECT` is not silently inherited for DNS. Traffic fallback (`direct_on_failure`, `fallbackTag` DIRECT/blackhole) concerns only VPN-intended traffic.
+7. Bootstrap must resolve the hostnames required to establish the VPN and reach DNS upstreams without depending on the tunnel it is helping to establish; DNS dependency cycles are prevented.
+8. DNS cache behavior must not allow results obtained under one routing/DNS policy to leak into another policy.
+9. Ordinary caching of standard DNS remains OpenWrt's responsibility until Phase 7. A TTL of 300 seconds and any other own TTL are not approved for the traffic model.
+
+Consequence: domain blocking, “ad blocking” and “phishing protection” at the DNS level are absent as approved v1 features except through separately approved scope.
 
 ### 6.1 DNS route and `FALLBACK_BLOCK` boundaries
 
@@ -145,6 +150,15 @@ Consequence: domain blocking, “ad blocking” and “phishing protection” at
 5. DNS **is not used for routing**: L3 decisions by domain rely on data extracted from the connection (sniffing), not on the DNS answer. The need, mode (`routeOnly`/`destOverride`) and behavior on failed extraction are a technical check [Т] (No. 23 §4.2).
 
 ---
+
+### 6.2 DNS path selection and device modes (Phase 7 contract)
+
+- **Local/DIRECT and Always DIRECT traffic** uses the applicable DIRECT/local DNS path.
+- **VPN-routed traffic** uses DNS selected according to its routing policy (profile/routing rules), not a single global DNS.
+- **Always DIRECT** devices use the DIRECT/local DNS path; they do not use VPN DNS.
+- **Bootstrap DNS** resolves the hostnames required to establish the VPN and reach DNS upstreams without depending on the tunnel it helps establish.
+- **DNS cache isolation:** results obtained under one routing/DNS policy must not leak into another policy.
+- **DNS Manager** uses the Policy Manager interface for any firewall rule it needs; it does not become a competing nftables/routing owner.
 
 ## 7. Server selection: standard Xray
 

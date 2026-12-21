@@ -718,9 +718,9 @@ Work (implemented specification):
 
 **Exit gate:** Device identity remains stable across IP changes and reconnects; discovery classification is deterministic and source failures cannot mass-mark offline or change routing unjustifiably; offline records remain represented and retained until explicit deletion; always-direct state is deterministic and correctly persisted; Device Manager owns no networking resources; host checks pass and authorized target scenarios are verified before acceptance.
 
-### Phase 6 — Policy Manager and network transaction engine
+### Phase 6 — Routing & Policy Manager and Transaction Manager
 
-**Purpose:** Route only the intended client traffic, with fail-closed behavior and recoverable changes.
+**Purpose:** Implement predictable, recoverable routing of client traffic through VPN or DIRECT according to device modes, profile rules and approved priorities. Routing is the explicit primary deliverable of this phase, not a secondary detail behind Policy Manager.
 
 **D-06 ownership (owner Option 1, Task 165, 2026-12-19):** the full staged apply/trial/commit/rollback lifecycle and the Transaction Manager (P0–P8, trial traffic verification, commit/rollback, journal/last-good recovery) belong to Phase 6. Phase 4 does not implement a partial Transaction Manager and does not claim D-06 satisfaction; until Phase 6, `vpnmanager.config.apply` and `config.discard` remain explicitly unsupported (`VM_ERR_UNSUPPORTED`). Stop/Start is not an approved substitute for D-06.
 
@@ -728,6 +728,9 @@ This is the highest-risk phase. It must not be rushed or combined with unrelated
 
 Work:
 - Implement Policy Manager as the sole owner of the application's nftables rules, fwmark, `ip rule`, and routing table. Do not compete with fw4/netifd or write UCI network/firewall configuration.
+- Route intended client traffic only, with explicit exclusion of router-originated traffic and Xray's own server connections and Observatory probes.
+- Implement profile routing rules and their priorities; device modes including Always DIRECT and its priority; UDP policy and the approved UDP allowlist semantics.
+- Implement fail-closed behavior and the approved fallback semantics.
 - Implement preflight checks for collisions, existing rules, interfaces, routes, and required kernel/userspace capabilities. Never overwrite unknown external state.
 - Implement policy staging, syntax/check-only validation, atomic application where supported, status inspection, and exact cleanup of only application-owned objects.
 - Implement Transaction Manager phases from the approved P0–P8 model: prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, and rollback.
@@ -739,18 +742,47 @@ Work:
 - Build namespace/virtual-network tests and fault-injection tests before target-device testing.
 - Integrate the real device assignments and real transaction API/UI; do not simulate successful application.
 
+**Mandatory dependency on Phase 7:** Before Phase 6 implementation begins, define the routing/DNS integration contract sufficiently to avoid redesigning Phase 6 later. This includes the interface through which DNS policy can request or use the appropriate routing path. This preparation does not move DNS implementation into Phase 6; DNS Manager remains Phase 7.
+
 **Required target checks:** G1–G7, nftables/fw4 interaction, offload/flowtable (W-02), router-originated traffic exclusion, Xray self-connection exclusion, UDP behavior (W-06), fallback behavior, rollback/recovery (W-04), and resource limits. Run only in owner-approved test windows with a recovery path.
 
 **Exit gate:** Automated tests prove ownership, ordering, rollback, and failure semantics; target-router tests confirm the real network behavior. Any unresolved release-blocking W/RB item remains explicitly open.
 
-### Phase 7 — Operational features and product-complete LuCI
+### Phase 7 — DNS Manager
 
-**Purpose:** Complete the user experience and safe operation around working engine and routing features.
+**Purpose:** Implement DNS management and its integration with the already implemented routing and policy system before the v1 release. This is a real implementation phase, not an architecture-review-only milestone.
+
+Work:
+- Implement DNS Manager responsibilities and the DNS resource ownership boundary.
+- Implement DNS query interception and the integration required to direct queries through the correct DNS path, using the Phase 6 Policy Manager interface; DNS Manager must not directly modify Policy Manager-owned network resources.
+- Implement DNS selection according to the effective traffic-routing policy.
+- Implement Local/DIRECT and Always DIRECT DNS behavior.
+- Implement DNS behavior for traffic routed through VPN according to the applicable profile/routing rules.
+- Implement bootstrap resolution for VPN server and DNS upstream hostnames, including prevention of DNS dependency cycles.
+- Implement DNS transport and upstream configuration.
+- Implement DNS cache ownership and isolation where required by different DNS policies.
+- Implement DNS-specific fallback and failure behavior, independently from traffic fallback; do not silently inherit `PROXY_FALLBACK_DIRECT` for DNS.
+- Implement DNS service health, meaningful operational states, diagnostics and recovery.
+- Implement the ubus API, ACL, persistent data model and required LuCI integration contracts.
+- Implement tests for normal operation, DNS upstream failure, VPN unavailability, Bootstrap failure, routing interaction, loops, fallback and recovery.
+
+Use the existing research and previously discussed architecture as input. Do not silently convert every historical proposal into an approved requirement. Assess platform-native OpenWrt mechanisms and existing components against the actual requirements and exact target versions before proposing a custom component or dependency; a custom component or dependency is justified only by a documented capability gap.
+
+Resource ownership boundary: Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables; DNS Manager owns the approved DNS policy, DNS configuration and DNS runtime responsibilities; if DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface. Do not create a second owner for dnsmasq configuration or another parallel system-DNS manager; do not add a daemon, timer, scheduler, health manager or dependency without demonstrated need.
+
+DNS scope restrictions (remain out of v1 unless separately approved): AdBlock, AdGuard functionality and ads/tracker lists; Malware/Phishing filtering; domain blocking and DNS filtering; per-device DNS attribution and DNS-level statistics; FakeIP; IPv6 support, IPv6 Guard and IPv6 tests; broad claims that arbitrary DoH over HTTPS/443 can be blocked; any automatic DNS fallback that silently bypasses the selected VPN DNS policy.
+
+**Exit gate:** DNS Manager is implemented and verified against Phase 6 routing; DNS API/ACL, data model, diagnostics and recovery are tested; no competing network-policy owner is introduced.
+
+### Phase 8 — Product UX and operational LuCI
+
+**Purpose:** Complete the product interface on top of implemented and stable routing and DNS APIs.
 
 Implement only the U9 v1 items that remain in scope:
-- Overview with actual daemon, Xray, policy, and Observatory states; distinguish unavailable, stale, and API-error data.
+- Overview with actual daemon, Xray, routing/policy and DNS states; distinguish unavailable, stale, and API-error data.
 - Subscription/server/profile screens, strategy selection, manual override, and explicit enable/disable/recovery actions.
-- Device screens with Always DIRECT and clear effective-mode explanation.
+- Device screens with Always DIRECT and clear effective-mode explanation. The Devices page and Device Manager API already exist from accepted Phase 5 work; reconcile existing functionality and identify only remaining integration or UX work.
+- DNS settings and DNS diagnostics.
 - Settings with Saved/Applied/Pending semantics and safe apply/discard flows.
 - Logs: daemon and the two approved Xray log files, approved levels/tail sizes, and the approved OpenWrt `logrotate` mechanism. Do not create a custom log manager or manual clear feature.
 - Diagnostics and masked export.
@@ -763,9 +795,9 @@ Every screen must consume real API data. No placeholder buttons, fake state, uns
 
 **Exit gate:** The principal user flows work end-to-end in LuCI; API/ACL permissions match the registry; accessibility, errors, pending state, and secret masking are tested.
 
-### Phase 8 — Package, install, upgrade, and removal
+### Phase 9 — Packaging and package lifecycle
 
-**Purpose:** Package the real product only after its installed payload and runtime contract are stable.
+**Purpose:** Package the real product only after its installed payload and runtime contract are stable, including completed DNS Manager and its actual runtime dependencies.
 
 Work:
 - Derive the APK manifest from the actual final components, paths, permissions, dependencies, services, defaults, and logrotate integration. Do not copy the parked Task72 manifest or scripts.
@@ -783,12 +815,12 @@ Work:
 
 **Scope reconciliation (2026-12-20, Task 165-F1):** previous-release package
 upgrade, full sysupgrade preservation/restore, backup/restore and reboot
-recovery remain obligations of Phase 8 (with full boot/reboot/sysupgrade
-acceptance in Phase 9). They are OUT OF PHASE for Phase 4 and were not performed
+recovery remain obligations of Phase 8/9 (with full boot/reboot/sysupgrade
+acceptance in Phase 10). They are OUT OF PHASE for Phase 4 and were not performed
 in Task 165-F1 (no upgrade, sysupgrade, restore or reboot). Existing Task 165
 `sysupgrade -l/-b` retention query and synthetic `r1` probe upgrade mechanics
 remain recorded; full restore/reboot and previous-product-release upgrade are
-NOT TESTED. This removes no requirement: the Phase 8/9 exit gates still require
+NOT TESTED. This removes no requirement: the Phase 9/10 exit gates still require
 them. Phase 4 matrix rows T-08/T-14 remain PARTIAL only for C-11; see
 `analysis/167` §9. **Task 167 owner decision (20.12.2026):** C-11 is an accepted
 external `apk-tools` platform limitation for the current development stage
@@ -798,14 +830,14 @@ existing test-install/test-uninstall workflows for package lifecycle
 verification and reassess target package-manager behavior before release
 without assuming a fix. See `analysis/14` §1.6 and `analysis/169`.
 
-### Phase 9 — Release candidate and target acceptance
+### Phase 10 — Release Candidate and Xiaomi AX3000T acceptance
 
-**Purpose:** Demonstrate that the complete product is safe and usable on the actual router.
+**Purpose:** Demonstrate that the complete product, including real routing and policy enforcement, DNS Manager operation and routing integration, and packaging, is safe and usable on the actual router.
 
 Work:
 - Build a clean Release Candidate from the accepted source revision and pinned SDK/toolchain.
 - Run the full automated suite, static checks, security review, package checks, and end-to-end scenarios.
-- Execute the complete target test plan on Xiaomi AX3000T: boot/reboot, service lifecycle, real VPN traffic, device modes, DNS behavior, UDP allowlist, server failure/fallback, Xray crash, daemon crash, rollback, backup/restore, logs/rotation, upgrade/removal, and sysupgrade.
+- Execute the complete target test plan on Xiaomi AX3000T: boot/reboot, service lifecycle, real VPN traffic, device modes, routing priorities, DNS Manager operation and routing integration, Bootstrap and DNS failure/recovery, UDP allowlist, server failure/fallback, Xray crash, daemon crash, rollback, backup/restore, logs/rotation, upgrade/removal, and sysupgrade.
 - Measure RAM, CPU, flash, throughput, MTU, and recovery timing where required. Report actual values and limitations; do not extrapolate from a different device.
 - Verify no IPv6 policy was introduced and no excluded U9 feature has reappeared.
 - Review user-visible claims against observed behavior and close all release blockers.
@@ -817,8 +849,8 @@ Work:
 Unless the owner makes a new decision, do not implement or plan as v1 work:
 
 - IPv6 routing/Guard or changes to the router's IPv6 configuration.
-- DNS Manager, Xray DNS, DoH/DoT interception, DNS filtering, or per-device DNS attribution.
 - Blocklists, AdBlock, Malware/Phishing filtering, Quick Block, User BLOCK, or System Protected Lists.
+- DNS filtering, AdBlock/AdGuard functionality, Malware/Phishing filtering, domain blocking, per-device DNS attribution and DNS-level statistics, FakeIP, and broad claims that arbitrary DoH over HTTPS/443 can be blocked (remain out of v1 unless separately approved; DNS Manager itself is approved for Phase 7).
 - A custom server health/failover/failback manager, custom probe scheduler, server priority list, or automatic retry loop outside Xray's approved native behavior.
 - A custom event bus, event journal, resource dashboard, traffic analytics, Telegram/push notifications, or custom log rotation.
 - HTTP/REST listeners, WAN exposure, extra daemons, shell-command bridges, or UCI ownership of network/firewall configuration.

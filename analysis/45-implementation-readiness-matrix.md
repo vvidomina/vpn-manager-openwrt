@@ -25,12 +25,12 @@
 
 | ID | Описание | Документ | Статус | Условие снятия / подтверждения | Этап |
 |---|---|---|---|---|---|
-| RD-01 | Действующая архитектура компонентов U9: Core/Supervisor, Policy, Xray, Device, Subscription, Profile, Transaction, Storage, Audit, API/ACL, LuCI; DNS Manager, Failover Manager и Blocklists Manager отсутствуют | №10 §1–§4, №11 | определено | не требуется; изменения — только новым решением владельца | 0 |
+| RD-01 | Действующая архитектура компонентов U9: Core/Supervisor, Policy, Xray, Device, Subscription, Profile, Transaction, Storage, Audit, API/ACL, LuCI; DNS Manager, Failover Manager и Blocklists Manager отсутствуют | №10 §1–§4, №11 | определено; **superseded in part** — DNS Manager is approved for v1 as Phase 7 (owner decision `analysis/14` §1.11); Failover Manager and Blocklists Manager exclusions remain | superseded in part by `analysis/14` §1.11; historical evidence preserved | 0 |
 | RD-02 | Модель маршрутизации L1–L4, Always DIRECT, UDP-семантика, граница трафика роутера | №18 | определено | — | 0 |
 | RD-03 | Модель состояний и признаков S1–S6, правила свежести, `FALLBACK_*` как производное | №20 §3, §5, §7 | определено | — | 0 |
 | RD-04 | Матрица требований и реестр superseded; действующие REQ, включая REQ-168…REQ-172 | №17 | определено | — | 0 |
 | RD-05 | ubus API и ACL: единый реестр объектов/методов/прав, коды ошибок, события | №12 | определено | — | 0 |
-| RD-06 | Архитектура DNS в v1: штатный DNS роутера для всех устройств, DNS вне `decide()` и вне Xray | №18 §6.1, №22 §5 п.5 | определено | — | 0 |
+| RD-06 | Архитектура DNS в v1: штатный DNS роутера для всех устройств, DNS вне `decide()` и вне Xray | №18 §6.1, №22 §5 п.5 | **superseded** — standard router DNS remains current behavior until Phase 7; DNS Manager approved for v1 as Phase 7 (owner decision `analysis/14` §1.11); see ROADMAP Phases 6–10 | superseded by `analysis/14` §1.11; historical evidence preserved | 0 |
 | RD-07 | Решения владельца: дедлайн gRPC 2 с, `grace` 2 с, `respawn 3600 5 5`, singleton Xray через `flock` | №21 §4.5, №18 §7.2.1, №20 §8 | определено | — | 0 |
 | RD-08 | План этапа 1 (Go skeleton): структура, контракты, границы | №44 | определено | — | 1 |
 | RD-09 | Объём v1 и классы v1/lite/meas/defer/out | №22 | определено | — | 0 |

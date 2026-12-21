@@ -11,9 +11,10 @@ The approved design is a single OpenWrt package built around a Go daemon
 (`vpnmand`), the full upstream Xray binary built by the project, a procd service
 and a LuCI interface. Traffic policy, storage, logging and lifecycle rules are
 defined by the project's normative documentation. Server selection uses the
-standard Xray balancer and observatory. DNS is the standard OpenWrt DNS
-configuration within the approved architecture; the project does not introduce
-its own DNS subsystem.
+standard Xray balancer and observatory. DNS is currently standard OpenWrt DNS in
+the implemented product; DNS Manager is an approved v1 component scheduled for
+Phase 7 (after Phase 6 Routing & Policy Manager) and is not yet implemented.
+The project does not introduce a competing DNS subsystem before that phase.
 
 ## Planned product package
 

@@ -64,7 +64,7 @@ Error codes:
 | `vpnmanager.backup` | configuration copies | yes |
 | `vpnmanager.operation` | long-operation status | no (except cancel) |
 
-**Not registered in v1:** `vpnmanager.dns` (DNS is the standard router DNS), `vpnmanager.blocklists` (subsystem excluded). The names are not reused with different semantics; calling any former method returns `VM_ERR_UNSUPPORTED`.
+**Not registered until Phase 7:** `vpnmanager.dns` (DNS Manager is approved for Phase 7; until then DNS is standard OpenWrt DNS and no DNS management API is exposed). `vpnmanager.blocklists` remains excluded from v1. The names are not reused with different semantics; until Phase 7, calling any former DNS method returns `VM_ERR_UNSUPPORTED`. Exact Phase 7 method names, states and ACL groups are to be specified during Phase 7 and are recorded as open questions in `analysis/21`; no retired API methods are reactivated merely because they existed in an earlier draft.
 
 **Reserved (v2):** `vpnmanager.ipv6` — the object is not registered, IPv6 state is not computed and not published.
 
@@ -251,9 +251,11 @@ Canonical device contract is `analysis/11` §7. All methods are synchronous (no 
 
 **Persistence and audit.** See `analysis/11` §7.7–§7.9 and `analysis/13` §4.4/§9. Persistent writes occur only for actual persistent changes; dynamic refresh writes nothing. No device event stream is introduced. Existing settings audit records the verified SID actor and `luci`/`api` source; entries contain only device MAC/ID and old/new setting values, with no IP/hostname/source data or secrets. `VM_ERR_STORAGE` messages distinguish a write that did not happen, a published write with unconfirmed durability and each rollback outcome; they never report a failed rollback as successful.
 
-### 3.7 `vpnmanager.dns` — **removed (superseded U9)**
+### 3.7 `vpnmanager.dns` — **approved for Phase 7 (U9 DNS exclusion superseded)**
 
-No methods. In v1 DNS is the standard router DNS; the application provides no DNS management API, does not switch upstreams, does not expose DNS state and does not perform DNS filtering. Calling any former method returns `VM_ERR_UNSUPPORTED`.
+No methods are registered until Phase 7. DNS Manager is approved for v1 as Phase 7, after Phase 6 Routing & Policy Manager. Until Phase 7, DNS is standard OpenWrt DNS and the application provides no DNS management API, does not switch upstreams, does not expose DNS state and does not perform DNS filtering; calling any former method returns `VM_ERR_UNSUPPORTED`.
+
+**Phase 7 contract (to be specified during Phase 7).** DNS Manager will expose an ACL-protected API for DNS policy, DNS configuration and DNS runtime health/diagnostics, with unauthorized callers unable to access or mutate DNS settings. Exact method names, request/response fields, operational states and ACL groups are not invented here; they are recorded as open questions in `analysis/21` and must be closed during Phase 7. No retired DNS API methods are reactivated merely because they existed in an earlier draft. DNS Manager uses the Policy Manager interface for any firewall rule it needs and does not write nftables/fwmark/`ip rule`/routing tables directly.
 
 ### 3.8 `vpnmanager.policy`
 
@@ -484,7 +486,7 @@ of the pre-U9 model and must not be restored as a current event reason.
 | `override.set` / `override.preserved` / `override.reset` | manual selection | server_id, reason |
 | `logrotate.completed` / `logrotate.failed` | rotation result | file, size |
 
-**Not published:** `dns.*`, `blocklists.*`, `server.down`/`server.up`, the `log` event. There is no general user event feed; the `state`/`intent`/`config`/`operation` events are transient signals of the current status, not history.
+**Not published until Phase 7:** `dns.*` (DNS Manager is approved for Phase 7; exact events and states are open questions). `blocklists.*`, `server.down`/`server.up`, the `log` event remain not published. There is no general user event feed; the `state`/`intent`/`config`/`operation` events are transient signals of the current status, not history.
 
 Requirements: monotonic `seq`; events contain no secrets; on buffer overflow a local subscriber receives `resync_required` and re-reads `status`. Events are not delivered to the browser: LuCI uses polling (Q-9) and relies on `revision`/`seq` in the `status` response.
 
@@ -626,7 +628,7 @@ Rules:
 4. The ACL has no UCI permissions, neither read nor write: only the daemon changes configuration, and the UI obtains network information through the application's own read-only ubus methods (`vpnmanager.diagnostics.*`) — see the architectural contract above.
 5. `diagnostics` is available to the read group but contains no secrets.
 6. The ACL JSON has no duplicate object keys; each group declares an object once.
-7. `vpnmanager.dns`, `vpnmanager.blocklists`, `vpnmanager.ipv6` are absent from the ACL.
+7. `vpnmanager.dns` is absent from the ACL until Phase 7; `vpnmanager.blocklists` and `vpnmanager.ipv6` are absent from v1. When Phase 7 registers DNS methods, ACL groups and read/write rights must be defined so unauthorized callers cannot access or mutate DNS settings.
 8. The read blocks of `control` and `admin` repeat the ubus part of the read group: the right to change does not replace the right to read. The example structure matches the ACL from assignment №60 after correction №62 (commit `f9d0fac`), where no group has UCI permissions.
 9. Direct UCI access in the application ACL is forbidden by the architectural contract (decision №62): neither read nor write, in no group. Adding a UCI package requires a separate owner decision.
 
@@ -681,7 +683,7 @@ Rules:
 4. A missing SID, session or permission → `VM_ERR_FORBIDDEN` without disclosing details.
 5. There is no role model in v1 (spec §14): access only to admin/root subjects confirmed by rpcd; the root UID alone grants no rights; separation is by ACL groups.
 6. **W-11 passed** (12/12, №69 §17.4): the identity mechanism is confirmed on the AX3000T, and the functional API implementation is no longer blocked by this window. If a later transport or authorisation change requires a different trust model, a silent switch to a weaker scheme is forbidden — a separate owner decision is required.
-7. Transport and application errors are separated: a missing ubus object → `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is an application error of an **existing** method that does not support the requested capability in v1; it does not replace system errors for a missing object or method. No stubs are created for objects not registered in v1 (`vpnmanager.ipv6.*`, `vpnmanager.dns.*`, `vpnmanager.blocklists.*`).
+7. Transport and application errors are separated: a missing ubus object → `UBUS_STATUS_NOT_FOUND` (code 4); an existing object without the requested method → `UBUS_STATUS_METHOD_NOT_FOUND` (code 3). `VM_ERR_UNSUPPORTED` is an application error of an **existing** method that does not support the requested capability in v1; it does not replace system errors for a missing object or method. No stubs are created for objects not registered in v1 (`vpnmanager.ipv6.*`, `vpnmanager.blocklists.*`). `vpnmanager.dns.*` is not registered until Phase 7; no stubs are created before then.
 
 ---
 
