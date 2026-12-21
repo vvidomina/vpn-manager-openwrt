@@ -206,17 +206,16 @@ func registrySource() []Object {
 			}},
 		}},
 		{Name: "vpnmanager.devices", Methods: []Method{
-			{Name: "list", Access: AccessRead, Args: []Arg{
-				{Name: "online_only", Type: TypeBool},
+			{Name: "list", Access: AccessRead},
+			{Name: "rename", Access: AccessControl, Args: []Arg{
+				{Name: "mac", Type: TypeString},
+				{Name: "label", Type: TypeString},
 			}},
 			{Name: "set_mode", Access: AccessControl, Args: []Arg{
 				{Name: "mac", Type: TypeString},
 				{Name: "mode", Type: TypeString},
 			}},
-			{Name: "merge", Access: AccessControl, Args: []Arg{
-				{Name: "macs", Type: TypeArray},
-			}},
-			{Name: "forget", Access: AccessAdmin, Args: []Arg{
+			{Name: "delete", Access: AccessAdmin, Args: []Arg{
 				{Name: "mac", Type: TypeString},
 				{Name: "confirm", Type: TypeBool},
 			}},

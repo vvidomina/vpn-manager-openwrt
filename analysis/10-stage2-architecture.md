@@ -106,7 +106,7 @@ graph TD
 | ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
 | ~~Blocklists Manager~~ | **superseded U9** — subsystem excluded | — | — |
 | ~~IPv6 Guard~~ | ~~global IPv6 detection, forward restriction~~ | — | **outside v1** (spec §5); component is not created |
-| Device Manager | read-only discovery and classification, MAC identity, persistent desired mode and finite Temporary DIRECT overlay, device list/offline deletion | no (desired state only; Policy Manager enforces) | device model and desired device state |
+| Device Manager | read-only discovery and classification, MAC identity, persistent user label and permanent mode (`follow` / `always_direct`), device list/offline deletion | no (desired state only; Policy Manager enforces) | device model and desired device state |
 | Subscription Manager | load, parse, update | no | subscriptions, servers |
 | Profile Manager | profiles, rules, compilation | no | profiles, assignments |
 | ~~Failover Manager~~ | **superseded U9** — availability is at Xray | — | W-03, W-05 |
@@ -560,5 +560,5 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Formal priority model (P0–P9, D0–D5) — **replaced by the L1–L4 model in U9** | №18 |
 | States `PROXY_FALLBACK_DIRECT`, `MAINTENANCE`, DNS, Blocklists — **replaced in U9 (`FALLBACK_*`) or removed** | №20 |
 | ~~Statistics (48 h/30 days)~~, settings audit, Undo, ~~threshold-based anomaly detection~~ — **anomaly detection superseded U9**; settings audit and Undo remain current | №13 §8–§10 |
-| Device groups and bulk operations — **superseded by D-17 (2026-12-20) and excluded**; finite Temporary DIRECT overlay (1/6/12/24 h, absolute UTC expiry) — active Phase 5 specification, not implemented | №13 §4.4, №18 §4, №14 §1.8 |
+| Device groups, bulk operations, per-device profile assignment and MAC merging — **superseded by D-17 and excluded**; Temporary DIRECT — **superseded by D-21 (2026-12-21) and removed from v1/Phase 5**. Active model: `follow` / `always_direct` only, implemented on `work` and host-tested; target validation pending | №11 §7, №13 §4.4, №18 §4, №14 §1.8 |
 | Requirements and v1 scope | №17, №22 |

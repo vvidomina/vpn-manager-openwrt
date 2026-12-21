@@ -19,7 +19,7 @@ No coding was performed.
 | `Server` | connection node | `srv_<hash>` — within the current set only | `servers.json` |
 | `Profile` | routing rules | `prf_<id>` | `profiles.json` |
 | `Assignment` | server → profile (server-to-profile assignment only; device mode is not assigned here) | composite | `assignments.json` |
-| `Device` | LAN client: canonical MAC identity, label, permanent mode, embedded finite Temporary DIRECT overlay | canonical MAC | `devices.json` |
+| `Device` | LAN client: canonical MAC identity, label, permanent mode (`follow` or `always_direct`) | canonical MAC | `devices.json` |
 | `UdpPolicy` | allowlist of UDP ports and ranges | singleton | `settings.json` |
 | `Transaction` | configuration apply | `tx_<id>` | phase journal + `/tmp` |
 | `RuntimeState` | computed state | singleton | `/tmp/vpnmanager` (not a source of truth) |
@@ -27,7 +27,7 @@ No coding was performed.
 
 **Removed entities (superseded U9, kept as history):** `DnsPolicy` and `dns.json`; `BlocklistSource`, `BlocklistVersion`, `BlocklistEntry`, `WhitelistEntry`, `SystemException`; `StatAggregate` and `stats/`; `JournalEvent` and `journal/events.log`. There are no corresponding files, fields or API (№17 §15, №22 §5).
 
-**Removed device entities (superseded by D-17/D-18, 2026-12-20):** `DeviceGroup` (no groups, group IDs, membership, group routing, group API/UI or bulk operations) and the separate persisted `Overlay` entity (Temporary DIRECT is now the finite `temp_direct` object embedded in one `Device` record; there is no indefinite overlay, no `expires: null` and no third persistent mode). These names remain as history only and are not fields, files or API methods.
+**Removed device entities (superseded by D-17, D-18 and D-21, 2026-12-21):** `DeviceGroup` (no groups, group IDs, membership, group routing, group API/UI or bulk operations) and `Overlay`/Temporary DIRECT in all forms (removed completely from v1/Phase 5: no `temp_direct`, `expires_at`, temporary state, API, UI, timer, hotplug handler or runtime marker). These names remain as history only and are not fields, files or API methods.
 
 **Rule:** secrets (UUIDs, keys, URLs with a token) are stored only in `servers.json`/`subscriptions.json` with mode 0600 and never reach logs, reports or the API after saving.
 
@@ -43,7 +43,7 @@ No coding was performed.
   servers.json           # servers + secrets (0600)
   profiles.json          # profiles
   assignments.json       # assignments
-  devices.json           # devices, modes, temporary DIRECT
+  devices.json           # device identity, labels and permanent modes (schema v2)
   audit.jsonl            # settings change audit (rotated, no secrets)
   last-good/             # last working configuration + rules
   backup/                # archives (0600)
@@ -212,7 +212,7 @@ A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP 
 
 **Task 146 application log writer.** `vpnmand` now creates and writes `/var/log/vpnmanager/vpnmanager.log` (mode `0600`, directory `0755`, symlinks refused) with the same formatted line that goes to stderr for OpenWrt system logging. A missing directory or file is created safely at startup; an open or write failure is reported once through stderr and never crashes the daemon or suppresses system logging. The file stays open across `logrotate copytruncate`; closing it happens on shutdown. Secret masking applies before writing.
 
-### 4.4 `devices.json` (Phase 5, schema version 2; D-17…D-20)
+### 4.4 `devices.json` (Phase 5, schema version 2; D-17…D-21)
 
 `/etc/vpnmanager/devices.json` is logically owned by Device Manager and physically written only by Storage using the existing atomic write contract (directory `0700`, file `0600`, no symlink follow, temp+fsync+rename+directory fsync). The file stores **persistent device-owned data only**.
 
@@ -223,8 +223,7 @@ A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP 
     {
       "id": "aa:bb:cc:dd:ee:ff",
       "label": "TV",
-      "mode": "follow",
-      "temp_direct": { "expires_at": "2026-12-20T15:00:00Z" }
+      "mode": "follow"
     }
   ]
 }
@@ -235,18 +234,19 @@ A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP 
 | `schema_version` | persistent | schema version of this document | integer `2`; a newer version is refused, never downgraded |
 | `devices[].id` | persistent | canonical device identity | lowercase colon-separated unicast MAC; unique; never changed by rename, IP/hostname change or mode change |
 | `devices[].label` | persistent | user label | UTF-8, maximum 64 bytes after trim, no control characters; empty string = no label; precedence: label > current DHCP hostname > MAC |
-| `devices[].mode` | persistent | permanent mode | exactly `follow` or `always_direct`; changed only by the user; never changed by overlay expiry |
-| `devices[].temp_direct` | persistent overlay (optional) | finite Temporary DIRECT overlay | `null` or object with exactly `expires_at`: absolute UTC timestamp in RFC 3339 seconds (`Z`); no `expires: null`, no indefinite, no uptime/monotonic value, no duration as truth; expiry does not change `mode` |
+| `devices[].mode` | persistent | permanent mode | exactly `follow` or `always_direct`; changed only by the user |
 
-**Explicitly not persisted (dynamic fields):** online/offline/unknown presence, section, current IP, current DHCP hostname, discovery source observations, source errors, clock trust, remaining time derived from `expires_at`, per-device display name (computed), deletability, discovery degradation and limit flag. These exist only in the Device Manager runtime snapshot and are recalculated on each refresh.
+**Explicitly not persisted (dynamic fields):** online/offline/unknown presence, section, current IP, current DHCP hostname, discovery source observations, source errors, per-device display name (computed), deletability, discovery degradation and limit flag. These exist only in the Device Manager runtime analysis and are recalculated on each list request.
 
-**Removed fields (superseded, never active):** `group`, `group_id`, `profile_id` and any device profile assignment (D-17; groups and profile assignment excluded); `first_seen` and `last_seen` (not required by an approved UI or policy function; omitting them avoids periodic flash writes; migration drops them as non-user historical metadata); `temp_direct.expires` and its indefinite `null` form (replaced by finite `temp_direct.expires_at`, D-18); old `mode` value `default` (mapped to `follow` on migration; not accepted by API); `proxy_fallback` (replaced by global `direct_on_failure`); `last_working_server` (server selection is Xray); `blocklist_set`, `temp_blocklist_off`, statistics and device DNS attribution (superseded U9/D-17).
+**Removed fields (superseded, never active in v2):** `temp_direct`, `expires_at` and the whole Temporary DIRECT feature (D-21; no field, state, timer, API, UI, hotplug handler or audit exists); `group`, `group_id`, `profile_id` and any device profile assignment (D-17); `first_seen` and `last_seen` (not required; migration drops them as non-user historical metadata); old `mode` value `default` (mapped to `follow` on migration; not accepted by API); `proxy_fallback` (replaced by global `direct_on_failure`); `last_working_server` (server selection is Xray); `blocklist_set`, `temp_blocklist_off`, statistics and device DNS attribution (superseded U9/D-17).
 
-**Write frequency and flash safety.** Device Manager writes `devices.json` only when persistent state changes: registration of one or more newly observed MACs (one batched atomic write per refresh), rename, permanent mode change, Temporary DIRECT enable/cancel, expiry clearing (all overlays due in one write) or offline deletion. A UI refresh, online/offline change, IP/hostname change, source failure or repeated list request does not rewrite the file when persistent bytes are unchanged. No `last_seen` write loop and no periodic persistence exist. Storage compares the canonical serialized content and skips an identical write.
+**Validation and concurrency.** Schema v2 rejects unknown fields, duplicate device MACs, invalid labels/modes and duplicate JSON keys without overwriting the file. Concurrent `list` requests coalesce onto one in-flight discovery refresh; mutations serialise under the manager lock and cohere with the settings audit rollback rule.
 
-**Limits and overflow.** Maximum 256 device records. Device Manager never deletes an old record to make room. If discovery finds a new valid MAC at the limit, registration is refused explicitly: the record is not added, `list.discovery.limit_reached=true` and `list.discovery.limit_error="VM_ERR_DEVICE_LIMIT"` are returned and the condition is logged; existing records and settings remain untouched. No automatic cleanup, TTL, cleanup-candidate process or tombstone exists. Offline records are retained indefinitely until explicit offline deletion.
+**Write frequency and flash safety.** Device Manager writes `devices.json` only when persistent state changes: registration of one or more newly observed MACs (one batched atomic write per refresh), rename, permanent mode change or offline deletion. A UI refresh, online/offline change, IP/hostname change, source failure or repeated list request does not rewrite the file when persistent bytes are unchanged. No `last_seen` write loop and no periodic persistence exist. Idempotent mutations skip the write.
 
-**Deletion.** Deleting a confirmed-offline record removes the complete object (id, label, mode, `temp_direct` and all device-owned persisted metadata) in one atomic write. No hidden assignment, tombstone or restore copy remains. A later observation of the same MAC creates a new default record: `label=""`, `mode="follow"`, `temp_direct=null`.
+**Limits and overflow.** Maximum 256 device records. Device Manager never deletes an old record to make room. If discovery finds a new valid MAC at the limit, registration is refused explicitly: the record is not added, `list.discovery.limit_reached=true` and `list.discovery.limit_error="VM_ERR_DEVICE_LIMIT"` are returned; existing records and settings remain untouched. No automatic cleanup, TTL, cleanup-candidate process or tombstone exists. Offline records are retained indefinitely until explicit offline deletion.
+
+**Deletion.** Deleting a confirmed-offline record removes the complete object (id, label, mode) in one atomic write. No hidden assignment, tombstone or restore copy remains. A later observation of the same MAC creates a new default record: `label=""`, `mode="follow"`.
 
 ### 4.5 `state.json` (a hint, not the truth)
 
@@ -307,7 +307,7 @@ offline = no fresh positive observation and no discovery source is unavailable
 ```
 Stale hints (DHCP lease, `STALE`/`PERMANENT`/`NOARP` neighbour, unauthorized hostapd client) and source state `not_installed` do not create fresh positive evidence. A source failure never transitions a device to offline; a successful empty source is not a failure.
 
-**Temporary DIRECT overlay (embedded in Device):** `none` (no `temp_direct`) → `active` on `enable_temp_direct` with trusted clock; `active` → `suspended` when the clock is not trustworthy (not applied; effective mode returns to permanent mode); `suspended` → `active` when trust is restored and `now < expires_at`; `active|suspended` → `none` on expiry with trusted clock (`now >= expires_at`), early cancel, or permanent mode change; `active` → `active` (new expiry) on a new enable request with trusted clock; a new enable while untrusted is rejected, so replacement while suspended does not occur. The permanent `mode` is unchanged by every overlay transition. See `analysis/20` §6.
+**Temporary DIRECT overlay:** removed completely from v1/Phase 5 by D-21. There is no temporary state, timer, clock-trust state, hotplug handler, runtime marker or transition. See `analysis/20` §6 and `analysis/14` D-21.
 
 ---
 
@@ -318,8 +318,8 @@ Stale hints (DHCP lease, `STALE`/`PERMANENT`/`NOARP` neighbour, unauthorized hos
 | Servers | 512 | RAM/startup time | [П], to be verified |
 | Subscriptions | 16 | practice | [П] |
 | Profiles | 64 | practice | [П] |
-| Devices | 256 | DHCP pool/typical LAN; fixed Phase 5 limit (specification value; RAM/startup verification scenario 212) | [У] Phase 5 spec |
-| Offline device retention | indefinite; no TTL | D-19: records remain until explicit offline deletion | [У] |
+| Devices | 256 | DHCP pool/typical LAN; fixed v2 limit; host tests cover registration/limit; target RAM/startup verification scenario 212 pending | [У] implemented, target pending |
+| Offline device retention | indefinite; no TTL | D-19: records remain until explicit offline deletion | [У] implemented |
 | Offline cleanup / device tombstone | none | **superseded by D-19**: no 90-day cleanup candidates, no 30-day device tombstone | [У] |
 | Server tombstone | none | **superseded under U9**: `srv_id` is per current set, not cross-set persistent identity; removed server assignments are deleted, no tombstone is kept | [У] U9 |
 | UDP allowlist: entries | 256 | rule size | [П] |
@@ -398,7 +398,7 @@ IP masking **does not remove domain names**: in `access.log` destination names a
 JSONL, append-only: `seq`, `ts`, `actor` (the verified subject), `source` (`luci|import|automatic|recovery|api`), `object`, `field`, `old`, `new`, `result`, `undoable`, `tx_id`.
 **Rules:** secrets are masked before writing; Undo is possible only for `undoable` entries and only when there are no dependencies; a critical automatic rollback is a separate record type, not an Undo. The audit is not rewritten after the fact and is not deleted by the user through the UI (rotation only).
 
-**Device Manager audit entries (Phase 5).** Existing settings audit only; no separate device event history. Rename, permanent mode change, Temporary DIRECT enable/cancel and offline deletion record the verified SID actor and `source` (`luci`/`api` as applicable). Temporary DIRECT expiry is an automatic persistent change and records `source="automatic"` with no user actor (`actor` absent/null) — it never fabricates a user identity. `object` identifies the device (for example `device:<mac>`); `field` is `label`, `mode`, `temp_direct` or `record`; old/new values are setting values only. No IP address, hostname, source output, discovery metadata or secret is written to audit. A delete entry records only that the complete device record was deleted.
+**Device Manager audit entries (Phase 5).** Existing settings audit (`audit.jsonl`, JSONL append through Storage, bounded by 20 000 entries with rotation to `audit.jsonl.1`) only; no separate device event history. Rename, permanent mode change and offline deletion record the verified SID actor and `source` (`luci` for an authenticated ubus session, `api` otherwise). `object` identifies the device (`device:<mac>`); `field` is `label`, `mode` or `record`; old/new values are setting values only. No IP address, hostname, source output, discovery metadata or secret is written to audit. A delete entry records only that the complete device record is deleted. If the audit write fails after the device write, Device Manager restores the previous `devices.json` bytes and returns `VM_ERR_STORAGE`, so the mutation does not remain as a partial persistent change when rollback succeeds. Temporary DIRECT audit events do not exist (D-21).
 
 **Audit is not an event journal.** There is no general application event feed, no `JournalEvent` and no ring-buffer flash journal in v1. The transient ubus events `state`/`intent`/`config`/`operation` serve only to update the current status and progress and are not history.
 
@@ -415,13 +415,13 @@ Traffic statistics, `hourly`/`daily`/`total` aggregates, CSV/JSON export, anomal
 - Unknown fields of earlier versions (including `monitor`, `recovery`, `udp.mode`, `dns.*`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`) are not carried over.
 - Task 134 adds only optional fields to the existing version-1 server and subscription documents. No migration step is needed; a partially written or unreadable file still follows the atomic-write and compensation rules of §2. A failed migration or write keeps the original files.
 
-**`devices.json` migration to schema version 2 (Phase 5).** A missing `schema_version` or `schema_version=1` is treated as the old device schema and migrated once at startup by Storage/Bootstrap before Device Manager serves requests:
+**`devices.json` migration to schema version 2 (Phase 5).** Schema version 2 remains justified because it both removes obsolete group/profile/temporary/observation fields and changes the persistent model to identity, label and permanent mode only. A missing `schema_version` or `schema_version=1` is treated as the previously documented device schema and migrated once by Device Manager at startup before requests are served:
 1. Back up the original file atomically (for example `devices.json.pre-migration` in `/etc/vpnmanager/`, mode `0600`); a backup failure stops the migration without changing the original.
-2. Transform each record: validate and normalize `id` (canonical MAC); keep unique valid records; map `mode` `default` → `follow` and keep `always_direct`; reject an unknown mode rather than guessing; keep `label` (trim/validate; invalid content causes migration failure); keep a finite old `temp_direct.expires` as `temp_direct.expires_at` in RFC 3339 UTC seconds only if it is a valid absolute timestamp; drop an old indefinite `temp_direct` (`expires: null`) because indefinite overlays are not representable — **do not change `mode` and do not invent an expiry**; log a sanitized migration notice. Drop superseded `group`, `profile_id`, `first_seen`, `last_seen`, `group_id` and any old statistics/DNS fields; they are not restored or transformed into assignments. A duplicate `id` or conflicting record data stops migration (no merge, no silent data loss).
+2. Transform each record: validate and normalize `id` (canonical MAC); keep unique valid records; map `mode` `default` → `follow` and keep `follow`/`always_direct`; reject an unknown mode rather than guessing; keep `label` (trim/validate; invalid content causes migration failure); drop all obsolete `temp_direct`/`expires_at`/overlay fields without changing `mode`; log a sanitized migration notice. Drop superseded `group`, `profile_id`, `first_seen`, `last_seen`, `group_id` and any old statistics/DNS fields; they are not restored or transformed into assignments. A duplicate `id`, conflicting record data or ambiguous duplicate JSON keys stop migration (no merge, no silent data loss).
 3. Atomic copy → transform → validate → replace. On any error keep the original file intact (and the backup) and refuse Device Manager reads/writes with `VM_ERR_STORAGE`; never return an empty list and never write a partial new file. A newer `schema_version` is refused (no downgrade).
-4. Preserve all user settings that still exist: label, permanent mode and valid finite Temporary DIRECT expiry. Old group/profile/tombstone fields are explicitly superseded, not user settings carried into v2.
+4. Preserve all user settings that still exist: label and permanent mode. Old Temporary DIRECT, group/profile/tombstone fields are explicitly superseded, not user settings carried into v2.
 
-Device Manager initialization performs one read/validation of `devices.json`; subsequent refreshes use in-memory records and write only on persistent change (§4.4). A corrupt or unreadable `devices.json` is not replaced by defaults automatically: the original is preserved, `VM_ERR_STORAGE` is returned, and Policy Manager must not reconcile as if the device set were empty.
+Device Manager reads and validates `devices.json` under its mutex for each operation; refreshes and unchanged mutations never write, and writes occur only on persistent change (§4.4). A corrupt or unreadable `devices.json` is not replaced by defaults automatically: the original is preserved, `VM_ERR_STORAGE` is returned, and Policy Manager must not reconcile as if the device set were empty.
 
 ---
 
@@ -436,8 +436,8 @@ Device Manager initialization performs one read/validation of `devices.json`; su
 | ACL/ubus schema compatibility | T-05 | **PASSED within the W-11 scope** (13 objects/48 methods, №69 §17.4, №70); residual L-2 (login with the ACL file) — [Т] |
 | Exact match of the normalized configuration on update | W-05 | [Т] |
 | Device discovery sources on AX3000T (DHCP lease format, `ip neigh` states, hostapd/iwinfo ubus, optional `bridge` FDB, LAN scope) | Phase 5 implementation; scenarios 162–178 | source-verified in OpenWrt 25.12.6; **not yet verified on AX3000T** |
-| Device clock trust and expiry across daemon restart/reboot | Phase 5 implementation; scenarios 185–199 | design specified; **not yet verified on AX3000T** |
-| Device file migration and atomic write counts | Phase 5 implementation; scenarios 196–212 | host tests planned; **not executed** |
+| Temporary DIRECT | removed by D-21; historical scenarios 185–199 | not applicable; no implementation or tests |
+| Device file migration and atomic write counts | Phase 5 implementation; scenarios 196–212 | host tests executed 2026-12-21; target aggregate scenarios 208–212 pending AX3000T |
 
 ---
 

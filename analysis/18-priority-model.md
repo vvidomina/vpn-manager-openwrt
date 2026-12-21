@@ -67,7 +67,7 @@ For a packet of a client device the levels are checked in a fixed sequence; the 
 
 | Level | Condition | Result | Owner | Changeable by user |
 |---|---|---|---|---|
-| **L1** | `device.mode = always_direct` **or** an active finite Temporary DIRECT overlay (trusted clock, `now < expires_at`) | **DIRECT**. Bypasses DIRECT/PROXY profile rules, UDP policy and the VPN balancer | Device Manager (desired mode only); Policy Manager enforces | yes (permanent mode; Temporary DIRECT 1/6/12/24 h or cancel) |
+| **L1** | `device.mode = always_direct` | **DIRECT**. Bypasses DIRECT/PROXY profile rules, UDP policy and the VPN balancer | Device Manager (desired mode only); Policy Manager enforces | yes (permanent mode: `follow` or `always_direct`) |
 | **L2** | UDP packet, port not in `udp.allowlist` | **DIRECT** (without firewall blocking) | Policy Manager | yes (allowlist) |
 | **L3** | a profile rule `direct` or `proxy` matched (domain, suffix, IP/CIDR, geo, port) | **DIRECT** or **PROXY** (into the Xray balancer) | Profile Manager | yes |
 | **L4** | nothing matched | **PROXY** — traffic goes to the VPN balancer with the selected strategy; if VPN is disabled by the user — DIRECT | Settings / Subscription | yes (strategy, `direct_on_failure`) |
@@ -85,12 +85,11 @@ Service traffic of the router is not part of this sequence: it is not intercepte
 1. A device has exactly two permanent modes: `follow` and `always_direct`. There is no device-level profile assignment, no group and no third permanent mode. `always_direct` applies to client devices, not router traffic.
 2. Always DIRECT bypasses: DIRECT/PROXY profile rules, UDP policy and the VPN balancer. The device does not enter the tunnel in any server state.
 3. Always DIRECT **does not block** traffic: the result is always DIRECT, not BLOCK.
-4. Temporary DIRECT (`temp_direct`) is a finite overlay on the permanent `mode`, not a third mode. Available durations are exactly **1, 6, 12 and 24 hours**. The persistent expiry is an absolute UTC timestamp (`expires_at`); remaining time is derived. When the overlay expires, effective behaviour returns automatically to `mode`; `mode` itself never changes. There is no indefinite option and no `expires: null` in the active model. The user can see the active state, remaining time and cancel early. A new enable request replaces the active expiry. Changing the permanent mode manually clears the overlay.
-5. The overlay does not apply while the system clock is not trustworthy: it is shown as suspended, effective mode follows the permanent mode, it is not extended, and it never becomes permanent. Enabling Temporary DIRECT with an untrusted clock is refused. Restart and reboot preserve the absolute expiry and apply the rules in No. 20 §6.
-6. Device Manager stores desired mode (permanent mode plus active overlay) and passes effective mode to Policy Manager. It does not write nftables, firewall, fwmark, `ip rule`, routes or DNS; Policy Manager enforces the L1 result.
-7. Always DIRECT does not affect server availability, the selected strategy or `direct_on_failure`.
-8. DNS of an Always DIRECT device is the same standard DNS of the router as for other devices (§6). There is no separate DNS attribution.
-9. When enabling Always DIRECT the UI shows: the device does not use VPN; DNS remains common; traffic is not blocked. Temporary DIRECT is shown as a temporary state with remaining time and cancel, never as a permanent mode or “without expiry”. MAC randomisation can create several device records; no merge exists.
+4. Temporary DIRECT is **removed completely from v1 and Phase 5** (D-21, 2026-12-21): no overlay, expiry, clock trust, timer, hotplug handler, API, UI or audit exists or is reserved.
+5. Device Manager stores only the permanent mode and passes desired device state (`MAC`, `follow`/`always_direct`) to Policy Manager. It does not write nftables, firewall, fwmark, `ip rule`, routes or DNS; Policy Manager enforces the L1 result in its approved implementation phase.
+6. Always DIRECT does not affect server availability, the selected strategy or `direct_on_failure`.
+7. DNS of an Always DIRECT device is the same standard DNS of the router as for other devices (§6). There is no separate DNS attribution.
+8. The UI shows for Always DIRECT that the device bypasses VPN routing, DNS remains standard OpenWrt DNS and traffic is not blocked. MAC randomisation can create several device records; no merge exists.
 
 ---
 
@@ -310,8 +309,8 @@ All rows are for a client device; service traffic of the router is outside the m
 | 8 | `always_direct` | UDP, port in allowlist | DIRECT | L1 above L2 |
 | 9 | `always_direct` | UDP, port not in allowlist | DIRECT | L1 above L2 |
 | 10 | `follow` | UDP/443 (QUIC), not in allowlist | DIRECT | L2 |
-| 11 | `follow`, `temp_direct` active | TCP | DIRECT | L1 (overlay) |
-| 12 | `follow`, `temp_direct` expired | TCP | by `mode` again | L1 no longer applies |
+| 11 | ~~`follow`, `temp_direct` active~~ | — | **removed by D-21** | Historical only: Temporary DIRECT does not exist |
+| 12 | ~~`follow`, `temp_direct` expired~~ | — | **removed by D-21** | Historical only: Temporary DIRECT does not exist |
 | 13 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=true` | DIRECT | L4 + `fallbackTag` DIRECT |
 | 14 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=false` | BLACKHOLE (no exit to DIRECT) | L4 + `fallbackTag` blackhole |
 | 15 | `follow`, manual server selected | TCP | only the selected server; if unavailable — `fallbackTag` | L4 + override |
@@ -381,6 +380,6 @@ U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP po
 
 Before saving the mode the UI shows: the device does not use VPN; DNS remains the router's standard DNS; UDP traffic of the device remains DIRECT regardless of the allowlist; traffic is not blocked; server settings and `direct_on_failure` are not changed. The warning does not promise ad blocking, protection from malicious sites or individual DNS.
 
-**Temporary DIRECT UI.** The user selects one of 1, 6, 12 or 24 hours (no indefinite option). While active the card shows a distinct Temporary DIRECT indicator, remaining time, expiry and Cancel; it does not change the permanent mode selector. If the clock is untrusted the overlay is shown as paused/suspended and not applied, with the stored expiry and Cancel. Changing the permanent mode clears the overlay and the UI explains this before confirmation. Always DIRECT cards hide or disable the duration control with an explanation that the device is already always DIRECT.
+**Temporary DIRECT UI — removed.** D-21 removes Temporary DIRECT completely: no duration control, temporary indicator, remaining time, expiry, Cancel or clear-on-mode-change UI exists. The Devices page offers only the permanent `follow`/`always_direct` mode selector, rename and offline-only admin deletion, and explains Always DIRECT bypass, shared standard DNS and non-blocking behaviour.
 
 **Discovery edge cases shown to the user.** The page explains that MAC randomisation can create multiple device records and that a device that has never appeared on the network cannot be discovered. It also shows a short warning when discovery is degraded or coverage is limited, and a clear “Status unknown” label for records that cannot be classified; it never silently shows degraded discovery as a verified empty list.

@@ -23,6 +23,7 @@ const (
 	CodeValidation      Code = "VM_ERR_VALIDATION"
 	CodeInvalidState    Code = "VM_ERR_INVALID_STATE"
 	CodeRolledBack      Code = "VM_ERR_ROLLED_BACK"
+	CodeDeviceLimit     Code = "VM_ERR_DEVICE_LIMIT"
 )
 
 // Error — ошибка с кодом, операцией и исходной причиной.

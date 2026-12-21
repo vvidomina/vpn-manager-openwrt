@@ -196,6 +196,7 @@ cp luci/htdocs/luci-static/resources/view/vpnmanager/overview.js "$OUT/root/www/
 cp luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js "$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/subscriptions.js "$OUT/root/www/luci-static/resources/view/vpnmanager/subscriptions.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/server.js "$OUT/root/www/luci-static/resources/view/vpnmanager/server.js"
+cp luci/htdocs/luci-static/resources/view/vpnmanager/devices.js "$OUT/root/www/luci-static/resources/view/vpnmanager/devices.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/logs.js "$OUT/root/www/luci-static/resources/view/vpnmanager/logs.js"
 cp luci/htdocs/luci-static/resources/view/vpnmanager/datetime.js "$OUT/root/www/luci-static/resources/view/vpnmanager/datetime.js"
 cp "$XRAY_BIN" "$OUT/root/usr/bin/xray"
@@ -207,6 +208,7 @@ chmod 0644 "$OUT/root/etc/logrotate.d/vpnmanager" "$OUT/root/usr/share/vpnmanage
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/subscriptions.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/server.js" \
+	"$OUT/root/www/luci-static/resources/view/vpnmanager/devices.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/logs.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/datetime.js"
 

@@ -310,10 +310,10 @@ Other OQ-13 parameters with previously approved decisions do not conflict: the r
 | Device discovery: `ip neigh` states and `ip-full` availability | **source-verified mechanism; target tool `ip-full 6.18.0` reported in earlier inventory; runtime query not executed for Phase 5** | `REACHABLE` fresh; `STALE`/`PERMANENT`/`NOARP` hints only; `FAILED`/`INCOMPLETE` no positive | `analysis/11` §7.3–§7.4; scenarios 162–163 |
 | Device discovery: hostapd/iwinfo ubus objects and read-only calls | **source-verified in OpenWrt 25.12.6; not target-executed** | `hostapd.<iface>.get_clients` (`assoc`, `authorized`) and `iwinfo.devices`/`assoclist` via `rpcd-mod-iwinfo`; no CLI `iwinfo` required | `analysis/11` §7.3; scenarios 164, 170; `analysis/175` |
 | Device discovery: bridge FDB optional package and parsing | **source-verified; target installation of `ip-bridge` not confirmed** | `bridge fdb show` dynamic LAN entries; absent tool is `not_installed` (`limited`), failure is `unavailable` | `analysis/11` §7.3; scenarios 165, 172; `analysis/175` |
-| Device discovery: source failure vs empty result, duplicate/conflict resolution | **specification defined; host tests planned, not executed** | one unavailable source forces `unknown` (not offline); successful empty ok; duplicate MAC one record; deterministic IP/hostname priority | `analysis/11` §7.4; scenarios 167–174 |
-| Device clock trust via NTP hotplug and reboot/restart expiry | **OpenWrt ntpd-hotplug/hotplug.ntp mechanism source-verified on 25.12 branch; target runtime behaviour not verified** | NTP `step`/`stratum` event establishes trust for boot; untrusted boot suspends overlay; expiry via absolute UTC; no new timer daemon | `analysis/11` §7.6; `analysis/175`; scenarios 185–199 |
-| Device persistence flash-write count and migration | **Storage implementation inspected; Device Manager not implemented** | no write on dynamic refresh; batched new records; one write per persistent change; migration backup/fail-closed | `analysis/13` §4.4, §9; scenarios 196–212 |
-| Device policy boundary and LuCI controls | **contract specified; implementation and target/browser tests pending** | Device Manager desired state only; Policy Manager owns enforcement; LuCI uses only `vpnmanager.devices` | `analysis/11` §7.7, §13.1; scenarios 179–184, 200–219 |
+| Device discovery: source failure vs empty result, duplicate/conflict resolution | **host tests executed (2026-12-21); target runtime not verified** | one unavailable source forces `unknown` (not offline); successful empty ok; duplicate MAC one record; deterministic IP/hostname priority | `analysis/11` §7.4; scenarios 167–174; `analysis/177` |
+| Device clock trust via NTP hotplug and reboot/restart expiry | **superseded by D-21 (2026-12-21)** | Temporary DIRECT removed completely; no clock trust, NTP hotplug handler, timer, expiry or SIGHUP wake path exists | `analysis/14` D-21; `analysis/11` §7.6; scenarios 185–199 not applicable |
+| Device persistence flash-write count and migration | **host tests executed (2026-12-21); target flash behaviour not verified** | no write on dynamic refresh; batched new records; one write per persistent change; migration backup/fail-closed; audit failure rolls back device change | `analysis/13` §4.4, §9; scenarios 196–212; `analysis/177` |
+| Device policy boundary and LuCI controls | **host implementation and sandbox/browser-independent view tests executed; target browser/runtime pending** | Device Manager desired state only; Policy Manager owns enforcement; LuCI uses only `vpnmanager.devices` four methods | `analysis/11` §7.7, §13.1; scenarios 179–184, 200–219; `analysis/177` |
 
 **Historical U8 discrepancies** (C3-15, R-01…R-07, S1–S3, D0–D5, P0–P9) are preserved in reports No. 24–No. 33 and document No. 16 as history. They are not current: the corresponding levels and mechanisms are excluded or replaced (No. 18 §1).
 
@@ -586,9 +586,9 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 
 #### UR-12. Device discovery gaps, randomisation and source failure (related to historical R3-06)
 
-- **Risk.** A device that has never appeared on the network cannot be discovered. MAC randomisation can create several records. DHCP leases and stale neighbour entries do not prove presence; Wi-Fi, neighbour and bridge-FDB availability can differ; an idle wired client may have no recent fresh observation; the optional `ip-bridge` tool may be absent; a wrong or untrusted clock could corrupt finite overlay expiry.
-- **Mitigation.** D-17…D-20 and `analysis/11` §7: MAC is identity; no automatic or manual merge (historical R3-06 “manual merging” is superseded); UI explains randomisation; strict discovery classification distinguishes fresh positive, stale hint, empty success and source failure; unavailable source yields `unknown`, never offline; request-driven refresh with no background polling; absolute UTC expiry with untrusted-clock rejection/suspension and single timer inside `vpnmand`; optional FDB absent is `limited`/`not_installed`, not a failure; Storage write-on-change only.
-- **Status.** Specification defined; source mechanisms checked against OpenWrt 25.12.6/branch sources; **runtime/target verification pending implementation** (scenarios 162–219). No new daemon, timer service or merge mechanism is introduced.
+- **Risk.** A device that has never appeared on the network cannot be discovered. MAC randomisation can create several records. DHCP leases, stale neighbour entries and dynamic bridge FDB entries do not prove current presence; Wi-Fi, neighbour and bridge-FDB availability can differ; an idle wired client may have no recent fresh observation; the optional `ip-bridge` tool may be absent; a source can fail.
+- **Mitigation.** D-17…D-21 and `analysis/11` §7: MAC is identity; no automatic or manual merge (historical R3-06 “manual merging” is superseded); UI explains randomisation; strict discovery classification distinguishes fresh positive (authorized Wi-Fi association or REACHABLE neighbour), stale/supporting hint (including dynamic FDB, which ages out only after the kernel bridge timer), empty success and source failure; unavailable source yields `unknown`, never offline; request-driven refresh with no background polling; optional FDB absent is `limited`/`not_installed`, not a failure; Storage write-on-change only. Temporary DIRECT and its clock/timer risks are removed by D-21.
+- **Status.** Phase 5 implemented on `work` and host-tested on 2026-12-21; source mechanisms checked against OpenWrt 25.12.6/branch sources; **runtime/target verification on AX3000T pending** (scenarios 162–219; Temporary DIRECT scenarios 185–199 superseded). No new daemon, timer service or merge mechanism is introduced.
 
 ---
 
@@ -604,7 +604,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | D-16 (unexpected Xray termination) | No. 14 §13 | No. 20 §8.3 | Consistent |
 | OQ-14 (variant B) | Owner decisions 27.11.2026; recorded in No. 17 REQ-168, No. 18 §7.1–§7.2, No. 20 §3.1/§7.2. The originating report No. 37 is not tracked in this repository | No. 18 §7.2, No. 20 §3.1, §7.2 | Consistent |
 | OQ-15 (variant A) | Owner decisions 27.11.2026; recorded in No. 17 REQ-124/REQ-130, No. 18 §7.1, No. 20 §11. The originating report No. 37 is not tracked in this repository | No. 18 §7.1, No. 20 §11 | Consistent |
-| D-17…D-20 (Device Manager, 2026-12-20) | No. 14 §1.8 | No. 11 §7/§13.1, No. 12 §3.6/§6, No. 13 §4.4, No. 17 §6, No. 18 §3–§4, No. 20 §6 | Consistent (specification prepared; not implemented) |
+| D-17…D-21 (Device Manager, 2026-12-20/21) | No. 14 §1.8 | No. 11 §7/§13.1, No. 12 §3.6/§6, No. 13 §4.4/§9, No. 17 §6, No. 18 §3–§4, No. 20 §6, implementation and host tests | Consistent (implemented on `work`, host-tested; target validation pending; not accepted) |
 | Q-8 (orphaned Xray) | No. 14 §10 and No. 52 §8.2.1 | No. 20 §8.3 | Consistent |
 | U9 (owner decisions 26.11.2026) | No. 16 | No. 17, No. 18, No. 20, No. 21 | Consistent |
 
@@ -628,8 +628,8 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | `direct_on_failure` default `true` consistent | Consistent |
 | `FALLBACK_BLOCK` non-guarantees consistent with No. 18 §7.3.1 | Consistent |
 | D-16 consistent with No. 14 §13 | Consistent |
-| Device model: no groups/merge/profile assignment/indefinite overlay/automatic cleanup | Consistent across No. 11–13, 17–20, 22–23; superseded IDs retained |
-| Device discovery/clock/persistence/API/UI/test traceability | Consistent: decisions D-17…D-20 → REQ-060…068/181–187 → No. 11 §7/§13.1 → No. 12/13 → scenarios 162–219 |
+| Device model: no groups/merge/profile assignment/Temporary DIRECT/automatic cleanup | Consistent across No. 11–13, 17–20, 22–23 and implementation; superseded IDs retained |
+| Device discovery/persistence/API/UI/test traceability | Consistent: decisions D-17…D-21 → REQ-060…068/181–187 → No. 11 §7/§13.1 → No. 12/13 → scenarios 162–219 (host tests executed; target pending) |
 | OQ-14 variant B consistent across No. 18, No. 20, No. 21 | Consistent |
 | OQ-15 variant A consistent across No. 18, No. 20, No. 21 | Consistent |
 

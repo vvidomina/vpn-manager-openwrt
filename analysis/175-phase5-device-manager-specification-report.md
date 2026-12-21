@@ -9,6 +9,8 @@
 | Phase 5 status | Specification prepared for owner review; **not implemented, not accepted, not release-ready** |
 | Final status | `READY FOR OWNER REVIEW` |
 
+> **Correction note (2026-12-21).** This report is historical evidence of the 2026-12-20 specification task. Owner decision D-21 (2026-12-21) removes Temporary DIRECT completely (including scenarios 185–199, clock trust, timers and NTP hotplug) and confirms D-20's correction that dynamic bridge-FDB entries are supporting evidence only and never prove current presence. The implemented Phase 5 has four device API methods (`list`, `rename`, `set_mode`, `delete`). Current normative documents and Reports 177–178 supersede the Temporary DIRECT and FDB-fresh wording below; the original text is preserved as history.
+
 ## 1. Objective and boundary
 
 This task prepares the complete Phase 5 Device Manager specification and reconciles every affected normative document with the latest approved owner decisions. Device identity, discovery, classification, persistence, Temporary DIRECT, offline retention/deletion, API/ACL, audit, LuCI behaviour and test scenarios are specified so a later implementation task does not need to invent product behaviour.

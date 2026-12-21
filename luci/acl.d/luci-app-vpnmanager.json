@@ -47,7 +47,7 @@
 				"vpnmanager.servers": ["set_strategy", "set_override"],
 				"vpnmanager.subscriptions": ["add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"],
 				"vpnmanager.profiles": ["save", "remove", "assign"],
-				"vpnmanager.devices": ["set_mode", "merge"],
+				"vpnmanager.devices": ["rename", "set_mode"],
 				"vpnmanager.policy": ["set_udp"],
 				"vpnmanager.maintenance": ["enter", "exit"],
 				"vpnmanager.audit": ["undo"],
@@ -78,7 +78,7 @@
 		"write": {
 			"ubus": {
 				"vpnmanager.backup": ["create", "restore"],
-				"vpnmanager.devices": ["forget"]
+				"vpnmanager.devices": ["delete"]
 			}
 		}
 	}
