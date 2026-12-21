@@ -352,3 +352,15 @@ tests, API/ACL/storage/discovery/audit/LuCI and documentation were reviewed.
 **Final status: `READY FOR OWNER REVIEW`.** Phase 5 is not accepted and is not
 merged into `main`. Target-router verification is **BLOCKED** pending an
 explicitly authorized safe AX3000T window.
+
+## Addendum (2026-12-21) — target verification executed
+
+The target procedure above was executed on the AX3000T with an authorized
+Test Build. Two defects were found and fixed on `work`: the sysfs `br-lan`
+symlink was rejected by LAN-scope discovery (`587e274`), and device/error text
+was rendered as HTML in the Devices view (`5a92ce4`). The exact final Test Build
+from `5a92ce4` was installed and verified. Results, blocked mutation/migration
+items and the final audit are in
+`analysis/180-phase5-device-manager-target-verification-report.md`. The old
+BLOCKED/not-executed statements in this report are preserved as history and are
+superseded by that report for execution status.
