@@ -93,12 +93,15 @@ type OperationResult struct {
 // Service is the implementation of the API methods. The feature surface is
 // optional: without it every feature method stays unsupported.
 type Service struct {
-	core     Core
-	features Features
-	profiles ProfileFeatures
-	logs     LogsFeatures
-	runtime  Runtime
-	baseCtx  context.Context
+	core        Core
+	features    Features
+	profiles    ProfileFeatures
+	logs        LogsFeatures
+	devices     DeviceFeatures
+	deviceActor func(ctx context.Context, sid string) string
+	deviceAllow func(ctx context.Context, sid, method string) bool
+	runtime     Runtime
+	baseCtx     context.Context
 }
 
 // SetBaseContext sets the daemon-scoped context of background work. A long

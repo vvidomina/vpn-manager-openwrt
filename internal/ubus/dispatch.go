@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/requestctx"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -158,7 +159,7 @@ func (d *Dispatcher) Handle(ctx context.Context, obj Object, inv Invoke) *Reply 
 		d.stubCalls.Add(1)
 		return &Reply{Data: errorTable(CodeUnsupported, "method is registered but has no implementation")}
 	}
-	result, err := handler.Invoke(ctx, obj.Name, method.Name, argsToMap(inv.Data))
+	result, err := handler.Invoke(requestctx.WithSessionSID(ctx, sid), obj.Name, method.Name, argsToMap(inv.Data))
 	if err != nil {
 		code := vmerrors.CodeOf(err)
 		if code == "" {

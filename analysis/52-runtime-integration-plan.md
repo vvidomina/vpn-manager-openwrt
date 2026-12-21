@@ -193,7 +193,7 @@ The registry is the single source of truth. A ubus object is a flat dotted name;
 | `vpnmanager.servers` | `list`, `get`, `get_strategy`, `set_strategy`, `set_override` | yes |
 | `vpnmanager.subscriptions` | `list`, `add`, `update`, `remove`, `reorder`, `report`, `get_autoupdate`, `set_autoupdate` | yes |
 | `vpnmanager.profiles` | `list`, `get`, `save`, `remove`, `assign` | yes |
-| `vpnmanager.devices` | `list`, `set_mode`, `merge`, `forget` | yes |
+| `vpnmanager.devices` | `list`, `rename`, `set_mode`, `delete` | yes |
 | `vpnmanager.policy` | `status`, `set_udp` | yes (allowlist) |
 | `vpnmanager.maintenance` | `status`, `enter`, `exit` | yes |
 | `vpnmanager.audit` | `list`, `undo` | yes (undo) |
@@ -210,10 +210,10 @@ Mandatory properties:
 
 ### 5.2. ACL groups
 
-Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (VPN and data control), `admin` (backup/restore, `devices.forget`). Requirements:
+Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (VPN and data control), `admin` (backup/restore, `devices.delete`). Requirements:
 
 1. Reading status does not grant the right to change.
-2. `backup.create|restore` and `devices.forget` — `admin` only. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
+2. `backup.create|restore` and `devices.delete` — `admin` only; `devices.rename` and `devices.set_mode` — `control` only; `devices.list` — read/control/admin. The old `devices.forget`/`devices.merge` methods, `default` mode and Temporary DIRECT methods are superseded/removed and absent. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
 3. `vpnmanager.operation.status` — in all groups; `cancel` — `control` only.
 4. Each group declares an object once; there are no duplicate keys.
 5. `dns`, `blocklists`, `ipv6` are absent from ACL.
@@ -232,9 +232,11 @@ Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (V
 
 Violations: `operation` is declared as a method of `vpnmanager` (not in the registry); the `write` group grants the right to `operation` without `control` semantics; objects `vpnmanager.operation` and the rest from §5.1 are absent. Correction is R1 (No. 56 and No. 57 forbid changing ACL); until corrected the ACL does not conform to No. 12 §6.
 
+**Phase 5 ACL update (2026-12-21).** `luci/acl.d/luci-app-vpnmanager.json` now grants `list` in all read blocks, `rename` and `set_mode` in `control`, and `delete` in `admin`. The old `merge`/`forget` methods and all Temporary DIRECT methods are absent; the file matches No. 12 §3.6/§6. No direct UCI or shell rights are added.
+
 ### 5.4. Events `vpnmanager.event`
 
-Format is No. 12 §5: envelope `{seq, ts, type, data}`; `seq` is monotonic within the lifetime of the process, `ts` is Unix ms UTC. Types: `state`, `intent`, `config`, `servers`, `devices`, `operation`, `service.fallback_entered|left` (only `source="derived"`), `subscription.updated|update_failed`, `strategy.changed`, `override.set|preserved|reset`, `logrotate.completed|failed`.
+Format is No. 12 §5: envelope `{seq, ts, type, data}`; `seq` is monotonic within the lifetime of the process, `ts` is Unix ms UTC. Types: `state`, `intent`, `config`, `servers`, `operation`, `service.fallback_entered|left` (only `source="derived"`), `subscription.updated|update_failed`, `strategy.changed`, `override.set|preserved|reset`, `logrotate.completed|failed`. Phase 5 does not add or publish a `devices` event; desired state is read through `Resolve`.
 
 Rules:
 
@@ -243,6 +245,7 @@ Rules:
 3. Events contain no secrets (URL with token, UUID, keys) — only masks.
 4. There is no common event history, ring journal or analytics; `seq` is not persisted across restarts (§13 forbids an own event bus).
 5. `state`/`intent`/`config`/`operation` are transient signals, not a journal (No. 13 §8.2).
+6. Phase 5 adds no `devices` event, no event history and no online/offline stream. Device mutations are synchronous (no `op_id`); Temporary DIRECT is removed completely by D-21, so no expiry timer, NTP hotplug handler, runtime marker or SIGHUP wake path exists. The existing `waitForSignals()` SIGHUP handling remains logged and ignored; Device Manager uses request-driven refresh only and adds no daemon, cron, watchdog, scheduler or polling loop.
 
 ### 5.5. Event delivery to LuCI — limitation `[Т]`
 

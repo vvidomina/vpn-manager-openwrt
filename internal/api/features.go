@@ -82,6 +82,8 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 		return s.profileCall(ctx, method, args)
 	case "vpnmanager.logs":
 		return s.logsCall(ctx, method, args)
+	case "vpnmanager.devices":
+		return s.devicesCall(ctx, method, args)
 	case "vpnmanager.operation":
 		switch method {
 		case "status":

@@ -10,7 +10,7 @@ var expectedMethods = map[string][]string{
 	"vpnmanager.servers":       {"list", "get", "get_strategy", "set_strategy", "set_override"},
 	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"},
 	"vpnmanager.profiles":      {"list", "get", "save", "remove", "assign"},
-	"vpnmanager.devices":       {"list", "set_mode", "merge", "forget"},
+	"vpnmanager.devices":       {"list", "rename", "set_mode", "delete"},
 	"vpnmanager.policy":        {"status", "set_udp"},
 	"vpnmanager.maintenance":   {"status", "enter", "exit"},
 	"vpnmanager.audit":         {"list", "undo"},
@@ -63,7 +63,7 @@ func TestRegistryAccessSplit(t *testing.T) {
 			}
 		}
 	}
-	// Matrix 12 section 6: 21 read, 27 control, 3 admin (forget, create, restore).
+	// Matrix 12 section 6: 21 read, 27 control, 3 admin (delete, create, restore).
 	if read != 21 || control != 27 || admin != 3 {
 		t.Fatalf("access split = %d/%d/%d, want 21/27/3", read, control, admin)
 	}
@@ -71,7 +71,7 @@ func TestRegistryAccessSplit(t *testing.T) {
 
 func TestRegistryAdminOnlyMethods(t *testing.T) {
 	want := map[string]bool{
-		"vpnmanager.devices.forget": true,
+		"vpnmanager.devices.delete": true,
 		"vpnmanager.backup.create":  true,
 		"vpnmanager.backup.restore": true,
 	}
@@ -113,7 +113,8 @@ func TestRegistrySignatures(t *testing.T) {
 			{"url", TypeString}, {"file", TypeString}, {"json", TypeString}, {"name", TypeString},
 			{"restricted", TypeBool}, {"client_token", TypeString},
 		}},
-		{"vpnmanager.devices", "merge", []Arg{{"macs", TypeArray}}},
+		{"vpnmanager.devices", "rename", []Arg{{"mac", TypeString}, {"label", TypeString}}},
+		{"vpnmanager.devices", "delete", []Arg{{"mac", TypeString}, {"confirm", TypeBool}}},
 		{"vpnmanager.policy", "set_udp", []Arg{{"allowlist", TypeArray}}},
 		{"vpnmanager.logs", "tail", []Arg{{"file", TypeString}, {"lines", TypeInt32}}},
 		{"vpnmanager.operation", "cancel", []Arg{{"op_id", TypeString}}},

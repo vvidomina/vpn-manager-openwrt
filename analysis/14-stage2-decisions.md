@@ -45,7 +45,7 @@ No coding was performed and the router was not modified.
 | S2-11 | Last-good snapshot + phase journal + recovery at startup | **[П]** | D-06; verification T-06 |
 | S2-12 | API version 1, `client_token` for idempotency, long operations via `op_id` | **[П]** | Document №12 |
 | S2-13 | Limits: 512 servers, 16 subscriptions, 64 profiles, 256 devices | **[Т]** | Verify RAM/startup time |
-| S2-14 | Offline devices 90 days, server tombstone 30 days | **[П]** (preserved under U9 — retention/tombstones, not Blocklists) | assignment integrity |
+| S2-14 | Offline devices 90 days, server tombstone 30 days | **[П]**; **superseded by D-17 (2026-12-20) for devices**: offline device records are retained indefinitely, with no automatic cleanup and no tombstone; the server tombstone is not used under U9 per-set `srv_id` semantics | assignment integrity |
 | S2-15 | Diagnostics read-only and without secrets; backup/restore is a separate ACL group | **[П]** | D-09/D-10 |
 | S2-16 | IPv6 Guard and global IPv6 detection — **deferred (outside v1)** | **[З]** by decision №11 (spec §5) | v2 reserve; risk R3-01 |
 | S2-17 | ~~`PRESENT_UNGUARDED`/`GUARD_UNKNOWN`~~ — these states do not exist in v1 | **[З]** by decision №11 | — |
@@ -96,6 +96,34 @@ D-06 remains approved. Its full staged apply/trial/commit/rollback functionality
 - **Residual risk retained:** a failed `pre-deinstall` hook may not prevent package removal on target `apk-tools 3.0.5`, and a live process may remain after package files are removed (user data and logs are preserved; the hook never kills by PID file or deletes lock/PID state).
 - **Before release:** verify the exact target package-manager version and the upstream fix status, and repeat the relevant package lifecycle test. Do not assume a fix or claim that the external defect is fixed. Acceptance does not claim the external defect has been fixed.
 - D-06 and the Phase 6 boundary in §1.5 are unchanged; the W-03 numeric resource threshold and other OUT OF PHASE items are not changed by this acceptance.
+
+### 1.8 Device Manager product decisions for Phase 5 (owner, 2026-12-20; updated 2026-12-21)
+
+These decisions are approved and are not reopened as ordinary design questions. They govern the Phase 5 Device Manager contract. The Phase 5 implementation was prepared and host-tested on `work`; at the time of §1.8 target-router validation had not been executed and Phase 5 was not accepted. The owner accepted Phase 5 on 2026-12-21 in §1.9.
+
+| № | Decision | Status |
+|---|---|---|
+| **D-17** | **Device identity and model.** A device has exactly two permanent modes: `follow` and `always_direct`. There is no device-level profile assignment and no third permanent mode. A MAC address is the device identity; the canonical form is a lowercase colon-separated unicast MAC. Locally administered unicast MAC addresses are accepted. A new MAC creates a new device record. Neither automatic nor manual MAC merging is supported; a device that appears with a different MAC is a new record. Device groups, group IDs, membership, group routing, group UI/API and bulk operations are excluded from v1 and Phase 5. The UI explains that MAC randomisation can create several records. | **[У]** |
+| **D-18** | ~~**Temporary DIRECT.** Finite overlay for 1/6/12/24 hours with absolute UTC expiry, clock trust and one timer.~~ **SUPERSEDED by D-21 (2026-12-21): Temporary DIRECT is removed from v1 and Phase 5 completely.** History preserved only; no field, API, UI, timer, hotplug handler, runtime marker, audit or test exists or is reserved. | **superseded** |
+| **D-19** | **List, offline retention and deletion.** The device list has two sections: Online above Offline. Offline records are retained indefinitely until explicit user deletion. There is no automatic expiration or cleanup, no 90-day cleanup candidate and no 30-day tombstone. Deletion is available only in the Offline section and removes the complete device-owned record and settings. A deleted MAC discovered again is created as a new record with default values; old settings are not restored. Deletion is an administrative permission. Device Manager owns desired device state only: it does not write nftables, firewall, fwmark, `ip rule`, routing or DNS. Policy Manager remains the sole owner of project networking resources. | **[У]** |
+| **D-20** | **Discovery and safety.** Discovery uses DHCP leases, neighbour information, Wi-Fi association and optional bridge FDB as defined in `analysis/11` §7. DHCP lease alone, stale neighbour information and a dynamic bridge FDB entry never prove current online presence. FDB dynamic entries can persist until the bridge ageing timeout and are supporting/recent-activity evidence only; no invented freshness interval is used. A source failure is distinguishable from a successful empty result and cannot mark all devices offline. An unavailable source must not make the device page unusable or silently show a verified empty list. Device Manager must not create a second daemon, monitoring subsystem, timer daemon, cron job or watchdog. | **[У]**, corrected 2026-12-21 |
+| **D-21** | **Temporary DIRECT removed; SIGHUP correction.** Temporary DIRECT is excluded completely from v1 and Phase 5 under the owner decision of 2026-12-21: no `temp_direct`, `expires_at`, temporary state, activation/cancellation API, UI control, timer, NTP hotplug handler, runtime marker/boot ID, related audit or test; no dormant code or reserved methods. Discovery uses only the existing daemon lifecycle and manual/list refresh; the existing `waitForSignals()` SIGHUP handling is logged and ignored and is not a wake-up or reload mechanism. No SIGHUP behaviour change and no NTP hotplug handler are introduced. | **[У]** |
+
+**Superseded device provisions (history preserved, not active).** The following earlier provisions are replaced by D-17…D-21 and remain in the documents only as history: Temporary DIRECT in all forms (superseded by D-21; D-18 and OQ-04 variant A are historical); old temporary durations 5/15/30/60 minutes or unlimited and the old “temporary DIRECT without expiry” UI wording (superseded by D-18/D-21); manual MAC merging and the merge API (superseded by D-17); device groups and group bulk operations (superseded by D-17); device profile assignment through device records and bulk profile operations (superseded by D-17); 90-day offline cleanup, 30-day tombstone and S2-14 device retention (superseded by D-19); device DNS attribution and blocking references (already superseded by U9). Requirement IDs REQ-060…REQ-068, historical decisions №51–№57 and OQ-04 are preserved with superseded markers in the owning documents.
+
+### 1.9 Phase 5 acceptance (owner, 2026-12-21; Task 181)
+
+- **Phase 5 Device Manager is ACCEPTED BY THE OWNER** on 2026-12-21. The accepted source HEAD is `6ec0227c04ea6b8dc6c9b200590f69e304af48ec` on `work`, the nine-commit difference from `main` `2721d068f1c93a2056fdc319aedc0c709590647f`; Task 181 records this acceptance, verifies the final candidate and merges the accepted `work` into `main` with history preserved. Acceptance covers only Phase 5 and the reviewed fixes recorded below; it does not accept Phase 6 or any later phase.
+- The accepted implementation includes the fixes in commits `587e274` (sysfs `br-lan` symlink handling in LAN-scope discovery) and `5a92ce4` (stored XSS in the Devices view), together with their regression tests (`TestLanScopeFollowsSysfsSymlink`, `check-devices.js`/`rpc-sandbox.js`).
+- The shell quoting corrections in `analysis/179` are included (commits `0ef1b8a`, `9d44e21`): variable expansion and JSON quoting for device/Wi-Fi examples and `/etc/init.d/vpnmanager restart` commands.
+- AX3000T target verification is documented in `analysis/180` for the exact Test Build from `5a92ce4` (`20261221T045848Z-5a92ce4`, `build_sha256` `57a5f172…`); that report's execution-time conclusions are preserved unchanged.
+- The following remaining limitations are explicitly retained as **accepted residual verification risks** and are not silently reclassified as PASS:
+  1. Controlled successful rename, `set_mode` and offline deletion and their audit records were not performed on a dedicated test record.
+  2. Real router-side v1 migration was not performed because no genuine v1 fixture was available; migration remains host-tested only.
+  3. Separate real non-root LuCI accounts and a genuinely empty live database were not tested.
+  4. Destructive fault injection remains host-tested only and was not performed on the live router.
+  5. `bridge_fdb` (`/sbin/bridge`) is not installed on the target; it remains an optional discovery source reported as `not_installed` (`limited`).
+- Historical reports retain their original execution-time conclusions and are not rewritten to appear accepted at the time. This acceptance does not imply overall product release readiness or acceptance of later phases. D-06 and the Phase 6 boundary in §1.5 remain unchanged, and no Phase 6 work is authorized by this acceptance.
 
 ---
 
@@ -177,7 +205,7 @@ D-06 remains approved. Its full staged apply/trial/commit/rollback functionality
 | 5 | DoH: own client or a package | Go / `https-dns-proxy` | **none** — DNS is not managed by the application (U9) |
 | 6 | DNS without a dnsmasq restart | reload / restart | **not applicable** (U9); retained as history |
 | 7 | Entity limits | proposed / others | **proposed** after the test |
-| 8 | Offline device TTL and tombstone | 90/30 days | **90/30** |
+| 8 | Offline device TTL and tombstone | 90/30 days | **none** — superseded by D-17 (2026-12-20): offline records retained indefinitely; no cleanup or tombstone |
 | 9 | Allow reading UCI zones in the ACL | yes / no | **no**: decision №62 forbids any UCI permissions in the application ACL (read or write); supersedes the earlier "yes" |
 | 10 | Add W-10 (DNS reload without a restart) | yes / no | **no**: DNS is not managed (U9); W-10 is retained as the DNS-related window only in the historical sense |
 
@@ -237,7 +265,7 @@ All design questions are closed. Below is only a traceability summary; the decis
 | OQ-01 | IPv4-only; the IPv6 subsystem is not modified; W-01 forbidden; risk accepted | §1.1 D-01, §1.2 S2-16/S2-17, §3 W-01 — unchanged (already closed) |
 | OQ-02 | Variant B: the restored numbering №1–82 — working identifiers with caveats | "№N" references remain row numbers of №16; №16 §4 |
 | OQ-03 | Variant A with limitations: stable ID, ambiguity report, no automatic transfer | S2-09 — [У]; **superseded by U9** (№13 §3: identity within the current set) |
-| OQ-04 | Variant A: overlay with `expires=null`, `mode` unchanged, no third mode | №18 §4, №20 §6, №17 REQ-067 |
+| OQ-04 | Variant A: overlay with `expires=null`, `mode` unchanged, no third mode — **historical; superseded by D-17, D-18 and finally D-21 (2026-12-21): Temporary DIRECT removed completely from v1/Phase 5** | history only; see №17 §6
 | OQ-05 | The system protected list has priority over a user BLOCK | S3-06 — [У]; **superseded by U9** (both functions excluded) |
 | OQ-06 | Variant A: UDP only, TCP is not blocked, system traffic untouched | §1.3, §5 2b; №17 REQ-053; **superseded by U9** (Quick Block excluded) |
 | OQ-07 | Variant B: only common Blocklists with unreliable attribution; individual ones after **W-14** (W-11 is identity) | №19 §6, №17 REQ-085, №23 W-14; **superseded by U9**; W-14 is not in the v1 scope |

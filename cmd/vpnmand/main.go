@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/audit"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/bootstrap"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
@@ -160,6 +161,46 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 	}
 
+	// Device Manager owns devices.json logically; Storage is the only writer.
+	// The Wi-Fi source uses the same ubus connection created later for the API.
+	var ubusSrv *ubus.Server
+	var deviceMgr *devices.Manager
+	if persistent != nil {
+		var auditWriter *audit.Writer
+		auditWriter, aErr := audit.NewWriter(persistent.Store)
+		if aErr != nil {
+			log.Error("settings audit writer not created", "error", aErr)
+		}
+		dmg, dErr := devices.New(devices.Options{
+			Store:  persistent.Store,
+			Logger: log,
+			Sources: devices.NewDefaultSources(func() devices.WiFiCaller {
+				if ubusSrv == nil {
+					return nil
+				}
+				return ubusWiFiCaller{provider: ubusSrv}
+			}),
+			Audit: func(ctx context.Context, entry devices.AuditEntry) error {
+				if auditWriter == nil {
+					return fmt.Errorf("settings audit is not available")
+				}
+				return auditWriter.Append(audit.Entry{
+					Actor:  entry.Actor,
+					Source: entry.Source,
+					Object: entry.Object,
+					Field:  entry.Field,
+					Old:    entry.Old,
+					New:    entry.New,
+				})
+			},
+		})
+		if dErr != nil {
+			log.Error("device manager not created", "error", dErr)
+		} else {
+			deviceMgr = dmg
+		}
+	}
+
 	// Profiles own profiles.json and assignments.json. The manager is created
 	// before the subscription manager so that a replaced server set can
 	// reconcile stale assignments immediately.
@@ -272,11 +313,11 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 		return loaded.Intent == config.IntentEnabled, nil
 	}
-	components := []core.Component{
-		policy.NewStub(),
-		devices.NewStub(),
-		subComponent,
+	components := []core.Component{policy.NewStub()}
+	if deviceMgr != nil {
+		components = append(components, deviceMgr)
 	}
+	components = append(components, subComponent)
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
@@ -313,6 +354,9 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
+	if deviceMgr != nil {
+		svc.SetDevices(deviceMgr)
+	}
 	if profileMgr != nil {
 		svc.SetProfiles(api.NewProfileFeatures(profileMgr))
 	}
@@ -364,7 +408,15 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			log.Error("ubus server not created", "error", sErr)
 			return 1
 		}
-		srv.SetAuthorizer(ubus.NewSessionAuthorizer(srv))
+		ubusSrv = srv
+		auth := ubus.NewSessionAuthorizer(srv)
+		srv.SetAuthorizer(auth)
+		svc.SetDeviceAuditActor(func(ctx context.Context, sid string) string {
+			return auth.Actor(ctx, sid)
+		})
+		svc.SetDeviceAccessChecker(func(ctx context.Context, sid, method string) bool {
+			return auth.Authorize(ctx, sid, "vpnmanager.devices", method).Kind == ubus.DecisionAllow
+		})
 		srv.SetHandler(svc)
 		go func() {
 			defer close(ubusDone)
@@ -398,6 +450,22 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	}
 	log.Info("daemon stopped")
 	return 0
+}
+
+// ubusWiFiCaller adapts the daemon's existing ubus connection to the
+// read-only device discovery interface without giving Device Manager any
+// method registration or authorization power.
+type ubusWiFiCaller struct{ provider ubus.CallerProvider }
+
+func (u ubusWiFiCaller) Call(ctx context.Context, object, method string, args map[string]any) (map[string]any, error) {
+	if u.provider == nil {
+		return nil, fmt.Errorf("ubus is not available")
+	}
+	caller := u.provider.Caller()
+	if caller == nil {
+		return nil, fmt.Errorf("ubus is not available")
+	}
+	return ubus.CallFunction(ctx, caller, object, method, args)
 }
 
 // derivedPaths are the file paths the Manager and the engine build from the
