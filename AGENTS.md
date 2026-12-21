@@ -1,134 +1,67 @@
 # AGENTS.md — Operating Rules for VPN Manager for OpenWrt
 
-Operating rules only. This file does not replace normative specs; it states where
-they live and how to work. Technical values live in canonical docs.
+Operating rules only. This file does not replace normative specifications; it states where they live and how to work. Technical values live in canonical documents.
 
-## 1. Purpose and governing principles
+## 1. Purpose, authority and sources of truth
 
-VPN Manager is a simple, mobile-VPN-like manager for OpenWrt. The user adds a subscription, performs one clear action to start the VPN, and the program configures components, routing and DNS policy within the approved architecture. DNS management is an approved v1 component scheduled for Phase 7, after Phase 6 Routing & Policy Manager; it is not a deferred or post-release feature. Technical complexity stays inside the product.
+VPN Manager is a simple, mobile-VPN-like manager for OpenWrt. DNS management is an approved v1 component scheduled for Phase 7, after Phase 6 Routing & Policy Manager; it is not deferred or post-release. Use standard OpenWrt/Xray mechanisms before proposing new ones. No daemons/timers/health or log managers/event buses/generic abstractions without proven documented need; custom DNS daemon/DoH client/timer/dependency requires a documented platform-capability gap. No optional or "just in case" features.
 
-- Do not promise every service works with every subscription or network. Use standard OpenWrt and Xray mechanisms before proposing new ones. No daemons, timers, health managers, log managers, event buses or generic abstractions without a proven, documented need. A DNS Manager is approved for Phase 7, but any custom DNS daemon, DoH client, timer or dependency still requires a documented platform-capability gap. No optional or "just in case" features; prefer simple, observable, maintainable solutions for a constrained router.
+Authority boundaries: (1) latest confirmed owner decisions govern approved product decisions; (2) ROADMAP governs phase order, sequencing, dependencies, status, scope; (3) analysis/14 plus current normative docs govern requirements, architecture, API/ACL, data models, behavior, security, acceptance criteria; (4) AGENTS governs workflow, authorization, repo handling, verification, reporting and is not a parallel product spec; (5) historical reports are evidence/context and do not silently override current decisions or normative docs.
 
-### Platform-native mechanisms
+ROADMAP.md does not replace normative requirements. Conflict resolution: (1) latest confirmed owner decision; (2) decision register/current normative docs after checking status; (3) requirements/architecture/API contracts after verifying currency; (4) earlier docs/reports as history only when superseded. Mark replaced decisions `superseded`. Never delete or reuse a requirement, scenario or retired ID. Document type/currency independent (`analysis/00-README.md` §3). With no owner decision, record an open question; never present a guess as approved requirement. `AGENTS.md` is not authority to rewrite normative docs outside a task.
 
-Before proposing or implementing a new daemon, manager, supervisor, timer, process lifecycle script, abstraction or dependency, check whether the target platform or an existing project component already provides a suitable mechanism. Identify it, check official docs and exact-version capabilities, identify covered and unmet requirements, use the existing mechanism if it satisfies the requirements, and propose a custom mechanism only for a documented gap.
+Roadmap alignment: before each task, read relevant ROADMAP section and check current phase order/status/dependencies/scope; do not hardcode phase status. Sequence: 5 Device Manager; 6 Routing & Policy Manager and Transaction Manager; 7 DNS Manager; 8 Product UX and operational LuCI; 9 Packaging and package lifecycle; 10 Release Candidate and Xiaomi AX3000T acceptance. Rules: Phase 5 acceptance/Device Manager ownership; Phase 6 routing/Policy ownership; Phase 6 Transaction Manager and D-06; Phase 6 DNS integration contract before implementation begins; Phase 7 DNS Manager ownership; Phase 8 LuCI; Phase 9 packaging; Phase 10 target acceptance; v1 exclusions and release gates. Phase 6 dependency: before Phase 6 implementation begins, define routing/DNS integration contract sufficiently, including interface for DNS policy to request/use routing path; DNS stays Phase 7. D-06: full staged apply/trial/commit/rollback and Transaction Manager belong to Phase 6.
+
+Platform-native mechanisms: before proposing/implementing a new daemon, manager, supervisor, timer, process lifecycle script, abstraction or dependency, check whether the target platform or an existing project component already provides a suitable mechanism. Identify it, check official docs and exact-version capabilities, identify covered and unmet requirements, use existing mechanism if sufficient, propose custom mechanism only for a documented gap. Do not start implementation while this choice is unresolved; state the specific gap if custom solution is required.
 
 ## 2. Skills and required context
 
-Skills are part of the workflow; they do not replace these rules.
+Skills are part of the workflow; they do not replace these rules. For every task, determine which available Skills apply and use them. The project Skill `openwrt-development-workflow` is mandatory for development/maintenance tasks when available; it defines Windows → Git → WSL2 workflow, SDK build/verification, Git/router limits. Read it before the actions it governs. Actual location, verified by filesystem inspection: `.freebuff/skills/openwrt-development-workflow/SKILL.md`. Locate a Skill by inspecting the workspace; never assume its path. `.freebuff/` is git-ignored/untracked: do not commit/copy/relocate without owner decision. A Skill does not replace this file or normative docs or override owner instructions/approved decisions/restrictions. If a required Skill is unavailable, tell the owner before doing the work. Do not declare unrelated Skills mandatory.
 
-- For every task, determine which available Skills apply and use the ones that
-  do.
-- The project skill `openwrt-development-workflow` is mandatory for development
-  and maintenance tasks when available. It defines the Windows → Git → WSL2
-  workflow, SDK build and verification steps, and Git and router limits. Read it
-  before the actions it governs.
-- Actual location, verified by filesystem inspection: `.freebuff/skills/openwrt-development-workflow/SKILL.md`. Locate a skill by inspecting the workspace; never assume its path. `.freebuff/` is git-ignored and untracked: do not commit, copy or relocate it without an owner decision.
-- A Skill does not replace this file or normative docs and does not override
-  owner instructions, approved decisions or these restrictions. Where they
-  differ, the owner's decision and this file win.
-- If a required Skill is unavailable, tell the owner before doing the work that
-  needs it; do not silently substitute your own workflow.
-- Do not declare unrelated Skills mandatory.
+Required reading: every task reads this file and `analysis/00-README.md`; relevant Roadmap section; `analysis/14` when a decision, conflict or scope boundary is relevant; only task-related normative docs; historical reports only when needed; applicable Skills. Before editing inspect root, branch, HEAD, `git status`, untracked files. Read first by task: architecture/lifecycle—`analysis/10`,`11`,`20`; traffic/Xray/DNS/UDP—`analysis/18`,`20`; API/ACL—`analysis/12`,`52`§5-6; data/storage/logs—`analysis/13`,`52`§9; requirements/scope—`analysis/17`,`22`; tests—`analysis/23`,`71`; build/packaging—`analysis/52`,`76`§13; history—only when needed. `analysis/76`: §1-12 history, §13 normative.
 
-### Required reading
+## 3. Language
 
-Every task: read this file and `analysis/00-README.md`. For Roadmap work, read
-the relevant Roadmap section. Read the decision register
-(`analysis/14-stage2-decisions.md`) when a decision, conflict or scope boundary
-is relevant. Read only normative documents directly related to the active task.
-Read historical reports only when their evidence is necessary for a specific
-check. Use applicable project Skills when available and relevant. Do not make
-unrelated Skills mandatory. Do not load all project documents by default.
-
-Before editing, inspect the repository root, branch, HEAD, `git status` and
-untracked files; separate normative sources from historical reports.
-
-Read first by task: any task — this file, `analysis/00-README.md`; architecture/components/lifecycle — `analysis/10`, `11`, `20`; traffic policy/Xray/DNS/UDP — `analysis/18`, `20`; API/ACL/ubus/rpcd — `analysis/12`, `analysis/52` §5–§6; data/paths/storage/logs — `analysis/13`, `analysis/52` §9; requirements/scope — `analysis/17`, `analysis/22`; tests/acceptance — `analysis/23`, `analysis/71`; build/packaging/release — `analysis/52`, `analysis/76` §13; historical evidence — only when needed.
-
-`analysis/76` is partially current: §1–§12 historical audit evidence; §13 holds the active build contract. Treat §13 as normative. Do not classify the whole document as historical.
-
-## 3. Language and sources of truth
-
-### Language policy
-
-- All new repository-authored documentation, reports, audit records, task specs and persisted project artifacts must be written in English. Codex task instructions and acceptance criteria must be written in English. Responses and explanations addressed to the owner in chat must be written in Russian. Existing legacy documents may remain in their current language; do not mass-translate or rewrite unrelated documents.
-- Code identifiers, comments, logs, errors and technical text must be in English, except explicitly approved product localization. Do not change runtime UI strings as part of documentation work.
-- All Go source comments must be in English; Russian comments in Go files are prohibited. Keep identifiers, log messages, error messages, test names and technical text in English, except approved localized UI strings. When modifying existing Go files, do not introduce Russian comments; convert touched Russian comments to English.
-
-### Source of truth and conflict resolution
-
-Resolve contradictions in this order: (1) latest explicitly confirmed owner decision; (2) decision register (`analysis/14`) and current normative docs after checking status; (3) requirements, architecture and API contracts after verifying currency; (4) earlier documents and reports — history only, when superseded.
-
-Rules: mark replaced decisions `superseded` and state what replaced them; do not reinterpret earlier simplifications as mistakes. Never delete or reuse a requirement, scenario or retired ID. Document type and currency are independent (`analysis/00-README.md` §3). With no owner decision, record an open question; never present a guess as an approved requirement. `AGENTS.md` is not authority to rewrite normative documents outside a task.
+Repo-authored docs/reports/audit/task specs/persisted artifacts must be English. Codex task instructions and acceptance criteria must be English. Owner-facing chat responses must be Russian. Existing legacy docs may remain; do not mass-translate unrelated docs. Code identifiers/comments/logs/errors/technical text must be English except approved product localization. Do not change runtime UI strings in documentation work. Go source comments must be English; Russian comments in Go files are prohibited. When modifying Go files, do not introduce Russian comments; convert touched Russian comments to English.
 
 ## 4. Security and non-negotiable restrictions
 
-Each restriction is defined normatively in the named document; do not restate
-it as a technical specification.
+Each restriction is defined normatively in the named document; AGENTS states the operational prohibition and source, not the technical specification.
 
-- **Xray source (D-15).** Only full, unmodified upstream `XTLS/Xray-core` with `main/distro/all`; no fork, patch, reduced registry or Minimal. Version and commit in `analysis/14` §12 and `analysis/76` §13.
-- **Protocols (D-04).** VLESS+REALITY, VMess, Trojan and Hysteria2 only (`analysis/14`). Xray JSON is accepted only as parsed input converted to the typed model; it is never executed or passed through (`analysis/14` D-04, `analysis/22` §5).
-- **Lifecycle and singleton.** Only chain `procd → vpnmand → Xray Manager → launcher → xray`; procd manages only `vpnmand`. One managed Xray process; orphaned Xray refused, never adopted or killed. See `analysis/52` §7–§8, `analysis/71` §4.
-- **D-16.** Unexpected Xray child termination does not trigger automatic Xray restart; `vpnmand` stays available for diagnostics.
-- **Traffic and server selection.** Always DIRECT outranks device policy and UDP allowlist; UDP defaults DIRECT, only allowlisted ports tunnelled. Server selection uses standard Xray observatory and model in `analysis/18` §3–§7.
-- **Storage and logs.** No `/etc/config/vpnmanager`. Paths, owners, limits,
-  migration, rotation normative in `analysis/13` and `analysis/52` §9. `/var`
-  is not persistent.
-- **Build contract.** Flags, `CGO_ENABLED`, toolchain and host/cross split normative in `analysis/76` §13. `go` directive is a minimum floor.
-- **Packaging.** One `vpnmanager` APK with project-built Xray, hard conflict with external `xray-core`; never auto-remove a foreign package (`analysis/52` §11, `analysis/71` §8).
-- **Excluded from v1.** Do not reintroduce anything `analysis/22` §5 places outside v1 without an owner decision.
-- **Release gates.** Test Build → procd Integration Test → test operation → owner decision → Release Candidate → owner approval; never skip a gate or infer from a build (`analysis/23`).
-- **Authorization.** SID-only: valid rpcd SID required including local root.
-  UID/GID, `SO_PEERCRED`, ubus attributes and `req.acl.*` grant no authority.
-  Loopback gRPC is transport, not authentication.
-
-- **No secrets** in logs, reports, screenshots, commits or diagnostics.
-- **No unauthorized access** to UCI, firewall, routing, DNS or other
-  system-owned resources.
-- **Fail-closed** behaviour and predictable recovery.
-- **No IPv6 policy, IPv6 Guard or IPv6 tests** in v1.
-- **DNS Manager is approved for Phase 7** (v1). It owns DNS policy, DNS configuration and DNS runtime responsibilities only. Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables; DNS Manager must not become a competing network-policy owner. It does not restore Blocklists, AdBlock, Malware/Phishing filtering, DNS filtering, FakeIP or IPv6. DNS Manager implementation still requires a separate authorized task. The Phase 6 routing/DNS integration contract must be defined before routing implementation is finalized.
-- **No Blocklists, AdBlock, Malware/Phishing filtering** or other v1-excluded
-  features.
+- **Xray source (D-15):** full upstream `XTLS/Xray-core` `main/distro/all` only; no fork/patch/reduced/Minimal. Refs `analysis/14` §12, `analysis/76` §13.
+- **Protocols (D-04):** VLESS+REALITY, VMess, Trojan, Hysteria2 only; Xray JSON parsed into typed model only, never executed/passed through. Refs `analysis/14`, `analysis/22` §5.
+- **Lifecycle/singleton:** `procd → vpnmand → Xray Manager → launcher → xray`; procd manages `vpnmand` only; one managed Xray; orphan refused. Refs `analysis/52` §7-8, `analysis/71` §4.
+- **D-16:** no automatic Xray restart on unexpected child exit; `vpnmand` stays available.
+- **Traffic/server selection:** Always DIRECT first; UDP defaults DIRECT; allowlisted ports tunnelled; standard Xray observatory/model. Ref `analysis/18` §3-7.
+- **Storage/logs:** no `/etc/config/vpnmanager`; paths/owners/limits/migration/rotation normative. Refs `analysis/13`, `analysis/52` §9. `/var` not persistent.
+- **Build:** flags/`CGO_ENABLED`/toolchain/host-cross normative; `go` directive minimum floor. Ref `analysis/76` §13.
+- **Packaging:** one `vpnmanager` APK with project Xray; hard conflict external `xray-core`; never auto-remove foreign package. Refs `analysis/52` §11, `analysis/71` §8.
+- **Excluded v1:** no reintroduction of `analysis/22` §5 items without owner decision.
+- **Release gates:** Test Build → procd Integration Test → test operation → owner decision → RC → owner approval; never skip/infer from build. Ref `analysis/23`.
+- **Authorization:** SID-only, valid rpcd SID incl. local root; UID/GID, `SO_PEERCRED`, ubus attrs, `req.acl.*` grant no authority; loopback gRPC transport only.
+- **No secrets** in logs/reports/screenshots/commits/diagnostics.
+- **No unauthorized access** to UCI/firewall/routing/DNS/system resources.
+- **Fail-closed** behavior and predictable recovery.
+- **No IPv6 policy/Guard/tests** in v1.
+- **DNS Manager Phase 7 (v1):** owns DNS policy/config/runtime only; Policy Manager sole owner of nftables/fwmarks/`ip rule`/routing tables; no competing network-policy owner; no Blocklists/AdBlock/Malware/Phishing/DNS filtering/FakeIP/IPv6; separate authorized task; routing/DNS contract before Phase 6 begins.
+- **No Blocklists/AdBlock/Malware/Phishing** or other v1-excluded features.
 
 ## 5. Task execution, verification and reporting
 
-### Task execution efficiency
+Task execution efficiency: aim to complete one Roadmap task per working day. Keep related preparation, implementation, tests, documentation and audit in one coherent task. Determine sufficient evidence scope before starting. Do not repeat completed checks without new technical grounds; reuse valid evidence when implementation/environment unchanged. Fix mandatory findings in scope. Do not expand scope for optional improvements. Activity/analysis/documentation volume alone is not completion. The daily target must never weaken security, reliability, testing or acceptance criteria.
 
-- Aim to complete one Roadmap task per working day. Keep related preparation, implementation, tests, documentation and audit in one coherent task. Determine the sufficient evidence scope before starting. Do not repeat completed checks without new technical grounds; reuse valid evidence when implementation and environment have not changed. Fix mandatory findings within the current task when in scope. Do not expand scope for optional improvements. Analysis, documentation volume or activity alone do not constitute completion. The one-task-per-day target must never weaken security, reliability, testing or acceptance criteria.
+Authorization and scope: architecture approval does not authorize implementation. Code changes require explicit owner authorization and defined task scope. Router operations require explicit authorization for exact operation/environment. A task authorizes only operations explicitly in scope. Never infer permission to install packages, change config, restart services, reboot, run target tests or alter network state. Owner controls router test windows/processes. Do not interrupt/stop/modify owner-run tests unless authorized. Do not silently change approved decisions or expand scope.
 
-### Authorization and scope
+Before designing/implementing a new mechanism, complete the platform-native capability check from §1. Before editing: read this file, applicable Project Skills and relevant normative docs; inspect repo root, branch, HEAD, `git status`, untracked files.
 
-- Architecture approval does not authorize implementation.
-- Code changes require explicit owner authorization and a defined task scope. Router operations require explicit authorization for the exact operation and environment. A task authorizes only operations explicitly included in its scope. Never infer permission to install packages, change configuration, restart services, reboot, run target tests or alter network state. The owner retains control of router test windows and test processes. Do not interrupt, stop or modify an owner-run test unless explicitly authorized.
+Status vocabulary — never merge these levels: specified/approved → documented → implemented → build-verified → integration-verified → test-environment-verified → target-verified → release-verified. One status never implies the next. No document, static analysis, whitespace check or agent report raises a status.
 
-Before designing or implementing a new mechanism, complete the platform-native capability check from §1; do not start implementation while this choice is unresolved; if a custom solution is required, state the specific gap. Before editing: read this file, applicable Project Skills and relevant normative docs; inspect repo root, branch, HEAD, `git status` and untracked files.
-
-Status vocabulary — never merge these levels: specified/approved → documented → implemented → build-verified → integration-verified → test-env-verified → target-verified → release-verified. One status never implies the next. No document, static analysis, clean whitespace check or agent report raises a status.
+Verification and independent audit: agent reports are evidence, not proof. Independently inspect actual changes, security implications, regressions and requirement traceability. Fix mandatory findings before requesting acceptance. Do not claim target verification from host tests or a successful build. Preserve the distinction between specified, implemented, build-verified, integration-verified, test-environment-verified, target-verified and release-verified.
 
 ## 6. Documentation governance
 
-Documentation is part of the task, not a follow-up.
-
-- **Scope of a change.** Any change to requirements, architecture, API, models, states, behaviour, security, UI, tests or build requires an assessment of affected documentation. Do not finish a task with implemented changes while corresponding normative documents remain outdated. Update documentation and implementation in the same task and branch unless the owner explicitly separated them.
-- **Where a decision and a requirement live.** In this order: record the owner decision in `analysis/14`; reflect its content in the profile normative document; update the requirement and its traceability in `analysis/17`; update architecture, API, ACL, UI, state and runtime contracts in their own documents; update verifiable conditions and scenarios in `analysis/23`. Use existing documents and registers; do not create parallel registers, summaries or new sources of truth.
-- **Consistency.** Before finishing, find every dependent document and cross-reference and search for outdated wording, examples, tables, JSON, schemas, API/ACL entries and test scenarios. Update the whole affected chain. Check that owner decisions, requirements, architecture, implementation and tests do not contradict. Keep §3 rules: never delete history, requirements, scenarios or identifiers; mark replaced provisions `superseded`.
-- **Status and evidence.** Keep the status levels of §5 separate; no single document, static analysis, clean whitespace check or agent report raises a status. A technical claim depending on a third-party version must cite the exact version and commit of the primary source. Reports and experiment results are evidence, not normative requirements or owner decisions.
-- **Check before completion.** Verify currency of changed documents, consistency of links and REQ/scenario identifiers, absence of outdated active wording, agreement with approved decisions, correct statuses and primary source references, and run `git diff --check`.
+Documentation is part of the task, not a follow-up. Scope of change: assess affected documentation for any change to requirements, architecture, API, models, states, behaviour, security, UI, tests or build; do not finish with implemented changes while normative docs are outdated; update docs and implementation in the same task/branch unless owner separated them. Decision/requirement location order: record owner decision in `analysis/14`; reflect in profile normative document; update requirement/traceability in `analysis/17`; update architecture/API/ACL/UI/state/runtime contracts; update verifiable conditions/scenarios in `analysis/23`. Use existing documents/registers; no parallel registers/summaries/sources of truth. Consistency: find dependent documents/cross-references; search outdated wording/examples/tables/JSON/schemas/API/ACL/test scenarios; update whole chain; check decisions/requirements/architecture/implementation/tests do not contradict; keep §3 rules; mark replaced provisions `superseded`. Status/evidence: keep §5 status levels separate; no single document/static analysis/whitespace check/agent report raises status; version-dependent technical claims cite exact version and commit; reports/experiments are evidence, not requirements/decisions. Check before completion: currency, links, REQ/scenario IDs, outdated wording, approved decisions, statuses, primary source refs, `git diff --check`.
 
 ## 7. Git workflow
 
-`main` is the only permanent branch and contains accepted changes only. `work` is the only active task branch: exactly one task may be active at a time, and no new task starts while the previous one is unaccepted or unresolved. Before starting a task, run the Git preflight below and synchronize `work` with the latest `origin/main`; do not create a parallel task branch. All changes, tests, fixes and the independent audit for that task happen in `work`.
-
-- Git preflight before a new task: verify that `work` exists, its working tree is clean apart from known and explicitly preserved unrelated files, it has no unexpected commits or divergence, and it can be synchronized with the latest `origin/main` safely. If `work` is dirty, carries unexpected changes or commits, has diverged, or cannot be fast-forwarded, stop and report the exact state to the owner. Never reset, overwrite, discard, force-update or delete anything to make the branch appear ready.
-- Open a pull request only when the task, the owner or a mandatory repository workflow requires it; a pull request is not a completion condition.
-- After implementation, audit the result independently and fix the findings in `work`. Then report the result and wait for the owner's explicit acceptance.
-- After completing the task and its independent audit, commit the task changes to work. Before pushing, verify the remote branch state. Push only with a normal fast-forward git push origin work. Never force-push.
-- Passing review, with or without a pull request, does **not** authorize a merge. Merging into `main` requires a successful audit and the owner's explicit acceptance of that task. Acceptance authorizes merging that reviewed task only.
-- Merge with history preserved (`--no-ff`), push `main`, and verify that local `main` equals `origin/main`.
-- After a successful merge, align `work` with the updated `main` by fast-forward only. If `work` cannot be fast-forwarded safely or its state is ambiguous, stop and ask the owner; never reset, force-update, overwrite or delete `work` automatically.
-- Deleting or recreating `work`, removing worktrees and any other destructive cleanup require separate explicit owner authorization.
-- If a task is interrupted or rejected, preserve work, all task changes and unrelated untracked files. Do not reset, discard or clean them without explicit owner authorization.
-
-- Never force push, force delete, rewrite history, bypass branch protection, or use a `reset` that loses user changes without explicit authorization. Never delete `main`, tags or commits. Never perform a destructive Git operation automatically.
+`main` accepted changes only; `work` only active task branch; one task at a time; no parallel task branch. Preflight `work`: exists, clean except known preserved files, no unexpected commits/divergence, can sync with latest `origin/main`. If dirty/diverged/unusable, stop and report; never reset/overwrite/discard/force-update/delete. All changes, tests, fixes, audit in `work`. PR only when required; not a completion condition. Audit independently; fix findings in `work`; wait for owner acceptance. Commit task changes to `work`; verify remote; push only normal fast-forward `git push origin work`; never force-push. Review does not authorize merge; merge requires successful audit and explicit owner acceptance of that task. Merge with `--no-ff`, push `main`, verify local `main` equals `origin/main`. Align `work` to updated `main` by fast-forward only; if unsafe/ambiguous, stop and ask owner. Deleting/recreating `work`, worktrees or destructive cleanup requires separate explicit owner authorization. Interrupted/rejected task: preserve `work`, changes and unrelated untracked files. Never force push/delete, rewrite history, bypass protection, or reset losing changes without authorization; never delete `main`, tags or commits.
