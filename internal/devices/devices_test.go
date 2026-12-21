@@ -3,6 +3,8 @@ package devices
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -676,6 +678,315 @@ func TestConcurrentListCoalescesRefresh(t *testing.T) {
 	if got := atomic.LoadInt32(&calls); got != 1 {
 		t.Fatalf("source called %d times, want 1 coalesced refresh", got)
 	}
+}
+
+type hookedStore struct {
+	inner *storage.Store
+	hook  func(name string, data []byte, call int) (storage.WriteOutcome, error, bool)
+	calls int
+}
+
+func (h *hookedStore) Read(name string) ([]byte, error) { return h.inner.Read(name) }
+
+func (h *hookedStore) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error) {
+	h.calls++
+	call := h.calls
+	if h.hook != nil {
+		if outcome, err, handled := h.hook(name, data, call); handled {
+			if outcome.Published() {
+				if _, writeErr := h.inner.WriteAtomicOutcome(name, data, perm); writeErr != nil {
+					return storage.WriteNotPublished, writeErr
+				}
+			}
+			return outcome, err
+		}
+	}
+	return h.inner.WriteAtomicOutcome(name, data, perm)
+}
+
+func publishedAuditErr() error {
+	return vmerrors.Wrap(vmerrors.CodeStorage, "audit.write",
+		fmt.Errorf("audit.jsonl: published, directory sync failed: %w", &storage.PublishError{Err: errors.New("directory fsync failed")}))
+}
+
+func newOutcomeManager(t *testing.T, auditErr *error, auditCalls *int) (*Manager, *storage.Store, *hookedStore) {
+	t.Helper()
+	const mac = "aa:bb:cc:dd:ee:06"
+	st, err := storage.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRoot(storage.DirMode); err != nil {
+		t.Fatal(err)
+	}
+	m, err := New(Options{
+		Store:   st,
+		Sources: []Source{fakeSource{name: "wifi", obs: []Observation{{MAC: mac, Kind: KindWiFi, Fresh: true}}}},
+		Audit: func(context.Context, AuditEntry) error {
+			if auditCalls != nil {
+				*auditCalls++
+			}
+			if auditErr != nil {
+				return *auditErr
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.List(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	hook := &hookedStore{inner: st}
+	m.store = hook
+	return m, st, hook
+}
+
+func TestDeviceWriteOutcomeHandling(t *testing.T) {
+	const mac = "aa:bb:cc:dd:ee:06"
+	ctx := context.Background()
+
+	t.Run("device published without confirmed durability and audit ok", func(t *testing.T) {
+		calls := 0
+		m, st, hook := newOutcomeManager(t, nil, &calls)
+		hook.hook = func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == DevicesFile {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}
+		_, err := m.Rename(ctx, mac, "TV", Meta{Actor: "alice", Source: "luci"})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) {
+			t.Fatalf("published-unconfirmed rename = %v", err)
+		}
+		if !strings.Contains(err.Error(), "published and audited") || !strings.Contains(err.Error(), "durability") || strings.Contains(err.Error(), "cannot be written") {
+			t.Fatalf("inaccurate published-unconfirmed error: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("audit calls = %d, want 1", calls)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if !strings.Contains(string(raw), `"label": "TV"`) {
+			t.Fatalf("published device change missing: %s", raw)
+		}
+	})
+
+	t.Run("device not published", func(t *testing.T) {
+		calls := 0
+		m, st, hook := newOutcomeManager(t, nil, &calls)
+		before, _ := st.Read(DevicesFile)
+		hook.hook = func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == DevicesFile {
+				return storage.WriteNotPublished, errors.New("rename failed"), true
+			}
+			return 0, nil, false
+		}
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "cannot be written") {
+			t.Fatalf("not-published rename = %v", err)
+		}
+		if calls != 0 {
+			t.Fatalf("audit must not run after not-published device write: %d", calls)
+		}
+		after, _ := st.Read(DevicesFile)
+		if string(before) != string(after) {
+			t.Fatal("not-published failure changed devices.json")
+		}
+	})
+
+	t.Run("audit not written and restore confirmed", func(t *testing.T) {
+		auditErr := errors.New("audit permission denied")
+		calls := 0
+		m, st, _ := newOutcomeManager(t, &auditErr, &calls)
+		before, _ := st.Read(DevicesFile)
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) {
+			t.Fatalf("audit failure = %v", err)
+		}
+		if !strings.Contains(err.Error(), "previous device settings were restored") || strings.Contains(err.Error(), "was saved") {
+			t.Fatalf("restored error text is inaccurate: %v", err)
+		}
+		if calls != 1 {
+			t.Fatalf("audit calls = %d, want 1", calls)
+		}
+		after, _ := st.Read(DevicesFile)
+		if string(before) != string(after) {
+			t.Fatal("successful rollback did not restore devices.json")
+		}
+	})
+
+	t.Run("audit not written and restore published without durability", func(t *testing.T) {
+		auditErr := errors.New("audit permission denied")
+		m, st, hook := newOutcomeManager(t, &auditErr, nil)
+		before, _ := st.Read(DevicesFile)
+		deviceWrites := 0
+		hook.hook = func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name != DevicesFile {
+				return 0, nil, false
+			}
+			deviceWrites++
+			if deviceWrites == 2 {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "restored but their durability is not confirmed") {
+			t.Fatalf("restore unconfirmed error = %v", err)
+		}
+		after, _ := st.Read(DevicesFile)
+		if string(before) != string(after) {
+			t.Fatal("restore did not replace the device file")
+		}
+	})
+
+	t.Run("audit not written and restore not published", func(t *testing.T) {
+		auditErr := errors.New("audit permission denied")
+		m, st, hook := newOutcomeManager(t, &auditErr, nil)
+		deviceWrites := 0
+		hook.hook = func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name != DevicesFile {
+				return 0, nil, false
+			}
+			deviceWrites++
+			if deviceWrites == 2 {
+				return storage.WriteNotPublished, errors.New("rename failed"), true
+			}
+			return 0, nil, false
+		}
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "could not be rolled back") || !strings.Contains(err.Error(), "remains stored") {
+			t.Fatalf("failed rollback error = %v", err)
+		}
+		if strings.Contains(err.Error(), "previous device settings were restored") {
+			t.Fatalf("failed rollback falsely claims restoration: %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if !strings.Contains(string(raw), `"label": "TV"`) {
+			t.Fatalf("failed rollback should leave the visible change: %s", raw)
+		}
+	})
+
+	t.Run("audit published without confirmed durability keeps device change", func(t *testing.T) {
+		auditErr := publishedAuditErr()
+		m, st, _ := newOutcomeManager(t, &auditErr, nil)
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "device change and audit entry were published") || !strings.Contains(err.Error(), "durability") {
+			t.Fatalf("published audit error = %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if !strings.Contains(string(raw), `"label": "TV"`) {
+			t.Fatalf("visible audit entry must not leave a rolled-back device change: %s", raw)
+		}
+	})
+
+	t.Run("device and audit published without confirmed durability", func(t *testing.T) {
+		auditErr := publishedAuditErr()
+		m, _, hook := newOutcomeManager(t, &auditErr, nil)
+		hook.hook = func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == DevicesFile {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}
+		_, err := m.Rename(ctx, mac, "TV", Meta{})
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "device change and audit entry were published") {
+			t.Fatalf("double published-unconfirmed error = %v", err)
+		}
+	})
+
+	t.Run("list registration published without confirmed durability", func(t *testing.T) {
+		const newMAC = "aa:bb:cc:dd:ee:07"
+		st, _ := storage.New(t.TempDir())
+		_ = st.EnsureRoot(storage.DirMode)
+		m, _ := New(Options{
+			Store:   st,
+			Sources: []Source{fakeSource{name: "wifi", obs: []Observation{{MAC: newMAC, Kind: KindWiFi, Fresh: true}}}},
+		})
+		m.store = &hookedStore{inner: st, hook: func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == DevicesFile {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}}
+		_, err := m.List(ctx)
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "published") || !strings.Contains(err.Error(), "durability") {
+			t.Fatalf("list registration outcome error = %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if !strings.Contains(string(raw), newMAC) {
+			t.Fatalf("published registration missing: %s", raw)
+		}
+	})
+}
+
+func TestMigrationWriteOutcomes(t *testing.T) {
+	ctx := context.Background()
+	const old = `{"devices":[{"id":"aa:bb:cc:dd:ee:20","label":"TV","mode":"default"}]}` + "\n"
+
+	t.Run("backup not published keeps original", func(t *testing.T) {
+		st, _ := storage.New(t.TempDir())
+		_ = st.EnsureRoot(storage.DirMode)
+		_ = st.WriteAtomic(DevicesFile, []byte(old), storage.FileMode)
+		m, _ := New(Options{Store: st, Sources: []Source{fakeSource{name: "wifi"}}})
+		m.store = &hookedStore{inner: st, hook: func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == MigrationBackupFile {
+				return storage.WriteNotPublished, errors.New("rename failed"), true
+			}
+			return 0, nil, false
+		}}
+		_, err := m.Resolve(ctx)
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "backup failed") {
+			t.Fatalf("backup failure = %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if string(raw) != old {
+			t.Fatalf("backup failure changed devices.json: %s", raw)
+		}
+	})
+
+	t.Run("backup published without durability stops migration", func(t *testing.T) {
+		st, _ := storage.New(t.TempDir())
+		_ = st.EnsureRoot(storage.DirMode)
+		_ = st.WriteAtomic(DevicesFile, []byte(old), storage.FileMode)
+		m, _ := New(Options{Store: st, Sources: []Source{fakeSource{name: "wifi"}}})
+		m.store = &hookedStore{inner: st, hook: func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == MigrationBackupFile {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}}
+		_, err := m.Resolve(ctx)
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "backup was published") || !strings.Contains(err.Error(), "durability") {
+			t.Fatalf("backup unconfirmed = %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if string(raw) != old {
+			t.Fatalf("unconfirmed backup must not publish the migration: %s", raw)
+		}
+	})
+
+	t.Run("migration publish without confirmed durability", func(t *testing.T) {
+		st, _ := storage.New(t.TempDir())
+		_ = st.EnsureRoot(storage.DirMode)
+		_ = st.WriteAtomic(DevicesFile, []byte(old), storage.FileMode)
+		m, _ := New(Options{Store: st, Sources: []Source{fakeSource{name: "wifi"}}})
+		m.store = &hookedStore{inner: st, hook: func(name string, _ []byte, _ int) (storage.WriteOutcome, error, bool) {
+			if name == DevicesFile {
+				return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+			}
+			return 0, nil, false
+		}}
+		_, err := m.Resolve(ctx)
+		if !vmerrors.Is(err, vmerrors.CodeStorage) || !strings.Contains(err.Error(), "migration was published") || !strings.Contains(err.Error(), "durability") {
+			t.Fatalf("migration publish unconfirmed = %v", err)
+		}
+		raw, _ := st.Read(DevicesFile)
+		if !strings.Contains(string(raw), `"schema_version": 2`) {
+			t.Fatalf("published migration content missing: %s", raw)
+		}
+	})
 }
 
 func TestAuditFailureDoesNotHidePersistenceError(t *testing.T) {

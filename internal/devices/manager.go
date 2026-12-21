@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -24,10 +25,17 @@ type Options struct {
 	Audit   AuditFunc
 }
 
+// dataStore is the storage surface the manager needs. Production uses
+// *storage.Store; tests wrap it to inject publication outcomes.
+type dataStore interface {
+	Read(name string) ([]byte, error)
+	WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error)
+}
+
 // Manager implements the Device Manager. It owns devices.json logically and
 // writes it only through Storage on actual persistent changes.
 type Manager struct {
-	store   *storage.Store
+	store   dataStore
 	log     logging.Logger
 	sources []Source
 	audit   AuditFunc
@@ -259,24 +267,77 @@ func (m *Manager) Delete(ctx context.Context, rawMAC string, meta Meta) error {
 	return m.saveAuditedLocked(ctx, records, meta, mac, "record", "present", "deleted")
 }
 
-// saveAuditedLocked writes the device change and its audit record. When the
-// audit write fails, the previous device file is restored so the caller does
-// not receive a failure after a partial persistent change.
+// saveAuditedLocked writes the device change and its audit record. Storage
+// replaces one file at a time, so there is no cross-file transaction. The
+// outcome of every write is read: a directory-sync failure after rename means
+// the content is already visible and is never reported as unchanged. When the
+// audit record is not written, the previous device bytes are restored; each
+// restore outcome has its own accurate error.
 func (m *Manager) saveAuditedLocked(ctx context.Context, records []Record, meta Meta, mac, field, old, new string) error {
 	original, err := m.store.Read(DevicesFile)
 	if err != nil {
 		return vmerrors.New(vmerrors.CodeStorage, "devices.load", "device storage cannot be read")
 	}
-	if err := m.saveLocked(records); err != nil {
-		return err
+	devPublished, devErr := m.writeDevicesLocked(records)
+	if !devPublished {
+		return devErr
 	}
-	if err := m.auditLocked(ctx, meta, mac, field, old, new); err != nil {
-		if restoreErr := m.store.WriteAtomic(DevicesFile, original, storage.FileMode); restoreErr != nil {
-			return vmerrors.New(vmerrors.CodeStorage, "devices.audit", "device change audit failed and the change could not be rolled back")
+	auditErr := m.auditLocked(ctx, meta, mac, field, old, new)
+	if auditErr == nil {
+		if devErr != nil {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "devices.save",
+				fmt.Errorf("device change was published and audited, but the durability of %s is not confirmed: %w", DevicesFile, devErr))
 		}
-		return err
+		return nil
 	}
-	return nil
+	if storage.IsPublished(auditErr) {
+		// The audit entry is already visible, so the audit and device files
+		// describe the same new state. Restoring the device file here would
+		// leave an audit entry for a change that is no longer stored.
+		m.warn("device audit write is published without confirmed durability; device change kept",
+			"mac", mac, "field", field, "error", auditErr)
+		if devErr != nil {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+				fmt.Errorf("device change and audit entry were published, but durability is not confirmed: audit: %v; device: %w", auditErr, devErr))
+		}
+		return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+			fmt.Errorf("device change and audit entry were published, but the durability of the audit entry is not confirmed: %w", auditErr))
+	}
+	restoreOutcome, restoreErr := m.store.WriteAtomicOutcome(DevicesFile, original, storage.FileMode)
+	if restoreErr == nil {
+		return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+			fmt.Errorf("device change audit failed; the previous device settings were restored: %w", auditErr))
+	}
+	if restoreOutcome.Published() {
+		m.warn("device audit failed; previous device settings restored without confirmed durability",
+			"mac", mac, "field", field, "error", restoreErr)
+		return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+			fmt.Errorf("device change audit failed; the previous device settings were restored but their durability is not confirmed: %w", restoreErr))
+	}
+	m.warn("device audit failed; device change could not be rolled back and remains stored",
+		"mac", mac, "field", field, "error", restoreErr)
+	if devErr != nil {
+		return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+			fmt.Errorf("device change audit failed; the device change remains published with unconfirmed durability and could not be rolled back: audit: %v; restore: %w", auditErr, restoreErr))
+	}
+	return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit",
+		fmt.Errorf("device change audit failed; the device change remains stored and could not be rolled back: audit: %v; restore: %w", auditErr, restoreErr))
+}
+
+func (m *Manager) writeDevicesLocked(records []Record) (published bool, err error) {
+	body, err := marshalDocument(records)
+	if err != nil {
+		return false, vmerrors.New(vmerrors.CodeStorage, "devices.save", "device storage serialization failed")
+	}
+	outcome, writeErr := m.store.WriteAtomicOutcome(DevicesFile, body, storage.FileMode)
+	if writeErr == nil {
+		return true, nil
+	}
+	if outcome.Published() {
+		return true, vmerrors.Wrap(vmerrors.CodeStorage, "devices.save",
+			fmt.Errorf("%s: published, directory sync failed: %w", DevicesFile, writeErr))
+	}
+	return false, vmerrors.New(vmerrors.CodeStorage, "devices.save", "device storage cannot be written")
 }
 
 func (m *Manager) auditLocked(ctx context.Context, meta Meta, mac, field, old, new string) error {
@@ -298,9 +359,16 @@ func (m *Manager) auditLocked(ctx context.Context, meta Meta, mac, field, old, n
 		New:    new,
 	}
 	if err := m.audit(ctx, entry); err != nil {
-		return vmerrors.New(vmerrors.CodeStorage, "devices.audit", "device change was saved but audit could not be recorded")
+		return vmerrors.Wrap(vmerrors.CodeStorage, "devices.audit.call",
+			fmt.Errorf("settings audit could not be recorded: %w", err))
 	}
 	return nil
+}
+
+func (m *Manager) warn(msg string, kv ...any) {
+	if m.log != nil {
+		m.log.Warn(msg, kv...)
+	}
 }
 
 func recordIndex(records []Record, mac string) int {
@@ -533,7 +601,12 @@ func (m *Manager) migrateLocked(raw []byte, rawDevices []json.RawMessage) ([]Rec
 	}
 
 	backupName := MigrationBackupFile
-	if err := m.store.WriteAtomic(backupName, raw, storage.FileMode); err != nil {
+	backupOutcome, backupErr := m.store.WriteAtomicOutcome(backupName, raw, storage.FileMode)
+	if backupErr != nil {
+		if backupOutcome.Published() {
+			return nil, vmerrors.Wrap(vmerrors.CodeStorage, "devices.migrate",
+				fmt.Errorf("device migration backup was published but its durability is not confirmed: %w", backupErr))
+		}
 		return nil, vmerrors.New(vmerrors.CodeStorage, "devices.migrate", "device migration backup failed")
 	}
 	backup, err := m.store.Read(backupName)
@@ -544,7 +617,12 @@ func (m *Manager) migrateLocked(raw []byte, rawDevices []json.RawMessage) ([]Rec
 	if err != nil {
 		return nil, vmerrors.New(vmerrors.CodeStorage, "devices.migrate", "device migration serialization failed")
 	}
-	if err := m.store.WriteAtomic(DevicesFile, body, storage.FileMode); err != nil {
+	publishOutcome, publishErr := m.store.WriteAtomicOutcome(DevicesFile, body, storage.FileMode)
+	if publishErr != nil {
+		if publishOutcome.Published() {
+			return nil, vmerrors.Wrap(vmerrors.CodeStorage, "devices.migrate",
+				fmt.Errorf("device migration was published but its durability is not confirmed: %w", publishErr))
+		}
 		return nil, vmerrors.New(vmerrors.CodeStorage, "devices.migrate", "device migration could not be published")
 	}
 	if m.log != nil {
@@ -569,12 +647,13 @@ func marshalDocument(records []Record) ([]byte, error) {
 }
 
 func (m *Manager) saveLocked(records []Record) error {
-	body, err := marshalDocument(records)
+	published, err := m.writeDevicesLocked(records)
 	if err != nil {
-		return vmerrors.New(vmerrors.CodeStorage, "devices.save", "device storage serialization failed")
-	}
-	if err := m.store.WriteAtomic(DevicesFile, body, storage.FileMode); err != nil {
-		return vmerrors.New(vmerrors.CodeStorage, "devices.save", "device storage cannot be written")
+		if published {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "devices.save",
+				fmt.Errorf("new device records were published but their durability is not confirmed: %w", err))
+		}
+		return err
 	}
 	return nil
 }

@@ -2,6 +2,7 @@ package audit
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,105 @@ func TestMalformedAuditIsNotOverwritten(t *testing.T) {
 	got, _ := st.Read(FileName)
 	if string(got) != string(bad) {
 		t.Fatalf("malformed audit overwritten: %s", got)
+	}
+}
+
+type outcomeStore struct {
+	inner *storage.Store
+	hook  func(name string) (outcome storage.WriteOutcome, err error, handled bool)
+}
+
+func (s *outcomeStore) Read(name string) ([]byte, error) { return s.inner.Read(name) }
+
+func (s *outcomeStore) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error) {
+	if s.hook != nil {
+		if outcome, err, handled := s.hook(name); handled {
+			if outcome.Published() {
+				if _, writeErr := s.inner.WriteAtomicOutcome(name, data, perm); writeErr != nil {
+					return storage.WriteNotPublished, writeErr
+				}
+			}
+			return outcome, err
+		}
+	}
+	return s.inner.WriteAtomicOutcome(name, data, perm)
+}
+
+func TestAppendReportsPublicationOutcome(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	w, _ := NewWriter(st)
+	w.store = &outcomeStore{inner: st, hook: func(name string) (storage.WriteOutcome, error, bool) {
+		if name != FileName {
+			return 0, nil, false
+		}
+		return storage.WritePublishedUnconfirmed, errors.New("directory fsync failed"), true
+	}}
+	err := w.Append(Entry{Actor: "alice", Source: "luci", Object: "device:x", Field: "label", Old: "a", New: "b"})
+	if !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("published-unconfirmed audit error = %v", err)
+	}
+	if !storage.IsPublished(err) {
+		t.Fatalf("audit error must keep publication outcome: %v", err)
+	}
+	if !strings.Contains(err.Error(), "published") || strings.Contains(err.Error(), "not written") {
+		t.Fatalf("published audit error text is inaccurate: %v", err)
+	}
+	raw, readErr := st.Read(FileName)
+	if readErr != nil || !strings.Contains(string(raw), `"field":"label"`) {
+		t.Fatalf("published audit entry is not visible: %q, %v", raw, readErr)
+	}
+
+	// A failure before publication keeps the old file and is not reported as
+	// published.
+	w.store = &outcomeStore{inner: st, hook: func(name string) (storage.WriteOutcome, error, bool) {
+		if name != FileName {
+			return 0, nil, false
+		}
+		return storage.WriteNotPublished, errors.New("rename failed"), true
+	}}
+	before, _ := st.Read(FileName)
+	err = w.Append(Entry{Actor: "bob", Source: "luci", Object: "device:x", Field: "mode", Old: "follow", New: "always_direct"})
+	if !vmerrors.Is(err, vmerrors.CodeStorage) || storage.IsPublished(err) {
+		t.Fatalf("pre-publication audit error = %v", err)
+	}
+	if !strings.Contains(err.Error(), "not written") {
+		t.Fatalf("pre-publication audit error text is inaccurate: %v", err)
+	}
+	after, _ := st.Read(FileName)
+	if string(before) != string(after) {
+		t.Fatalf("audit content changed after a pre-publication failure")
+	}
+}
+
+func TestRotateFailureKeepsAuditFile(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	var b strings.Builder
+	for i := 1; i <= MaxEntries; i++ {
+		e := Entry{Seq: int64(i), TS: "2026-12-21T00:00:00Z", Actor: "a", Source: "api", Object: "o", Field: "label", Result: "ok"}
+		line, _ := json.Marshal(e)
+		b.Write(line)
+		b.WriteByte('\n')
+	}
+	original := []byte(b.String())
+	if err := st.WriteAtomic(FileName, original, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	w.store = &outcomeStore{inner: st, hook: func(name string) (storage.WriteOutcome, error, bool) {
+		if name != RotatedFile {
+			return 0, nil, false
+		}
+		return storage.WriteNotPublished, errors.New("rename failed"), true
+	}}
+	err := w.Append(Entry{Actor: "b", Source: "api", Object: "o", Field: "mode"})
+	if !vmerrors.Is(err, vmerrors.CodeStorage) || storage.IsPublished(err) {
+		t.Fatalf("failed rotation error = %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(original) {
+		t.Fatal("failed rotation changed the audit file")
 	}
 }
 

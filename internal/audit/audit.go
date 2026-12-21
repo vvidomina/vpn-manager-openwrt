@@ -6,6 +6,8 @@ package audit
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -35,9 +37,16 @@ type Entry struct {
 	TxID     string `json:"tx_id,omitempty"`
 }
 
+// auditStore is the storage surface the writer needs. Production uses
+// *storage.Store; tests wrap it to inject publication outcomes.
+type auditStore interface {
+	Read(name string) ([]byte, error)
+	WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error)
+}
+
 // Writer appends entries to audit.jsonl through Storage.
 type Writer struct {
-	store *storage.Store
+	store auditStore
 	mu    sync.Mutex
 	now   func() time.Time
 }
@@ -66,8 +75,8 @@ func (w *Writer) Append(entry Entry) error {
 	}
 	lines := splitLines(raw)
 	if len(lines) >= MaxEntries {
-		if err := w.store.WriteAtomic(RotatedFile, append(bytes.Join(lines, []byte("\n")), '\n'), storage.FileMode); err != nil {
-			return vmerrors.New(vmerrors.CodeStorage, "audit.rotate", "audit log cannot be rotated")
+		if err := w.write("audit.rotate", RotatedFile, append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
+			return err
 		}
 		lines = nil
 	}
@@ -90,10 +99,24 @@ func (w *Writer) Append(entry Entry) error {
 	}
 	lines = append(lines, line)
 	body := append(bytes.Join(lines, []byte("\n")), '\n')
-	if err := w.store.WriteAtomic(FileName, body, storage.FileMode); err != nil {
-		return vmerrors.New(vmerrors.CodeStorage, "audit.write", "audit log cannot be written")
+	return w.write("audit.write", FileName, body)
+}
+
+// write publishes one audit file and reports what Storage actually did. A
+// directory-sync failure after rename means the new content is already visible:
+// it is reported as published with unconfirmed durability, never as unchanged.
+// The wrapped error keeps storage.PublishError so callers can detect it.
+func (w *Writer) write(op, name string, body []byte) error {
+	outcome, err := w.store.WriteAtomicOutcome(name, body, storage.FileMode)
+	if err == nil {
+		return nil
 	}
-	return nil
+	if outcome.Published() {
+		return vmerrors.Wrap(vmerrors.CodeStorage, op,
+			fmt.Errorf("%s: published, directory sync failed: %w", name, &storage.PublishError{Err: err}))
+	}
+	return vmerrors.Wrap(vmerrors.CodeStorage, op,
+		fmt.Errorf("%s: not written: %w", name, err))
 }
 
 func splitLines(raw []byte) [][]byte {
