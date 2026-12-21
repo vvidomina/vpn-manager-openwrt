@@ -227,8 +227,7 @@ func (s *NeighborsSource) Collect(ctx context.Context) (SourceResult, error) {
 }
 
 func lanScope(bridgePath string) (map[string]bool, bool) {
-	info, err := os.Lstat(bridgePath)
-	if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if !lanBridgeDir(bridgePath) {
 		return nil, false
 	}
 	set := map[string]bool{"br-lan": true}
@@ -324,7 +323,7 @@ func (s *BridgeFDBSource) Collect(ctx context.Context) (SourceResult, error) {
 	if bridgePath == "" {
 		bridgePath = "/sys/class/net/br-lan"
 	}
-	if info, err := os.Lstat(bridgePath); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+	if !lanBridgeDir(bridgePath) {
 		return SourceResult{Name: name, Status: SourceUnavailable, Reason: "lan_scope_unavailable"}, nil
 	}
 	binary := s.BridgeBinary
@@ -382,6 +381,13 @@ func parseBridgeFDB(text string) ([]Observation, error) {
 		}
 	}
 	return out, nil
+}
+
+// lanBridgeDir follows the path like sysfs does: on OpenWrt
+// /sys/class/net/br-lan is a symlink to the real bridge device directory.
+func lanBridgeDir(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // ---- Wi-Fi ----------------------------------------------------------------

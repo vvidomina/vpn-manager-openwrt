@@ -505,6 +505,29 @@ func TestProductionParsersAndSources(t *testing.T) {
 	}
 }
 
+func TestLanScopeFollowsSysfsSymlink(t *testing.T) {
+	// OpenWrt exposes /sys/class/net/br-lan as a symlink to the bridge device
+	// directory; both production sources must accept it.
+	root := t.TempDir()
+	realDir := filepath.Join(root, "real-br-lan")
+	if err := os.MkdirAll(filepath.Join(realDir, "brif", "lan1"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(root, "br-lan")
+	if err := os.Symlink(realDir, link); err != nil {
+		t.Skipf("symlink unavailable: %v", err)
+	}
+	set, ok := lanScope(link)
+	if !ok || !set["br-lan"] || !set["lan1"] {
+		t.Fatalf("symlink bridge scope: set=%v ok=%v", set, ok)
+	}
+	fdb := &BridgeFDBSource{BridgeBinary: filepath.Join(root, "no-bridge"), BridgePath: link}
+	r, err := fdb.Collect(context.Background())
+	if err != nil || r.Status != SourceNotInstalled {
+		t.Fatalf("symlink bridge path rejected before tool check: %+v, %v", r, err)
+	}
+}
+
 func TestBridgeFDBToolAbsentAndEmptySource(t *testing.T) {
 	root := t.TempDir()
 	bridgeDir := filepath.Join(root, "br-lan")
