@@ -473,6 +473,7 @@ normative force.
 | 182 | Audit log full-integrity validation | `current` | Fixed `Append()` to validate every non-empty record in `audit.jsonl` before append or rotation; added regression tests for corruption, invalid fields, duplicate/decreasing sequences, empty and rotation-boundary cases; updated `analysis/13` §8.2; host checks passed |
 | 183 | Validate required audit JSON fields | `current` | Closed Task 182 Minor finding by validating required JSON keys and types, including `old`, `new` and `undoable`; added focused regression tests; updated `analysis/13` §8.2 |
 | 184 | Reject ambiguous audit JSON records | `current` | Added top-level duplicate JSON key rejection and enforced `tx_id` string-only/null-rejected contract; added regression tests; updated `analysis/13` §8.2 |
+| 185 | Audit journal parser integrity and validation | `current` | Eliminated case-insensitive decode override by constructing `Entry` only from validated fields; added exact field allowlist, strict integer parsing and comprehensive regression tests; updated `analysis/13` §8.2 |
 
 ## 4. Where the constraints are defined
 

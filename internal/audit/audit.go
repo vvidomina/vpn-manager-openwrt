@@ -202,6 +202,25 @@ func parseAuditRecord(raw []byte) (Entry, error) {
 		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
 	}
 
+	allowedFields := map[string]bool{
+		"seq":      true,
+		"ts":       true,
+		"actor":    true,
+		"source":   true,
+		"object":   true,
+		"field":    true,
+		"old":      true,
+		"new":      true,
+		"result":   true,
+		"undoable": true,
+		"tx_id":    true,
+	}
+	for name := range fields {
+		if !allowedFields[name] {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an unknown field")
+		}
+	}
+
 	required := []string{"seq", "ts", "actor", "source", "object", "field", "old", "new", "result", "undoable"}
 	for _, name := range required {
 		value, ok := fields[name]
@@ -213,36 +232,81 @@ func parseAuditRecord(raw []byte) (Entry, error) {
 		}
 	}
 
-	var seq int64
-	if err := json.Unmarshal(fields["seq"], &seq); err != nil {
+	var seqNumber json.Number
+	if err := json.Unmarshal(fields["seq"], &seqNumber); err != nil {
 		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
 	}
+	if !isJSONInteger(seqNumber.String()) {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+	seq, err := seqNumber.Int64()
+	if err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+
 	stringFields := []string{"ts", "actor", "source", "object", "field", "old", "new", "result"}
+	values := make(map[string]string, len(stringFields))
 	for _, name := range stringFields {
 		var value string
 		if err := json.Unmarshal(fields[name], &value); err != nil {
 			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid string field")
 		}
+		values[name] = value
 	}
 	var undoable bool
 	if err := json.Unmarshal(fields["undoable"], &undoable); err != nil {
 		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid boolean field")
 	}
+	var txID string
+	hasTxID := false
 	if txRaw, ok := fields["tx_id"]; ok {
 		if isJSONNull(txRaw) {
 			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a null optional field")
 		}
-		var txID string
 		if err := json.Unmarshal(txRaw, &txID); err != nil {
 			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid optional field")
 		}
+		hasTxID = true
 	}
 
-	var entry Entry
-	if err := json.Unmarshal(raw, &entry); err != nil {
-		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	entry := Entry{
+		Seq:      seq,
+		TS:       values["ts"],
+		Actor:    values["actor"],
+		Source:   values["source"],
+		Object:   values["object"],
+		Field:    values["field"],
+		Old:      values["old"],
+		New:      values["new"],
+		Result:   values["result"],
+		Undoable: undoable,
+	}
+	if hasTxID {
+		entry.TxID = txID
 	}
 	return entry, nil
+}
+
+func isJSONInteger(value string) bool {
+	if value == "" {
+		return false
+	}
+	i := 0
+	if value[0] == '-' {
+		i = 1
+		if len(value) == 1 {
+			return false
+		}
+	}
+	if value[i] == '0' {
+		return i == len(value)-1
+	}
+	for ; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func isJSONNull(raw json.RawMessage) bool {

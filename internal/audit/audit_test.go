@@ -700,3 +700,114 @@ func TestTxIDNullAndNonStringRejected(t *testing.T) {
 		})
 	}
 }
+
+func TestAuditRecordStructureRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{"root array", "[]\n"},
+		{"root scalar", "1\n"},
+		{"empty object", "{}\n"},
+		{"truncated object", `{"seq":1` + "\n"},
+		{"malformed json", "{bad}\n"},
+		{"two objects", strings.TrimSuffix(validAuditLine(1), "\n") + strings.TrimSuffix(validAuditLine(1), "\n") + "\n"},
+		{"trailing garbage", validAuditLine(1) + "x\n"},
+		{"nested scalar value", `{"seq":{"a":1},"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(tc.line)
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("invalid structure accepted: %v", err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestAuditFieldNameValidationRejected(t *testing.T) {
+	cases := []struct {
+		name string
+		line string
+	}{
+		{"case variant seq", `{"SEQ":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n"},
+		{"case variant source", `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","SOURCE":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n"},
+		{"case variant tx_id", `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false,"TX_ID":"x"}` + "\n"},
+		{"go field alias", `{"Seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n"},
+		{"unknown field", `{"seq":1,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false,"extra":"x"}` + "\n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st, _ := storage.New(t.TempDir())
+			_ = st.EnsureRoot(storage.DirMode)
+			before := []byte(tc.line)
+			if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+				t.Fatal(err)
+			}
+			w, _ := NewWriter(st)
+			if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+				t.Fatalf("invalid field name accepted: %v", err)
+			}
+			got, _ := st.Read(FileName)
+			if string(got) != string(before) {
+				t.Fatalf("active audit changed")
+			}
+		})
+	}
+}
+
+func TestAuditFloatSequenceRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	line := `{"seq":1.0,"ts":"2026-12-21T00:00:00Z","actor":"alice","source":"api","object":"device:x","field":"label","old":"a","new":"b","result":"ok","undoable":false}` + "\n"
+	before := []byte(line)
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("float sequence accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestAuditValidRecordCompatibility(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	line := auditLineMap(1, func(m map[string]any) { m["tx_id"] = "tx-1" })
+	if err := st.WriteAtomic(FileName, []byte(line), storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode", Old: "", New: "", Result: "ok"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st.Read(FileName)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	var first, second Entry
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(lines[1]), &second); err != nil {
+		t.Fatal(err)
+	}
+	if first.TxID != "tx-1" || second.Seq != 2 || second.Old != "" || second.New != "" {
+		t.Fatalf("unexpected entries: %+v %+v", first, second)
+	}
+}
