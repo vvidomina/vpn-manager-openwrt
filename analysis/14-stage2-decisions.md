@@ -125,6 +125,16 @@ These decisions are approved and are not reopened as ordinary design questions. 
   5. `bridge_fdb` (`/sbin/bridge`) is not installed on the target; it remains an optional discovery source reported as `not_installed` (`limited`).
 - Historical reports retain their original execution-time conclusions and are not rewritten to appear accepted at the time. This acceptance does not imply overall product release readiness or acceptance of later phases. D-06 and the Phase 6 boundary in §1.5 remain unchanged, and no Phase 6 work is authorized by this acceptance.
 
+### 1.10 Task 185 acceptance (owner, 2026-12-21; Task 186)
+
+- **Task 185 is ACCEPTED BY THE OWNER** on 2026-12-21. The accepted scope is audit journal parser integrity and validation only; it does not extend the parser implementation scope or authorize later phases.
+- Accepted source commit: `1d970bd25c5d7a640d9e4978615d1ed9da34326c` on `work`, containing Tasks 182–185 and their required documentation and reports.
+- Independent audit result: no Critical or Major findings in the Task 185 scope.
+- Host and WSL2 verification reported PASS: `go test -count=1 ./internal/audit ./internal/devices ./internal/api ./internal/ubus`, `go test -race -count=1 ./internal/audit ./internal/devices`, `go vet ./...`, `gofmt -l` with no files listed, and `git diff --check`.
+- Target-router testing was not performed and is not claimed.
+- Merge commit and final verified refs are recorded by Task 186 after the merge and verification steps.
+- Historical reports for Tasks 182–184 and Task 185 retain their original conclusions and are not rewritten.
+
 ---
 
 ## 2. Contradictions and unresolved points

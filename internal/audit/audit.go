@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -74,19 +75,32 @@ func (w *Writer) Append(entry Entry) error {
 		raw = nil
 	}
 	lines := splitLines(raw)
+
+	// Validate every existing record before append or rotation. Validation must
+	// precede any write, including rotation; an invalid or inconsistent
+	// journal is rejected without changing either audit file.
+	var lastSeq int64
+	hasLastSeq := false
+	for _, line := range lines {
+		prev, err := parseAuditRecord(line)
+		if err != nil {
+			return err
+		}
+		if err := validateEntry(prev); err != nil {
+			return err
+		}
+		if hasLastSeq && prev.Seq <= lastSeq {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has inconsistent sequence numbers")
+		}
+		lastSeq = prev.Seq
+		hasLastSeq = true
+	}
+
 	if len(lines) >= MaxEntries {
 		if err := w.write("audit.rotate", RotatedFile, append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
 			return err
 		}
 		lines = nil
-	}
-	var lastSeq int64
-	if len(lines) > 0 {
-		var prev Entry
-		if err := json.Unmarshal(lines[len(lines)-1], &prev); err != nil {
-			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
-		}
-		lastSeq = prev.Seq
 	}
 	entry.Seq = lastSeq + 1
 	entry.TS = w.now().UTC().Format(time.RFC3339)
@@ -117,6 +131,216 @@ func (w *Writer) write(op, name string, body []byte) error {
 	}
 	return vmerrors.Wrap(vmerrors.CodeStorage, op,
 		fmt.Errorf("%s: not written: %w", name, err))
+}
+
+var validAuditSources = map[string]bool{
+	"luci":      true,
+	"import":    true,
+	"automatic": true,
+	"recovery":  true,
+	"api":       true,
+}
+
+// checkDuplicateTopLevelKeys rejects ambiguous JSON objects that contain the
+// same top-level key more than once. Only the top-level audit object is
+// checked; nested structures are not part of the audit record contract.
+func checkDuplicateTopLevelKeys(raw []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	tok, err := dec.Token()
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	seen := make(map[string]bool)
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+		if seen[key] {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has duplicate JSON key")
+		}
+		seen[key] = true
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+	}
+	endTok, err := dec.Token()
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	endDelim, ok := endTok.(json.Delim)
+	if !ok || endDelim != '}' {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err == nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	} else if err != io.EOF {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+	return nil
+}
+
+// parseAuditRecord validates the JSON object structure and types of one audit
+// record, then decodes it into Entry. Required fields are mandatory; tx_id is
+// optional. Record contents are never included in errors.
+func parseAuditRecord(raw []byte) (Entry, error) {
+	if err := checkDuplicateTopLevelKeys(raw); err != nil {
+		return Entry{}, err
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+	}
+
+	allowedFields := map[string]bool{
+		"seq":      true,
+		"ts":       true,
+		"actor":    true,
+		"source":   true,
+		"object":   true,
+		"field":    true,
+		"old":      true,
+		"new":      true,
+		"result":   true,
+		"undoable": true,
+		"tx_id":    true,
+	}
+	for name := range fields {
+		if !allowedFields[name] {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an unknown field")
+		}
+	}
+
+	required := []string{"seq", "ts", "actor", "source", "object", "field", "old", "new", "result", "undoable"}
+	for _, name := range required {
+		value, ok := fields[name]
+		if !ok {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a missing required field")
+		}
+		if isJSONNull(value) {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a null required field")
+		}
+	}
+
+	var seqNumber json.Number
+	if err := json.Unmarshal(fields["seq"], &seqNumber); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+	if !isJSONInteger(seqNumber.String()) {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+	seq, err := seqNumber.Int64()
+	if err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid sequence type")
+	}
+
+	stringFields := []string{"ts", "actor", "source", "object", "field", "old", "new", "result"}
+	values := make(map[string]string, len(stringFields))
+	for _, name := range stringFields {
+		var value string
+		if err := json.Unmarshal(fields[name], &value); err != nil {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid string field")
+		}
+		values[name] = value
+	}
+	var undoable bool
+	if err := json.Unmarshal(fields["undoable"], &undoable); err != nil {
+		return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid boolean field")
+	}
+	var txID string
+	hasTxID := false
+	if txRaw, ok := fields["tx_id"]; ok {
+		if isJSONNull(txRaw) {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has a null optional field")
+		}
+		if err := json.Unmarshal(txRaw, &txID); err != nil {
+			return Entry{}, vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has an invalid optional field")
+		}
+		hasTxID = true
+	}
+
+	entry := Entry{
+		Seq:      seq,
+		TS:       values["ts"],
+		Actor:    values["actor"],
+		Source:   values["source"],
+		Object:   values["object"],
+		Field:    values["field"],
+		Old:      values["old"],
+		New:      values["new"],
+		Result:   values["result"],
+		Undoable: undoable,
+	}
+	if hasTxID {
+		entry.TxID = txID
+	}
+	return entry, nil
+}
+
+func isJSONInteger(value string) bool {
+	if value == "" {
+		return false
+	}
+	i := 0
+	if value[0] == '-' {
+		i = 1
+		if len(value) == 1 {
+			return false
+		}
+	}
+	if value[i] == '0' {
+		return i == len(value)-1
+	}
+	for ; i < len(value); i++ {
+		if value[i] < '0' || value[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isJSONNull(raw json.RawMessage) bool {
+	return strings.TrimSpace(string(raw)) == "null"
+}
+
+// validateEntry checks one decoded audit record against the existing audit
+// contract. It returns a storage error and does not include record contents.
+func validateEntry(e Entry) error {
+	if e.Seq <= 0 {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid sequence number")
+	}
+	if strings.TrimSpace(e.TS) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing timestamp")
+	}
+	if _, err := time.Parse(time.RFC3339, e.TS); err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid timestamp")
+	}
+	if strings.TrimSpace(e.Actor) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing actor")
+	}
+	if !validAuditSources[e.Source] {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid source")
+	}
+	if strings.TrimSpace(e.Object) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing object")
+	}
+	if strings.TrimSpace(e.Field) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing field")
+	}
+	if strings.TrimSpace(e.Result) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing result")
+	}
+	return nil
 }
 
 func splitLines(raw []byte) [][]byte {
