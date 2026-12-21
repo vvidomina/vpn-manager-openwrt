@@ -167,6 +167,10 @@ function element(tag, attrs, children) {
 	};
 	const list = Array.isArray(children) ? children : (children == null ? [] : [children]);
 	list.forEach(el.appendChild);
+	// LuCI E() assigns a bare string child to innerHTML. Record that form so
+	// tests can detect device data that must be passed as an array text node.
+	if (typeof children === 'string')
+		el.rawHtml = children;
 	return el;
 }
 

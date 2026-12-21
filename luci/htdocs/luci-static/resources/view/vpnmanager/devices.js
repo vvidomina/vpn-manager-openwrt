@@ -48,7 +48,7 @@ function errorText(err) {
 }
 
 function notifyError(err) {
-	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+	ui.addNotification(null, E('p', {}, text(errorText(err))), 'danger');
 }
 
 function rpcFailure(value) {
@@ -93,6 +93,12 @@ function modeText(mode) {
 	return mode === 'always_direct' ? 'Always DIRECT' : 'Follow routing';
 }
 
+// LuCI E() treats a bare string child as HTML. Wrap dynamic values in an
+// array so E() creates text nodes and never interprets device data as markup.
+function text(value) {
+	return [ String(value == null ? '' : value) ];
+}
+
 function presenceText(presence) {
 	if (presence === 'online')
 		return _('Онлайн');
@@ -115,7 +121,7 @@ return view.extend({
 			return E('div', { 'class': 'cbi-map' }, [
 				E('h2', {}, _('VPN Manager: устройства')),
 				E('p', { 'class': 'alert-message danger' },
-					_('Не удалось загрузить устройства: %s').format(errorText(err)))
+					text(_('Не удалось загрузить устройства: %s').format(errorText(err))))
 			]);
 		}
 
@@ -155,16 +161,16 @@ return view.extend({
 			var alwaysDirect = device.mode === 'always_direct';
 			var children = [
 				E('div', {}, [
-					E('strong', {}, device.display_name || device.mac),
+					E('strong', {}, text(device.display_name || device.mac)),
 					' — ',
-					E('code', {}, device.mac)
+					E('code', {}, text(device.mac))
 				]),
-				E('div', {}, _('Режим: %s').format(modeText(device.mode)))
+				E('div', {}, text(_('Режим: %s').format(modeText(device.mode))))
 			];
 			if (device.ip)
-				children.push(E('div', {}, _('IP-адрес: %s').format(device.ip)));
+				children.push(E('div', {}, text(_('IP-адрес: %s').format(device.ip))));
 			if (device.hostname)
-				children.push(E('div', {}, _('Имя в сети: %s').format(device.hostname)));
+				children.push(E('div', {}, text(_('Имя в сети: %s').format(device.hostname))));
 			if (device.presence === 'unknown')
 				children.push(E('p', { 'class': 'alert-message warning' },
 					_('Статус неизвестен: часть источников обнаружения временно недоступна.')));

@@ -174,6 +174,25 @@ async function main() {
 			'failed list must not look like an empty network');
 	}
 
+	// 8b. Device data and error text are rendered as text, never as HTML.
+	{
+		const marker = '<img src=x onerror=alert(1)>';
+		const xss = await renderView('devices', {
+			'vpnmanager.devices.list': () => base({ items: [Object.assign({}, ONLINE, {
+				label: marker, display_name: marker, hostname: marker
+			})] })
+		});
+		const raw = collect(xss.tree, (n) => n.rawHtml && n.rawHtml.indexOf('onerror') >= 0);
+		assert.strictEqual(raw.length, 0, 'device label/hostname must be text nodes, not HTML');
+		assert.ok(xss.text.indexOf(marker) >= 0, 'literal device label must remain visible as text');
+		const failed = await renderView('devices', {
+			'vpnmanager.devices.list': () => ({ code: 'VM_ERR_INVALID_ARGUMENT', message: 'bad ' + marker })
+		});
+		const errRaw = collect(failed.tree, (n) => n.rawHtml && n.rawHtml.indexOf('onerror') >= 0);
+		assert.strictEqual(errRaw.length, 0, 'RPC error text must be a text node, not HTML');
+		assert.ok(failed.text.indexOf('onerror') >= 0, 'RPC error text must remain visible');
+	}
+
 	// 9. No Temporary DIRECT, group, profile, merge or bulk UI exists.
 	const source = fs.readFileSync(path.join(__dirname, '..', '..', 'luci', 'htdocs',
 		'luci-static', 'resources', 'view', 'vpnmanager', 'devices.js'), 'utf8');
