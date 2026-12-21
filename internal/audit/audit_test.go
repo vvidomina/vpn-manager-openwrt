@@ -196,3 +196,213 @@ func TestRotateAtLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func validAuditLine(seq int64) string {
+	e := Entry{
+		Seq:      seq,
+		TS:       "2026-12-21T00:00:00Z",
+		Actor:    "alice",
+		Source:   "api",
+		Object:   "device:x",
+		Field:    "label",
+		Old:      "a",
+		New:      "b",
+		Result:   "ok",
+		Undoable: false,
+	}
+	line, _ := json.Marshal(e)
+	return string(line) + "\n"
+}
+
+func TestCorruptedFirstRecordRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte("{not json}\n" + validAuditLine(2))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("corrupted first record accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestCorruptedMiddleRecordRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(1) + "{not json}\n" + validAuditLine(3))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("corrupted middle record accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestCorruptedFinalRecordRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(1) + "{not json}\n")
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("corrupted final record accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestInvalidJSONRecordRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(1) + "{not json}\n")
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("invalid JSON accepted: %v", err)
+	}
+}
+
+func TestMissingOrInvalidRequiredFieldsRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	bad := Entry{Seq: 2, TS: "2026-12-21T00:00:00Z", Actor: "", Source: "bogus", Object: "", Field: "", Result: ""}
+	line, _ := json.Marshal(bad)
+	before := []byte(validAuditLine(1) + string(line) + "\n")
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("invalid required fields accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestDuplicateSequenceNumbersRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(1) + validAuditLine(1))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("duplicate sequence accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestDecreasingSequenceNumbersRejected(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(2) + validAuditLine(1))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("decreasing sequence accepted: %v", err)
+	}
+	got, _ := st.Read(FileName)
+	if string(got) != string(before) {
+		t.Fatalf("active audit changed")
+	}
+}
+
+func TestValidJournalStrictlyIncreasingAppends(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	before := []byte(validAuditLine(1) + validAuditLine(2))
+	if err := st.WriteAtomic(FileName, before, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st.Read(FileName)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	var third Entry
+	if err := json.Unmarshal([]byte(lines[2]), &third); err != nil {
+		t.Fatal(err)
+	}
+	if third.Seq != 3 {
+		t.Fatalf("seq = %d", third.Seq)
+	}
+}
+
+func TestEmptyJournalAppendsFirstRecord(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := st.Read(FileName)
+	lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("lines = %d", len(lines))
+	}
+	var first Entry
+	if err := json.Unmarshal([]byte(lines[0]), &first); err != nil {
+		t.Fatal(err)
+	}
+	if first.Seq != 1 {
+		t.Fatalf("seq = %d", first.Seq)
+	}
+}
+
+func TestCorruptionAtRotationBoundaryLeavesBothFilesUnchanged(t *testing.T) {
+	st, _ := storage.New(t.TempDir())
+	_ = st.EnsureRoot(storage.DirMode)
+	rotated := []byte("rotated-original\n")
+	if err := st.WriteAtomic(RotatedFile, rotated, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	b.WriteString("{not json}\n")
+	for i := 2; i <= MaxEntries; i++ {
+		b.WriteString(validAuditLine(int64(i)))
+	}
+	active := []byte(b.String())
+	if err := st.WriteAtomic(FileName, active, storage.FileMode); err != nil {
+		t.Fatal(err)
+	}
+	w, _ := NewWriter(st)
+	if err := w.Append(Entry{Actor: "b", Source: "api", Object: "device:x", Field: "mode"}); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("corrupted rotation-boundary journal accepted: %v", err)
+	}
+	gotActive, _ := st.Read(FileName)
+	if string(gotActive) != string(active) {
+		t.Fatal("active audit changed")
+	}
+	gotRotated, _ := st.Read(RotatedFile)
+	if string(gotRotated) != string(rotated) {
+		t.Fatal("rotated audit changed")
+	}
+}

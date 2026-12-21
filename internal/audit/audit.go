@@ -74,19 +74,32 @@ func (w *Writer) Append(entry Entry) error {
 		raw = nil
 	}
 	lines := splitLines(raw)
+
+	// Validate every existing record before append or rotation. Validation must
+	// precede any write, including rotation; an invalid or inconsistent
+	// journal is rejected without changing either audit file.
+	var lastSeq int64
+	hasLastSeq := false
+	for _, line := range lines {
+		var prev Entry
+		if err := json.Unmarshal(line, &prev); err != nil {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
+		}
+		if err := validateEntry(prev); err != nil {
+			return err
+		}
+		if hasLastSeq && prev.Seq <= lastSeq {
+			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log has inconsistent sequence numbers")
+		}
+		lastSeq = prev.Seq
+		hasLastSeq = true
+	}
+
 	if len(lines) >= MaxEntries {
 		if err := w.write("audit.rotate", RotatedFile, append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
 			return err
 		}
 		lines = nil
-	}
-	var lastSeq int64
-	if len(lines) > 0 {
-		var prev Entry
-		if err := json.Unmarshal(lines[len(lines)-1], &prev); err != nil {
-			return vmerrors.New(vmerrors.CodeStorage, "audit.parse", "audit log is malformed")
-		}
-		lastSeq = prev.Seq
 	}
 	entry.Seq = lastSeq + 1
 	entry.TS = w.now().UTC().Format(time.RFC3339)
@@ -117,6 +130,44 @@ func (w *Writer) write(op, name string, body []byte) error {
 	}
 	return vmerrors.Wrap(vmerrors.CodeStorage, op,
 		fmt.Errorf("%s: not written: %w", name, err))
+}
+
+var validAuditSources = map[string]bool{
+	"luci":      true,
+	"import":    true,
+	"automatic": true,
+	"recovery":  true,
+	"api":       true,
+}
+
+// validateEntry checks one decoded audit record against the existing audit
+// contract. It returns a storage error and does not include record contents.
+func validateEntry(e Entry) error {
+	if e.Seq <= 0 {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid sequence number")
+	}
+	if strings.TrimSpace(e.TS) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing timestamp")
+	}
+	if _, err := time.Parse(time.RFC3339, e.TS); err != nil {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid timestamp")
+	}
+	if strings.TrimSpace(e.Actor) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing actor")
+	}
+	if !validAuditSources[e.Source] {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has an invalid source")
+	}
+	if strings.TrimSpace(e.Object) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing object")
+	}
+	if strings.TrimSpace(e.Field) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing field")
+	}
+	if strings.TrimSpace(e.Result) == "" {
+		return vmerrors.New(vmerrors.CodeStorage, "audit.validate", "audit log has a missing result")
+	}
+	return nil
 }
 
 func splitLines(raw []byte) [][]byte {
