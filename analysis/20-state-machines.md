@@ -223,7 +223,7 @@ Rules:
 1. `mode` is changed only by an explicit user API call and has exactly two values: `follow` and `always_direct`.
 2. Device Manager passes persisted desired state (`MAC`, `mode`) to Policy Manager and modifies no firewall/nftables/fwmark/ip rule/routing/DNS resource; Policy Manager reconciles from that state in its approved implementation phase.
 3. Deletion is allowed only for a confirmed-offline record and removes the complete device-owned state; online or unknown records cannot be deleted. There is no automatic cleanup or tombstone. A deleted MAC observed again starts in `follow` with empty label.
-4. There is no device DNS attribution: all devices use the router's standard DNS.
+4. There is no device DNS attribution as a separate Device Manager capability. Before Phase 7, devices use the existing standard OpenWrt DNS behavior. After Phase 7, DNS path selection is governed by DNS Manager and the effective routing/DNS policy, so different devices or traffic classes may use different DNS paths without introducing per-device DNS attribution into Device Manager.
 
 ### 6.3 Discovery source states
 

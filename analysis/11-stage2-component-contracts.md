@@ -562,7 +562,7 @@ This subsection is the canonical LuCI behaviour for the Device Manager page. It 
 - readable `display_name` (user label, else current DHCP hostname, else MAC) with the MAC visible;
 - current IP if available and hostname if available; do not show `null` or a fake value;
 - permanent mode indicator: `Follow routing` or `Always DIRECT`;
-- for Always DIRECT, a clear explanation that the device bypasses VPN routing (does not receive VPN routing behaviour), DNS remains standard OpenWrt DNS and traffic is not blocked;
+- for Always DIRECT, a clear explanation that the device bypasses VPN routing (does not receive VPN routing behaviour); DNS uses standard OpenWrt DNS behavior before Phase 7 and the approved DIRECT/local DNS path after Phase 7; traffic is not blocked;
 - **Rename** action (label field, empty value allowed to clear the label);
 - permanent mode selection with exactly `Follow routing` and `Always DIRECT`;
 - delete control only on a confirmed-offline card (admin ACL permission); no delete control on online or unknown cards. Deletion requires explicit confirmation and explains that all device settings will be lost and re-discovery will create a new default record;
