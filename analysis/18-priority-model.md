@@ -143,11 +143,11 @@ This section documents the current pre-Phase 7 behavior only. It does not define
 
 Until DNS Manager is implemented and accepted, standard OpenWrt DNS remains in use. The behavior described below is valid only for this interim state.
 
-After Phase 7 acceptance, DNS query interception, DNS path selection, upstream transport, Bootstrap resolution, DNS failure handling and recovery are governed by the approved DNS Manager requirements and contracts in Sections 6.2 and the corresponding Phase 7 documentation.
+After Phase 7 acceptance, DNS query interception, DNS path selection, upstream transport, Bootstrap resolution, DNS failure handling and recovery are governed by the approved DNS Manager requirements and contracts in Section 6.3 and the corresponding Phase 7 documentation.
 
 In particular, the current statements about dnsmasq WAN forwarding, client UDP/53 DIRECT handling and DNS availability under `FALLBACK_BLOCK` must not be treated as guarantees of the post-Phase 7 architecture.
 
-### 6.1 DNS route and `FALLBACK_BLOCK` boundaries
+### 6.2 Interim DNS route and `FALLBACK_BLOCK` boundaries
 
 | Request | Who processes it | Passes through Xray | Behavior under `FALLBACK_BLOCK` |
 |---|---|---|---|
@@ -169,7 +169,7 @@ In particular, the current statements about dnsmasq WAN forwarding, client UDP/5
 
 ---
 
-### 6.2 DNS path selection and device modes (Phase 7 contract)
+### 6.3 DNS path selection and device modes (Phase 7 contract)
 
 - **Local/DIRECT and Always DIRECT traffic** uses the applicable DIRECT/local DNS path.
 - **VPN-routed traffic** uses DNS selected according to its routing policy (profile/routing rules), not a single global DNS.
@@ -278,7 +278,7 @@ The guarantee is formulated conditionally. With `direct_on_failure=false`, inter
 
 **What `FALLBACK_BLOCK` does not guarantee:**
 
-1. **DNS** — the router's standard DNS remains outside Xray and keeps working (§6.1). This is not “blocking all internet”.
+1. **DNS** — before Phase 7 acceptance, the router's standard OpenWrt DNS remains outside Xray and follows the interim behavior in §6.1/§6.2. After Phase 7 acceptance, DNS behavior under `FALLBACK_BLOCK` is determined by the approved DNS Manager failure policy. DNS availability during `FALLBACK_BLOCK` is not guaranteed until DQ-04 is resolved and the corresponding behavior is approved. DNS Manager must not silently bypass a selected PROXY DNS policy by switching to DIRECT/WAN DNS. This is not “blocking all internet”.
 2. **IPv6** — outside v1: client IPv6 traffic is not intercepted and goes by standard routing. The risk is accepted by the decision on specification §5 (R3-01) and `FALLBACK_BLOCK` does not close it.
 3. **Always DIRECT and UDP outside the allowlist** — by model they must go DIRECT (L1/L2); their availability does not change under `blackhole`.
 4. **Traffic outside interception** — other zones and interfaces, packets that bypassed netfilter (offload of established flows). Completeness of interception is [Т] (R3-07, W-02).
@@ -396,14 +396,14 @@ U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP po
 1. The active specification contains no Blocklists, P4/User BLOCK, P0 subsystem, System Protected List or Quick Block; only L1–L4 and §2 remain in the model.
 2. Router traffic is described by one requirement “does not go through the tunnel” with read-only verification and a full list of flows (§3.1).
 3. UDP is described by the rule “DIRECT by default, tunnel only allowlist, Always DIRECT above allowlist” without firewall blocking; absence of UDP support by the server gives no silent DIRECT.
-4. DNS is described as the router's standard DNS without a DNS level in `decide()`; the DNS route and behavior under `FALLBACK_BLOCK` are given by table §6.1.
+4. DNS is not part of the traffic `decide()` priority levels. Before Phase 7 acceptance, standard OpenWrt DNS remains in use and is not managed by VPN Manager. After Phase 7 acceptance, DNS behavior is defined by the approved DNS Manager requirements and the Phase 7 contract. The interim DNS route and behavior under `FALLBACK_BLOCK` are given by §6.1 and §6.2 and must not be treated as the final DNS Manager contract.
 5. Server selection is described by four standard Xray strategies with simple labels; default strategy is `random`.
 6. `direct_on_failure` is enabled by default; when disabled `blackhole` is used, fail-open is absent.
 7. Manual selection of one server is described as an override, not a priority queue.
 8. Table §8 covers all intersections of active rules and contains no rows for removed levels.
 9. No formulation promises instant failover, transfer of open connections or protection from Malware/Phishing.
 10. History: removed levels are listed in §1 as replaced, not rewritten retroactively.
-11. `FALLBACK_BLOCK` is described as a conditional guarantee G1–G7 with explicit non-guarantees: DNS, IPv6, Always DIRECT, UDP outside the allowlist, established connections, router traffic (§7.3.1).
+11. `FALLBACK_BLOCK` is described as a conditional guarantee G1–G7 with explicit non-guarantees: interim DNS availability, IPv6, Always DIRECT, UDP outside the allowlist, established connections, router traffic (§7.3.1). Interim DNS availability is not guaranteed after Phase 7 until DQ-04 is resolved.
 12. `FALLBACK_BLOCK` is nowhere claimed to be blocking DNS or all traffic.
 13. Observatory properties are confirmed by reference to the documentation and source of the supported version; `probeUrl`/`probeURL` are described without a false assertion (§7.2.1).
 14. Observability of `FALLBACK_*` by the application is not presented as confirmed: **OQ-14 closed by variant B**, **OQ-15 by variant A** (27.11.2026); technical checks of the gRPC listener, local access and actual behavior of `leastLoad` remain [Т] (No. 21 §4.3–§4.4, No. 23 scenarios 119–136).
@@ -412,8 +412,8 @@ U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP po
 
 ## 12. UI when enabling Always DIRECT
 
-Before saving the mode the UI shows: the device does not use VPN; DNS remains the router's standard DNS; UDP traffic of the device remains DIRECT regardless of the allowlist; traffic is not blocked; server settings and `direct_on_failure` are not changed. The warning does not promise ad blocking, protection from malicious sites or individual DNS.
+Before saving the mode the UI shows: the device does not use VPN; before Phase 7 acceptance, Always DIRECT uses standard OpenWrt DNS behavior, and after Phase 7 acceptance it uses the approved DIRECT/local DNS path; UDP traffic of the device remains DIRECT regardless of the allowlist; traffic is not blocked; server settings and `direct_on_failure` are not changed. The warning does not imply that standard OpenWrt DNS is the permanent architecture, and it does not promise ad blocking, protection from malicious sites or individual DNS.
 
-**Temporary DIRECT UI — removed.** D-21 removes Temporary DIRECT completely: no duration control, temporary indicator, remaining time, expiry, Cancel or clear-on-mode-change UI exists. The Devices page offers only the permanent `follow`/`always_direct` mode selector, rename and offline-only admin deletion, and explains Always DIRECT bypass, shared standard DNS and non-blocking behaviour.
+**Temporary DIRECT UI — removed.** D-21 removes Temporary DIRECT completely: no duration control, temporary indicator, remaining time, expiry, Cancel or clear-on-mode-change UI exists. The Devices page offers only the permanent `follow`/`always_direct` mode selector, rename and offline-only admin deletion, and explains Always DIRECT bypass, phase-dependent DNS behavior and non-blocking behaviour.
 
 **Discovery edge cases shown to the user.** The page explains that MAC randomisation can create multiple device records and that a device that has never appeared on the network cannot be discovered. It also shows a short warning when discovery is degraded or coverage is limited, and a clear “Status unknown” label for records that cannot be classified; it never silently shows degraded discovery as a verified empty list.

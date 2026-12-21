@@ -70,9 +70,9 @@ The current U9 model in documents 18 and 20 remains normative. Historical append
 | **R3-14** | UI time estimates without measurements mislead | medium / low | prohibition on showing estimates before W-04 | — |
 | **R3-15** | Discrepancy between stated and actual state under manual intervention (S1-03) | medium / high | D-14, six signs | remains dependent on correctness of signs |
 | **R3-16** | Fail-open at the rule boundary: no catch-all rule or default outbound → DIRECT → leak with `direct_on_failure=false` | medium / **critical** | No. 18 §7.3.1 (G2, G6), REQ-166, scenario 101 | check on an isolated build and on the device not performed |
-| **R3-17** | `FALLBACK_BLOCK` wrongly interpreted as blocking DNS or all traffic → false promises in UI and documentation | medium / medium | No. 18 §6.1 and §7.3.1, No. 20 §7.1, REQ-167 | UI wording to be checked during implementation; prohibition recorded |
+| **R3-17** | `FALLBACK_BLOCK` wrongly interpreted as blocking DNS or all traffic → false promises in UI and documentation | medium / medium | No. 18 §6.2 and §7.3.1, No. 20 §7.1, REQ-167 | UI wording to be checked during implementation; prohibition recorded |
 | **R3-18** | Repeated capture of Xray's external connection or Observatory probes by a transparent proxy → loop and false “servers unavailable” picture | medium / **high** | No. 18 §3.2, REQ-165, scenario 103; warning exists in Xray documentation | exclusion mechanism not chosen, check [Т] |
-| **R3-19** | DNS names go to the upstream resolver; IP masking does not hide domains in logs and export | high / medium | No. 18 §6.1, No. 20 §7.1, REQ-171 | accepted as a v1 limitation; no automatic sending, export composition fixed |
+| **R3-19** | DNS names go to the upstream resolver; IP masking does not hide domains in logs and export | high / medium | No. 18 §6.2, No. 20 §7.1, REQ-171 | accepted as a v1 limitation; no automatic sending, export composition fixed |
 | **R3-20** | False picture of server availability with no data source or stale data → user makes decisions on wrong information | medium / medium | REQ-168 | OQ-14 B: availability published as an observation with freshness, `fallback` as derived; stale data not presented as current (No. 20 §7.2) |
 
 ---
@@ -281,7 +281,7 @@ Other OQ-13 parameters with previously approved decisions do not conflict: the r
 | Semantics of `leastLoad` | **confirmed against source, not measured** | with standard parameters selection by available delay, `HealthPing` absent | No. 18 §7.2.1, OQ-15, scenarios 126–130 |
 | Static generator checks | **not implemented** | G3 (113), G4 with prefix collisions (114), G5 with outbound existence (115), non-empty `subjectSelector` (110–111) | No. 18 §7.2/§7.3.1, REQ-166 |
 | Manual override mechanism | **checked against source, not on device** | `Balancer.PickOutbound`: override bypasses `fallbackTag`; variant with narrowing `selector` accepted | No. 18 §7.4.1, REQ-133, scenario 109 |
-| DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.1, REQ-167, scenario 102 |
+| DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.2, REQ-167, scenario 102 |
 | Repeated capture of probes and tunnel | **not checked** | Xray's external connection to the server and probes must not enter interception | No. 18 §3.2, scenario 103 |
 | Observatory observability | **not checked** | architectural source approved (OQ-14, variant B): gRPC `ObservatoryService` on loopback. `/debug/vars` and `metrics` are a **rejected historical alternative**, not the current variant | No. 21 §4.3, REQ-168, scenarios 119–121 |
 | `leastLoad` vs `leastPing` | **not checked** | difference with ordinary `observatory`; honest label when absent | OQ-15, W-03 |
@@ -437,7 +437,7 @@ The following conflicts were introduced by the U9 actualization and are current.
 #### C3.5. `FALLBACK_BLOCK` versus standard DNS
 
 - **Conflict.** When all VPN servers are unavailable with `direct_on_failure=false`, does standard DNS stop working?
-- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2 of this document's U9 model), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.1, §7.3.1). This depends on G1: router traffic must not be intercepted.
+- **Resolution.** No: `dnsmasq` and router DNS are outside Xray (§2 of this document's U9 model), so DNS keeps working. Only intercepted VPN-intended traffic is blocked (No. 18 §6.2, §7.3.1). This depends on G1: router traffic must not be intercepted.
 - **Status.** Closed as an architectural guarantee; the technical gate is G1 [Т].
 
 #### C3.6. `route_order` versus global order

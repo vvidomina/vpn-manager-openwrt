@@ -648,13 +648,13 @@ Numbering continues §9. Each scenario includes preconditions, actions, expected
 
 | Field | Value |
 |---|---|
-| Preconditions | client DNS is standard router DNS (No. 18 §6.1); then port 53 added to `udp.allowlist` |
+| Preconditions | client DNS is standard router DNS (No. 18 §6.1); then port 53 added to `udp.allowlist` (No. 18 §6.2) |
 | Actions | before enabling allowlist check client UDP/53 to external resolver (expected L2 DIRECT); add 53 to allowlist; repeat; separately check router DNS and `dnsmasq`; check with unavailable servers and `direct_on_failure=false` |
 | Expected result | without allowlist UDP/53 goes DIRECT; with allowlist — to VPN balancer under general UDP policy; no hidden DNS-port exception; router DNS (`dnsmasq`) unaffected |
 | Success signs | UDP/53 route changes only when allowlist changes; router DNS works in both cases |
 | Failure signs | UDP/53 always excluded regardless of allowlist; router DNS stops working; separate DNS rule appears |
 | Status | **not executed** [Т] |
-| Related | REQ-150–REQ-153; No. 18 §5/§6.1 |
+| Related | REQ-150–REQ-153; No. 18 §5/§6.1/§6.2 |
 
 #### 119. gRPC listener only on `127.0.0.1`
 
