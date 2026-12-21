@@ -218,9 +218,10 @@ ls /sys/class/net/br-lan/brif
 [ -x /sbin/bridge ] && /sbin/bridge fdb show || echo "bridge tool absent"
 ubus list 'hostapd.*'
 ubus call iwinfo devices
-ubus call hostapd.<iface> get_clients
-ubus call iwinfo assoclist '{"device":"<iface>"}'
-ubus call vpnmanager.devices list '{"ubus_rpc_session":"$SID"}'
+IFACE=phy0-ap0
+ubus call hostapd.$IFACE get_clients
+ubus call iwinfo assoclist "{\"device\":\"$IFACE\"}"
+ubus call vpnmanager.devices list "{\"ubus_rpc_session\":\"$SID\"}"
 ```
 
 Check that:
