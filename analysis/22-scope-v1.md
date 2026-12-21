@@ -29,12 +29,12 @@ excluded features exist.
 | Daemon and ownership | one Go daemon, procd, single source of truth; Policy Manager (nft/fwmark/ip rule/route), Xray Manager, Storage, audit. DNS Manager is approved for Phase 7 and is not implemented yet; no general event log | REQ-004, 007, 009, REQ-188 |
 | API and security | ubus/rpcd without a network port, standard rpcd ACL, caller identity, idempotency, optimistic locking | REQ-006, 014, 103, 111 |
 | Configuration | JSON, atomic write, schema version and migrations, last-good, safe mode | REQ-100 |
-| States | D-14 (six attributes), `DISABLED_BY_USER`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT`, `MAINTENANCE`, `DEGRADED/*` (without server sub-reasons) | REQ-037–039 |
+| States | D-14 (six attributes), `DISABLED_BY_USER` (user stop; DIRECT or blocking per `direct_on_failure`), `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT` (explicit only), `MAINTENANCE`, `DEGRADED/ENGINE_DOWN`, `DEGRADED/POLICY_NOT_APPLIED`, `DEGRADED/POLICY_EMERGENCY`; early boot before Manager policy is an accepted leak risk | REQ-037–039, REQ-196–REQ-214 |
 | Staged apply | phases, `xray -test`, trial, commit/rollback, recovery after reboot | REQ-013, 104 |
 | Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; URI and Xray JSON import for VLESS, VMess, Trojan and Hysteria2; typed conversion of accepted Xray outbounds; non-mutating preview and confirmation | REQ-020, 021, 023, 026–028, 130–135, 171–178 |
-| Server selection | standard Xray balancer: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; one strategy list in the UI; separate manual override of one server | REQ-130, REQ-131, REQ-133 |
+| Server selection | standard Xray Observatory/balancer strategies: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; derived D-29 thresholds (2 failed checks unavailable; 3 successful five-minute checks recovered); manual persistent preference with temporary backup and automatic return (D-30); automatic initial strategy, replacement and no auto-return (D-31). Native Xray v26.11.9 limitation; P6-01 controller/`RoutingService` owner decision is a Phase 6 implementation blocker. No parallel health manager or own probe | REQ-130, REQ-131, REQ-133, REQ-205, REQ-206 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
-| `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
+| `direct_on_failure` | global setting `Разрешить DIRECT при сбое VPN`, enabled by default; governs all-servers-unavailable, unexpected Xray exit, manual stop and boot restoration: enabled permits DIRECT for VPN-intended traffic, disabled blocks it; never authorizes DIRECT for Policy Manager/transaction failure; Always DIRECT unaffected; no fail-open | REQ-132, REQ-196–REQ-201, REQ-212 |
 | DNS | Before Phase 7 acceptance: standard router DNS for all devices. After Phase 7 acceptance: DNS Manager applies the approved DNS policy (Local/DIRECT and Always DIRECT use the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy). DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
 | UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
 | Devices | MAC identity, offline records retained indefinitely, exactly `follow` / `always_direct`, rename, offline-only admin deletion; **no Temporary DIRECT in any form, groups, merge, device profile assignment, bulk operations, automatic cleanup or tombstone** | REQ-060, 061, 063, 064, 181–187 (062, 065, 066, 067, 068 superseded) |
@@ -46,7 +46,7 @@ excluded features exist.
 | Backup | automatic before critical changes, manual, copy limit, unencrypted with a warning, integrity check | REQ-106, 107 |
 | Self-update | preflight, backup, post-install verification, rollback | REQ-108, 109 |
 | UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
-| Routing | model 18: L1–L4, Always DIRECT, UDP, profiles, balancer; Dry Run | REQ-022, REQ-154 |
+| Routing | model 18: P0 `WAN_DOWN`, L1–L4, Always DIRECT, UDP, profiles, balancer/fallback; TPROXY interception `inet vpnmanager`; Flow Offload/br_netfilter/fw4 compatibility gates with refusal; immediate affected-flow termination; Phase 6→7 effective class contract; Dry Run | REQ-022, REQ-154, REQ-196–REQ-214 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without
 roles, without external integrations, without project-owned health/log managers
@@ -94,7 +94,7 @@ page mentions it; the pinned source and the pinned binary are the authority.
 |---|---|---|---|---|
 | Undo | only safe changes, with dependency checks | no retroactive "undo" of network operations | risk | REQ-097 |
 | UDP allowlist | port/range list, validation | no "smart" application detection | not required | REQ-151 |
-| Manual override | one server, immediate application | no group server pinning or priority lists | not required | REQ-133 |
+| Manual server preference | persistent preferred server, temporary backup and automatic return after D-29 threshold | no group server pinning or ordered priority list | D-30; native limitation P6-01 | REQ-133, REQ-205, REQ-206 |
 | Subscription auto-update | toggle + 6 / 12 / 24 hours | no schedule UI and no project-owned scheduler | standard `crond` | REQ-134 |
 
 ---
@@ -103,8 +103,8 @@ page mentions it; the pinned source and the pinned binary are the authority.
 
 | Feature / parameter | What is unknown | Check | Behaviour before measurement |
 |---|---|---|---|
-| IPv4 table, fwmark, nft priorities | value occupancy, ordering with fw4 | preflight + W-02 | values are proposed, not assigned |
-| Offload and per-device policy | whether flowtable bypasses rules and counters | W-02 | policy is designed without globally disabling offload |
+| IPv4 table, fwmark, nft priorities | value occupancy, ordering with fw4; table `1000`/mark `0x1000`/priority `-145` proposals | preflight + `TV-04` | values are proposed, not assigned; refuse on conflict/missing `kmod-nft-tproxy` |
+| Offload and per-device policy | whether flowtable bypasses rules and counters | `TV-02` Flow Offload matrix | policy is designed without globally disabling offload; unsafe bypass refuses TPROXY activation and shows warning only after detection |
 | Trial window, Xray start time, rollback budget | durations | W-04 | conservative values |
 | Manual switch "without interruption" | actual interruption | W-05 | goal is "without interruption", otherwise a warning |
 | Backup | size, content, restore | W-08 | ≤ 1 MB guideline |

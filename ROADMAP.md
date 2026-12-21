@@ -729,26 +729,31 @@ Work (implemented specification):
 This is the highest-risk phase. It must not be rushed or combined with unrelated UI/maintenance work.
 
 Work:
-- Implement Policy Manager as the sole owner of the application's nftables rules, fwmark, `ip rule`, and routing table. Do not compete with fw4/netifd or write UCI network/firewall configuration.
-- Route intended client traffic only, with explicit exclusion of router-originated traffic and Xray's own server connections and Observatory probes.
-- Implement profile routing rules and their priorities; device modes including Always DIRECT and its priority; UDP policy and the approved UDP allowlist semantics.
-- Implement fail-closed behavior and the approved fallback semantics.
-- Implement preflight checks for collisions, existing rules, interfaces, routes, and required kernel/userspace capabilities. Never overwrite unknown external state.
-- Implement policy staging, syntax/check-only validation, atomic application where supported, status inspection, and exact cleanup of only application-owned objects.
-- Implement Transaction Manager phases from the approved P0–P8 model: prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, and rollback.
-- Persist enough transaction intent/last-good state to recover after daemon crash or reboot. Test failure injection at every phase.
-- Preserve the approved routing priorities: Always DIRECT first; UDP defaults DIRECT and only the approved allowlist enters the tunnel; non-UDP traffic follows the approved profile; router-originated traffic remains on normal OpenWrt routing.
-- Ensure Xray server connections and Observatory probes cannot be recaptured by the application policy.
-- Enforce fail-closed behavior when Xray is unavailable. Apply only the specifically approved Xray `fallbackTag`/DIRECT behavior; do not invent a separate manager-side automatic DIRECT path.
-- Implement Dry Run and display the effective policy/reason without applying changes.
-- Build namespace/virtual-network tests and fault-injection tests before target-device testing.
-- Integrate the real device assignments and real transaction API/UI; do not simulate successful application.
+- Implement Policy Manager as sole owner of `inet vpnmanager` (separate from `inet fw4`), fwmark, `ip rule`, policy routing table/local route, effective routing decision and TPROXY lifecycle. Do not compete with fw4/netifd or write UCI network/firewall configuration, global sysctls or Flow Offload settings.
+- Implement LAN-client-only interception in PREROUTING with no general OUTPUT chain; explicit exclusion of router-originated traffic, Xray upstream connections, Hysteria2 UDP/QUIC and Observatory probes; no interception loop.
+- Implement traffic interception (TPROXY with `IP_TRANSPARENT` and original-destination preservation), fwmark/`ip rule`/local route staging, and minimal rule/set design; no per-device/per-port rule explosion.
+- Implement Policy Manager effective `DIRECT`/`PROXY` decisions and reason/generation, Always DIRECT first, UDP default DIRECT with explicit allowlist, profile routing rules and their approved order, and balancer/fallback behavior.
+- Implement approved failure behavior (D-22/D-23/D-24): `direct_on_failure` for all-servers-unavailable, unexpected Xray exit, user stop and boot restoration; Policy Manager/transaction failure preserves last applied policy, never silently removes interception or switches to DIRECT; failed rollback enters `DEGRADED/POLICY_EMERGENCY`; `WAN_DOWN` outranks VPN fallback and preserves policy.
+- Implement manual-stop behavior distinctly from engine failure; `direct_on_failure=true` goes DIRECT for VPN-intended traffic, `false` blocks it; Always DIRECT remains functional; UI identifies user-requested stop (D-22/D-25).
+- Implement D-16/D-26 engine failure: `vpnmand` survives, no automatic Xray restart/timer/watchdog, explicit admin recovery; policy follows approved DIRECT/block behavior; bounded recovery via existing ProcessManager/procd is a future TODO only.
+- Implement listener-readiness gating, atomic nft policy staging/apply, rollback and failed-rollback emergency, status/mismatch detection, cleanup and recovery. No rule points at a closed port; missing listener hits explicit terminal drop, not unintended DIRECT.
+- Implement preflight checks for `kmod-nft-tproxy`, protocol support, `conntrack` exact-filter tool, table/mark/hook occupancy, fw4 chain order/INPUT, `br_netfilter` compatibility and Flow Offload compatibility. Never overwrite unknown external state; refuse activation when unsafe/unknown incompatible conditions exist.
+- Implement Flow Offload detection and Dashboard warning only after actual incompatibility detection (D-27; never auto-disable or modify Flow Offload); if unsafe bypass is demonstrated, refuse TPROXY activation.
+- Implement immediate policy changes with termination of only affected existing connections via exact filters/MAC-tuple identification, no global conntrack flush and no unrelated-device impact; refuse if exact safe termination cannot be guaranteed (D-28).
+- Implement Transaction Manager phases P0–P8: prepare, validate, outbound preflight, stage policy, start engine, apply policy, trial, commit, rollback; persist intent/last-good and test failure injection at every phase.
+- Implement D-29/D-30/D-31 server-selection behavior: Observatory remains the only probe source; derived 2-fail/3-success thresholds; persistent manual preference with temporary backup and automatic return; automatic initial strategy with replacement and no automatic return. Native Xray v26.11.9 cannot provide this; P6-01 (owner approval for the smallest controller/`RoutingService` boundary) is a Phase 6 implementation blocker until decided. Do not introduce a parallel health manager or own probes.
+- Implement the Phase 6 → Phase 7 contract (D-32): Policy Manager returns the already-computed `DIRECT`/`PROXY` class with reason/generation for `Context=dns`; DNS Manager consumes it without a duplicate classifier; DNS interception requests use the Policy Manager interface; no DNS implementation in Phase 6.
+- Implement Dry Run and diagnostics that distinguish desired policy, applied generation, engine health, raw/derived server health and derived fallback; never claim active/protected from a running process or written file alone.
+- Record the early-boot limitation (D-25): no separate pre-start protection, extra init script, daemon or watchdog; no protection claim before policy initialization; record leak risk as accepted.
+- Build namespace/virtual-network tests and fault-injection tests before target-device testing. Run target checks only in owner-approved windows with a recovery path.
 
-**Mandatory dependency on Phase 7:** Before Phase 6 implementation begins, define the routing/DNS integration contract sufficiently to avoid redesigning Phase 6 later. This includes the interface through which DNS policy can request or use the appropriate routing path. This preparation does not move DNS implementation into Phase 6; DNS Manager remains Phase 7.
+**Explicit Phase 6 exclusions:** DNS Manager implementation, DNS interception, DNS upstream management, DNS cache, backup/restore, automatic Xray restart, watchdog/restart loop, full final UI redesign, packaging/sysupgrade work assigned to later phases, automatic Flow Offload disable/modification, global `br_netfilter`/sysctl changes, new daemons/dependencies without documented gap.
 
-**Required target checks:** G1–G7, nftables/fw4 interaction, offload/flowtable (W-02), router-originated traffic exclusion, Xray self-connection exclusion, UDP behavior (W-06), fallback behavior, rollback/recovery (W-04), and resource limits. Run only in owner-approved test windows with a recovery path.
+**Mandatory dependency on Phase 7 (contract closed by D-32; normative in `analysis/11` §3/§4 and `analysis/10` §16.8):** Policy Manager owns effective routing class; DNS Manager in Phase 7 consumes `DIRECT`/`PROXY` via the defined interface, owns DNS policy/runtime only, uses Policy Manager for firewall needs and does not reclassify. This preparation does not move DNS implementation into Phase 6.
 
-**Exit gate:** Automated tests prove ownership, ordering, rollback, and failure semantics; target-router tests confirm the real network behavior. Any unresolved release-blocking W/RB item remains explicitly open.
+**Required target checks:** G1–G7, TPROXY/firewall4 interaction (`TV-03`), Flow Offload/flowtable matrix (`TV-02`), `br_netfilter`/bridge path (`TV-01`), table/mark/hook/module occupancy (`TV-04`), router/Xray/Hysteria2 upstream exclusion, UDP behavior (W-06), exact affected-flow termination (`TV-05`), fallback/DIRECT/block behavior, rollback/recovery (W-04), firewall lifecycle and resource limits. Target-only items remain NOT TESTED until executed; unsafe conditions refuse activation.
+
+**Exit gate:** Host and integration tests prove ownership, ordering, TPROXY/routing decisions, rollback, failure semantics, selection thresholds and Phase 6→7 contract; AX3000T tests confirm fail-closed or approved DIRECT behavior, no unintended traffic leakage, correct firewall4 lifecycle, Flow Offload compatibility/refusal, Hysteria2/UDP bypass, rollback/recovery; every requirement and new scenario 233–273 is traced and status is accurate. Any unresolved release-blocking W/RB/P6-01/TV item remains explicitly open. Phase 6 is not marked complete or accepted here.
 
 ### Phase 7 — DNS Manager
 
@@ -773,6 +778,8 @@ Use the existing research and previously discussed architecture as input. Do not
 Resource ownership boundary: Policy Manager remains the sole owner of nftables, fwmarks, `ip rule` and routing tables; DNS Manager owns the approved DNS policy, DNS configuration and DNS runtime responsibilities; if DNS interception requires firewall rules, DNS Manager must use the defined Policy Manager interface. Do not create a second owner for dnsmasq configuration or another parallel system-DNS manager; do not add a daemon, timer, scheduler, health manager or dependency without demonstrated need.
 
 DNS scope restrictions (remain out of v1 unless separately approved): AdBlock, AdGuard functionality and ads/tracker lists; Malware/Phishing filtering; domain blocking and DNS filtering; per-device DNS attribution and DNS-level statistics; FakeIP; IPv6 support, IPv6 Guard and IPv6 tests; broad claims that arbitrary DoH over HTTPS/443 can be blocked; any automatic DNS fallback that silently bypasses the selected VPN DNS policy.
+
+**Phase 6 dependency (closed contract, D-32):** consume the effective routing class from Policy Manager (no duplicate classifier or network-resource ownership) and submit DNS interception requests through the Policy Manager interface.
 
 **Exit gate:** DNS Manager is implemented and verified against Phase 6 routing; DNS API/ACL, data model, diagnostics and recovery are tested; no competing network-policy owner is introduced.
 

@@ -144,7 +144,7 @@ Detailed contracts are in document №11; API is in №12; data is in №13.
 
 `DISABLED_BY_USER`, `STARTING`, `ACTIVE`, `DEGRADED`, `EMERGENCY_DIRECT`, `WAN_DOWN`, `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `APPLYING`, `ROLLING_BACK`, `STOPPING`, `MAINTENANCE`, `UNKNOWN`. The `SWITCHING` state was removed with own failover (U9): strategy change and manual override are a transaction `APPLYING`.
 
-`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7; until Phase 7, DNS is standard and is outside states (№18 §6.1, №20 §3.1, №14 §1.12).
+`DEGRADED` has an underlying reason: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `POLICY_EMERGENCY`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. `POLICY_EMERGENCY` is a failed rollback with critical error, no silent DIRECT and explicit recovery (D-23). The reasons `SERVER_UNREACHABLE` and `DNS_FAIL` were removed in U9: server availability is a subject of Observatory and is not stored by the application. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7; until Phase 7, DNS is standard and is outside states (№18 §6.1, №20 §3.1, №14 §1.12).
 
 ### 5.2 Six signals (required minimum)
 
@@ -179,7 +179,7 @@ stateDiagram-v2
     APPLYING --> ACTIVE: trial ok
     APPLYING --> ROLLING_BACK: trial/validation fail
     ROLLING_BACK --> ACTIVE: last-good restored
-    ROLLING_BACK --> DEGRADED: last-good not applied (ENGINE_DOWN)
+    ROLLING_BACK --> DEGRADED: policy restoration failed (POLICY_EMERGENCY) or engine start failed (ENGINE_DOWN)
     ACTIVE --> EMERGENCY_DIRECT: explicit emergency removal of intercept (separate action)
     EMERGENCY_DIRECT --> STARTING: recovery
     ACTIVE --> WAN_DOWN: WAN/PPPoE down
@@ -194,14 +194,14 @@ Order on signal conflict (first match):
 | # | Condition | State |
 |---|---|---|
 | 1 | apply/rollback is in progress | `APPLYING` / `ROLLING_BACK` |
-| 2 | `intent=disabled` and process stopped and no rules | `DISABLED_BY_USER` |
-| 3 | `intent=disabled`, but process/rules still present | `STOPPING` (until timeout), then `DEGRADED/RESIDUAL` |
+| 2 | `intent=disabled`, process stopped and approved stop policy applied (`true` → interception removed/DIRECT; `false` → fail-closed blocking policy retained) | `DISABLED_BY_USER` (USER_STOP, not crash) |
+| 3 | `intent=disabled`, but process/old policy transition still present | `STOPPING` (until timeout), then `DEGRADED/RESIDUAL` |
 | 4 | WAN/PPPoE without default route | `WAN_DOWN` |
 | 5 | explicit emergency latch — a separate emergency action, not a consequence of launch failure or failed rollback | `EMERGENCY_DIRECT` |
 | 6 | no live outbound among subscription servers (by Observatory), `direct_on_failure=true` | `FALLBACK_DIRECT` — computed from gRPC API data (OQ-14 B); the `fallbackTag` application fact is not observed |
 | 6a | same, `direct_on_failure=false` | `FALLBACK_BLOCK` — same condition |
 | 7 | process absent with `intent=enabled` | `STARTING` (within timeout) → `DEGRADED/ENGINE_DOWN` |
-| 8 | process present, policy absent | `DEGRADED/POLICY_NOT_APPLIED` (UI must show “traffic goes direct”) |
+| 8 | process present, policy not applied / no previous working policy | `DEGRADED/POLICY_NOT_APPLIED` (VPN inactive, not reported active/protected; failure visible; no false protection claim) |
 | 9 | traffic not confirmed | `DEGRADED/TRAFFIC_UNVERIFIED` |
 | 10 | all signals fresh and positive | `ACTIVE` |
 | 11 | insufficient signals | `UNKNOWN` |
@@ -262,7 +262,7 @@ Order on signal conflict (first match):
 | P5 `APPLY_POLICY` | atomically: route/rule → nft (never leave rules on a dead port) | return previous policy |
 | P6 `TRIAL` | verify real traffic through the tunnel; optionally canary device | remove policy, return last-good |
 | P7 `COMMIT` | write `config=Applied`, last-good, event, release lock | — |
-| P8 `ROLLBACK` | restore policy/config/process from last-good, traffic verification | on failure — `DEGRADED/ENGINE_DOWN`, policy is preserved, no automatic DIRECT (§7.3, №20 §8.2) |
+| P8 `ROLLBACK` | restore policy/config/process from last-good, traffic verification | policy restoration failure — `DEGRADED/POLICY_EMERGENCY`, critical error, no silent interception removal or DIRECT; engine-only start failure — `DEGRADED/ENGINE_DOWN`, policy preserved; `EMERGENCY_DIRECT` is not set (D-23; №20 §8.2) |
 
 Durations: `xray -test`, trial window and full rollback budget — **[Т]** (W-04). Until measurement, conservative values from configuration are used with explicit status “project assumption”.
 
@@ -305,7 +305,7 @@ sequenceDiagram
 
 - The transaction journal is written before and after each phase (atomic write).
 - On start: if the last transaction is not in `COMMIT`, it is considered unfinished → last-good recovery, removal of “orphaned” rules, event `recovered_after_crash`.
-- If last-good is absent or invalid → `DEGRADED/ENGINE_DOWN`: intercept is not raised, policy is not removed, there is no automatic transition to DIRECT, UI shows the reason. `EMERGENCY_DIRECT` is not set in this case: it requires a separate explicit emergency action (§7.1 P8, №20 §8.2, REQ-169).
+- If last-good is absent or invalid → initial activation is not successful: VPN remains inactive/not protected (`DEGRADED/POLICY_NOT_APPLIED` or `ENGINE_DOWN` as applicable), failure is reported, no success is claimed, and `EMERGENCY_DIRECT` is not set. If restoring an existing previous policy fails, enter `DEGRADED/POLICY_EMERGENCY` with a critical error and explicit recovery; never silently remove interception or switch to DIRECT (D-23; §7.1 P8, №20 §8.2, REQ-169/REQ-198).
 - Cycle limit: no more than N recovery attempts within an interval (value — **[Т]**), then manual intervention.
 
 ---
@@ -474,16 +474,16 @@ No component may bypass Storage and write managed persistent files directly. The
 | Failure | Detection | Immediate action | State | Recovery | Risk to user |
 |---|---|---|---|---|---|
 | Xray does not start | exit code / no listeners | do not raise intercept | `DEGRADED/ENGINE_DOWN` | Xray Manager/launcher: no automatic retry loop; the state remains `DEGRADED/ENGINE_DOWN`; initial start failure and its rollback/retry behaviour are governed by the approved startup, staged apply and rollback rules, not by D-16 | Internet is present, VPN is absent; policy is preserved |
-| Xray crashed after start | Xray Manager/launcher child exit + PID | rules are preserved; the listener is dead | `DEGRADED/ENGINE_DOWN` | the child exit is detected and reported as `DEGRADED/ENGINE_DOWN`; `vpnmand` survives (D-16); procd does not restart the child and `respawn 3600 5 5` applies to `vpnmand` only; no automatic retry loop; recovery only by explicit admin action (D-16) | brief intercept failure; with `direct_on_failure=false` DIRECT is not enabled |
+| Xray crashed after start | Xray Manager/launcher child exit + PID | apply approved D-22 policy: `false` fail-closed drop/block; `true` explicit DIRECT fallback for VPN-intended traffic; listener dead | `DEGRADED/ENGINE_DOWN` | child exit detected/reported; `vpnmand` survives (D-16); no automatic restart/retry/watchdog; procd does not restart Xray; recovery only by explicit admin action; Policy Manager failure is separate and never uses `direct_on_failure` | brief intercept failure; with `false` no DIRECT; with `true` approved DIRECT fallback |
 | Configuration error | `xray -test` | cancel the apply | `config=Invalid` | last-good | none |
 | No outbound connection | preflight/trial | rollback | `DEGRADED/TRAFFIC_UNVERIFIED` | last-good; server selection belongs to Xray, not to the application | none/brief |
-| nft error | `nft -c`/exit | do not apply | `DEGRADED/POLICY_NOT_APPLIED` | last-good | DIRECT with a warning is possible |
-| `ip rule`/route error | exit code | rollback the policy | `DEGRADED` | last-good | no dead port |
+| nft error | `nft -c`/exit | do not apply; preserve/restore last applied policy; no previous policy → VPN inactive | `DEGRADED/POLICY_NOT_APPLIED` (or `POLICY_EMERGENCY` if restoration fails) | last applied policy only if verified; failed restoration → `DEGRADED/POLICY_EMERGENCY`, critical error, explicit recovery | no success claim; no silent interception removal or DIRECT; `direct_on_failure` not applied |
+| `ip rule`/route error | exit code | rollback the policy | `DEGRADED` / `POLICY_EMERGENCY` on failed restoration | last applied policy if verified; otherwise critical emergency | no dead port; no silent DIRECT |
 | WAN/PPPoE down | netifd/ubus | do not hold the server responsible | `WAN_DOWN` | wait for WAN + verification | there is no internet over WAN |
 | DNS does not answer | external check (read-only) before Phase 7; DNS Manager diagnostics after Phase 7 | before Phase 7, do not intervene: DNS is standard OpenWrt DNS and outside VPN Manager DNS management; after Phase 7, DNS Manager handles it under the approved DNS contract | before Phase 7, the VPN service state does not change and DNS is outside VPN Manager states; after Phase 7, DNS state is owned by DNS Manager | before Phase 7, standard OpenWrt DNS or a user action; after Phase 7, DNS Manager recovery within its ownership boundary | sites do not open |
 | `dnsmasq` crashed | procd/ubus | before Phase 7, outside the application's area: the application does not manage DNS; after Phase 7, DNS Manager handles it under the approved DNS contract | the VPN state does not change | before Phase 7, standard OpenWrt; after Phase 7, DNS Manager recovery within its ownership boundary, using the Policy Manager interface for any network-policy change | sites do not open |
 | Daemon crash | procd | restart the daemon | `UNKNOWN` → recomputation | recovery from the transaction journal | the state may flicker |
-| Reboot during apply | phase journal | discard the unfinished transaction | `ROLLING_BACK` → `ACTIVE` or `DEGRADED/ENGINE_DOWN` | last-good | brief DIRECT |
+| Reboot during apply | phase journal | discard unfinished transaction; restore last applied policy before `ACTIVE` | `ROLLING_BACK` → `ACTIVE`, `DEGRADED/ENGINE_DOWN` (engine), or `DEGRADED/POLICY_EMERGENCY` (policy restore failure) | last-good only if verified | early boot before Manager policy is an accepted leak risk (D-25); no false active/protected claim |
 | No free space on Flash | statfs at prepare | reject the operation that needs Flash space; do not start cleanup | `DEGRADED/CONFIG_STALE` | refuse and report the available space and the reason; user data and backups are preserved; logs are RAM-backed (`/var/log` → `/tmp`), so deleting them does not free Flash; no automatic cleanup | none |
 | OOM | kernel/procd | restart, reduce log detail | `UNKNOWN` | recomputation | brief failure |
 | Global IPv6 appeared | — (not tracked in v1) | no action | the state does not change | — | accepted risk R3-01: the client may egress over IPv6 |
@@ -546,16 +546,16 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | Question | Status | Where it is resolved |
 |---|---|---|
 | ~~IPv6 Guard variant (A/B/C/D/E)~~ | **closed**: outside v1 (decision №11) | №21 C3-01, R3-01 |
-| Table number and fwmark | 1000 / `0x1000` proposed, availability to be checked | №14, preflight |
-| nft chain priority | `prerouting −150` only; `forward −5` is not applied (no Guard) | №14, W-02 |
+| Table number and fwmark | `1000` / `0x1000` proposed [П]; target occupancy/conflict check `TV-04` required before use | §16, `analysis/21` |
+| nft chain priority | dedicated prerouting base chain at numeric priority `-145` (after fw4 mangle `-150`, before fw4 dstnat `-100`), subject to target verification; old `-150` conflicts with fw4's chain and is superseded; `forward -5` is not applied (no Guard) | §16, `TV-04` |
 | Trial duration and rollback budget | requires testing (W-04) | №14 |
 | ~~DoH transport (own vs `https-dns-proxy`)~~ | **superseded U9, then superseded again 2026-12-21**: DNS Manager approved for v1 as Phase 7 (owner decision `analysis/14` §1.11); DoH/DoT handling remains an open question for Phase 7, not a reminder | `analysis/14` §1.11, ROADMAP Phase 7 |
-| Behavior under offload | requires testing (W-02) | №14 |
+| Behavior under offload | mandatory compatibility gate; no automatic disable; unsafe bypass refuses TPROXY activation and shows warning only after detection; target matrix `TV-02` | §16, D-27, REQ-203 |
 | Exact entity limits | proposed, verify against RAM | №13 |
 | Priorities, Maintenance | **added** 2026-11-22 | №18, №20 |
 | ~~Blocklists~~ | **superseded U9 (2026-11-26)**: the subsystem is excluded, №19 is a historical document | №22 §5 |
 | ~~Ring journal size, rotation and retention (W-07)~~ | **superseded U9 / O-2**: no event journal; log limits are fixed by O-2, actual memory use is W-15 | №13 §8, №52 §9.6 |
-| Parent/child failure propagation and the Xray restart trigger | **closed by D-16 (2026-12-02)**: `vpnmand` survives unexpected child Xray exit; procd does not restart the parent; no automatic Xray restart; state becomes `DEGRADED/ENGINE_DOWN`; recovery only by explicit admin action. The open question about terminating `vpnmand` is removed. Remaining technical questions (detection, event delivery, state publication, explicit restart) are listed in 14 §13. | owner decision (closed), then №71, №20, №52 |
+| Parent/child failure propagation and the Xray restart trigger | **closed by D-16 (2026-12-02), refined by D-22/D-26 (2026-12-21)**: `vpnmand` survives unexpected child Xray exit; procd does not restart the parent; no automatic Xray restart; state becomes `DEGRADED/ENGINE_DOWN`; recovery only by explicit admin action. With `direct_on_failure=true` the approved DIRECT fallback is applied; with `false` VPN-intended traffic stays blocked. Remaining technical questions (detection, event delivery, state publication, explicit restart) are listed in 14 §13. | owner decisions (closed), then №71, №20, №52 |
 
 ## 15. What was added during the actualization for specification v1.0
 
@@ -569,3 +569,96 @@ Free space measured on the device (Stage 1): overlay 40.8 MB, `/tmp` 116.7 MB, R
 | ~~Statistics (48 h/30 days)~~, settings audit, Undo, ~~threshold-based anomaly detection~~ — **anomaly detection superseded U9**; settings audit and Undo remain current | №13 §8–§10 |
 | Device groups, bulk operations, per-device profile assignment and MAC merging — **superseded by D-17 and excluded**; Temporary DIRECT — **superseded by D-21 (2026-12-21) and removed from v1/Phase 5**. Active model: `follow` / `always_direct` only; implemented, target-verified within the `analysis/180` scope, and accepted by the owner (`analysis/14` §1.9) | №11 §7, №13 §4.4, №18 §4, №14 §1.8 |
 | Requirements and v1 scope | №17, №22 |
+
+---
+
+## 16. Phase 6 traffic interception and policy enforcement architecture (2026-12-21 closure)
+
+This section is the consolidated Phase 6 architecture. It is normative for the future implementation and is **not implemented** by this documentation task. Component details are in `analysis/11` §3, priorities in `analysis/18`, transitions in `analysis/20`, scenarios in `analysis/23`, and verified technical evidence in `analysis/191`.
+
+### 16.1 Complete traffic path
+
+```text
+LAN client (br-lan)
+  → inet vpnmanager prerouting (priority -145, after fw4 mangle, before fw4 dstnat)
+      ├─ router-originated / OUTPUT / Xray upstream / Observatory probe → bypass (never enters path)
+      ├─ Always DIRECT device → DIRECT (no TPROXY)
+      ├─ WAN_DOWN → preserve policy; no VPN-fallback DIRECT switch
+      ├─ client UDP not in allowlist (including DNS) → DIRECT
+      ├─ client UDP in allowlist → TPROXY
+      ├─ client TCP Follow routing → TPROXY
+      └─ terminal VPN-intended rule: TPROXY when listener ready; explicit drop when blocked/listener absent
+  → fwmark + ip rule lookup + local default route (table allocated by Policy Manager)
+  → Xray TPROXY inbound (IP_TRANSPARENT, original destination preserved)
+  → Xray routing / effective profile decision
+  → Xray balancer / selected outbound (VLESS, VMess, Trojan, Hysteria2)
+```
+
+Always DIRECT devices, non-allowlisted UDP and DNS bypass TPROXY and retain DIRECT behavior. Xray upstream TCP and its own UDP/QUIC transport (including Hysteria2) are excluded from client interception by ownership and rule design; Observatory probes use the same exclusion. Router-originated traffic is excluded by ingress scope (LAN bridge prerouting only), not by a general OUTPUT chain. No general OUTPUT interception exists.
+
+### 16.2 Priority order and separate failure conditions
+
+Effective decision order for client traffic in Phase 6:
+1. **WAN_DOWN** — separate condition, higher priority than VPN fallback; preserve network policy, do not switch to DIRECT because WAN is down, resume VPN after WAN recovery without Manager restart.
+2. **Always DIRECT** — highest traffic rule; unaffected by UDP policy, VPN engine failure or `direct_on_failure`.
+3. **Explicit client UDP policy** — default DIRECT; user allowlist ports/ranges may use PROXY; Always DIRECT outranks it; DNS is outside this policy (Phase 7).
+4. **Profile routing decisions** — Follow-routing TCP evaluated through the approved Xray profile/routing rules and profile `routeOrder`; GlobalProxy/Restricted semantics remain as approved.
+5. **VPN balancer and fallback** — Xray balancer/outbound selection; `fallbackTag` is not a health threshold or priority mechanism.
+
+Desired policy, applied policy, engine health, observed server health and derived fallback state are five separate facts. Policy Manager owns desired/applied policy and the effective `DIRECT`/`PROXY` class; Xray Manager owns engine health and the Observatory-derived selection view; Observatory is the only raw server-health source. `direct_on_failure` applies only to VPN engine/all-servers-unavailable/manual-stop/boot-restoration situations, never to Policy Manager or transaction failure. Policy Manager failure keeps the last successfully applied policy; no previously working policy means VPN inactive; failed rollback enters `DEGRADED/POLICY_EMERGENCY` with a critical error and no silent DIRECT. The early-boot period before `vpnmand` initializes policy is an accepted leak risk: no early-boot protection is claimed or added.
+
+### 16.3 Component responsibility matrix
+
+| Resource | Sole owner |
+|---|---|
+| Xray process | Xray Manager / ProcessManager (launcher with `flock`; procd supervises `vpnmand` only) |
+| Xray configuration | Xray Manager (Storage is physical writer) |
+| Server probe source and raw observations | Xray Observatory (generated/read by Xray Manager) |
+| Selection thresholds, manual preference and derived selection controller | Xray Manager, subject to owner decision P6-01; no separate daemon/probe |
+| nftables `inet vpnmanager` | Policy Manager |
+| fwmark | Policy Manager |
+| `ip rule` | Policy Manager |
+| Policy routing table and local route | Policy Manager |
+| Transaction lifecycle and last-good recovery | Transaction Manager |
+| Effective routing decision (`DIRECT`/`PROXY`) | Policy Manager |
+| DNS policy/runtime | DNS Manager, Phase 7 |
+| DNS interception requests | Policy Manager interface (`RequestInterception`, Phase 7 schema) |
+| WAN state observation | Core/network observation; read by Policy Manager and state machine |
+| Flow Offload configuration | OpenWrt system (never modified by VPN Manager) |
+| br_netfilter/sysctls | OpenWrt system (never modified by VPN Manager) |
+
+No resource has two owners. If DNS Manager needs a firewall rule it calls Policy Manager; if Xray Manager changes selection it changes only its own Xray runtime/API, not Policy Manager resources.
+
+### 16.4 Staging, atomic apply and rollback
+
+Transaction Manager coordinates P0–P8 and holds the single network lock. Policy Manager stages nftables (`nft -c`) and policy-routing changes without effect; checks table/mark/hook occupancy, required kernel/userspace capabilities, TPROXY listener readiness, br_netfilter/Flow Offload gates and fw4 INPUT acceptance; then applies the policy-routing rule/route and the atomic nft batch. Listener readiness precedes any interceptor rule. Verification checks presence, counters, mismatches and applied generation. A failure preserves/restores the last applied policy; no previous policy leaves VPN inactive and never reports success. Failed restoration is `DEGRADED/POLICY_EMERGENCY` with a critical error and explicit recovery; no silent interception removal, no DIRECT fallback from `direct_on_failure`.
+
+Engine failure follows D-22/D-26 separately: `direct_on_failure=false` keeps fail-closed TPROXY+terminal-drop policy and blocks VPN-intended traffic; `direct_on_failure=true` applies explicit DIRECT fallback for VPN-intended traffic and leaves Always DIRECT unchanged. If fallback application fails, previous fail-closed policy remains and failure is reported. Policy Manager never claims active without an applied generation, ready listener and traffic proof.
+
+### 16.5 Firewall4, bridge and Flow Offload boundaries
+
+- `inet vpnmanager` is separate from `inet fw4`. `fw4 reload`/restart and `/etc/init.d/firewall stop` behaviour are target-verified gates; `firewall stop`/`fw4 flush` can remove all tables, so external removal must be detected and recovered explicitly.
+- Hook priority is numeric `-145` after fw4 mangle (-150) and before dstnat (-100), avoiding a tie at `-150`; table `1000`, mark `0x1000` and priority remain proposed until `TV-04` target validation.
+- TPROXY-delivered packets traverse INPUT; Policy Manager does not modify `inet fw4`. If existing fw4 INPUT does not accept them, activation is refused until native fw4 integration is demonstrated necessary and separately approved (`TV-03`).
+- `br_netfilter` state is `NOT TESTED`; module/sysctls affect whether bridged traffic reaches `inet` prerouting. No runtime fix is claimed or exists in this task; without a proven safe path activation is refused (`TV-01`).
+- Flow Offload (software/hardware) can bypass hooks for offloaded flows. Settings never changed; incompatibility detection uses UCI/flowtables/conntrack flags; unsafe bypass refuses activation and shows the approved persistent warning only when detected (`TV-02`).
+
+### 16.6 Connections, UDP and Hysteria2
+
+Policy changes apply immediately. Transaction/Policy Manager terminates only conntrack entries matching the affected MAC/flow set using the exact-filter `conntrack` utility (1.4.8-r1, not default-installed), never a global flush; unrelated devices remain connected. If exact identification cannot be proven safe, the operation is refused. Client UDP defaults DIRECT; allowlist is explicit; no silent 443/application defaults. Hysteria2 is client-independent Xray upstream UDP/QUIC and must not be intercepted by the client UDP path or loop into the TPROXY inbound; server change/failure/recovery and UDP allowlist changes must preserve this.
+
+### 16.7 Target verification gates and safe refusal
+
+| Gate | Evidence status | Required safe handling |
+|---|---|---|
+| `TV-01` br_netfilter/bridge path | Source/package evidence only; target state NOT TESTED | Refuse TPROXY activation if module/sysctls/path not proven compatible without global changes |
+| `TV-02` Flow Offload compatibility | Source/defaults only; target matrix NOT TESTED | Refuse activation on demonstrated unsafe bypass; never auto-disable; warning only when detected |
+| `TV-03` firewall4 INPUT/lifecycle | Exact fw4 source/revision inspected; target behaviour NOT TESTED | Verify reload/restart/flush/INPUT; refuse activation if fw4 INPUT drops TPROXY traffic without approved integration |
+| `TV-04` TPROXY target validation (table/mark/hook/module) | Source/spec evidence; target occupancy NOT TESTED | Refuse activation on mark/table/hook conflict or missing `kmod-nft-tproxy` |
+| `TV-05` exact affected-flow termination | `conntrack` 1.4.8-r1 interface verified from package/source; target NOT TESTED | Refuse change if exact safe termination cannot be guaranteed; never global flush |
+
+Target-only unknowns are not PASS. Safe refusal is mandatory; implementation may carry a gate only with the refusal path above.
+
+### 16.8 Phase 6 → Phase 7 DNS interface
+
+Policy Manager `Decide(ctx, RoutingQuery{Context: "dns", ...})` returns the already-computed `DIRECT` or `PROXY` class with reason, policy generation, profile/rule and separate fallback/engine/WAN facts. DNS Manager consumes that result; it does not duplicate classification, own nftables/fwmarks/`ip rule`/routes, or create a second policy path. DNS interception requests use typed `RequestInterception` on Policy Manager. Phase 6 implements no DNS interception, DNS Manager, DNS daemon, DoH client or DNS package. DQ-01 is closed by this contract; DQ-02…DQ-08 remain Phase 7.

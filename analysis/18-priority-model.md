@@ -38,7 +38,7 @@ Protection from Malware/Phishing is not promised. Document 19 is retained as his
 
 1. This is **not a priority level** and not a result of `decide()` for a client. It is a boundary of scope: interception and the VPN balancer are designed so that locally generated router traffic does not enter them.
 2. The application does not create its own subsystem for marking system traffic, does not create a separate system-traffic manager and does not design a special `output` chain as an application function.
-3. The specific standard mechanism of exclusion (fw4 behavior, absence of interception for local connections, standard OpenWrt means) **is not chosen or verified**: it is a technical check [Т] (No. 23 §4.2). Until it is checked, the requirement is architecturally agreed but not device-verified.
+3. The exclusion mechanism is specified at the architecture level in `analysis/10` §16 and `analysis/11` §3.1: interception applies only to LAN-client ingress in `inet vpnmanager` prerouting (no general OUTPUT chain), and Xray upstream/Observatory/Hysteria2 traffic is excluded by ownership and rule design. Target verification of actual bypass and absence of loops remains [Т] (TV/REQ-208; No. 23 scenarios 265–266); until checked, the requirement is architecturally agreed but not device-verified.
 
 **3.1. Which router connections must remain outside the tunnel.** The full list of flows is checked, not one example:
 
@@ -51,7 +51,7 @@ Protection from Malware/Phishing is not promised. Document 19 is retained as his
 | `dnsmasq` DNS queries to upstream | `dnsmasq` | WAN, standard DNS (§6.1) |
 | NTP, package updates, other system requests | OpenWrt | outside the application scope, not intercepted |
 
-**3.2. Risk of repeated capture.** If Xray's external connection to the VPN server enters its own transparent proxy, a loop is created: the tunnel goes into itself. Symptoms (growing delay, “all servers unavailable”, break) are indistinguishable from server failure, so the check must include tracing one connection to a server and confirming that it leaves to WAN without an interception mark. Xray's official documentation separately warns that in transparent-proxy mode a probe request can be captured and return into Xray; for v1 this also applies to Observatory probes. The specific exclusion mechanism (a separate `ip rule` for server addresses, exclusion in `output`, cgroup/pid routing) **is not chosen** and is part of the same check [Т].
+**3.2. Risk of repeated capture.** If Xray's external connection to the VPN server enters its own transparent proxy, a loop is created: the tunnel goes into itself. Symptoms (growing delay, “all servers unavailable”, break) are indistinguishable from server failure, so the check must include tracing one connection to a server and confirming that it leaves to WAN without an interception mark. Xray's official documentation separately warns that in transparent-proxy mode a probe request can be captured and return into Xray; for v1 this also applies to Observatory probes. The architecture excludes Xray upstream and Observatory traffic through LAN-ingress-only interception plus explicit Xray-owned-flow exclusion; Hysteria2 uses the same exclusion for its userspace UDP/QUIC sockets. The exact rule/socket/UID/mark representation and absence of loops remain target verification [Т] (scenarios 265–266).
 
 4. Verification is read-only only, as part of the audit of the main VPN routing, and is not extended to development of a system-traffic manager.
 
@@ -63,18 +63,24 @@ Protection from Malware/Phishing is not promised. Document 19 is retained as his
 
 For a packet of a client device the levels are checked in a fixed sequence; the first match wins:
 
-**L1 → L2 → L3 → L4**
+**P0 condition → P1 → P2 → P3 → P4**, with separate failure conditions (never merged into a traffic class):
 
-| Level | Condition | Result | Owner | Changeable by user |
+| Priority | Condition | Result | Owner | Changeable by user |
 |---|---|---|---|---|
-| **L1** | `device.mode = always_direct` | **DIRECT**. Bypasses DIRECT/PROXY profile rules, UDP policy and the VPN balancer | Device Manager (desired mode only); Policy Manager enforces | yes (permanent mode: `follow` or `always_direct`) |
-| **L2** | UDP packet, port not in `udp.allowlist` | **DIRECT** (without firewall blocking) | Policy Manager | yes (allowlist) |
+| **P0** | `WAN_DOWN` | Not a traffic class and not DIRECT fallback: higher priority than VPN fallback; preserve network policy, do not switch to DIRECT merely because WAN is unavailable, resume VPN after WAN recovery without Manager restart | Core/network observation; Policy Manager preserves applied policy | no |
+| **L1** | `device.mode = always_direct` | **DIRECT**. Bypasses profile rules, UDP policy and the VPN balancer; unaffected by VPN failure and `direct_on_failure` | Device Manager (desired mode only); Policy Manager enforces | yes (permanent mode: `follow` or `always_direct`) |
+| **L2** | UDP packet, port not in `udp.allowlist` | **DIRECT** (without firewall blocking); explicit allowlist may use PROXY; DNS is excluded from this policy and belongs to Phase 7 | Policy Manager | yes (allowlist) |
 | **L3** | a profile rule `direct` or `proxy` matched (domain, suffix, IP/CIDR, geo, port) | **DIRECT** or **PROXY** (into the Xray balancer) | Profile Manager | yes |
-| **L4** | nothing matched | **PROXY** — traffic goes to the VPN balancer with the selected strategy; if VPN is disabled by the user — DIRECT | Settings / Subscription | yes (strategy, `direct_on_failure`) |
+| **L4** | nothing matched | **PROXY** — traffic goes to the VPN balancer with the selected strategy | Settings / Subscription | yes (strategy) |
 
-Service traffic of the router is not part of this sequence: it is not intercepted (§2), so L1–L4 do not apply to it.
+**Separate failure conditions (not priorities and not invented levels):**
+- **Xray engine failure / all servers unavailable / manual stop / boot restoration:** desired result for VPN-intended traffic is controlled by `direct_on_failure` (D-22). Enabled: VPN-intended (`PROXY`-intended) traffic may use DIRECT in those situations. Disabled: it is blocked. Always DIRECT stays DIRECT; UDP outside the allowlist stays DIRECT. UI must identify manual stop (`DISABLED_BY_USER`) separately from an Xray crash (`ENGINE_DOWN`).
+- **Policy Manager or transaction failure:** never follows `direct_on_failure` (D-23). Preserve/restore the last successfully applied policy; with no previous working policy VPN remains inactive and is not reported active/protected; failed rollback enters `DEGRADED/POLICY_EMERGENCY`, reports a critical error and never silently removes interception or switches VPN-intended traffic to DIRECT.
+- **Desired policy, applied policy, engine health, observed server health and derived fallback state are separate facts.** `ACTIVE`/protected requires a successfully applied policy generation, a ready listener and traffic proof; running Xray alone is not enough.
 
-**Single-answer rule:** for each pair (packet, device) the model returns exactly one result and `reason` — an identifier of the level and the matched rule. Two different answers for one input is a model defect.
+Service traffic of the router is not part of this sequence: it is not intercepted (§2), so P0/L1–L4 do not apply to it. Xray upstream traffic and Observatory probes, including Hysteria2 UDP/QUIC, are outside client interception. DNS is not a traffic level in Phase 6: DNS Manager consumes the effective `DIRECT`/`PROXY` class through Policy Manager `Decide(Context="dns")` in Phase 7 (§6).
+
+**Single-answer rule:** for each pair (packet, device) the model returns exactly one result and `reason` — an identifier of the priority/condition and the matched rule — with policy generation and separate fallback/engine/WAN facts. Two different answers for one input and one policy snapshot is a model defect. Policy Manager is the sole owner of this effective decision; Phase 7 DNS consumes it and must not reclassify.
 
 **Order inside a profile (`route_order`).** `profile.route_order` sets the order only of **non-blocking** categories (`direct`, `proxy`) and the order of rules inside one category. It does not change the global sequence L1–L4: no value of `route_order` can put a `direct`/`proxy` rule above Always DIRECT or above the UDP rule. U9 has no blocking categories in profiles, so the question “block versus direct” does not arise. Rules of one level are ordered by the user, the first match wins; a more specific rule is not automatically stronger than a general one. Dry Run must show which rule matches.
 
@@ -113,7 +119,7 @@ The previous three UDP modes (`controlled`, `block_all`, `all_vpn`) and Quick Bl
 
 ## 6. DNS: boundary of the model and Phase 7 ownership
 
-**Current behavior (until Phase 7):** the router's/OpenWrt's **standard DNS** is used for all devices, including Always DIRECT. DNS is not part of `decide()` traffic decisions and DNS answers are not changed by the traffic model.
+**Current behavior (until Phase 7):** the router's/OpenWrt's **standard DNS** is used for all devices, including Always DIRECT. DNS is not part of Phase 6 traffic `decide()` interception and DNS answers are not changed by the traffic model. Phase 6 defines the stable handoff for Phase 7: Policy Manager `Decide` with `Context="dns"` returns the already-computed effective class (`DIRECT`/`PROXY`) with reason and policy generation; the DNS context excludes the UDP allowlist. DNS Manager consumes that result, does not duplicate the classifier and does not own nftables/fwmarks/`ip rule`/routes; DNS interception requests use Policy Manager `RequestInterception`. No DNS interception, Manager, daemon, DoH client or dependency is implemented in Phase 6 (D-32, REQ-207).
 
 **Approved change (owner decision `analysis/14` §1.11, 2026-12-21):** DNS Manager is included in v1 as Phase 7, after Phase 6 Routing & Policy Manager. It is a real implementation phase, not a post-release reminder or deferred v2 feature. Until Phase 7 is implemented, standard OpenWrt DNS remains in force and no DNS subsystem is added by Phase 4/5 work.
 
@@ -210,7 +216,7 @@ The user chooses one strategy. An ordered list of priority servers is not shown 
   3. **prefix collisions** — selector `srv` captures `srv2` and `srv-backup`; the candidate set is wider than expected;
   4. **capture of non-server outbound** — the selector must not match `direct`, `blackhole` and technical outbound.
   The final candidate set must match the subscription server set exactly (G4, §7.3.1). The check is static and mandatory, not “when convenient” [Т].
-- **Observability (OQ-14, variant B; 27.11.2026).** The application reads outbound status through local gRPC `ObservatoryService.GetOutboundStatus` on `127.0.0.1`; only this service is enabled in Xray; `metrics`/`/debug/vars` are not used. The API reports observation results, but not the selected outbound and not the fact of applying `fallbackTag` (No. 21 §4.3, No. 20 §3.1, REQ-168).
+- **Observability (OQ-14, variant B; 27.11.2026; P6-01 exception proposed).** The application reads outbound status through local gRPC `ObservatoryService.GetOutboundStatus` on `127.0.0.1`; `ObservatoryService` is enabled in Xray and `metrics`/`/debug/vars` are not used. P6-01 proposes adding `RoutingService` for the selection controller and requires owner approval; until then only `ObservatoryService` is approved. The API reports observation results, but not the selected outbound and not the fact of applying `fallbackTag` (No. 21 §4.3, No. 20 §3.1, REQ-168).
 
 Limitations that must not be concealed:
 
@@ -247,18 +253,18 @@ Checked against the official Xray documentation and source v26.11.9, commit `676
 
 ### 7.3 `fallbackTag` and `direct_on_failure`
 
-Global subscription/configuration setting (not per-device):
+Global subscription/configuration setting (not per-device), UI label `Разрешить DIRECT при сбое VPN` with description `Если VPN-серверы недоступны или Xray аварийно завершился, VPN-предназначенный трафик может идти напрямую через провайдера.` — `direct_on_failure`, enabled by default (`true`; D-22). It applies only in these situations: all VPN servers unavailable, unexpected Xray termination, explicit user stop, and VPN restoration after `vpnmand` starts during boot. It does not apply to Policy Manager or transaction failure (D-23), and does not override WAN_DOWN priority (D-24).
 
-**“Allow direct connection when all servers are unavailable”** — `direct_on_failure`, enabled by default (`true`).
-
-| Value | `fallbackTag` | Behavior of traffic that normally should go through VPN |
+| Value | `fallbackTag` | Behavior of VPN-intended traffic in the listed situations |
 |---|---|---|
-| `true` | standard Xray outbound **DIRECT** | when no suitable servers are available, traffic may go DIRECT |
-| `false` | standard Xray outbound **blackhole** | traffic does not exit DIRECT and is not switched to default outbound; safe failure, no fail-open |
+| `true` | standard Xray outbound **DIRECT**, or approved explicit Policy Manager DIRECT fallback when the engine is down | VPN-intended traffic may go DIRECT |
+| `false` | standard Xray outbound **blackhole**, or fail-closed TPROXY+terminal-drop policy when the engine is down | VPN-intended traffic is blocked; it does not exit DIRECT and is not switched to the default outbound |
 
-No own blocking mechanism is created. Implicit fallback to a default outbound that may turn out to be DIRECT is not allowed. A general `balancerTag` rule without conditions must not intercept traffic that must go DIRECT (Always DIRECT, UDP by default, router system traffic).
+No implicit fallback to a default outbound that may turn out to be DIRECT is allowed. Always DIRECT devices remain DIRECT in both cases. A general `balancerTag` rule without conditions must not intercept traffic that must go DIRECT (Always DIRECT, UDP by default, router/Xray/upstream system traffic). Policy Manager's policy includes an explicit terminal VPN-intended drop after the TPROXY rule because nft `tproxy` with no transparent listener returns `NFT_BREAK`; this is the fail-closed firewall mechanism and is not replaced by claiming that “no own blocking mechanism exists”. `blackhole` remains the Xray-level fallback for selection cases and does not replace the Policy Manager terminal drop.
 
-`direct_on_failure` must not be confused with Always DIRECT, with the UDP rule “DIRECT by default” and with other system exceptions: it concerns only traffic that in normal mode is intended for VPN.
+If the engine is down and `direct_on_failure=true` but the explicit DIRECT fallback policy cannot be applied, the previous fail-closed policy stays in force and the failure is reported; no success or silent bypass is claimed.
+
+`direct_on_failure` must not be confused with Always DIRECT, with the UDP rule “DIRECT by default”, with WAN_DOWN handling, and with Policy Manager failure: it concerns only VPN-intended traffic in the listed engine/manual/boot situations.
 
 ### 7.3.1 What `FALLBACK_BLOCK` guarantees exactly
 
@@ -287,20 +293,22 @@ The guarantee is formulated conditionally. With `direct_on_failure=false`, inter
 
 **UI wording boundaries.** It is forbidden to write “all traffic is blocked”, “DNS is blocked”, “internet is off”. Allowed: “VPN is unavailable; traffic intended for VPN does not exit directly”. This rule complements §12.
 
-### 7.4 Manual server selection (override)
+### 7.4 Server selection model (D-29/D-30/D-31; §7.4 and §7.4.1 historical mechanism superseded in part)
 
-Manual selection is **preserved** as a separate user action, not as a strategy and not as a priority list:
+Manual selection is a persistent preference, not a one-server-only lock. Health settings are existing Xray Observatory settings: probe interval 300 s, source-fixed 5 s timeout, concurrency enabled; a server is unavailable after two consecutive failed checks and recovered after three successful checks at five-minute intervals (three consecutive successful cycles). Observatory remains the only probe source; no parallel health manager or own probe is introduced.
 
-1. One server can be explicitly selected in the server list for immediate use.
-2. The automatic balancer is restricted to the selected server: the configuration generator narrows the balancer `selector` to the pinned server's tag, other servers do not enter the candidate set. Mechanism and its boundaries — §7.4.1.
-3. Returning to automatic mode restores the selected strategy.
-4. If the selected server is unavailable, the strategy does not return a tag and the same `fallbackTag` triggers — DIRECT or `blackhole` per the setting. This is ensured only by narrowing `selector` (§7.4.1); Xray's standard runtime override does not provide this guarantee.
-5. On a successful subscription update the override is **preserved** if the selected server is found in the new set by exact match of the normalized connection configuration (No. 13 §3.1): `manual_server_id` is rebound to the new `srv_id`. If the server disappeared — `auto` mode and the selected strategy. Fuzzy matching, identity history and `identity_fields` are not used.
-6. In the UI it is obvious whether automatic selection is active or a specific server is pinned.
+1. **Manual selection:** preserve the manually selected server as a persistent preference. If it is unavailable, temporarily use another available server. When the preferred server recovers after the D-29 threshold, automatically return to it. Temporary failover never overwrites the user's preference. Returning to automatic mode restores the selected strategy. On a successful subscription update the preference is preserved if the server remains in the new set by exact normalized match; otherwise it resets to `auto`.
+2. **Automatic selection:** apply the selected strategy at initial server selection; do not continuously move between healthy servers. If the active automatically selected server fails, use an available replacement. When the original server recovers, remain on the currently working server and do not automatically return. Existing strategies keep their meaning.
+3. **No replacement:** if no available replacement exists, the approved engine-failure DIRECT/blocking behavior from D-22/§7.3 applies (`true` → DIRECT allowed for VPN-intended traffic; `false` → blocked).
+4. **UI:** show whether automatic mode or a manual preference is active, the currently used server, temporary failover, and the persistent preference separately; raw Observatory state and derived availability are distinct.
 
-Manual selection and automatic strategy are two independent modes; combining them into one list is forbidden.
+**Verified native limitation (Xray v26.11.9, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`).** Native balancers provide `random`, `roundRobin`, `leastPing`, `leastLoad`, prefix selector matching and unconditional `fallbackTag`; they do not provide priority/weight/sticky preference, two-fail/three-success thresholds, manual preferred failover with automatic return, or automatic no-return memory. Runtime balancer changes need `RoutingService` (`OverrideBalancerTarget`, `AddRule`) but the approved `api.services` allows only `ObservatoryService`; full config changes require an Xray restart. `OverrideBalancerTarget` bypasses health/fallback. Therefore the approved manual/automatic behavior is not natively achievable.
 
-#### 7.4.1 Override mechanism: verified against source
+**Smallest proposed alternative (P6-01; owner approval required, not implemented).** A selection controller inside the existing Xray Manager consumes existing Observatory results on the existing probe cycle and applies the chosen target through Xray `RoutingService` without restarting Xray; this requires extending `api.services` with `RoutingService`. It introduces no new daemon, probe or dependency. Rejected fallback: regenerate config and restart Xray on every selection change (breaks active connections and conflicts with no-unnecessary-restart intent). Until the owner decides P6-01, REQ-205/REQ-206 implementation is blocked.
+
+#### 7.4.1 Historical override mechanism (U9; superseded where it conflicts with D-30/D-31)
+
+The following mechanism is retained as historical U9 evidence. Its conclusion that only variant A narrowing is permitted and that `SetOverrideTarget` is never used is **superseded for Phase 6** by the P6-01 proposal above; the source findings themselves remain valid technical evidence.
 
 A single server can be pinned in two technically different ways. They are **not equivalent**:
 
@@ -347,15 +355,23 @@ All rows are for a client device; service traffic of the router is outside the m
 | 12 | ~~`follow`, `temp_direct` expired~~ | — | **removed by D-21** | Historical only: Temporary DIRECT does not exist |
 | 13 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=true` | DIRECT | L4 + `fallbackTag` DIRECT |
 | 14 | `follow` | nothing matched, all servers unavailable, `direct_on_failure=false` | BLACKHOLE (no exit to DIRECT) | L4 + `fallbackTag` blackhole |
-| 15 | `follow`, manual server selected | TCP | only the selected server; if unavailable — `fallbackTag` | L4 + override |
-| 16 | `follow`, manual server selected, subscription update successful, server remained in the set | TCP | the same server (new `srv_id`) | override preserved |
+| 15 | `follow`, manual server selected and available | TCP | selected preference | L4 + manual preference (D-30) |
+| 16 | `follow`, manual server selected, subscription update successful, server remained in the set | TCP | the same server (new `srv_id`) | preference preserved |
 | 17 | `follow`, strategy `roundRobin` | several new TCP connections | round-robin among available outbound | strategy |
 | 18 | `follow`, strategy `leastPing`, first Observatory cycle not completed | TCP | not equated to `random`; recorded as a limitation | observability [Т] |
-| 19 | VPN disabled by user | TCP | DIRECT, interception not applied | intent |
-| 20 | Router, own connection (subscription, probe) | any | not intercepted; standard OpenWrt routing | §2 (outside L1–L4) |
-| 21 | `follow`, manual server selected, subscription update successful, server disappeared | TCP | automatic mode, selected strategy | override reset |
+| 19 | VPN disabled by user (`DISABLED_BY_USER`) | TCP, `direct_on_failure=false` | BLOCK (VPN-intended traffic) | manual stop + D-22; interception policy applied in blocking mode |
+| 20 | Router, own connection (subscription, probe, Xray upstream, Hysteria2 QUIC) | any | not intercepted; standard OpenWrt routing | §2 (outside P0/L1–L4) |
+| 21 | `follow`, manual server selected, subscription update successful, server disappeared | TCP | automatic mode, selected strategy | preference reset |
+| 22 | `follow`, manual server selected and unavailable, backup available | TCP | temporary backup server; preference retained | D-30 |
+| 23 | `follow`, manual preferred server recovers after three successful 5-min checks | TCP | automatic return to preferred server | D-29/D-30 |
+| 24 | `follow`, automatic strategy, active server fails, replacement available | TCP | replacement server; original recovery does not trigger return | D-31 |
+| 25 | `follow`, all servers unavailable, `direct_on_failure=true/false` | TCP | DIRECT allowed / BLOCK | D-22; scenarios 261 |
+| 26 | `follow`, unexpected Xray exit, `direct_on_failure=true/false` | TCP | DIRECT fallback / fail-closed BLOCK; `vpnmand` survives, no restart | D-22/D-26 |
+| 27 | `follow`, Policy Manager apply/rollback failure | TCP | previous applied policy preserved; no previous → inactive; failed rollback → `POLICY_EMERGENCY`, never DIRECT | D-23 |
+| 28 | `WAN_DOWN` | any client TCP/UDP | preserve policy; no DIRECT switch; resume after WAN recovery without restart | D-24 (P0) |
+| 29 | `follow`, Xray runs but policy apply failed/no previous | TCP | not `ACTIVE`/protected; failure reported | D-23, REQ-212 |
 
-The table verifies only intersections of active U9 rules. There are no blocking levels in the model, so combinations “block versus direct” are absent.
+The table verifies only intersections of active rules. The old row 15 (“only selected server; if unavailable — `fallbackTag`”) and the old manual-only model are superseded by rows 22–24 and D-30/D-31; historical scenarios 84–87/109 remain historical, not current acceptance evidence.
 
 ---
 
@@ -368,15 +384,15 @@ Dry Run must explain before saving:
 3. whether the device remains Always DIRECT (L1);
 4. which outbound and strategy will select traffic at level L4;
 5. what happens when all servers are unavailable under the current `direct_on_failure` (DIRECT or blackhole);
-6. whether a manual override is active and which server is pinned.
+6. the server-selection mode: automatic or persistent manual preference, current active server, temporary failover and selected strategy (D-30/D-31).
 
-U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP port in the allowlist on an Always DIRECT device; a manual override on a server absent from the current subscription.
+Conflict codes: a profile rule unreachable because of Always DIRECT; a UDP port in the allowlist on an Always DIRECT device; a manual preference on a server absent from the current subscription; a target compatibility gate (TV-01…TV-05) that refuses activation.
 
 ---
 
 ## 10. What the model does not define
 
-1. The specific standard mechanism for excluding router traffic (§2), including protection from repeated capture of Xray's external connection. Technical check [Т].
+1. Exact rule/socket/UID/mark representation for excluding router traffic (§2) and Xray upstream/Observatory/Hysteria2 flows from repeated capture. The architecture requires LAN-ingress-only interception and explicit Xray-owned-flow exclusion (`analysis/10` §16, `analysis/11` §3.1); target verification remains [Т] (scenarios 265–266).
 2. Completeness of interception: zones, interfaces, established flows under offload — [Т].
 3. Exact behavior of already open connections on switching to `fallbackTag` and after recovery — [Т].
 4. Actual UDP support by the selected server and observed behavior when it is absent — [Т].
@@ -393,14 +409,14 @@ U9 conflict codes: a profile rule unreachable because of Always DIRECT; a UDP po
 
 ## 11. Acceptance criteria of the model
 
-1. The active specification contains no Blocklists, P4/User BLOCK, P0 subsystem, System Protected List or Quick Block; only L1–L4 and §2 remain in the model.
+1. The active specification contains no Blocklists, P4/User BLOCK, P0 subsystem, System Protected List or Quick Block; only P0 WAN_DOWN condition, L1–L4, separate failure conditions and §2 remain in the model.
 2. Router traffic is described by one requirement “does not go through the tunnel” with read-only verification and a full list of flows (§3.1).
 3. UDP is described by the rule “DIRECT by default, tunnel only allowlist, Always DIRECT above allowlist” without firewall blocking; absence of UDP support by the server gives no silent DIRECT.
 4. DNS is not part of the traffic `decide()` priority levels. Before Phase 7 acceptance, standard OpenWrt DNS remains in use and is not managed by VPN Manager. After Phase 7 acceptance, DNS behavior is defined by the approved DNS Manager requirements and the Phase 7 contract. The interim DNS route and behavior under `FALLBACK_BLOCK` are given by §6.1 and §6.2 and must not be treated as the final DNS Manager contract.
 5. Server selection is described by four standard Xray strategies with simple labels; default strategy is `random`.
 6. `direct_on_failure` is enabled by default; when disabled `blackhole` is used, fail-open is absent.
-7. Manual selection of one server is described as an override, not a priority queue.
-8. Table §8 covers all intersections of active rules and contains no rows for removed levels.
+7. Server selection follows D-29/D-30/D-31: persistent manual preference with temporary failover and recovery return; automatic strategy initial selection with replacement and no automatic return. The native Xray limitation and P6-01 alternative are explicit; no parallel health manager is introduced.
+8. Table §8 covers all intersections of active rules and contains no rows for removed levels; failure conditions (engine, policy, WAN_DOWN, manual stop) are separate from traffic levels and `direct_on_failure` never applies to Policy Manager failure.
 9. No formulation promises instant failover, transfer of open connections or protection from Malware/Phishing.
 10. History: removed levels are listed in §1 as replaced, not rewritten retroactively.
 11. `FALLBACK_BLOCK` is described as a conditional guarantee G1–G7 with explicit non-guarantees: interim DNS availability, IPv6, Always DIRECT, UDP outside the allowlist, established connections, router traffic (§7.3.1). Interim DNS availability is not guaranteed after Phase 7 until DQ-04 is resolved.

@@ -2,6 +2,8 @@
 
 **U9 actualization (26.11.2026).** Section §6 was rewritten: blockers related to W-12, W-14, P0-gate, `identity_fields`, inclusion of `Malware`/`Phishing` and manual-selection priority were removed together with the corresponding functions. §8 and §9 were rewritten as the U9 technical checks and their cross-reference. §5 is preserved as the history of decisions dated 24.11.2026.
 
+**Phase 6 closure actualization (2026-12-21; D-22…D-33).** DQ-01 is closed by the Policy Manager effective-routing-class contract (`analysis/11` §3, `analysis/10` §16.8). DQ-02…DQ-08 remain Phase 7 questions. The new open implementation blocker is P6-01: Xray v26.11.9 cannot natively provide the approved D-29/D-30/D-31 server-selection behavior; the smallest alternative needs owner approval to add `RoutingService` to `api.services`. Target-only `TV-01`…`TV-05` are recorded in §13.6 with safe refusal. U9 statements that manual selection never tries another server and that Xray exit never permits DIRECT are superseded in part by D-30 and D-22/D-26 as scoped in `analysis/14` §1.13.
+
 Date: 24.11.2026 (updated after owner decisions on OQ-01…OQ-13; integration — document No. 31).
 Basis: specification v1.0 §2 (rules for working with decisions), §17 (risk zones), §18.9, §21; wave 2 — sections §3–§15 (registry No. 16, where the numbers are row identifiers, see No. 16 §4); owner decisions of 24.11.2026 on OQ-01…OQ-13.
 Status: **no open questions OQ-01…OQ-13.** All 13 questions are closed by owner decisions; the agent did not choose variants. The document keeps the history of question statements and agent recommendations, which are marked as unapproved or superseded by an owner decision.
@@ -248,6 +250,12 @@ Report on integration of these decisions — document No. 31.
 | **W-02, W-10** | offload parameters and dnsmasq reload behaviour as standard DNS | test window |
 | **R-05 — existing UDP sessions** | no approved behaviour on transition to `fallbackTag`; TCP rules do not transfer to UDP | technical check |
 | **Exclusion of router traffic** | actual behaviour on AX3000T not confirmed; separately — risk of repeated capture of the Xray connection | read-only audit with separate permission |
+| **P6-01 server-selection controller/API boundary (Phase 6 blocker)** | Xray v26.11.9 has no native two-fail/three-success thresholds, manual preferred-server failover with automatic return, or automatic no-return memory. Native runtime changes require `RoutingService` but approved `api.services` allows only `ObservatoryService`; full config regeneration requires restart and breaks connections. Smallest alternative: selection controller inside existing Xray Manager using existing Observatory probes plus owner-approved `RoutingService` extension. This changes an approved API/security boundary and cannot be done unilaterally | owner decision on P6-01; no implementation until approved |
+| **TV-01 br_netfilter/bridge path** | target module, sysctls and bridged-hook behaviour NOT TESTED; no sysctl changes allowed | read-only target verification; refuse TPROXY activation if incompatible/no safe workaround |
+| **TV-02 Flow Offload compatibility** | source/defaults only; target software/hardware matrix NOT TESTED; no auto-disable | target compatibility matrix; refuse on unsafe bypass; warning only after detection |
+| **TV-03 firewall4 INPUT/lifecycle** | fw4 source inspected; target INPUT/reload/restart/stop/flush NOT TESTED | target verification; refuse activation if INPUT drops TPROXY traffic without approved native integration |
+| **TV-04 TPROXY target validation** | `kmod-nft-tproxy` not default; table `1000`/mark `0x1000`/priority `-145` proposals unverified on target | read-only occupancy/module/hook check; refuse on missing module/conflict |
+| **TV-05 exact affected-flow termination** | `conntrack` 1.4.8-r1 interface known from package/source; target exact-filter termination NOT TESTED; not default-installed | target verification; refuse change if exact safe termination cannot be guaranteed; never global flush |
 
 **Removed blockers (U9):** W-12 (Blocklists), W-14 (DNS↔device accuracy), P0-gate, `identity_fields` specification, inclusion of `Malware`/`Phishing`, manual-selection priority and `last_working_server`, negative DNS response TTL — the corresponding functions or mechanisms are excluded from the project, so the questions no longer block implementation.
 
@@ -276,11 +284,11 @@ Other OQ-13 parameters with previously approved decisions do not conflict: the r
 | Xray version and fields | **not checked** | `observatory`, `probeUrl`/`probeURL` (decoder accepts both), `enableConcurrency`, `probeInterval`, four strategies, `fallbackTag`, outbound `blackhole` | No. 18 §7.2.1, No. 23 W-03 |
 | Fail-closed configuration | **not checked** | G1–G7: catch-all rule, non-DIRECT default, absence of DIRECT rules for VPN traffic, `selector` composition | No. 18 §7.3.1, REQ-166, scenario 101 |
 | gRPC observability listener | **not checked** | binding only to `127.0.0.1`, absence of IPv6/`0.0.0.0`, inaccessibility from LAN/WAN | No. 21 §4.2, REQ-168, scenarios 119–120 |
-| Xray API service set | **not checked** | only `ObservatoryService` in `api.services`; the rest not included | No. 21 §4.2, REQ-168, scenario 121 |
+| Xray API service set | **not checked; P6-01 boundary open** | only `ObservatoryService` in `api.services` under approved OQ-14; P6-01 proposes adding `RoutingService` for the selection controller and requires owner approval before implementation | No. 21 §4.2, REQ-168, P6-01, scenario 121 |
 | `GetOutboundStatus` | **not checked** | response fields, empty result vs API error, behaviour with stopped listener | No. 21 §4.3, scenarios 122–124 |
 | Semantics of `leastLoad` | **confirmed against source, not measured** | with standard parameters selection by available delay, `HealthPing` absent | No. 18 §7.2.1, OQ-15, scenarios 126–130 |
 | Static generator checks | **not implemented** | G3 (113), G4 with prefix collisions (114), G5 with outbound existence (115), non-empty `subjectSelector` (110–111) | No. 18 §7.2/§7.3.1, REQ-166 |
-| Manual override mechanism | **checked against source, not on device** | `Balancer.PickOutbound`: override bypasses `fallbackTag`; variant with narrowing `selector` accepted | No. 18 §7.4.1, REQ-133, scenario 109 |
+| Manual/automatic selection mechanism | **checked against source, not on device; U9 manual-only conclusion superseded by D-30/D-31** | `Balancer.PickOutbound`: override bypasses `fallbackTag`; native strategies lack thresholds/return/no-return memory. P6-01 controller via `RoutingService` proposed; old narrowing-only scenario 109 is historical | No. 18 §7.4/§7.4.1, REQ-205/REQ-206, P6-01, scenarios 257–261 |
 | DNS route with `FALLBACK_BLOCK` | **not checked** | router DNS and upstream `dnsmasq` outside Xray; DNS keeps working with `blackhole` | No. 18 §6.2, REQ-167, scenario 102 |
 | Repeated capture of probes and tunnel | **not checked** | Xray's external connection to the server and probes must not enter interception | No. 18 §3.2, scenario 103 |
 | Observatory observability | **not checked** | architectural source approved (OQ-14, variant B): gRPC `ObservatoryService` on loopback. `/debug/vars` and `metrics` are a **rejected historical alternative**, not the current variant | No. 21 §4.3, REQ-168, scenarios 119–121 |
@@ -288,7 +296,7 @@ Other OQ-13 parameters with previously approved decisions do not conflict: the r
 | Observatory cold start | **not checked** | before first results `random`/`roundRobin` consider outbounds available; `leastPing`/`leastLoad` do not | No. 18 §7.2.1, No. 20 §4 |
 | Exact cycle periodicity | **not checked** | 300 s is a pause after completion of a probe set, not a strict interval between starts; upper estimate of record update interval — `probeInterval + 2 × max_probe_time` (concurrent) and `N × (probeInterval + max_probe_time)` (sequential) | No. 18 §7.2.1, No. 20 §7.2 |
 | `SO_REUSEPORT` and second instance | **confirmed against source, not measured** | `SO_REUSEPORT` is set on the TCP listener; a second process with the same UID can occupy the same port; a port check does not exclude a race | No. 20 §8.1, scenario 137 |
-| Failed rollback to last-good | **not checked** | repeated failure for the same reason; policy preserved; `ENGINE_DOWN`; no unplanned DIRECT; `EMERGENCY_DIRECT` not set | No. 20 §8.2, scenarios 107, 108, 131 |
+| Failed rollback to last-good | **not checked** | repeated failure for the same reason; policy preserved; `ENGINE_DOWN` or `POLICY_EMERGENCY` when policy restoration fails; no unplanned DIRECT; `EMERGENCY_DIRECT` not set | No. 20 §8.2, scenarios 107, 108, 131, 233–239 |
 | Observatory snapshot atomicity | **confirmed against source, not measured** | `GetObservation` returns `o.status` without locking; the response is not an atomic snapshot of the list | No. 21 §4.3, No. 20 §7.2 |
 | Static checks of `api` | **not implemented** | `api.tag`, non-empty `api.listen`, only IPv4-loopback, valid port, unix socket prohibited, exactly one service, presence of `observatory` | No. 21 §4.2 item 9, REQ-168, scenarios 138–140 |
 | Absence of the Observatory feature | **confirmed against source, not measured** | `ObservatoryService` without an `observatory` block leaves the dependency unresolved; `core.New` returns an error, the process does not start (panic not confirmed) | No. 18 §7.2.1, scenario 140 |
@@ -601,7 +609,8 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | D-04 (v1 protocols) | No. 14 §1.1 | No. 18 §7, No. 20 §4 | Consistent |
 | D-14 (state from signs) | No. 10 §5.2 | No. 20 §1, §2 | Consistent |
 | D-15 (XTLS/Xray-core v26.11.9) | No. 14 §12 | No. 18 §7.2.1, No. 20 §7.2 | Consistent |
-| D-16 (unexpected Xray termination) | No. 14 §13 | No. 20 §8.3 | Consistent |
+| D-16 (unexpected Xray termination) | No. 14 §13; refined by D-22/D-26 | No. 20 §8.3, No. 11 §5, No. 10 §16 | Consistent within refined scope: no restart, explicit recovery, configured DIRECT/block behavior |
+| D-22…D-33 (Phase 6 closure) | No. 14 §1.13 | No. 10 §16, No. 11 §3/§4/§5/§10/§11, No. 17 §3/§16.1, No. 18, No. 20, No. 22, No. 23, ROADMAP, report 191 | Consistent; P6-01 remains open owner decision (not an unresolved document contradiction) |
 | OQ-14 (variant B) | Owner decisions 27.11.2026; recorded in No. 17 REQ-168, No. 18 §7.1–§7.2, No. 20 §3.1/§7.2. The originating report No. 37 is not tracked in this repository | No. 18 §7.2, No. 20 §3.1, §7.2 | Consistent |
 | OQ-15 (variant A) | Owner decisions 27.11.2026; recorded in No. 17 REQ-124/REQ-130, No. 18 §7.1, No. 20 §11. The originating report No. 37 is not tracked in this repository | No. 18 §7.1, No. 20 §11 | Consistent |
 | D-17…D-21 (Device Manager, 2026-12-20/21) | No. 14 §1.8, §1.9 | No. 11 §7/§13.1, No. 12 §3.6/§6, No. 13 §4.4/§9, No. 17 §6, No. 18 §3–§4, No. 20 §6, implementation and tests | Consistent (implemented, target-verified within `analysis/180` scope, accepted by owner; residual risks retained) |
@@ -617,7 +626,7 @@ Batch 2A incorrectly reused historical identifiers R3-01…R3-11 for current ris
 | Blocklists excluded | No. 22 §5 | Consistent: no Blocklists in No. 17, No. 18, No. 20 |
 | DNS filtering absent (as approved v1 exclusion) | No. 22 §5 | Consistent: no DNS filtering/Blocklists in v1; DNS Manager is approved for Phase 7 (No. 18 §6) |
 | No user blocking | No. 22 §5 | Consistent: no P4/User BLOCK (No. 18 §1) |
-| No own failover | No. 22 §5 | Consistent: standard Xray only (No. 18 §7) |
+| No own failover daemon/probe | No. 22 §5 | Consistent: Xray Observatory remains the only probe source; D-29/D-30/D-31 add only a derived selection controller proposal in Xray Manager (P6-01), no parallel health daemon or own probe |
 
 ### 12.3 Consistency between documents
 
@@ -652,7 +661,7 @@ The following are unresolved DNS architecture and integration questions introduc
 
 | ID | Question | Impact | Closure condition | Affected phase |
 |---|---|---|---|---|
-| DQ-01 | Exact routing/DNS integration contract: interface through which DNS policy requests or uses the appropriate routing path | Phase 6 cannot be finalized without it; risk of redesigning Phase 6 | Owner-approved contract in `analysis/11`/`analysis/10` before Phase 6 implementation begins | Phase 6 |
+| DQ-01 | **CLOSED 2026-12-21 by D-32/REQ-207.** Exact routing/DNS integration contract: Policy Manager owns and returns computed `DIRECT`/`PROXY` via `Decide(Context="dns")` with reason, policy generation, profile/rule and separate fallback/engine/WAN facts; `dns` context excludes UDP allowlist; DNS Manager consumes without duplicate classifier and uses typed `RequestInterception` for firewall needs; no DNS implementation or DNS-specific ubus methods in Phase 6 | Closed; contract normative in `analysis/11` §3/§4 and `analysis/10` §16.8 | Verified by traceability REQ-207 → scenario 270; no Phase 7 implementation implied | Phase 6 → 7 |
 | DQ-02 | DNS interception mechanism and platform-native capability assessment (OpenWrt 25.12.6 dnsmasq, firewall, nftables) | Determines whether a custom component is justified | Documented capability gap assessment against exact target versions | Phase 7 |
 | DQ-03 | DNS cache ownership and isolation mechanism between policies | Prevents policy leakage | Specified and tested cache isolation | Phase 7 |
 | DQ-04 | DNS fallback semantics independent of traffic fallback | Avoids silently inheriting `PROXY_FALLBACK_DIRECT` | Explicitly defined DNS failure behavior | Phase 7 |
@@ -661,6 +670,19 @@ The following are unresolved DNS architecture and integration questions introduc
 | DQ-06B | Client DoH policy: limits and supported enforcement mechanisms for client-originated DNS-over-HTTPS | Scope restriction; avoid overclaiming | Distinguish known DoH endpoints from arbitrary HTTPS; identify mechanisms and limitations; describe bypass/false-positive risks; define guarantees and non-guarantees; obtain owner approval | Phase 7 |
 | DQ-07 | Exact ubus method names, states, ACL groups and persistent model fields for DNS Manager | API and data model completeness | Specified during Phase 7 without inventing methods early | Phase 7 |
 | DQ-08 | DNS service health thresholds and retry policies | Avoid inventing numeric values | Defined with measurements, not guessed | Phase 7 |
+
+### 13.6 Phase 6 open items: server selection and target verification
+
+| ID | Item | Evidence already available | What is missing | Why it matters | Smallest next verification/decision step | Blocks Phase 6 implementation or activation? |
+|---|---|---|---|---|---|---|
+| **P6-01** | Server-selection controller/API boundary for D-29/D-30/D-31 | Xray v26.11.9 commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9` source: native strategies `random`/`roundRobin`/`leastPing`/`leastLoad`, prefix selector, unconditional `fallbackTag`, no thresholds/sticky/no-return; `RoutingService` runtime override exists; current approved `api.services` only `ObservatoryService`; full config change requires restart | Owner approval to add `RoutingService` to `api.services` for a controller inside existing Xray Manager, or rejection with fallback decision | Without it the approved manual preferred return and automatic no-return cannot be implemented without an unapproved API/security change or disruptive restarts | Owner decision on P6-01; if approved, document exact `RoutingService` methods/config and update REQ-168/security checks before coding | **Blocks Phase 6 implementation of server selection and final acceptance; not TPROXY activation itself** |
+| **TV-01** | `br_netfilter` state and bridged LAN traffic entering `inet` prerouting | OpenWrt 25.12.6 package feed/default config: `kmod-br-netfilter` not default; `/etc/sysctl.d/11-br-netfilter.conf` sets bridge-nf-call-* = 0; kernel docs on bridge netfilter; target state NOT TESTED | Read-only module/sysctl/per-bridge state and bridged packet path on AX3000T | If bridged LAN traffic does not enter hooks, TPROXY would miss clients or give false protection; global sysctl changes are forbidden | Authorized read-only target check of module, sysctls and `nft monitor trace`/counter on one bridged client; no changes | **Blocks activation** if incompatible; default refusal until verified |
+| **TV-02** | Flow Offload compatibility with TPROXY | fw4 defaults `flow_offloading=0`/`flow_offloading_hw=0`; flowtable hits bypass later hooks; `flow add`/offload applies to forward; target matrix NOT TESTED | Software/hardware on/off with new/existing TCP, UDP allowlist, Always DIRECT, Follow routing and policy change; detection via UCI, `nft list flowtables`, conntrack `[OFFLOAD]` flags | Offloaded forwarded flows can bypass TPROXY/policy changes; unsafe activation could leak traffic | Authorized target test matrix (`analysis/23` 248–252); detect and refuse if unsafe bypass | **Blocks activation** when unsafe bypass demonstrated; never auto-disable |
+| **TV-03** | firewall4 INPUT acceptance and lifecycle | Exact firewall4 `2025-03-17-b6e51575-r2`/commit `b6e5157527d361f99ad52eaa6da273cb0f2dfd59`: fw4 chains raw `-300`, mangle `-150`, dstnat `-100`, filter `0`; `fw4 reload`/restart and `/etc/init.d/firewall stop`/`fw4 flush` behaviour; target behavior NOT TESTED | TPROXY-delivered INPUT acceptance, behavior across reload/restart/stop/flush, external table removal detection/recovery | Separate table is not proof of survival; fw4 INPUT could drop TPROXY traffic; firewall stop can delete all tables | Authorized target test with one client and read-only nft counters; verify input path and lifecycle; no fw4 modification | **Blocks activation** if fw4 INPUT drops traffic without separately approved native integration; lifecycle gap blocks acceptance |
+| **TV-04** | TPROXY target validation: module, table, fwmark, hook priority | `kmod-nft-tproxy` not in default target package list; project proposed table `1000`, mark `0x1000` and old priority `-150`; fw4 mangle tie at `-150`; target occupancy NOT TESTED | Presence of `kmod-nft-tproxy`, protocol/neighbour support, existing rules/tables/routes/marks, hook priority `-145` behavior, fw4 chain order | Missing module or occupied mark/table/hook causes apply failure or conflict; wrong priority can bypass/miss interception | Authorized read-only package/nft/ip inventory and `nft -c` validation; refuse on missing module/conflict | **Blocks activation** until module/table/mark/hook verified; package dependency belongs Phase 9 |
+| **TV-05** | Exact affected-connection termination | OpenWrt 25.12.6 package `conntrack` 1.4.8-r1 (`/usr/sbin/conntrack`, not default); exact filter options documented; targeted `-D` exists; target NOT TESTED | Safe identification of affected MAC/tuple flows (device IPv4 observation or conntrack mark strategy) and exact-filter deletion without unrelated impact | Global flush would break unrelated devices; guessed filters could fail to terminate or over-terminate | Authorized target test with two devices and one policy change; prove only affected flows end; refuse if exact identification not safe | **Blocks activation/acceptance of immediate connection termination**; never global flush |
+
+DQ-02…DQ-08 remain Phase 7 concerns and do not block Phase 6. P6-01 blocks implementation of server selection; TV-01…TV-05 block activation until each is verified or its safe refusal path is enforced. TV-04/TV-05 require package presence that is not default; Phase 6 preflight must refuse rather than install or assume.
 
 ### DQ-06A — Client DoT policy
 
@@ -715,6 +737,8 @@ Documents 23, 52 and 71 remain for a subsequent translation batch (Task 77 Batch
 13. Excluded features are not reintroduced as active v1 functionality.
 14. D-04, D-15, D-16 and Q-8 source references are correct.
 15. The malformed “No. 71 No. 20” reference is corrected to No. 71 §4 and No. 20 §8.3.
+16. DQ-01 is closed by the D-32 contract; DQ-02…DQ-08 remain Phase 7; P6-01 is recorded as an implementation blocker; TV-01…TV-05 each include evidence, missing item, impact, next step and blocking level.
+17. No target-only check is presented as PASS; safe refusal is defined for every TV gate.
 
 ---
 

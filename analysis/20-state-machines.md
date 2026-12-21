@@ -4,7 +4,9 @@ Date: 26.11.2026 (U9 revision).
 Basis: specification v1.0 §7 (VPN states), §13 (reliability, Maintenance Mode); owner decisions U9 (26.11.2026); D-14 and the six signs (No. 10 §5.2) are preserved.
 Status: **[У]** consolidated model. The previous U8 revision (server failover states, `last_working_server`, Blocklists) has been replaced: these entities do not exist in U9. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7 by the owner decision recorded in `analysis/14` §1.11; they are distinct from Xray and routing states.
 
-**What was removed from the model:** `server_health` and its transitions (1/2/3 failures), `SWITCHING`, `PROXY_FALLBACK_DIRECT` with per-device setting, “three successful checks × 5 minutes”, `last_working_server`, Blocklists states, “server health” as a stored entity. DNS states and DNS fallback were removed under U9 and are reintroduced for Phase 7 under the owner decision recorded in `analysis/14` §1.11; the source of server availability is the standard Xray Observatory; the application does not duplicate it.
+**Phase 6 closure note (2026-12-21; D-22…D-33).** This revision supersedes the U9 statements that `direct_on_failure` never allows DIRECT on Xray exit, that failed rollback is only `ENGINE_DOWN` with no separate policy emergency, and that manual selection never tries another server. The source of probes remains Xray Observatory; D-29 adds only a derived threshold/selection controller in Xray Manager (subject to P6-01). Internal per-device failover states and custom probes remain removed. `FALLBACK_*` describes the all-servers-unavailable selection condition while Xray runs; engine failure, manual stop, policy apply failure, failed rollback, WAN_DOWN and early boot are represented separately as specified below.
+
+**What was removed from the model:** custom `server_health` probing, `SWITCHING`, per-device `PROXY_FALLBACK_DIRECT`, custom probe thresholds, `last_working_server`, Blocklists states, “server health” as a stored entity. DNS states and DNS fallback remain Phase 7 concerns under the owner decision recorded in `analysis/14` §1.11.
 
 ---
 
@@ -20,7 +22,7 @@ Status: **[У]** consolidated model. The previous U8 revision (server failover s
 
 Separate from the three axes there are:
 
-- **server selection mode** — `auto` (selected strategy) or `manual` (one server pinned);
+- **server selection mode** — `auto` (selected strategy, D-31) or `manual` (persistent preferred server with temporary failover and recovery return, D-30); derived availability uses D-29 thresholds from Xray Observatory;
 - **subscription operation state** — `idle` / `updating` / `ok` / `error` (with preservation of the previous set);
 - **auto-update setting** — disabled (by default) or 6 / 12 / 24 hours.
 
@@ -34,26 +36,35 @@ These entities are not VPN service states and do not change `runtime_state` by t
 |---|---|---|
 | `APPLYING` / `ROLLING_BACK` | a transaction is running | active apply/rollback phase |
 | `MAINTENANCE` | explicit maintenance mode | `maintenance=on` (does not cancel policy) |
-| `DISABLED_BY_USER` | normal shutdown | `intent=disabled` **and** no process **and** no rules |
-| `STOPPING` | shutdown in progress | `intent=disabled`, but process/rules still exist (until timeout) |
-| `WAN_DOWN` | no external channel | no default route / L3 / link |
-| `EMERGENCY_DIRECT` | emergency removal of interception | explicit latch of emergency mode on infrastructure failure (not server failure); enabled only by a separate emergency action and **not** an automatic consequence of Xray start failure or failed rollback to last-good (§8.2, REQ-169) |
-| `FALLBACK_DIRECT` | all suitable servers unavailable, `direct_on_failure=true` | Observatory provides no available outbound; VPN-intended client traffic goes DIRECT. **Model state:** not observed directly; the expected state is computed from Observatory data (§3.1) |
-| `FALLBACK_BLOCK` | all suitable servers unavailable, `direct_on_failure=false` | same, but `fallbackTag` is `blackhole`; no exit to DIRECT. **Model state:** not observed directly; the expected state is computed from Observatory data (§3.1) |
+| `DISABLED_BY_USER` | user-requested stop (not a crash) | `intent=disabled`, no Xray process, and the approved stop policy is applied: `direct_on_failure=true` → VPN-intended traffic DIRECT (interception removed); `false` → VPN-intended traffic blocked (fail-closed policy retained); Always DIRECT devices continue DIRECT. UI reason `USER_STOP`, distinct from `ENGINE_DOWN` |
+| `STOPPING` | shutdown in progress | `intent=disabled`, but process/old policy still exist (until timeout) |
+| `WAN_DOWN` | no external channel; separate from server failure | no default route / L3 / link; has priority over VPN fallback; preserve network policy, do not switch to DIRECT merely because WAN is down; resume after WAN recovery without Manager restart |
+| `EMERGENCY_DIRECT` | explicit emergency removal of interception | historical explicit emergency action only; **not** an automatic consequence of Xray start failure, engine failure, failed rollback or Policy Manager failure (D-23, REQ-169, REQ-198) |
+| `FALLBACK_DIRECT` | all suitable servers unavailable while Xray runs, `direct_on_failure=true` | Observatory provides no available outbound; VPN-intended client traffic goes DIRECT. **Derived model state**, not directly observed (§3.1) |
+| `FALLBACK_BLOCK` | all suitable servers unavailable while Xray runs, `direct_on_failure=false` | same, but VPN-intended traffic is blocked (`fallbackTag` = `blackhole` plus Policy Manager fail-closed policy); no exit to DIRECT. **Derived model state** (§3.1) |
 | `STARTING` | startup | no process with `intent=enabled` (within the timeout) |
 | `DEGRADED` | partial failure | sub-reason below |
 | `ACTIVE` | everything confirmed | six signs fresh and positive |
 | `UNKNOWN` | insufficient signs | signs stale/unavailable |
 
-`DEGRADED` sub-reasons: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. There is no “server unavailable” sub-reason anymore: outbound availability is the subject of Observatory, not of a custom state machine.
+`DEGRADED` sub-reasons: `ENGINE_DOWN`, `POLICY_NOT_APPLIED`, `POLICY_EMERGENCY`, `TRAFFIC_UNVERIFIED`, `CONFIG_STALE`, `STALE_SIGNALS`, `RESIDUAL`, `COLD_START`. `POLICY_EMERGENCY` is entered only when restoration of the previous policy fails: report a critical policy error and do not silently remove interception or transition VPN-intended traffic to DIRECT (D-23). There is no persisted “server unavailable” service state: outbound availability is the derived view of Observatory, not a custom service state machine.
+
+**Separate conditions, not duplicate states:**
+- **Xray engine failure** (`DEGRADED/ENGINE_DOWN`, D-16/D-26): `vpnmand` survives, no automatic Xray restart/timer/watchdog, explicit admin recovery; policy behavior follows `direct_on_failure` (D-22): `true` → explicit DIRECT fallback for VPN-intended traffic, `false` → fail-closed blocking. Running Xray alone never yields `ACTIVE`.
+- **All servers unavailable** while Xray runs: `FALLBACK_DIRECT` or `FALLBACK_BLOCK` by `direct_on_failure`; selection may fail over per D-30/D-31; no replacement triggers the same approved fallback.
+- **Policy application failure** (`DEGRADED/POLICY_NOT_APPLIED` or preserved last-good working state): if a previous working policy exists it is preserved/restored; if none exists VPN is inactive and not reported active/protected; failed apply is never success.
+- **Rollback failure** (`DEGRADED/POLICY_EMERGENCY`): critical error, no silent DIRECT, explicit recovery consistent with last verifiably applied state.
+- **Initial activation failure:** no previously working policy → VPN inactive (`DEGRADED/POLICY_NOT_APPLIED` or `STARTING` timeout), never `ACTIVE`; no silent DIRECT.
+- **VPN restoration after Manager start at boot:** follows autostart and `direct_on_failure`; until policy is successfully applied it is not protected.
+- **Early boot before Manager initializes policy:** accepted leak risk (D-25); no early-boot protection state/claim, no extra init/watchdog. It is not `ACTIVE`/protected.
 
 **Invariants:**
 
-1. `ACTIVE` is impossible without fresh traffic proof (S6) and confirmed policy (S4).
-2. `DISABLED_BY_USER` is not an error, does not start recovery and does not create `DEGRADED`.
-3. Any state in which traffic goes directly with `intent=enabled` must have a warning and an event.
+1. `ACTIVE` is impossible without fresh traffic proof (S6) and confirmed applied policy (S4/gen). Running Xray alone, or writing last-good, is insufficient.
+2. `DISABLED_BY_USER` is not an error, does not start recovery and does not create `DEGRADED`; with `direct_on_failure=false` the stop policy blocks VPN-intended traffic and this is intentional, not a failure.
+3. Any state in which VPN-intended traffic goes DIRECT with `intent=enabled` must have a warning and an event; Policy Manager failure never transitions to DIRECT.
 4. The six signs (S1–S6) and their TTLs are No. 10 §5.2; they are not redefined here.
-5. The application **does not store** server availability state. `healthy`/`suspect`/`degraded`/`unavailable`, failure counters and “last working server” do not exist as entities.
+5. Raw Observatory data is not stored as a custom health entity. D-29 derived counters/availability are owned by Xray Manager selection logic and published separately from raw `alive`/delay/freshness; no own probe and no parallel health daemon exist.
 
 ---
 
@@ -61,23 +72,23 @@ These entities are not VPN service states and do not change `runtime_state` by t
 
 | Aspect | `FALLBACK_DIRECT` | `FALLBACK_BLOCK` |
 |---|---|---|
-| Condition | `direct_on_failure=true` and no available server | `direct_on_failure=false` and no available server |
-| What happens | traffic intended for VPN goes DIRECT (`fallbackTag` = DIRECT) | traffic does not exit DIRECT (`fallbackTag` = blackhole), safe failure |
+| Condition | `direct_on_failure=true` and no available server while Xray runs | `direct_on_failure=false` and no available server while Xray runs |
+| What happens | VPN-intended traffic goes DIRECT (`fallbackTag` = DIRECT, plus explicit Policy Manager fallback on engine failure) | VPN-intended traffic is blocked (fail-closed policy; `fallbackTag` = blackhole), safe failure |
 | What does not change | Always DIRECT remains DIRECT; UDP by default DIRECT remains DIRECT; router system traffic is not affected; `intent`, configuration, profiles, strategy do not change | same |
 | Warning | permanent, visible on all tabs, not hidden | permanent; wording “VPN unavailable, traffic blocked” |
 | Exit | Xray Observatory again provides available outbound → traffic returns to the balancer | same |
-| Who determines it | Xray (`fallbackTag`, Observatory results) | Xray |
-| How the application learns | computed from local gRPC `ObservatoryService.GetOutboundStatus` data (OQ-14, variant B, closed 27.11.2026) and published as a derived value with `source=derived`; the fact of applying `fallbackTag` is not observed (§3.1) | same: computed and published as derived, not as an observation (§3.1) |
+| Who determines it | Xray Observatory/balancer plus Xray Manager selection controller (P6-01); Policy Manager applies explicit fallback on engine failure | same |
+| How the application learns | derived from local gRPC `ObservatoryService.GetOutboundStatus` data (OQ-14, variant B) with D-29 thresholds and published with `source=derived`; actual selected outbound/fallbackTag use is not directly observed (§3.1) | same |
 
 **What is not in the model:**
 
-1. A custom failure counter and thresholds “2 failures → DEGRADED, 3 → switching”.
-2. A custom sequential failover procedure and server priority list.
-3. The concept of `last_working_server` and the rule for selecting a server on exit from fallback: selection is performed by Xray according to the selected strategy.
-4. A threshold “three consecutive successful checks with a 5-minute interval + VPN/DNS/routing checks”: return is determined by Observatory, the next pause is `probeInterval`.
-5. Per-device `proxy_fallback` settings: `direct_on_failure` is a global subscription/configuration setting.
+1. Per-device failover states or per-device `proxy_fallback`; `direct_on_failure` is global.
+2. A parallel server-health daemon, own probes or an ordered server priority list.
+3. The old U9 rule that manual selection never tries another server: superseded by D-30 temporary failover with persistent preference. Temporary failover never overwrites the preference, and manual recovery returns after three successful five-minute cycles.
+4. Automatic strategies that continuously move between healthy servers or automatically return to a recovered original server: D-31 forbids active roaming and automatic return after replacement.
+5. Treating Policy Manager failure as `FALLBACK_*`: policy failure preserves last applied policy or enters `DEGRADED/POLICY_EMERGENCY`; it never uses `direct_on_failure`.
 
-**What is approved and preserved:** with `direct_on_failure=true`, traffic intended for VPN may go DIRECT when all servers are unavailable, and this is accompanied by a permanent warning and an event; with `false` exit to DIRECT is not allowed and the standard `blackhole` is used. A silent PROXY→DIRECT transition without a warning is impossible.
+**What is approved and preserved:** with `direct_on_failure=true`, VPN-intended traffic may go DIRECT in the approved engine/all-servers-unavailable/manual-stop/boot-restoration situations, with warning and event; with `false` it is blocked. A silent PROXY→DIRECT transition without warning/event is impossible.
 
 The boundaries of this guarantee (what is blocked and what is not) are defined in No. 18 §7.3.1; observability of state by the application is OQ-14 (§3.1).
 
@@ -142,8 +153,8 @@ stateDiagram-v2
     STOPPING --> DEGRADED: timeout (RESIDUAL)
     DEGRADED --> DISABLED_BY_USER: disable
     %% D-16: unexpected child xray exit while vpnmand stays alive
-    ACTIVE --> DEGRADED: unexpected xray exit (ENGINE_DOWN; vpnmand stays alive; no auto restart; fail-closed; explicit admin action only)
-    %% D-16: explicit administrative recovery only (no timer, watcher or automatic retry)
+    ACTIVE --> DEGRADED: unexpected xray exit (ENGINE_DOWN; vpnmand stays alive; no auto restart; direct_on_failure policy applied; explicit admin action only)
+    %% D-16/D-22: explicit administrative recovery only (no timer, watcher or automatic retry); D-23 rollback failure enters POLICY_EMERGENCY
     %% General STARTING transitions above (STARTING --> ACTIVE / STARTING --> DEGRADED) apply after admin start too.
     DEGRADED --> STARTING: explicit admin Xray start (D-16)
 ```
@@ -157,14 +168,15 @@ stateDiagram-v2
 | Aspect | Rule |
 |---|---|
 | Mode `auto` | the selected strategy applies (`random`, `roundRobin`, `leastPing`, `leastLoad`); default `random` |
-| Manual override | one server is pinned; the balancer is restricted to it; the application does not try other servers |
-| Unavailability of the pinned server | `fallbackTag` triggers (`DIRECT` or `blackhole` by `direct_on_failure`); no trying of other servers |
+| Manual preference (D-30) | manually selected server is persistent; while available it is used; when unavailable, a temporary available backup is used; when preferred recovers after three successful five-minute checks, automatically return; preference is never overwritten by failover |
+| Automatic strategy (D-31) | selected strategy applies at initial selection; no continuous movement between healthy servers; on active-server failure use an available replacement; after original recovery remain on current working server, no automatic return |
+| No available replacement | apply D-22 approved engine-failure DIRECT/blocking behavior (`true` → DIRECT allowed; `false` → blocked) |
 | Return to `auto` | the selected strategy is restored; this is a configuration change and goes through `APPLYING` |
-| Successful subscription update | override is preserved if the selected server is found in the new set (exact match of normalized configuration); otherwise it is reset to `auto` |
-| Display | the UI shows whether automatic selection is active or a specific server is pinned |
-| Storage | mode and the pinned server's identifier are part of settings, not part of `runtime_state` |
+| Successful subscription update | manual preference is preserved if the selected server is found in the new set (exact match of normalized configuration); otherwise reset to `auto` |
+| Display | UI shows automatic mode or manual preference, currently used server, temporary failover and persistent preference separately; raw Observatory state vs derived availability distinct |
+| Storage | mode and preferred server identifier are settings, not part of `runtime_state` |
 
-Manual override is **not** a priority list and **not** a separate strategy. An ordered server priority list is absent in U9.
+Source: existing Xray Observatory with D-29 thresholds; no parallel health manager or own probe. Native Xray v26.11.9 cannot implement thresholds/manual return/no-return; the smallest alternative (controller in Xray Manager using `RoutingService`, P6-01) requires owner approval and is not implemented here. The old U9 single-server-only override table is superseded by D-30/D-31.
 
 **Server selection on cold start.** Until the first Observatory cycle completes, `random`/`roundRobin` consider unchecked outbound available; `leastPing`/`leastLoad` without suitable results do not work like `random`. This limitation is shown as `DEGRADED/COLD_START` only in diagnostics and is not a service error.
 
@@ -377,14 +389,14 @@ Eight entities that must not be mixed:
 **Invariants:**
 
 1. The last effective protective policy is not removed because Xray did not start.
-2. VPN-intended traffic is not switched to DIRECT silently: with `direct_on_failure=false` the failure is preserved (dead listener or `blackhole`), with `true` transition to DIRECT is possible only as a consequence of the `fallbackTag` configuration, not as an action of the daemon during rollback.
+2. VPN-intended traffic is never switched to DIRECT on Policy Manager/transaction failure. Engine start failure follows D-22/D-26 separately: with `direct_on_failure=false` fail-closed policy is preserved; with `true` the approved explicit DIRECT fallback may be applied. A failed policy restoration enters `DEGRADED/POLICY_EMERGENCY` (D-23), which is distinct from `ENGINE_DOWN`.
 3. Last-good is not obliged to be restored: if it uses the same occupied `api.listen`, a repeated attempt gives the same error. Rollback success is counted only as a confirmed launch, not as writing the file.
 4. The last-good file on disk is not proof of a working engine: `config_state=Applied` does not make the service `ACTIVE`.
 5. Absence of the child Xray process is determined through Xray Manager/launcher and the child-process observation provided by the contract, not through procd (which manages only `vpnmand`) and not by API error text. The procd state of `vpnmand` and the state of child Xray are different entities (Q-2, D-16).
 6. While the process is absent, the failure is not published as `api_error`: `observability` is not an API call error when the engine is absent.
 7. Repeated attempts are limited by the approved `respawn 3600 5 5` configuration, which applies **only to `vpnmand` itself** under procd: `threshold = 3600` s, `timeout = 5` s, `retry = 5`. It is not a mechanism for restarting child Xray on initial start failure (§8.2) and is not applied to unexpected termination of an already running Xray (D-16, §8.3). On a series of fast failures (less than 3600 s of operation) up to five repeated launches with a 5 s delay are allowed; the sixth fast failure stops automatic respawn (event `instance.fail`), the service remains stopped, state is `DEGRADED/ENGINE_DOWN`, policy is preserved, DIRECT is not enabled, the reason and the fact of exhausting the limit are visible, further recovery is only by explicit action. Continuous operation of at least 3600 s resets the counter. `retry = 0` (unlimited retries) is not used. This is a limited cycle, not an infinite series of apply/rollback. Delivery of the failure reason to the application by standard means of the target build is a technical check [Т]; automatic receipt of the original `commander.Start` error is not asserted.
 
-**`api.listen` limitations (U9-H3).** Only an explicit IPv4 loopback listener `127.0.0.1:<port>` is allowed: this is an internal gRPC channel for local access to the Xray API, not an application API. The generator must reject an empty value, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, LAN/WAN address, unix socket (`/path`, `@name`), invalid port and a service list different from exactly one `ObservatoryService` (No. 21 §4.2 item 1, item 9; REQ-168). No additional inbound, HTTP API, dokodemo-door or separate routing for `api` is created.
+**`api.listen` limitations (U9-H3).** Only an explicit IPv4 loopback listener `127.0.0.1:<port>` is allowed: this is an internal gRPC channel for local access to the Xray API, not an application API. The generator must reject an empty value, `localhost`, IPv6 (`[::1]`), `0.0.0.0`, LAN/WAN address, unix socket (`/path`, `@name`), invalid port and a service list different from exactly one `ObservatoryService` unless the owner approves P6-01's bounded `RoutingService` extension for the selection controller (No. 21 §4.2 item 1, item 9; REQ-168). No additional inbound, HTTP API, dokodemo-door or separate routing for `api` is created.
 
 **gRPC deadline (owner decision No. 1, 27.11.2026).** Each `GetOutboundStatus` call is executed with a deadline of **2 s** for the whole RPC, with no automatic retries of one call. Expiry of the deadline gives `deadline_exceeded`, does not mean stopping the Xray process and is not mixed with `engine_down`: process state is determined separately from successful gRPC API (No. 12 §4.1, REQ-168, scenarios 141–142).
 
@@ -413,19 +425,21 @@ ACTIVE (vpnmand + xray) → unexpected xray exit → ACTIVE(vpnmand) + DEGRADED/
 5. API/ubus remains available for diagnostics.
 6. The reason and exit code are available within the contractually provided scope.
 7. A new Xray is not started automatically (no retry, timer, watcher, recovery-triggered Start).
-8. The protective routing policy is preserved (fail-closed).
-9. VPN-intended traffic is not automatically switched to DIRECT.
+8. The approved DIRECT/blocking policy for engine failure is applied by Policy Manager (D-22): `direct_on_failure=false` preserves fail-closed interception/terminal drop; `true` applies explicit observable DIRECT fallback for VPN-intended traffic. A failed fallback application leaves the previous fail-closed policy and reports failure.
+9. Policy Manager failure is a separate failure and never uses `direct_on_failure` (D-23).
 10. `intent` does not change to `disabled`.
 11. A new Xray is started only after an explicit administrative action.
 12. A second Xray is not created (singleton/lock).
+13. `vpnmand` remains available for diagnostics; UI differentiates this engine failure from user-requested stop.
 
-**What does NOT happen (D-16):**
+**What does NOT happen (D-16/D-22/D-26):**
 
 - `vpnmand` does not terminate.
 - procd does not restart `vpnmand` as a way to recover Xray.
-- No automatic retry/restart is performed.
-- `PROXY_FALLBACK_DIRECT` is not activated automatically.
+- No automatic retry/restart/watchdog is performed.
 - `intent=enabled` is not reset.
+- With `direct_on_failure=false`, VPN-intended traffic is not switched to DIRECT; with `true`, DIRECT is the approved configured fallback, not an unconfigured bypass.
+- A failed policy rollback never sets `EMERGENCY_DIRECT`; it enters `DEGRADED/POLICY_EMERGENCY` with critical error.
 
 **Difference from other scenarios:**
 
@@ -459,15 +473,22 @@ Status-refresh intervals remain **[Т]**: 2–5 s with an open operation window,
 | `DISABLED_BY_USER` | enable by user | `STARTING` | `intent=enabled` |
 | `STARTING` | signs normal | `ACTIVE` | S2–S6 |
 | `STARTING` | timeout | `DEGRADED` | `ENGINE_DOWN` / `POLICY_NOT_APPLIED` |
-| `ACTIVE` | no available outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | computed from Observatory data (OQ-14 B); Xray's actual selection is not observed |
-| `ACTIVE` | no available outbound, `direct_on_failure=false` | `FALLBACK_BLOCK` | same |
-| `FALLBACK_DIRECT` | available outbound appeared | `ACTIVE` | next `probeInterval` pause; computed, not observed directly |
+| early boot | before `vpnmand` policy initialization | (not protected) | accepted leak risk D-25; no early-boot protection claim, no extra init/watchdog |
+| `STARTING` | policy apply fails, no previous working policy | `DEGRADED/POLICY_NOT_APPLIED` | VPN inactive, not active/protected; never success |
+| `ACTIVE` | policy apply fails, previous working policy exists | previous applied state preserved | no silent DIRECT; failed apply never success; failed restoration → `POLICY_EMERGENCY` |
+| `ACTIVE` | unexpected Xray exit, `direct_on_failure=true` | `DEGRADED/ENGINE_DOWN` + DIRECT fallback policy | D-22/D-26; `vpnmand` survives; no restart; explicit recovery |
+| `ACTIVE` | unexpected Xray exit, `direct_on_failure=false` | `DEGRADED/ENGINE_DOWN` + fail-closed policy | D-22/D-26; VPN-intended traffic blocked; no DIRECT |
+| `ACTIVE` | user stops VPN, `direct_on_failure=true` | `STOPPING` → `DISABLED_BY_USER` | DIRECT for VPN-intended; Always DIRECT unaffected; reason USER_STOP |
+| `ACTIVE` | user stops VPN, `direct_on_failure=false` | `STOPPING` → `DISABLED_BY_USER` | blocking stop policy retained; Always DIRECT works; not a crash |
+| `ACTIVE` | no available outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | computed from Observatory data (OQ-14 B) + D-29/D-30/D-31 selection; actual selection not observed |
+| `ACTIVE` | no available outbound, `direct_on_failure=false` | `FALLBACK_BLOCK` | same; VPN-intended traffic blocked |
+| `FALLBACK_DIRECT` | available outbound appeared | `ACTIVE` | next `probeInterval` pause; manual preference returns after 3 successes; automatic remains on working replacement (D-30/D-31) |
 | `FALLBACK_BLOCK` | available outbound appeared | `ACTIVE` | same |
 | `ACTIVE` | strategy change / manual override / new configuration | `APPLYING` | transaction |
 | `APPLYING` | trial ok | `ACTIVE` | — |
 | `APPLYING` | trial fail | `ROLLING_BACK` | — |
 | `ROLLING_BACK` | last-good applied | `ACTIVE` | — |
-| `ROLLING_BACK` | last-good not applied | `DEGRADED` | `ENGINE_DOWN`; interception policy preserved; reason of failed rollback recorded; DIRECT not automatically enabled, last-good not declared restored (§8.2, REQ-169) |
+| `ROLLING_BACK` | last-good not applied | `DEGRADED` | `POLICY_EMERGENCY` when policy restoration fails (critical error, no silent DIRECT, explicit recovery); `ENGINE_DOWN` when only engine start fails; last-good not declared restored (§8.2, REQ-169, D-23) |
 | `ACTIVE` | WAN lost | `WAN_DOWN` | servers are not guilty |
 | `WAN_DOWN` | WAN restored | `ACTIVE` | recheck signs |
 | `ACTIVE` | maintenance | `MAINTENANCE` | policy not cancelled |
@@ -504,6 +525,9 @@ Transitions and retry/timeout parameters are to be specified during Phase 7 usin
 4. Exact cycle periodicity — [Т]: 300 s is described as a pause after a set of probes; the upper estimate of the interval of one record's update is `probeInterval + 2 × max_probe_time` (concurrent) and `N × (probeInterval + max_probe_time)` (sequential), §7.2.
 5. UI update parameters are measured.
 6. Observability of `FALLBACK_*` and server availability — OQ-14, variant B: source gRPC `ObservatoryService` on loopback; the API does not report the selected outbound or triggering of `fallbackTag` (§3.1).
-7. Completeness of interception and the route of the router's own connections — [Т], No. 23 §4.2.
+7. Completeness of interception, target gates and the route of the router's own connections — [Т], `analysis/21`; No. 23 §9 new scenarios.
+8. Server-selection controller mechanism (D-29/D-30/D-31): native Xray v26.11.9 cannot provide the approved thresholds/return behavior; smallest alternative requires `RoutingService` approval (P6-01). This is an open implementation blocker, not an unresolved model question.
+9. Target-only states for `br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY table/mark/hook validation and exact affected-flow termination (`TV-01`–`TV-05`); safe refusal is defined, target values NOT TESTED.
+10. Early-boot period before `vpnmand` policy initialization is an accepted leak risk (D-25); no protection is claimed and no extra init/watchdog is introduced.
 
-**There are no open architectural questions:** OQ-14 and OQ-15 are closed on 27.11.2026 (variants B and A, No. 21 §4.3–§4.4). Technical checks [Т] remain (gRPC on the target build, loopback access, response fields) and previous limitations; disputed U8 points are closed by removal of functions or moved to technical checks.
+**There are no remaining open model questions beyond P6-01:** OQ-14 and OQ-15 are closed. D-22…D-33 resolve the Phase 6 failure/selection/priority/interface questions; P6-01 requires an owner decision on the smallest controller/API boundary. Technical checks [Т] remain and are not PASS until executed on AX3000T.

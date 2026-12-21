@@ -1061,6 +1061,16 @@ Q-3 on path is closed: Xray configuration is `/etc/vpnmanager/xray/config.json`.
 
 ---
 
+## 15.2 Phase 6 runtime ownership closure (2026-12-21; D-22…D-33)
+
+- **Policy Manager** owns `inet vpnmanager` (separate from `inet fw4`), fwmark, `ip rule`, policy routing table/local route and TPROXY lifecycle; it does not modify fw4, UCI firewall, global sysctls or Flow Offload. Keepalive/cleanup covers orphaned table, rule, route and mark use on shutdown/reboot; `fw4 reload`/restart and firewall stop/flush are target gates (`TV-03`).
+- **Xray Manager / ProcessManager** own Xray config/process/singleton. Observatory remains the only probe source. D-29/D-30/D-31 thresholds/manual return/no-return are not native in Xray v26.11.9; smallest alternative is a controller inside Xray Manager using `RoutingService` with owner approval P6-01. No parallel health daemon or own probe.
+- **Transaction Manager** owns staged apply/rollback/last-good; Policy Manager owns applied policy state. Policy apply failure preserves/restores last applied policy; no previous policy → VPN inactive; failed restoration → `DEGRADED/POLICY_EMERGENCY`; `direct_on_failure` never applies to Policy Manager failure. Engine failure follows D-16/D-22/D-26 separately.
+- **DNS Manager (Phase 7)** consumes Policy Manager effective `DIRECT`/`PROXY` class through internal interface and uses Policy Manager for any interception request; it owns no nftables/fwmark/ip-rule/route in Phase 6. No DNS implementation in Phase 6.
+- **Runtime gates** `TV-01`–`TV-05` (`br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY target validation, exact affected-flow termination) remain NOT TESTED; unsafe/unknown incompatible conditions refuse TPROXY activation. `kmod-nft-tproxy` and `conntrack` 1.4.8-r1 are capability preflight items, not auto-installed in this task.
+
+---
+
 ## 16. Three-level delivery model `[У]`
 
 Approved (29.11.2026): the path to a working U9 goes through three levels, each with its own purpose and limitations. The levels are not interchangeable, and moving to the next does not mean the previous is “almost verified”.

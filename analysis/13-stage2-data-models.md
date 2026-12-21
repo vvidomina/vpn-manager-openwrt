@@ -132,7 +132,7 @@ The manual selection is **preserved** while the selected server remains in the n
 }
 ```
 
-`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is meaningful only under `manual` and references a `srv_id` of the current set. `direct_on_failure` is a global setting, `true` by default. `udp.allowlist` is the only UDP parameter. Observatory intervals and failure thresholds are absent from application settings: they belong to Xray (`probeInterval`, `enableConcurrency`). The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed.
+`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is a meaningful persistent preference under `manual` and references a `srv_id` of the current set; temporary failover never overwrites it (D-30). `direct_on_failure` is a global setting, `true` by default, governing the D-22 situations only and never Policy Manager failure. `udp.allowlist` is the only UDP parameter. Observatory probe interval 300 s and concurrency are Xray settings; D-29 thresholds (2 consecutive failures unavailable, 3 successful five-minute cycles recovered) are fixed Phase 6 constants, not user settings. Derived failure/success counters are runtime-only and not persisted; no parallel `server_health` entity exists. Selection preferences (`selection_mode`, `manual_server_id`, and the currently working automatic replacement if required for no-return) are runtime/settings state only as needed; no continuous health history is stored. The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed.
 
 ### 4.2 `servers.json` (fragment)
 
@@ -281,7 +281,7 @@ Rule: `failed`/`stale` do not delete servers and do not change the active server
 
 ### 5.2 Server health — **not stored (superseded U9)**
 
-The application does not store server availability state: there is no `server_health`, no `suspect`/`degraded`/`unavailable`, no failure counters, no `last_working_server` and no administrative exclusion as a separate health model.
+The application does not store server availability as a persistent health entity: no `server_health`, no `suspect`/`degraded`/`unavailable` document, no persisted failure history, no `last_working_server` and no separate health model. Phase 6 (D-29/D-30/D-31) keeps only runtime derived counters/selection state in Xray Manager, computed from Xray Observatory raw observations (300 s, 5 s timeout, concurrency), with fixed thresholds 2 failures unavailable and 3 successful five-minute cycles recovered. Raw Observatory remains the observation source; derived availability is published separately. A restart resets transient counters and may require threshold re-observation; the manual preference persists separately and is never overwritten by temporary failover. No own probe/daemon is introduced.
 
 The availability source is the standard Xray Observatory through the local gRPC `ObservatoryService.GetOutboundStatus` (OQ-14, variant B, 2026-11-27). The application displays what Xray reports and does not derive its own thresholds.
 
@@ -295,7 +295,7 @@ Observation data is **transient**: it lives in memory with a TTL (per outbound, 
 
 ### 5.4 Transaction
 
-`PREPARE → VALIDATE → PREFLIGHT → STAGE → START → APPLY → TRIAL → COMMIT`, with a `ROLLBACK` branch. Unfinished at startup → recovery (document №10 §7.3).
+`PREPARE → VALIDATE → PREFLIGHT → STAGE → START → APPLY → TRIAL → COMMIT`, with a `ROLLBACK` branch. Unfinished at startup → recovery (document №10 §7.3). Phase 6 closure: the journal/last-good records the desired and last successfully applied policy generation, applied snapshot hash, listener-ready fact, and rollback/emergency outcome. Policy apply failure preserves/restores the last applied generation; no previous working policy → VPN inactive and never reported active; failed restoration → `DEGRADED/POLICY_EMERGENCY` with critical error, no silent interception removal or DIRECT transition; `direct_on_failure` is not used for transaction/Policy Manager failure (D-23). `WAN_DOWN` is a separate state and never triggers DIRECT fallback. Desired policy, applied policy, engine state, raw/derived server health and fallback are distinct fields. No policy or transaction fields are persisted for a failed apply as if successful.
 
 ### 5.5 Device (Phase 5)
 
