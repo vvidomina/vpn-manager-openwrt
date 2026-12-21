@@ -193,7 +193,7 @@ The registry is the single source of truth. A ubus object is a flat dotted name;
 | `vpnmanager.servers` | `list`, `get`, `get_strategy`, `set_strategy`, `set_override` | yes |
 | `vpnmanager.subscriptions` | `list`, `add`, `update`, `remove`, `reorder`, `report`, `get_autoupdate`, `set_autoupdate` | yes |
 | `vpnmanager.profiles` | `list`, `get`, `save`, `remove`, `assign` | yes |
-| `vpnmanager.devices` | `list`, `set_mode`, `merge`, `forget` | yes |
+| `vpnmanager.devices` | `list`, `rename`, `set_mode`, `enable_temp_direct`, `cancel_temp_direct`, `delete` | yes |
 | `vpnmanager.policy` | `status`, `set_udp` | yes (allowlist) |
 | `vpnmanager.maintenance` | `status`, `enter`, `exit` | yes |
 | `vpnmanager.audit` | `list`, `undo` | yes (undo) |
@@ -210,10 +210,10 @@ Mandatory properties:
 
 ### 5.2. ACL groups
 
-Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (VPN and data control), `admin` (backup/restore, `devices.forget`). Requirements:
+Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (VPN and data control), `admin` (backup/restore, `devices.delete`). Requirements:
 
 1. Reading status does not grant the right to change.
-2. `backup.create|restore` and `devices.forget` — `admin` only. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
+2. `backup.create|restore` and `devices.delete` — `admin` only; `devices.rename`, `devices.set_mode`, `devices.enable_temp_direct` and `devices.cancel_temp_direct` — `control` only; `devices.list` — read/control/admin. The old `devices.forget`/`devices.merge` methods and `default` mode are superseded and absent. The log rotation threshold is not configurable: `set_rotation` is absent from the API and LuCI (O-2).
 3. `vpnmanager.operation.status` — in all groups; `cancel` — `control` only.
 4. Each group declares an object once; there are no duplicate keys.
 5. `dns`, `blocklists`, `ipv6` are absent from ACL.
@@ -232,6 +232,8 @@ Three rpcd groups, as in No. 12 §6: `read` (view and diagnostics), `control` (V
 
 Violations: `operation` is declared as a method of `vpnmanager` (not in the registry); the `write` group grants the right to `operation` without `control` semantics; objects `vpnmanager.operation` and the rest from §5.1 are absent. Correction is R1 (No. 56 and No. 57 forbid changing ACL); until corrected the ACL does not conform to No. 12 §6.
 
+**Phase 5 specification note (2026-12-20, documentation only).** The repository ACL file still contains the old device methods `set_mode`/`merge`/`forget` and does not yet contain the six approved Phase 5 device methods. It was **not edited by the specification task**. During Phase 5 implementation the ACL file must be updated to match No. 12 §3.6/§6 (`rename`, `set_mode`, `enable_temp_direct`, `cancel_temp_direct` in `control`; `delete` in `admin`; `list` in all read blocks) and reconciled before verification. No direct UCI or shell rights are added.
+
 ### 5.4. Events `vpnmanager.event`
 
 Format is No. 12 §5: envelope `{seq, ts, type, data}`; `seq` is monotonic within the lifetime of the process, `ts` is Unix ms UTC. Types: `state`, `intent`, `config`, `servers`, `devices`, `operation`, `service.fallback_entered|left` (only `source="derived"`), `subscription.updated|update_failed`, `strategy.changed`, `override.set|preserved|reset`, `logrotate.completed|failed`.
@@ -243,6 +245,7 @@ Rules:
 3. Events contain no secrets (URL with token, UUID, keys) — only masks.
 4. There is no common event history, ring journal or analytics; `seq` is not persisted across restarts (§13 forbids an own event bus).
 5. `state`/`intent`/`config`/`operation` are transient signals, not a journal (No. 13 §8.2).
+6. Phase 5 `devices` events are transient policy-relevant signals only: `{action, mac, mode, temp_direct_state, expires_at?}` for persisted creation/deletion/mode/overlay/label changes; no IP/hostname/source data and no online/offline event stream. Device mutations are synchronous (no `op_id`); Device Manager owns at most one expiry timer inside `vpnmand`. Clock trust uses the existing OpenWrt NTP hotplug path (`/usr/sbin/ntpd-hotplug` → procd `hotplug.ntp` → `/etc/hotplug.d/ntp/*`): a future small handler writes only a runtime marker under `/tmp/vpnmanager/` (no flash) and wakes `vpnmand`; no new daemon, cron, watchdog or scheduler is added.
 
 ### 5.5. Event delivery to LuCI — limitation `[Т]`
 

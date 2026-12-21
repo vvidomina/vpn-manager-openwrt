@@ -199,37 +199,145 @@ Events (v2 reserve only; not published in v1): `ipv6.present`, `ipv6.absent`, `i
 
 ## 7. Device Manager
 
-**Responsibility and boundaries.** Device discovery (DHCP leases, neigh/ARP, Wi-Fi association, bridge FDB), stable identity by MAC, offline records, record merging, Always DIRECT assignment. It does not apply rules itself — it hands assignments to Policy Manager.
+**Status.** Phase 5 specification prepared on 2026-12-20 under owner decisions D-17…D-20 (`analysis/14` §1.8). Phase 5 is **not implemented and not accepted**. The existing stub and old API names are implementation history and do not define current behaviour. This section is normative for the future implementation.
 
-**Inputs.** `/tmp/dhcp.leases`, `ip neigh`, `iwinfo`/ubus `hostapd`, `bridge fdb`; manual assignments.
-**Outputs.** Device list (MAC, IP, hostname, online, last_seen, source), "device → mode" map, `devices.changed` event.
+### 7.1 Responsibility and boundaries
 
-**Public methods.**
+Device Manager owns:
+- device identity by normalized MAC address;
+- persistent device records in `/etc/vpnmanager/devices.json` (logical owner; Storage is the sole physical writer);
+- persistent user label, permanent mode and active Temporary DIRECT overlay;
+- read-only discovery aggregation and the presence/uncertainty view exposed to the API;
+- the device list, offline retention and explicit offline deletion behaviour;
+- desired device state passed to Policy Manager.
+
+Device Manager does **not** own or change nftables, firewall configuration, fwmark, `ip rule`, routing tables, DNS, Xray configuration, server selection, profile definitions, subscriptions, system network configuration or UCI. It never invokes firewall, routing or DNS commands and never writes system files. Policy Manager remains the sole owner of project networking resources.
+
+There are exactly two permanent modes: `follow` (Follow routing) and `always_direct` (Always DIRECT). There is no device-level profile assignment. Device groups, group IDs, membership, group routing, group UI/API and bulk operations do not exist in v1 or Phase 5. Neither automatic nor manual MAC merging exists: a different MAC is a new device record. Rename changes only the label. Temporary DIRECT is an overlay, not a third mode.
+
+**Inputs.** Read-only discovery sources (§7.3), trusted wall-clock state (§7.6), persisted records, authenticated API calls and Storage reads.
+**Outputs.** Device list snapshot (§7.5), desired device state for Policy Manager (§7.7), persistent `devices.json` changes through Storage, settings audit records, and the transient `devices` event.
+
+### 7.2 Identity and validation
+
+- The canonical device ID is the MAC address written as six lowercase hexadecimal octet pairs separated by colons: `aa:bb:cc:dd:ee:ff`.
+- Accepted API input: six hex octets separated by `:` or `-`, case-insensitive. Input is trimmed of surrounding ASCII whitespace and normalized to the canonical form. Any other syntax is rejected with `VM_ERR_INVALID_ARGUMENT`; no partial normalization is attempted.
+- Rejected addresses: zero `00:00:00:00:00:00`, broadcast `ff:ff:ff:ff:ff:ff`, any multicast address (least significant bit of the first octet is 1) and any address with a non-unicast bit pattern.
+- Locally administered unicast addresses (bit `0x02` of the first octet set) are **accepted**. MAC randomisation is normal client behaviour. A new locally administered MAC creates a new record; it is never merged with another record.
+- Duplicate observations of one canonical MAC from multiple sources merge into one device record. Duplicate records with the same canonical MAC do not exist. A DHCP hostname or IP change for the same MAC updates dynamic display data only and never creates a new record.
+- MAC is the only identity. Label, hostname, IP, discovery source and discovery time are attributes, not identity.
+- Label validation: UTF-8 string; leading/trailing ASCII whitespace is trimmed; maximum 64 bytes; control characters U+0000–U+001F and U+007F are rejected with `VM_ERR_VALIDATION`. An empty string clears the label. The label is data only and is never interpreted as a path, command or markup.
+
+### 7.3 Discovery sources (OpenWrt 25.12.6)
+
+All source access is read-only and bounded. No source call uses a shell. Each source query has a 2 s timeout; sources are queried concurrently; each output/file is read with a fixed size cap (256 KiB for the lease file and command output). A failed source does not abort the other sources.
+
+| Source | Exact access on OpenWrt 25.12.6 | Status and evidence rules |
+|---|---|---|
+| `dhcp_leases` | Read-only regular-file read of `/tmp/dhcp.leases` written by dnsmasq; format: `<expiry> <mac> <ip> <hostname> <client-id>`. Refuse symlinks and non-regular files. Malformed lines are skipped. Missing, unreadable or invalid path/symlink → `unavailable`; readable file with no valid lease lines → `ok` empty. | Provides IP, hostname (ignore `*` and empty) and lease expiry; never proves current online presence. Lease entry is a hint only. Expiry `0` is treated as infinite; finite expiry is compared with trusted wall clock only when the clock is trusted. |
+| `neighbors` | Read-only `ip neigh show` through `/sbin/ip` from `iproute2` (`ip-full 6.18.0` in the target inventory), with no shell; equivalent direct read-only netlink `RTM_GETNEIGH` is allowed if it produces the same result. Restrict to LAN interfaces (§7.3.1). | Parses `lladdr <mac>` and state. `REACHABLE` = fresh positive. `DELAY`, `PROBE` = hint only. `STALE`, `PERMANENT`, `NOARP` = stale hint only. `FAILED`, `INCOMPLETE` = no positive and no online evidence. Entries without `lladdr` are ignored. Missing tool, non-zero exit, timeout or malformed output → `unavailable`; empty successful output → `ok` empty. |
+| `wifi` | Read-only ubus calls through the existing pure-Go ubus client mechanism: `hostapd.<iface>.get_clients` for each hostapd AP object, supplemented by `iwinfo.devices`/`iwinfo.assoclist` from `rpcd-mod-iwinfo` when present. No CLI `iwinfo`, no shell. Restrict to AP interfaces. | `hostapd.<iface>.get_clients`: clients keyed by MAC; fresh positive only when `assoc=true` and `authorized` is absent or `true`; `assoc=true` with `authorized=false` is a hint only. `iwinfo.assoclist` non-empty valid MAC is fresh positive unless hostapd reports that same MAC as not authorized. If an existing call fails and no other Wi-Fi call succeeds → `unavailable`; if object listing succeeds with no AP interface or no clients → `ok` empty. |
+| `bridge_fdb` | Optional read-only `/sbin/bridge fdb show` from package `ip-bridge`, if `/sbin/bridge` exists; no shell. If the tool is absent → `not_installed`; if present but execution fails/times out/malformed → `unavailable`. Restrict to the LAN bridge (§7.3.1). | Accept only valid unicast MAC entries marked `dynamic` and `master br-lan`, excluding `self`, `local`, `permanent`, `static`, `router` and multicast entries. A dynamic learned entry is a fresh positive observation within the bridge ageing interval. `not_installed` is a capability gap, not a failed source. |
+
+#### 7.3.1 LAN scope
+
+Only LAN client observations are device records. The LAN scope is the bridge `br-lan` and its bridge ports on the AX3000T default OpenWrt configuration: read `/sys/class/net/br-lan/brif` (read-only) for its port names; neighbour entries on those interfaces and the bridge, dynamic FDB entries with `master br-lan`, and AP wireless associations are in scope. Router WAN neighbours, router-owned interface MACs, multicast/broadcast entries and `self` bridge entries are excluded. If `br-lan` is absent, only successful Wi-Fi AP associations and leases that match an accepted MAC are used; bridge/neighbour LAN observations are then treated as unavailable (`lan_scope_unavailable`), which degrades discovery but does not produce offline classifications. The exact target bridge/interface names are a target verification item, not an assumption of the spec.
+
+### 7.4 Deterministic classification algorithm
+
+Definitions:
+- **source unavailable**: the source could not be queried or parsed (status `unavailable`); it is not an empty result and contributes no evidence, positive or negative.
+- **source successfully returned no matching device**: source status `ok` and the source returned valid data with no fresh observation for the MAC.
+- **fresh positive observation**: a current observation from a reliable source: Wi-Fi associated/authorized client, neighbour with state `REACHABLE`, or dynamic bridge-FDB entry. It establishes online status.
+- **stale observation / hint**: DHCP lease, non-`REACHABLE` neighbour state, unauthorized hostapd client, or any metadata hint. It can create/populate a record and its dynamic metadata, but it never proves current presence.
+- **online**: at least one fresh positive observation exists in the current refresh.
+- **offline**: no fresh positive observation exists, no source is `unavailable`, and all installed sources were queried successfully (`ok` or `not_installed`).
+- **unknown (insufficient information)**: no fresh positive observation exists and at least one source is `unavailable` (or LAN scope is unavailable). This is not offline.
+
+Algorithm (all steps deterministic, independent of map or filesystem order):
+1. Query all sources concurrently for one snapshot. Normalize MACs and discard invalid, multicast, zero, broadcast, out-of-scope and duplicate observations from the same source.
+2. Candidate set = persisted records ∪ valid MACs in observations from sources with status `ok` (including hints). A candidate MAC with a valid observation and no persisted record is registered as a new record with default `label=""`, `mode="follow"`, `temp_direct=null`, subject to the device limit. Registration is one Storage write per refresh containing all new records, not one write per device.
+3. For each candidate MAC:
+   - if any source has a fresh positive observation for the MAC → `presence = online`;
+   - else if any source is `unavailable` (including `lan_scope_unavailable`) → `presence = unknown`;
+   - else → `presence = offline`.
+4. Resolve IP deterministically: priority 1 — IP from a fresh positive `neighbors` `REACHABLE` entry; priority 2 — IP from a DHCP lease hint (when the clock is trusted, non-expired/expiry-0 leases precede expired leases; when the clock is untrusted all leases are handled in the same hint class); priority 3 — IP from a non-fresh neighbour entry. Within one priority choose the numerically lowest IPv4 address; ties are broken by the canonical IP string. Never select an IP from a non-LAN interface.
+5. Resolve hostname deterministically from the selected DHCP lease for the MAC; ignore `*` and empty values; maximum 253 bytes and no control characters. Hostname is dynamic and is not persisted.
+6. `display_name` = non-empty stored `label`, else current DHCP `hostname`, else canonical MAC.
+7. Evaluate `temp_direct` per §7.6 using trusted wall clock; do not persist a change to dynamic metadata.
+8. The API section is `online` when `presence=online`; `presence=offline` and `presence=unknown` are placed in the `offline` section with the distinction preserved in `presence`. `deletable` is true only for `presence=offline`.
+
+A source failure never transitions a device to offline: if any source is `unavailable`, a device without fresh positive evidence is `unknown`, and all persisted records stay present. A successful empty source result is not a failure and is not shown as a failure. A DHCP lease alone or a stale neighbour entry alone produces `offline` (when all sources are healthy) or `unknown` (when discovery is degraded), never `online`.
+
+### 7.5 List ordering and API view
+
+The API (`analysis/12` §3.6) returns one `items[]` array in deterministic order and a `discovery` summary. Online items come before offline-section items; within the online section sort by `display_name` case-insensitively ascending, then canonical MAC ascending; within the offline section confirmed `offline` items come before `unknown` items, then the same name/MAC order. The UI renders Online first and Offline second, with `unknown` items clearly labelled inside Offline. Each item contains: `mac`, `label`, `display_name`, `hostname` (or null), `ip` (or null), permanent `mode`, `temp_direct` state/expiry/remaining time (or null), `presence`, `section`, `deletable`. The `discovery` block contains overall state (`complete`, `limited` when only an optional source is `not_installed`, or `degraded` when any source is `unavailable`), `clock_trusted`, per-source statuses with a sanitized reason code (never raw stderr), and the limit flag. An unavailable source never makes the page unusable and never produces a silent verified-empty list.
+
+### 7.6 Temporary DIRECT lifecycle and clock trust
+
+Persistent representation: a device record has `temp_direct: null` or `temp_direct: {"expires_at": "<RFC 3339 UTC seconds Z>"}`; the stored model contains no `expires: null`, no process-uptime or monotonic value and no duration as a persistent truth. Remaining time is derived dynamically as `max(0, expires_at - trusted_now)` in whole seconds and is never persisted.
+
+- **Duration and enable.** `enable_temp_direct` accepts only `duration_hours` values `1`, `6`, `12` or `24` (JSON integer). The start time is the trusted UTC wall-clock instant at which the operation commits. `expires_at = start + duration_hours × 3600 s`, normalized to RFC 3339 UTC seconds. The permanent `mode` is unchanged. Enabling for a device whose permanent mode is `always_direct` is refused with `VM_ERR_CONFLICT`. Enabling while an overlay is active replaces the expiry with the new calculated value in one atomic write; an overlay that was suspended is first re-evaluated under the restored trust (cleared if expired, otherwise active and then replaced).
+- **Effective mode.** `direct` if `mode=always_direct`; else `direct` if the overlay is present, the clock is trusted and `now < expires_at`; else `follow`. A suspended overlay (clock untrusted) does not make traffic direct and does not change `mode`.
+- **Expiry.** When the clock is trusted and `now >= expires_at`, the overlay is cleared atomically, the permanent `mode` is unchanged, and a `devices` event is published. Expiry is evaluated on every list/Resolve/effective-mode request and by the single expiry timer; it never depends on the UI being open.
+- **Cancel.** `cancel_temp_direct` removes the overlay, leaves `mode` unchanged and publishes `devices`. Cancel with no overlay is an idempotent no-op.
+- **Permanent mode change.** `set_mode` that changes the mode clears any overlay in the same operation. Setting the same mode does not change the overlay. Forced clearing does not alter the new permanent mode.
+- **Clock trust.** The clock is untrusted after boot until OpenWrt's standard busybox `ntpd` hotplug integration reports a successful `step` or `stratum` event (stratum < 16) for the current boot. The package uses one small OpenWrt hotplug handler `/etc/hotplug.d/ntp/90-vpnmanager-clock`; it writes only a runtime marker under `/tmp/vpnmanager/` (boot ID plus event time, RAM, no flash write) and wakes the already running `vpnmand` (existing SIGHUP path, treated as a Device Manager re-evaluation wake, not a configuration reload). No new daemon, cron job, watchdog or scheduler is created. If the marker is absent, the boot ID differs, the wall clock is obviously invalid (before 2020-01-01 UTC) or the wall clock moves backwards relative to monotonic progress by more than 5 s, the clock is untrusted. A new `enable_temp_direct` while untrusted is rejected with `VM_ERR_CLOCK_UNTRUSTED` and no record is changed. An existing overlay while untrusted is shown as `temp_direct.state="suspended"` with its stored expiry and no remaining time; it is not applied (effective mode is the permanent mode), it is not extended, and it is not turned into a permanent mode. When trust is established, the expiry is re-evaluated: due overlays are cleared in one write; otherwise the overlay becomes active again and the timer is armed.
+- **Restart and reboot.** After a daemon restart, persisted `mode` and `temp_direct.expires_at` are read; the overlay remains active if the clock is trusted and not expired. After reboot the absolute expiry survives in Flash; the clock starts untrusted, so the overlay is suspended until NTP trust is established. A failed or missed timer never makes the overlay permanent: its effective mode is always recomputed from the stored absolute expiry and trusted clock, and on restart/next evaluation an expired overlay is cleared. The overlay cannot become permanent through restart, reboot, timer failure or clock loss.
+- **Timer ownership.** Existing Core has no general timer scheduler. Device Manager owns at most one wall-clock timer for the earliest active overlay (a single `time.AfterFunc`-style callback inside `vpnmand`); there is no ticker, no polling loop, no per-device goroutine and no standalone timer process. Timer callback re-checks clock trust and wall time, clears all due overlays in one atomic write and re-arms for the next expiry. Any clock-trust wake (hotplug SIGHUP) re-evaluates and re-arms. The timer is a wake-up only; the authoritative check is always the absolute expiry against the trusted clock.
+
+### 7.7 Desired state to Policy Manager
+
 ```go
+type DeviceMode string       // "follow" | "always_direct"
+type EffectiveMode string    // "follow" | "direct"
+type TempState string        // "none" | "active" | "suspended"
+
+type DesiredDevice struct {
+    MAC                string        // canonical ID
+    Mode               DeviceMode    // persistent mode
+    EffectiveMode      EffectiveMode // direct for always_direct or active Temporary DIRECT
+    TempDirectState    TempState
+}
+
 type Devices interface {
-    List(ctx, Filter) ([]Device, error)
-    SetMode(ctx, mac string, mode Mode) error // default|always_direct
-    Merge(ctx, macs []string) error
-    Resolve(ctx) ([]Assignment, error)
+    List(ctx context.Context) (DeviceList, error)
+    Rename(ctx context.Context, mac, label string) (DeviceView, error)
+    SetMode(ctx context.Context, mac string, mode DeviceMode) (DeviceView, error)
+    EnableTempDirect(ctx context.Context, mac string, hours int) (DeviceView, error)
+    CancelTempDirect(ctx context.Context, mac string) (DeviceView, error)
+    Delete(ctx context.Context, mac string) error // offline records only
+    Resolve(ctx context.Context) ([]DesiredDevice, error)
 }
 ```
-Events: `device.online`, `device.offline`, `device.added`, `device.merged`, `device.mode_changed`.
 
-**States and errors.** `online`, `offline`, `unknown`, `merged`. Errors: `VM_ERR_DEVICE_NOT_FOUND`, `VM_ERR_MAC_INVALID`, `VM_ERR_DEVICE_LIMIT`.
+`Resolve` returns every persisted device in deterministic MAC order with its effective mode, including suspended/expired evaluation as of the call. Policy Manager must call `Resolve` when compiling or reconciling project policy and after a `devices` event. It must not read `devices.json`, derive Temporary DIRECT expiry itself, treat an expired/suspended overlay as active, or retain a removed device's policy. If `Resolve` fails (Storage error, unreadable/migration-failed file), Policy Manager must treat desired device state as unavailable and must not reconcile as if the device set were empty. Device Manager never edits nftables/fwmark/ip rule/routes; Policy Manager reconciles its own device objects and removes stale enforcement for a MAC deleted from the desired set. The event is `devices` on `vpnmanager.event` with data `{action: created|deleted|mode_changed|temp_direct_enabled|temp_direct_cancelled|temp_direct_expired|label_changed, mac, mode, temp_direct_state, expires_at?}`; it contains no IP, hostname, source output or secrets and is transient, not history. No online/offline discovery events are emitted (they would create unnecessary event traffic and no policy depends on presence).
 
-**Interaction.** Policy Manager — per-device rules; Core — events; Storage — offline records; Diagnostics — MAC randomisation report.
+### 7.8 Persistence contract
 
-**Ownership.** The device model in `/etc/vpnmanager/devices.json`; the MAC source of truth is this module only.
+Storage is the sole writer. `/etc/vpnmanager/devices.json` uses the schema and migration rules in `analysis/13` §4.4/§9. Only persistent changes write the file: new record registration (batched once per refresh), rename, permanent mode change, overlay enable/cancel/expiry. Dynamic presence, IP, hostname, per-source observations, errors and remaining time are never written. A refresh that changes only dynamic values performs no Storage write. No `last_seen` or `first_seen` is stored: neither is required by an approved UI or policy function, and omitting them avoids periodic flash writes. Limits: 256 device records. When a new MAC would exceed the limit, it is not registered, existing records are untouched and the list reports an explicit `limit_reached` warning plus error code `VM_ERR_DEVICE_LIMIT` in `discovery`; no record is deleted automatically and the page remains usable. Offline records are retained indefinitely; there is no automatic cleanup, TTL, cleanup candidate or tombstone.
 
-**Security.** MAC is validated; names are never interpreted as code/commands; device data does not leave the router; record count is limited.
+### 7.9 Events, errors, audit and failure behaviour
 
-**Failure behavior.** A source disappears (for example `iwinfo`) — the remaining sources are used and the device is marked `unknown`, not deleted; offline records are kept with a TTL ([П]); on overflow — rejection with a clear error, without silent deletion.
+- **Events.** Only the transient `devices` event in §7.7; no online/offline event stream and no history/event journal. Policy-relevant changes publish one event after a successful commit.
+- **Errors.** Invalid syntax/arguments → `VM_ERR_INVALID_ARGUMENT`; invalid label → `VM_ERR_VALIDATION`; unknown MAC → `VM_ERR_NOT_FOUND`; delete of online or unknown device → `VM_ERR_CONFLICT`; enable Temporary DIRECT while clock untrusted → `VM_ERR_CLOCK_UNTRUSTED`; permanent mode `always_direct` with enable request → `VM_ERR_CONFLICT`; Storage failure → `VM_ERR_STORAGE`; device-limit rejection returns `VM_ERR_DEVICE_LIMIT` (explicit in `discovery.limit_reached`/`limit_error` for list, and as an RPC error for any operation that would add a record). The API error table in `analysis/12` §1 includes the device-specific codes.
+- **Audit.** Existing settings audit only; no separate history. Rename, permanent mode change, Temporary DIRECT enable and cancel, and offline deletion create audit entries with the verified SID actor (`source` from the existing model: `luci` when the API call came through the authenticated UI/API path, `api` otherwise). Temporary DIRECT expiry creates an `automatic` audit entry with no user actor (no SID exists); it never fabricates a user identity. Entries contain device MAC/ID and old/new setting values only — no IP, hostname, source stdout, secrets or dynamic discovery data. Undo is not introduced for device deletion or Temporary DIRECT changes beyond the existing audit model rules.
+- **Source unavailable.** Remaining sources are used; discovery is `degraded` with per-source sanitized reason; devices without fresh positive evidence become `unknown`, not offline and not deleted; the list remains available with a user-facing warning. No write storm occurs.
+- **Storage or migration failure.** Device Manager returns `VM_ERR_STORAGE` from list/mutations/Resolve, retains the original file and never presents an empty list as valid. Migration failure follows §13 §9 (backup, no destructive replacement). Policy Manager must not withdraw or invent policy when desired state is unavailable.
+- **No policy side effects.** Even on device source failure, Storage failure, timer failure or deletion, Device Manager does not edit firewall, nftables, fwmark, ip rule, routes or DNS. Policy Manager reconciles from desired state and its own transaction/recovery rules.
 
-**Acceptance criteria.**
-1. A device with Always DIRECT bypasses the profile DIRECT/PROXY rules, the UDP allowlist and the VPN balancer; traffic is not blocked and DNS remains the standard router DNS (U9). U9 has no blocking levels, Quick Block or user BLOCK; verification — scenarios №71–№76 (№23 §9). When the mode is enabled the UI states that the device traffic does not go through the tunnel and shows a short permanent note in the card.
-2. A reboot does not lose assignments.
-3. MAC randomisation does not cause unbounded record growth (limit/TTL — [П]).
-4. Merging records does not break assignments.
+### 7.10 Acceptance criteria
+
+1. Device identity is the canonical MAC; IP/hostname changes and rename never change the ID or create a duplicate record; locally administered unicast MACs are accepted and new MACs create new records; no merge or group/profile-assignment capability exists (scenarios 162–178).
+2. Only `follow` and `always_direct` are accepted; `always_direct` outranks profile DIRECT/PROXY rules, UDP allowlist and VPN balancer; traffic is not blocked and DNS stays standard OpenWrt; Device Manager modifies no network resource (scenarios 179–184).
+3. Discovery distinguishes source-unavailable, successful-empty, stale hint, fresh positive, online, offline and unknown; DHCP lease alone and stale neighbour alone never prove online; one source failure cannot mass-transition devices to offline; duplicate observations merge; conflicting IP/hostname resolves deterministically; source outages produce no unjustified desired-state change (scenarios 162–175).
+4. Temporary DIRECT accepts only 1/6/12/24 hours, stores absolute UTC expiry, leaves permanent mode unchanged, derives remaining time, supports early cancel and replace, clears on permanent mode change, survives daemon restart, suspends safely after reboot until clock trust, rejects enabling with untrusted clock, has no indefinite representation, and expires without the UI open through Device Manager's single timer or the next Resolve/list evaluation (scenarios 185–199).
+5. Offline records are retained indefinitely; online appears before offline; no automatic cleanup/tombstone; deletion only for confirmed-offline records, requires admin rights and removes the entire device-owned record; rediscovery creates default settings (scenarios 200–207).
+6. Refresh and repeated list requests do not rewrite persistent data when only dynamic values change; new-record registration is batched; limit overflow is explicit and never deletes existing records (scenarios 208–212).
+7. Read-only users cannot mutate; unauthorized deletion is rejected; invalid requests cause no partial persistent change; audit entries identify the SID actor and contain no dynamic discovery data or secrets (scenarios 213–219).
+8. Device Manager and Policy Manager ownership is unambiguous: only desired device state crosses the boundary; Policy Manager reconciles stale policy after deletion/expiry; Device Manager owns no nftables/firewall/fwmark/ip rule/routing/DNS changes (scenarios 179–184, 200–207).
+
+**Verification map.** Scenarios 162–219 are specified, **not executed**, in `analysis/23` §9. Source-verified platform behaviour is recorded in `analysis/175`; target execution on AX3000T remains pending implementation.
 
 ---
 
@@ -423,7 +531,7 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 **Inputs.** `vpnmanager.event` events, method responses, user actions.
 **Outputs.** ubus calls; display of status, warnings, reports.
 
-**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent).
+**Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1.
 
 **Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling of `vpnmanager.status` and `vpnmanager.operation.status` — critical status every 2–5 s, components ~5 s (values to be confirmed on hardware), without parallel duplicate requests, and with a full status request after connectivity is restored. The former resource-monitoring interval (5–10 s) and secondary-statistics interval (30–60 s) are **superseded**: v1 has no resource monitoring and no statistics block. Transient ubus events only refresh the current status and are not history.
 
@@ -443,6 +551,35 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 3. No UI action runs without the corresponding permission.
 4. Test №27 (no duplicated settings) passes.
 5. Secrets do not reach the browser after saving.
+
+### 13.1 Devices page (Phase 5 canonical LuCI behaviour)
+
+This subsection is the canonical LuCI behaviour for the Device Manager page. It uses the existing LuCI design system and compact mobile-VPN UX; it does not redesign other pages. LuCI calls only the `vpnmanager.devices` API and never reads `/tmp/dhcp.leases`, `ip neigh`, bridge FDB, hostapd, `/etc/vpnmanager/devices.json` or system files directly, and never reconstructs routing or discovery rules.
+
+**Page structure.**
+- Two sections in fixed order: **Online** first, **Offline** second. Offline contains confirmed `offline` cards first and `unknown` cards after them, with a clear “Status unknown” label and explanation; an `unknown` card is not shown as offline and has no delete control.
+- A clear empty state: when no records exist, state that no devices have been discovered yet; when discovery is degraded, do not present the list as a verified empty list.
+- A discovery warning area shows sanitized source failures as a useful user message (for example “Some device information is temporarily unavailable; shown status may be incomplete”), not raw command output. `limited` coverage (for example optional bridge FDB tool absent) is shown as a short coverage note. No technical DHCP/neighbour/FDB/hostapd internals are required to use the page.
+
+**Device card.** Show:
+- readable `display_name` (user label, else current DHCP hostname, else MAC) with the MAC visible;
+- current IP if available and hostname if available; do not show `null` or a fake value;
+- permanent mode indicator: `Follow routing` or `Always DIRECT`;
+- for Always DIRECT, a clear explanation that the device bypasses VPN routing (does not receive VPN routing behaviour), DNS remains standard OpenWrt DNS and traffic is not blocked;
+- if Temporary DIRECT is active: a distinct temporary indicator (not a permanent mode), the remaining time derived from the absolute expiry, and a **Cancel temporary DIRECT** action; if suspended because the router clock is not synchronized, show that it is paused and not applied, with the stored expiry and cancel action;
+- **Rename** action (label field, empty value allowed to clear the label);
+- permanent mode selection with exactly `Follow routing` and `Always DIRECT`; changing it clears any active Temporary DIRECT overlay as defined in §7.6;
+- Temporary DIRECT duration selection with exactly 1, 6, 12 and 24 hours; no indefinite option; when permanent mode is Always DIRECT, hide or disable the duration control with an explanation that the device is already Always DIRECT;
+- delete control only on a confirmed-offline card (admin ACL permission); no delete control on online or unknown cards. Deletion requires explicit confirmation and explains that all device settings will be lost and re-discovery will create a new default record;
+- a short, honest note accessible on the page that MAC randomisation can create several device records; no merge action exists.
+
+**No extra controls.** No device groups, profiles, bulk selection/actions, merge, traffic statistics, manufacturer data, DNS settings, blocking controls, discovery-source raw dump, or per-device policy editor. No unsolicited polling loop is added for this page: load on page open, manual refresh, and refresh after a mutation; existing LuCI status polling is not extended to the device source refresh.
+
+**Remaining time and timestamps.** Remaining time derives from `temp_direct.remaining_seconds` returned by the daemon (or locally from the absolute `expires_at` and trusted clock while active) and shows days/hours/minutes/seconds in compact form; when `clock_trusted=false` the remaining time is not fabricated and the suspended state is shown. Timestamps that are displayed use the existing router-timezone datetime helper with explicit UTC offset; Temporary DIRECT expiry is shown as an absolute time plus remaining time, never as a permanent mode label.
+
+**Errors and permissions.** A failed list returns a clear error state, not an empty device list. Read-only users see the page without mutation controls; control permission is required for rename, mode and Temporary DIRECT actions; admin permission is required for deletion. Buttons are disabled or hidden when the caller lacks the right, but the daemon remains the authoritative authorization boundary. Confirmation is required before deletion; cancellation is immediate. API error codes map to human-readable messages without raw storage paths or source stderr.
+
+**Acceptance criteria (UI).** 1. Online section is always rendered above Offline; deterministic order matches the API; `unknown` cards are visibly uncertain and not deletable. 2. Both permanent modes are selectable with the exact labels and Always DIRECT explanation. 3. Temporary DIRECT shows active/suspended state, remaining time or paused explanation, expiry and Cancel; durations are exactly 1/6/12/24 hours and no indefinite option exists. 4. Rename preserves MAC and mode; delete appears only on confirmed-offline cards and requires admin rights and confirmation. 5. Degraded/limited discovery produces a useful warning and never an empty success page. 6. No group, profile assignment, bulk, merge, statistics, DNS, blocking or source-detail controls exist. 7. No direct file/system access or shell command exists in LuCI; all actions use `vpnmanager.devices`.
 
 ---
 
@@ -464,7 +601,7 @@ The historical description is №19 (not a normative document). Places where the
 | ~~DNS Manager~~ | **superseded U9** — DNS is standard | — | — |
 | Xray Manager | config, process | crash / config error | T-04, T-06 |
 | ~~IPv6 Guard~~ | ~~`ipv6_guard`~~ — **outside v1** | not created | — |
-| Device Manager | device model | source loss | tests №11–13 |
+| Device Manager | device identity, persistent modes/overlay, discovery view, list/deletion; desired state to Policy | source loss, Storage failure, clock distrust | scenarios 162–219 (pending implementation) |
 | Subscription Manager | subscriptions, servers | failed update | T-13 |
 | Profile Manager | profiles, assignments | invalid profile | tests №2–10 |
 | ~~Failover Manager~~ | **superseded U9** — availability is at Xray | — | W-03, W-05 |

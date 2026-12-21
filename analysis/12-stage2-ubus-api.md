@@ -39,6 +39,8 @@ Error codes:
 | `VM_ERR_TIMEOUT` | phase deadline exceeded | 504 |
 | `VM_ERR_STORAGE` | read/write error | 500 |
 | `VM_ERR_NO_SPACE` | no space | 507 |
+| `VM_ERR_DEVICE_LIMIT` | device record limit (256) reached; new record refused, existing records preserved | 409 |
+| `VM_ERR_CLOCK_UNTRUSTED` | system clock is not trustworthy for a finite expiration (device Temporary DIRECT only; no state changed) | 409 |
 | `VM_ERR_ROLLED_BACK` | operation cancelled by rollback | 409 |
 | `VM_ERR_INTERNAL` | internal error | 500 |
 
@@ -192,12 +194,69 @@ Geodata distribution and update management are not part of this API or Phase 4.
 
 ### 3.6 `vpnmanager.devices`
 
-| Method | Request | Response |
-|---|---|---|
-| `list` | `{online_only?}` | `{items[]}` |
-| `set_mode` | `{mac, mode:"default"\|"always_direct"}` | `{ok}` |
-| `merge` | `{macs[]}` | `{id}` |
-| `forget` | `{mac, confirm:true}` | `{ok}` |
+Canonical device contract is `analysis/11` §7. All methods are synchronous (no `op_id`); each mutation validates before any change, writes through Storage atomically, updates Device Manager state and only then responds. A repeat with the same optional `client_token` and identical payload returns the cached response for 10 minutes (in RAM, per authenticated SID, method and token); the same token with a different payload returns `VM_ERR_CONFLICT`. Token state is lost on daemon restart. One Device Manager mutation runs at a time; a concurrent mutation returns `VM_ERR_BUSY` with `retry_after`. Unknown fields, missing required fields and wrong types are rejected with `VM_ERR_INVALID_ARGUMENT`; input is strictly validated by the daemon; LuCI validation is not a security boundary.
+
+| Method | Request | Response | Permission group |
+|---|---|---|---|
+| `list` | `{}` | `{discovery, items[]}` | read, control, admin |
+| `rename` | `{mac, label, client_token?}` | `{item}` | control |
+| `set_mode` | `{mac, mode:"follow"\|"always_direct", client_token?}` | `{item}` | control |
+| `enable_temp_direct` | `{mac, duration_hours:1\|6\|12\|24, client_token?}` | `{item}` | control |
+| `cancel_temp_direct` | `{mac, client_token?}` | `{item}` | control |
+| `delete` | `{mac, confirm:true, client_token?}` | `{ok:true}` | admin |
+
+**Removed methods (superseded by D-17/D-18/D-19, 2026-12-20):** `merge` (no MAC merging), `forget` (replaced by `delete`), `set_mode` with `default` mode (replaced by `follow`), and any group or device-profile assignment method. They are absent from the registry and ACL; the names are not reused with different semantics.
+
+**`list` response.**
+```json
+{
+  "discovery": {
+    "state": "complete",
+    "clock_trusted": true,
+    "max_devices": 256,
+    "limit_reached": false,
+    "limit_error": null,
+    "sources": [
+      {"name": "dhcp_leases", "status": "ok"},
+      {"name": "neighbors", "status": "ok"},
+      {"name": "wifi", "status": "ok"},
+      {"name": "bridge_fdb", "status": "not_installed", "reason": "optional_tool_absent"}
+    ]
+  },
+  "items": [
+    {
+      "mac": "aa:bb:cc:dd:ee:ff",
+      "label": "TV",
+      "display_name": "TV",
+      "hostname": "tv.lan",
+      "ip": "192.168.1.20",
+      "mode": "follow",
+      "temp_direct": {"state": "active", "expires_at": 1795347600000, "remaining_seconds": 3590},
+      "presence": "online",
+      "section": "online",
+      "deletable": false
+    }
+  ]
+}
+```
+
+`discovery.state`: `complete` when every installed source is `ok`; `limited` when only an optional source is `not_installed`; `degraded` when any source is `unavailable` (or LAN scope is unavailable). Source status values: `ok`, `unavailable`, `not_installed` (only `bridge_fdb`). `reason` is a sanitized code such as `read_failed`, `exec_failed`, `timeout`, `parse_error`, `lan_scope_unavailable`, `optional_tool_absent`; it never contains raw stderr, paths from untrusted input or secrets. `bridge_fdb` is optional; its `not_installed` status does not prevent normal offline classification. Any `unavailable` source makes devices without fresh positive evidence `presence="unknown"`, not `offline`.
+
+`items[]` ordering: Online section first, then Offline; within Online by `display_name` case-insensitively then MAC ascending; within Offline, `offline` items before `unknown` items, then the same name/MAC order. `section` is `online` for `presence=online`, otherwise `offline`; `presence` distinguishes `offline` from `unknown`. `display_name` = label, else current DHCP hostname, else MAC. `ip` is IPv4 or null; `hostname` is string or null. `expires_at` is Unix ms UTC in the API; `remaining_seconds` is null when `temp_direct.state="suspended"` (clock untrusted), otherwise `max(0, expires_at-now)` in whole seconds. `temp_direct.state` is `active` or `suspended` (never a persistent third mode). `deletable` is true only for `presence="offline"`. When `limit_reached=true`, a new MAC was not registered, `limit_error="VM_ERR_DEVICE_LIMIT"`, a user-visible warning is required and existing records are untouched; the page remains usable. Any operation that would add a record beyond the limit fails with `VM_ERR_DEVICE_LIMIT`.
+
+**`rename`.** `mac` normalized by the daemon; `label` trimmed, UTF-8, maximum 64 bytes, empty string clears the label; control characters rejected with `VM_ERR_VALIDATION`. Missing/wrong-typed fields or invalid MAC → `VM_ERR_INVALID_ARGUMENT`; unknown MAC → `VM_ERR_NOT_FOUND`. It preserves the MAC, permanent mode and Temporary DIRECT overlay. An unchanged label is an idempotent no-op with no audit entry; otherwise one atomic write and audit entry (`field="label"`). Response `item` reflects current discovery data.
+
+**`set_mode`.** `mode` must be exactly `follow` or `always_direct`; any other value (including `default`) → `VM_ERR_INVALID_ARGUMENT`. A change of mode clears any Temporary DIRECT overlay in the same atomic write; setting the same mode leaves the overlay unchanged and is a no-op. If changed, audit entries record the old/new permanent mode and, when cleared, the removed overlay. Response `item` has the new permanent mode and `temp_direct: null` after a change. A failure leaves the old mode and overlay untouched.
+
+**`enable_temp_direct`.** `duration_hours` is a JSON integer exactly 1, 6, 12 or 24; other types/values (including 0, negative, float, string, indefinite/null) → `VM_ERR_INVALID_ARGUMENT`. Refused with `VM_ERR_CONFLICT` when `mode="always_direct"` (the device is already permanently DIRECT). Refused with `VM_ERR_CLOCK_UNTRUSTED` when the wall clock is not trustworthy; no record is changed. Otherwise expiry = trusted commit time + duration hours as absolute UTC, persisted as RFC 3339 UTC seconds; a previous active overlay is replaced (a previously suspended overlay is first re-evaluated under restored trust: expired is cleared; unexpired becomes active and is replaced). Audit entry records the new expiry (`field="temp_direct"`); the permanent mode is unchanged. Response `item` shows `temp_direct.state="active"`, `expires_at` (Unix ms UTC) and derived `remaining_seconds`.
+
+**`cancel_temp_direct`.** Removes an active or suspended overlay; permanent mode is unchanged. No overlay → idempotent success with unchanged `item` and no audit entry. Unknown MAC → `VM_ERR_NOT_FOUND`. Removal is one atomic write and audit entry (`field="temp_direct"`, old expiry, new null).
+
+**`delete`.** Requires `confirm:true`; missing/false → `VM_ERR_INVALID_ARGUMENT`. Allowed only when `presence="offline"`; online or unknown → `VM_ERR_CONFLICT` with a message that only confirmed-offline devices can be deleted. Removes the complete record (MAC ID, label, permanent mode, any overlay and all device-owned persisted metadata) in one atomic write, publishes a `devices` event with `action="deleted"` and an audit entry. The deleted settings are not retained in any hidden assignment; a later observation of the same MAC creates a new default record (`label=""`, `mode="follow"`, `temp_direct=null`). Requires the admin ACL group. Response `{ok:true}` after commit.
+
+**Errors common to methods:** `VM_ERR_FORBIDDEN` (missing/invalid SID, failed `session.access`, insufficient ACL), `VM_ERR_INVALID_ARGUMENT` (schema/MAC/enum/duration/confirm), `VM_ERR_VALIDATION` (label content/length), `VM_ERR_NOT_FOUND` (unknown MAC), `VM_ERR_CONFLICT` (delete non-offline, already always_direct, token payload conflict), `VM_ERR_BUSY` (parallel mutation), `VM_ERR_CLOCK_UNTRUSTED`, `VM_ERR_STORAGE` (read/write/migration failure; no partial change). Errors use the standard `{code, message, details?, retry_after?}` object. Invalid requests never partly modify persistent data.
+
+**Persistence, events and audit.** See `analysis/11` §7.6–§7.9 and `analysis/13` §4.4/§9. Persistent writes occur only for actual persistent changes; dynamic refresh writes nothing. Successful policy-relevant changes publish one transient `devices` event on `vpnmanager.event` with data `{action, mac, mode, temp_direct_state, expires_at?}` and no IP/hostname/source data. Existing settings audit records actor from the verified SID (`luci`/`api` source as applicable); automatic expiry uses `source="automatic"` with no user actor. No secrets or dynamic discovery data enter audit.
 
 ### 3.7 `vpnmanager.dns` — **removed (superseded U9)**
 
@@ -400,6 +459,10 @@ When `observability.state != ok`, the `servers`/`fallback` fields are not popula
 }
 ```
 
+### 4.4 `vpnmanager.devices.list`
+
+The example in §3.6 is the contract. `discovery` always reflects the latest refresh and lists all four source names; `items[]` is ordered Online first then Offline as defined in §3.6. Dynamic fields (`hostname`, `ip`, `presence`, `section`, `deletable`, derived remaining time) are never persisted. `expires_at` is Unix ms UTC; the stored value in `devices.json` is an absolute RFC 3339 UTC timestamp.
+
 ---
 
 ## 5. Events
@@ -420,7 +483,7 @@ of the pre-U9 model and must not be restored as a current event reason.
 | `intent` | enable/disable | value, initiator |
 | `config` | saved/applied/pending/invalid | revision, state |
 | `servers` | server set, strategy or override change | strategy, mode, changed_ids |
-| `devices` | online/offline/assignment | mac, mode |
+| `devices` | persisted device creation/deletion/mode change/overlay enable/cancel/expiry/label change | action, mac, mode, temp_direct_state, expires_at? |
 | `operation` | long-operation progress | op_id, phase, progress |
 | `service.fallback_entered` / `service.fallback_left` | entering/leaving `FALLBACK_*` | `FALLBACK_DIRECT`/`FALLBACK_BLOCK`; published only as derived transitions (`source=derived`) with `observability.state=ok` (OQ-14 B) |
 | `subscription.updated` / `subscription.failed` | update result | accepted, rejected |
@@ -453,8 +516,8 @@ ACL groups: **read** — viewing and diagnostics; **control** — managing the V
 | `vpnmanager.profiles` | `list`, `get` | yes | yes | yes |
 | `vpnmanager.profiles` | `save`, `remove`, `assign` | — | yes | — |
 | `vpnmanager.devices` | `list` | yes | yes | yes |
-| `vpnmanager.devices` | `set_mode`, `merge` | — | yes | — |
-| `vpnmanager.devices` | `forget` | — | — | yes |
+| `vpnmanager.devices` | `rename`, `set_mode`, `enable_temp_direct`, `cancel_temp_direct` | — | yes | — |
+| `vpnmanager.devices` | `delete` | — | — | yes |
 | `vpnmanager.policy` | `status` | yes | yes | yes |
 | `vpnmanager.policy` | `set_udp` | — | yes | — |
 | `vpnmanager.maintenance` | `status` | yes | yes | yes |
@@ -524,7 +587,7 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.servers": ["set_strategy", "set_override"],
         "vpnmanager.subscriptions": ["add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"],
         "vpnmanager.profiles": ["save", "remove", "assign"],
-        "vpnmanager.devices": ["set_mode", "merge"],
+        "vpnmanager.devices": ["rename", "set_mode", "enable_temp_direct", "cancel_temp_direct"],
         "vpnmanager.policy": ["set_udp"],
         "vpnmanager.maintenance": ["enter", "exit"],
         "vpnmanager.audit": ["undo"],
@@ -555,7 +618,7 @@ The example below matches the §6 matrix: the read group contains all read metho
     "write": {
       "ubus": {
         "vpnmanager.backup": ["create", "restore"],
-        "vpnmanager.devices": ["forget"]
+        "vpnmanager.devices": ["delete"]
       }
     }
   }
@@ -564,7 +627,7 @@ The example below matches the §6 matrix: the read group contains all read metho
 
 Rules:
 1. Reading status does not grant the right to change. Read rights on `logs` include `list`/`tail`/`get_rotation`; `set_rotation` does not exist (O-2), so no group has rights to it. The read block of each group also grants only the native read-only `luci.getTimezones` method for router timezone display; it grants no UCI or file access.
-2. Backup/restore and `devices.forget` are a separate group (the archive holds secrets; the record is deleted).
+2. Backup/restore and `devices.delete` are a separate admin group (the archive holds secrets; the device record and all its settings are deleted). Device rename, mode and Temporary DIRECT methods require the control group. The actual ACL JSON is not modified by the Phase 5 specification task; it must be updated during Phase 5 implementation and reconciled with this registry.
 3. The daemon re-checks the right for every protected method against the `ubus` session; on missing permission, missing SID, rpcd error or timeout — `VM_ERR_FORBIDDEN`.
    The uhttpd/rpcd check applies to the HTTP path only and does not replace the daemon check: a local `ubus call` passes through neither uhttpd nor the rpcd ACL, and `ubusd` does not apply ACLs to uid 0. The daemon calls `session.access` with a 2 s deadline, without automatic retries and without caching the result. Contract and identity model — §9.1.
 4. The ACL has no UCI permissions, neither read nor write: only the daemon changes configuration, and the UI obtains network information through the application's own read-only ubus methods (`vpnmanager.diagnostics.*`) — see the architectural contract above.
@@ -599,6 +662,7 @@ Rules:
 | Subscription and server business handlers (`subscriptions.*`, `servers.list`, `servers.get`) | Implemented in Task 104 with host unit and API tests; end-to-end through real `ubusd` and rpcd, and every target check — [Т] |
 | Logs handlers (`vpnmanager.logs.list/tail/get_rotation`) and LuCI Logs view | Implemented in Task 146 with host Go/API/ubus/race tests and LuCI integration tests; **PASS on AX3000T** for target API and real Chrome browser checks (16.12.2026, final `daf0d21` Test Build); corrective timezone conversion for `get_rotation.last_run` verified on AX3000T on 17.12.2026 (`19da809` Test Build, `analysis/146` §9); full rpcd login ACL remains W-11/L-2 scope (`analysis/146` §7) |
 | Profile handlers (`profiles.list/get/save/remove/assign`) | Implemented in the Phase 4 `work` branch with host unit and API tests; restricted-profile and revision rules are checked in the daemon. Real `ubusd`/rpcd and every target check — [Т] (`analysis/105`) |
+| Device handlers (`devices.list/rename/set_mode/enable_temp_direct/cancel_temp_direct/delete`) | **Specification only (Phase 5, 2026-12-20)**: contract in §3.6/§6 and `analysis/11` §7; not implemented; repository ACL file still contains the old method names until Phase 5 implementation updates it; all target tests pending (scenarios 213–219). The Phase 5 registry replaces two old device methods with six, so the full registry becomes 13 objects / 53 methods after implementation; the 51-method statements above describe the pre-Phase-5 implementation state, not the new device methods |
 | `servers.get_strategy` / `set_strategy` / `set_override` and `vpnmanager.enable` / `disable` | Implemented in the Phase 4 `work` branch; `enable` builds, validates and publishes the configuration before starting the owned process. Target and real-provider checks — [Т] (`analysis/105`) |
 | W-11: rpcd identity and ACL | **PASSED** — 12/12 criteria in a single run, 50 PASS / 0 FAIL / 0 ABORT (№69 §17.4); limitations L-1…L-5 remain |
 

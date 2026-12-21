@@ -200,20 +200,66 @@ stateDiagram-v2
 
 ---
 
-## 6. Devices and temporary overlay
+## 6. Devices, discovery and temporary overlay (Phase 5, D-17…D-20)
+
+Phase 5 is specified, **not implemented or accepted**. The canonical discovery algorithm is `analysis/11` §7.4; the persistent schema is `analysis/13` §4.4.
+
+### 6.1 Permanent device states
 
 | Field | Value | Transition |
 |---|---|---|
-| `mode` | `follow` \| `always_direct` | changed only by the user |
-| `temp_direct` | overlay until `expires` | enabled by the user; removed by timer, manually or on `mode` change |
-| `expires = null` | unlimited overlay | removed only manually or on `mode` change; does not become a third mode |
+| `mode` | `follow` \| `always_direct` | changed only by an explicit user API call; exactly two values exist; `default` is invalid and `always_direct` is never created by overlay expiry |
+| `label` | user label or empty | rename; does not change MAC, mode or overlay |
+| `temp_direct` | `null` or finite `{expires_at}` (absolute UTC) | enabled/cancelled/expired/cleared as below; never a third permanent mode |
+| group / profile assignment | **does not exist** | superseded by D-17; no group or profile field, API, UI or routing effect |
+| merge / tombstone / TTL cleanup | **does not exist** | superseded by D-17/D-19; a new MAC is a new record; offline records remain until explicit deletion |
+
+### 6.2 Temporary DIRECT overlay states
+
+| State | Condition | Effective mode | Transitions |
+|---|---|---|---|
+| `none` | no `temp_direct` persisted | `follow`, or `direct` if `mode=always_direct` | → `active`: enable with trusted clock while `mode=follow` (1/6/12/24 hours) |
+| `active` | overlay exists, clock trusted, `now < expires_at` | `direct` | → `none`: trusted clock and `now >= expires_at` (expiry); early cancel; manual mode change; → `active` with new expiry: new enable with trusted clock; → `suspended`: clock becomes untrusted |
+| `suspended` | overlay exists but clock is not trustworthy | permanent `mode` only (`follow` or `direct` if `always_direct`); overlay is **not applied** | → `active`: clock becomes trusted and `now < expires_at`; → `none`: clock trusted and `now >= expires_at`, early cancel, manual mode change; a new enable while untrusted is refused (`VM_ERR_CLOCK_UNTRUSTED`) |
 
 Rules:
 
-1. `mode` does not change when `temp_direct` expires.
-2. The overlay does not affect strategy, `direct_on_failure` or service state.
-3. Groups are not routing entities and do not affect routing.
-4. There is no device DNS attribution: all devices use the router's standard DNS.
+1. `mode` never changes on overlay expiry, cancellation, suspension, restart, reboot or timer failure. Expiry returns effective behaviour to the permanent mode.
+2. Available durations are exactly 1, 6, 12 and 24 hours. There is no indefinite option and no persisted `expires: null`; duration is not stored as truth. The persistent expiry is the absolute UTC timestamp `expires_at`; `now` is always a trusted UTC wall-clock instant.
+3. Enable requires a trusted clock and `mode=follow`; otherwise the request is rejected before any change (`VM_ERR_CLOCK_UNTRUSTED` or `VM_ERR_CONFLICT`). A new enable while an overlay is active replaces its expiry; `mode` is unchanged.
+4. Expiry is detected without the UI: Device Manager owns at most one wall-clock timer for the earliest active overlay (existing Core has no general timer scheduler), re-evaluated on clock-trust wakes and on every list/Resolve call. A missed or failed timer cannot make the overlay permanent: an expired overlay is never returned as `direct` and is cleared on the next trusted evaluation.
+5. Clock trust starts false after boot and becomes true only after an OpenWrt standard NTP hotplug `step`/`stratum` event for the current boot (`analysis/11` §7.6). The existing hotplug mechanism writes only a runtime marker under `/tmp` and wakes `vpnmand`; no new daemon, cron, watchdog or scheduler exists. On untrusted clock an existing overlay is `suspended` (not applied, not extended), and enabling is refused. After reboot an overlay survives as `suspended` until trust is established, then is re-evaluated (cleared if expired, otherwise active).
+6. Daemon restart reads `mode` and `expires_at` from Flash; if the clock is trusted and `now < expires_at`, the overlay remains active; expired overlay is cleared; untrusted clock suspends it.
+7. Early cancel removes the overlay, leaves `mode` unchanged; cancel with no overlay is an idempotent no-op. A manual change of permanent mode clears the overlay in the same operation; setting the same mode leaves it unchanged.
+8. The overlay does not affect server strategy, `direct_on_failure`, VPN service state or other devices. Device Manager passes desired effective state to Policy Manager and modifies no firewall/nftables/fwmark/ip rule/routing/DNS resource; Policy Manager reconciles from that state even when the UI is closed.
+9. Deletion is allowed only for a confirmed-offline record and removes the complete device-owned state; online or unknown records cannot be deleted. There is no automatic cleanup or tombstone. A deleted MAC observed again starts in `follow` with empty label and no overlay.
+10. There is no device DNS attribution: all devices use the router's standard DNS.
+
+### 6.3 Discovery source states
+
+| Source state | Meaning | Effect on classification |
+|---|---|---|
+| `ok` (non-empty or empty) | source query/parse succeeded; an empty result is a valid empty result for that source | absence contributes only together with all other installed sources; it is not a source failure |
+| `unavailable` | query failed, timed out, unreadable, malformed or LAN scope unavailable | contributes no positive/negative evidence; any device without a fresh positive observation becomes `unknown`, never `offline`; discovery state is `degraded` |
+| `not_installed` | optional tool absent (`bridge_fdb` without `/sbin/bridge`) | coverage is `limited`; source is excluded from the available set and does not by itself block offline classification |
+
+**Observation states:** fresh positive (Wi-Fi authorized association, `ip neigh` `REACHABLE`, dynamic LAN bridge FDB entry); stale hint (DHCP lease, `DELAY`/`PROBE`/`STALE`/`PERMANENT`/`NOARP` neighbour, unauthorized hostapd client); no observation. A DHCP lease alone and a stale neighbour alone never prove online. A successful empty source is not confused with failure.
+
+### 6.4 Device presence state machine (dynamic, not persisted)
+
+```mermaid
+stateDiagram-v2
+    [*] --> unknown
+    unknown --> online: fresh positive observation
+    online --> online: fresh positive still present
+    online --> offline: all installed sources ok, no fresh positive
+    offline --> online: fresh positive observation
+    online --> unknown: source unavailable and no fresh positive
+    offline --> unknown: source unavailable
+    unknown --> offline: all installed sources ok, no fresh positive
+```
+
+A device record is not removed by any presence transition. Source failure therefore cannot delete a record or mass-mark records offline; a successful empty source is evaluated normally. Per-MAC evidence, metadata resolution and deterministic ordering are in `analysis/11` §7.4–§7.5. No background polling loop exists: status is refreshed on list/Resolve requests with concurrent source reads and a bounded timeout.
 
 ---
 
@@ -309,7 +355,7 @@ State `fallback_expected` does not mean that Xray actually applied `fallbackTag`
 3. **Xray start.** `xray run -test`, then launch through the single launcher inside Xray Manager (Xray is a child process of `vpnmand`, not a separate procd service; No. 52 §8.3). Start failure → `DEGRADED/ENGINE_DOWN`; policy is not removed; the attempt to roll back to last-good is described in §8.2 and is not declared successful merely because the file was restored.
 4. **First Observatory results.** Until the first cycle the service remains `ACTIVE` with the diagnostic mark `COLD_START`; there is no own traffic blocking before the check. Through the API this is visible as an empty selected-result set (`observability=no_data` or `cold_start=true`), which is not an API error. For `leastPing`/`leastLoad` there are no suitable results in this window, so `fallbackTag` applies: with `direct_on_failure=true` VPN-intended traffic goes DIRECT until the first cycle, with `false` it is `blackhole`; diagnostics derive fallback with `basis=cold_start`. For `random`/`roundRobin` an unchecked outbound is considered alive, so cold start does not claim DIRECT fallback. This is a known consequence of the configuration, not confirmed protected VPN operation (No. 18 §7.2, scenario 116).
 5. **Recovery after daemon failure.** procd restarts the daemon; rules and configuration are preserved; state is recomputed from signs.
-6. **After reboot** VPN is not enabled by itself if the user disabled it; `temp_direct` with expired `expires` is not restored.
+6. **After reboot** VPN is not enabled by itself if the user disabled it. Device `mode` is restored from Flash. A finite Temporary DIRECT overlay is restored as `suspended` until NTP clock trust is established, then becomes active only if `now < expires_at`, otherwise it is cleared; it never becomes a permanent mode. The clock starts untrusted after boot (`analysis/11` §7.6).
 7. **All servers unavailable** → `FALLBACK_DIRECT` or `FALLBACK_BLOCK` by `direct_on_failure` (§3). This is a model transition: the application does not recompute availability by itself — the expected state is computed from fresh Observatory data (OQ-14 B), and the fact of applying `fallbackTag` is not observed (§3.1).
 
 ### 8.1 Invariants of restart and recovery

@@ -35,7 +35,7 @@ completely**, not deferred. No "for the future" stubs for them exist.
 | `direct_on_failure` | global setting, enabled by default; when disabled — `blackhole`, no fail-open | REQ-132 |
 | DNS | standard router DNS for all devices, including Always DIRECT; no DNS subsystem | REQ-140–142 |
 | UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
-| Devices | MAC identity, offline, Always DIRECT, rename, groups (without routing rules), temporary DIRECT overlay, tombstone 90/30 | REQ-060–068 |
+| Devices | MAC identity, offline records retained indefinitely, exactly `follow` / `always_direct`, rename, finite Temporary DIRECT overlay (1/6/12/24 h, absolute UTC expiry, cancel), offline-only admin deletion; **no groups, merge, device profile assignment, bulk operations, automatic cleanup, tombstone or indefinite overlay** | REQ-060, 061, 063, 064, 067, 181–187 (062, 065, 066, 068 superseded) |
 | Logs | daemon log and two Xray files, `logLevel`, 20/50/100 lines, standard `logrotate` (`daily` + `minsize`, fixed 1 MB threshold per file, O-2), one compressed copy, `copytruncate` without restart; threshold is not configurable | REQ-137, REQ-160–REQ-163 |
 | Dashboard | only critical Xray service errors and outbound observability from gRPC `ObservatoryService` (`alive`/`delay`/freshness; `fallback` as a derived value) | REQ-164, REQ-168 |
 | Diagnostics | effective policy and reason, observability states (`no_data`/`stale`/`api_error`), `leastLoad` limitations, recent log lines, masked export | REQ-090, 091, REQ-168 |
@@ -89,7 +89,6 @@ page mentions it; the pinned source and the pinned binary are the authority.
 
 | Feature | What is done | What is **not** done | Why | Requirement |
 |---|---|---|---|---|
-| Bulk device management | Dry Run, move to group, assign profile, remove | no arbitrary "bulk edit everything" | risk of irreversible changes | REQ-066 |
 | Undo | only safe changes, with dependency checks | no retroactive "undo" of network operations | risk | REQ-097 |
 | UDP allowlist | port/range list, validation | no "smart" application detection | not required | REQ-151 |
 | Manual override | one server, immediate application | no group server pinning or priority lists | not required | REQ-133 |
@@ -139,7 +138,7 @@ cards remain in 23 as history only.
 | Package signing/provenance | specification §14 | signing infrastructure |
 | Geo databases as part of backup | specification §14 | size/licence |
 | FakeDNS | decision 44 | a separate decision + Xray compatibility |
-| Automatic MAC merging | forbidden (decision 52) | not planned |
+| MAC merging (automatic or manual) | excluded by D-17 (2026-12-20); historical decision 52/53 | not planned |
 
 Settings audit and Undo remain in v1 (REQ-096, REQ-097): this is an audit of
 configuration changes, not an event feed; it is not moved to `defer`.
@@ -190,6 +189,28 @@ configuration changes, not an event feed; it is not moved to `defer`.
     non-empty `api.listen`, IPv4 loopback only, no unix socket, exactly one
     service, presence of `observatory`) are part of generator checks and create
     no new features.
+16. **Device groups, group IDs, membership, group routing, group UI/API and
+    group bulk operations** (D-17): excluded from v1 and Phase 5.
+17. **MAC merging (automatic or manual), merge workflows/API and transfer of
+    labels, modes or overlays between MAC records** (D-17): excluded. A new MAC
+    is a new record; locally administered unicast MACs are accepted and may
+    create several records, explained in the UI.
+18. **Device-level profile assignment and device/group/profile bulk
+    operations** (D-17): excluded; a device has only `follow` or
+    `always_direct` and no `profile_id`.
+19. **Automatic offline-device cleanup, TTL deletion, 90-day cleanup
+    candidates and 30-day tombstones** (D-19): excluded; offline records remain
+    until explicit offline deletion.
+20. **Indefinite Temporary DIRECT** (D-18): excluded; only finite 1, 6, 12 and
+    24-hour overlays with absolute UTC expiry are allowed.
+21. **A second device manager, monitoring daemon, timer daemon, watchdog,
+    cron job or scheduler for Device Manager** (D-20): excluded; the existing
+    `vpnmand` lifecycle, platform NTP hotplug and one expiry timer inside the
+    existing component are used.
+22. **Device Manager changes to nftables, firewall, fwmark, `ip rule`,
+    routing, DNS, Xray config or system network configuration** (D-17…D-20):
+    excluded; Device Manager passes desired state only and Policy Manager
+    remains the sole networking owner.
 
 ---
 
@@ -217,7 +238,11 @@ configuration changes, not an event feed; it is not moved to `defer`.
    scheduled run follows the selected interval, manual download is always
    available; the schedule is not shown.
 7. A "TV" device → Always DIRECT: traffic does not enter the tunnel, DNS stays
-   shared, no blocking.
+   shared, no blocking. A device can also receive Temporary DIRECT for 1, 6, 12
+   or 24 hours; the card shows a temporary indicator, remaining time and Cancel,
+   the permanent mode does not change, and a permanent mode change clears the
+   overlay. Offline records remain listed until explicit deletion. MAC
+   randomisation can produce several records; no merge or group exists.
 8. A UDP port outside the allowlist → DIRECT (not blocked); a port in the
    allowlist → the tunnel, if the server supports UDP.
 9. Opened logs → two Xray files, 20/50/100 lines; no manual clearing; volume is
