@@ -88,8 +88,8 @@ Service traffic of the router is not part of this sequence: it is not intercepte
 4. Temporary DIRECT is **removed completely from v1 and Phase 5** (D-21, 2026-12-21): no overlay, expiry, clock trust, timer, hotplug handler, API, UI or audit exists or is reserved.
 5. Device Manager stores only the permanent mode and passes desired device state (`MAC`, `follow`/`always_direct`) to Policy Manager. It does not write nftables, firewall, fwmark, `ip rule`, routes or DNS; Policy Manager enforces the L1 result in its approved implementation phase.
 6. Always DIRECT does not affect server availability, the selected strategy or `direct_on_failure`.
-7. DNS of an Always DIRECT device is the same standard DNS of the router as for other devices (§6). There is no separate DNS attribution.
-8. The UI shows for Always DIRECT that the device bypasses VPN routing, DNS remains standard OpenWrt DNS and traffic is not blocked. MAC randomisation can create several device records; no merge exists.
+7. DNS behavior for Always DIRECT devices is phase-dependent. Before Phase 7 is implemented and accepted, Always DIRECT devices use the existing standard OpenWrt DNS behavior. After Phase 7 acceptance, they use the approved DIRECT/local DNS path defined by the DNS Manager policy.
+8. The UI warns that Always DIRECT bypasses VPN routing and the applicable VPN profile routing rules, UDP policy and Quick Block restrictions. Before Phase 7 acceptance, DNS continues to use standard OpenWrt behavior. After Phase 7 acceptance, DNS follows the approved DIRECT/local DNS policy. The warning must not imply that standard OpenWrt DNS remains the permanent DNS architecture. MAC randomisation can create several device records; no merge exists.
 
 ---
 
@@ -137,6 +137,16 @@ Consequence: domain blocking, “ad blocking” and “phishing protection” at
 
 The transition to DNS Manager must not silently change the approved traffic-routing priorities or introduce an unapproved VPN-to-DIRECT DNS fallback.
 
+### 6.1 Interim DNS behavior — before Phase 7 acceptance
+
+This section documents the current pre-Phase 7 behavior only. It does not define the final v1 DNS Manager architecture and must not be used as the implementation contract for Phase 7.
+
+Until DNS Manager is implemented and accepted, standard OpenWrt DNS remains in use. The behavior described below is valid only for this interim state.
+
+After Phase 7 acceptance, DNS query interception, DNS path selection, upstream transport, Bootstrap resolution, DNS failure handling and recovery are governed by the approved DNS Manager requirements and contracts in Sections 6.2 and the corresponding Phase 7 documentation.
+
+In particular, the current statements about dnsmasq WAN forwarding, client UDP/53 DIRECT handling and DNS availability under `FALLBACK_BLOCK` must not be treated as guarantees of the post-Phase 7 architecture.
+
 ### 6.1 DNS route and `FALLBACK_BLOCK` boundaries
 
 | Request | Who processes it | Passes through Xray | Behavior under `FALLBACK_BLOCK` |
@@ -167,6 +177,8 @@ The transition to DNS Manager must not silently change the approved traffic-rout
 - **Bootstrap DNS** resolves the hostnames required to establish the VPN and reach DNS upstreams without depending on the tunnel it helps establish.
 - **DNS cache isolation:** results obtained under one routing/DNS policy must not leak into another policy.
 - **DNS Manager** uses the Policy Manager interface for any firewall rule it needs; it does not become a competing nftables/routing owner.
+
+The interim DNS guarantees in Section 6.1 do not automatically carry over to Phase 7. In particular, DNS availability during `FALLBACK_BLOCK`, DNS behavior when all VPN servers are unavailable, and the behavior of DNS upstreams during WAN failure must follow the separately approved DNS failure policy. DNS Manager must not silently bypass a selected PROXY DNS policy by using DIRECT/WAN DNS. The exact fallback and recovery behavior remains subject to DQ-04 and must be approved before Phase 7 implementation.
 
 ## 7. Server selection: standard Xray
 
