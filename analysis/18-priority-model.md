@@ -132,6 +132,7 @@ The previous three UDP modes (`controlled`, `block_all`, `all_vpn`) and Quick Bl
 7. Bootstrap must resolve the hostnames required to establish the VPN and reach DNS upstreams without depending on the tunnel it is helping to establish; DNS dependency cycles are prevented.
 8. DNS cache behavior must not allow results obtained under one routing/DNS policy to leak into another policy.
 9. Ordinary caching of standard DNS remains OpenWrt's responsibility until Phase 7. A TTL of 300 seconds and any other own TTL are not approved for the traffic model.
+10. Xray internal routing DNS lookups for `IPIfNonMatch`/`IpOnDemand` are router-originated and do not carry the originating LAN client's identity or effective routing class. Their router-global DNS policy is unresolved under D-53/P6-04; this priority model does not select it and does not imply per-client DNS context for those lookups.
 
 Consequence: domain blocking, “ad blocking” and “phishing protection” at the DNS level are absent as approved v1 features except through separately approved scope.
 

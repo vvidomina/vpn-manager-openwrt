@@ -801,7 +801,7 @@ DNS Manager is approved for v1 as Phase 7 (owner decision `analysis/14` §1.11).
 
 Runtime interaction rules:
 
-- DNS query interception and routing-path selection are defined by the Phase 6 routing/DNS integration contract before Phase 6 implementation is finalized.
+- DNS query interception and routing-path selection are defined by the Phase 6 routing/DNS integration contract before Phase 6 implementation is finalized; the complete contract remains open pending D-53/P6-04, and Xray internal routing lookups must not be assumed to inherit per-client DNS policy.
 - Local/DIRECT and Always DIRECT traffic uses the applicable DIRECT/local DNS path.
 - VPN-routed traffic uses DNS selected according to its routing policy.
 - Bootstrap resolves VPN server and DNS upstream hostnames without depending on the tunnel it helps establish.
