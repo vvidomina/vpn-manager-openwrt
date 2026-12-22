@@ -82,7 +82,7 @@ Additional source checks supporting the above: `infra/conf/api.go` accepts `obse
 ### Accepted risks / unverified items
 
 - RoutingService full local-process exposure with literal `127.0.0.1` and no method allowlist/auth (D-34): documented, accepted; VPN Manager uses only two methods.
-- Native geodata updater limitations (no checksum/signature/content validation, non-atomic pair/mixed partial reload, no fsync/status API/catch-up, no total download deadline/free-space preflight, missing initial files fatal) (D-43/D-44/D-49): documented accepted limitations; no custom workaround.
+- Native geodata updater limitations (no checksum/signature/content validation, non-atomic pair/mixed partial reload, no fsync/status API/catch-up, no total download deadline/free-space preflight, missing initial files fatal) (D-43/D-44/D-49): documented known limitations; owner risk acceptance is pending AX3000T target verification (M-02); no custom workaround.
 - AX3000T resource behavior under native updater and all Phase 6 runtime behavior: NOT TESTED.
 - RoscomVPN source selected (D-42), Mihomo/Clash and sing-box permanently excluded (D-40/D-41), unrelated decisions unchanged.
 
