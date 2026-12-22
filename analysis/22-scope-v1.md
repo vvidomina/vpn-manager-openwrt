@@ -13,11 +13,15 @@ limitation; **meas** — only after measurements/a test window; **defer** — de
 (v2 candidate); **out** — fundamentally outside v1.
 
 **Change from U8:** project-owned Blocklists (AdBlock, Malware/Phishing, lists,
-whitelist, DNS filtering, statistics, Quick Block), P4/User BLOCK, P0 as a
+whitelist, DNS filtering, statistics, Quick Block), P4/User BLOCK as a separate
+user-blocking subsystem, P0 as a
 subsystem, System Protected List, project-owned
 failover/server_health/last_working_server and manual log clearing are **excluded
 completely**, not deferred. DNS Manager is no longer excluded: it is approved for
-v1 as Phase 7 (owner decision `analysis/14` §1.11). No "for the future" stubs for
+v1 as Phase 7 (owner decision `analysis/14` §1.11). **Task 187 (D-39):** Phase 6
+routing rules have an approved per-rule BLOCK action mapped only to Xray
+`blackhole`; this is not Quick Block, a blocklist or P4 User BLOCK, and does not
+reintroduce blocking/statistics/whitelist subsystems. No "for the future" stubs for
 excluded features exist.
 
 ---
@@ -32,21 +36,23 @@ excluded features exist.
 | States | D-14 (six attributes), `DISABLED_BY_USER` (user stop; DIRECT or blocking per `direct_on_failure`), `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT` (explicit only), `MAINTENANCE`, `DEGRADED/ENGINE_DOWN`, `DEGRADED/POLICY_NOT_APPLIED`, `DEGRADED/POLICY_EMERGENCY`; early boot before Manager policy is an accepted leak risk | REQ-037–039, REQ-196–REQ-214 |
 | Staged apply | phases, `xray -test`, trial, commit/rollback, recovery after reboot | REQ-013, 104 |
 | Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; URI and Xray JSON import for VLESS, VMess, Trojan and Hysteria2; typed conversion of accepted Xray outbounds; non-mutating preview and confirmation | REQ-020, 021, 023, 026–028, 130–135, 171–178 |
-| Server selection | standard Xray Observatory/balancer strategies: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; derived D-29 thresholds (2 failed checks unavailable; 3 successful five-minute checks recovered); manual persistent preference with temporary backup and automatic return (D-30); automatic initial strategy, replacement and no auto-return (D-31). Native Xray v26.11.9 limitation; P6-01 controller/`RoutingService` owner decision is a Phase 6 implementation blocker. No parallel health manager or own probe | REQ-130, REQ-131, REQ-133, REQ-205, REQ-206 |
+| Server selection | standard Xray Observatory/balancer strategies: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; derived D-29 thresholds (2 failed checks unavailable; 3 successful five-minute checks recovered); manual persistent preference with temporary backup, mandatory override cleanup/native fallback and return only after 3 successes (D-30/D-35); automatic initial strategy, replacement, override cleanup and no auto-return (D-31/D-36); approved built-in `RoutingService` with only `GetBalancerInfo`/`OverrideBalancerTarget` callable by VPN Manager (D-34; P6-01 closed by D-38). No parallel health manager or own probe | REQ-130, REQ-131, REQ-133, REQ-205, REQ-206, REQ-215–REQ-219, REQ-229 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
 | `direct_on_failure` | global setting `Разрешить DIRECT при сбое VPN`, enabled by default; governs all-servers-unavailable, unexpected Xray exit, manual stop and boot restoration: enabled permits DIRECT for VPN-intended traffic, disabled blocks it; never authorizes DIRECT for Policy Manager/transaction failure; Always DIRECT unaffected; no fail-open | REQ-132, REQ-196–REQ-201, REQ-212 |
 | DNS | Before Phase 7 acceptance: standard router DNS for all devices. After Phase 7 acceptance: DNS Manager applies the approved DNS policy (Local/DIRECT and Always DIRECT use the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy). DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
 | UDP | DIRECT by default; only allowlisted ports/ranges enter the tunnel; Always DIRECT outranks the allowlist; no firewall blocking of UDP | REQ-150–153 |
 | Devices | MAC identity, offline records retained indefinitely, exactly `follow` / `always_direct`, rename, offline-only admin deletion; **no Temporary DIRECT in any form, groups, merge, device profile assignment, bulk operations, automatic cleanup or tombstone** | REQ-060, 061, 063, 064, 181–187 (062, 065, 066, 067, 068 superseded) |
 | Logs | daemon log and two Xray files, `logLevel`, 20/50/100 lines, standard `logrotate` (`daily` + `minsize`, fixed 1 MB threshold per file, O-2), one compressed copy, `copytruncate` without restart; threshold is not configurable | REQ-137, REQ-160–REQ-163 |
-| Dashboard | only critical Xray service errors and outbound observability from gRPC `ObservatoryService` (`alive`/`delay`/freshness; `fallback` as a derived value) | REQ-164, REQ-168 |
+| Dashboard | only critical Xray service errors and outbound observability from gRPC `ObservatoryService` (`alive`/`delay`/freshness; `fallback` as a derived value); selection preference/runtime override/fallback and honest geodata file/error status are separate blocks | REQ-164, REQ-168, REQ-212, REQ-226, REQ-227 |
 | Diagnostics | effective policy and reason, observability states (`no_data`/`stale`/`api_error`), `leastLoad` limitations, recent log lines, masked export | REQ-090, 091, REQ-168 |
 | Audit and Undo | settings audit with source and masking; Undo for safe changes | REQ-096, 097 |
 | Reliability | Maintenance Mode, intent recovery, standard procd | REQ-101, 105 |
 | Backup | automatic before critical changes, manual, copy limit, unencrypted with a warning, integrity check | REQ-106, 107 |
 | Self-update | preflight, backup, post-install verification, rollback | REQ-108, 109 |
 | UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
-| Routing | model 18: P0 `WAN_DOWN`, L1–L4, Always DIRECT, UDP, profiles, balancer/fallback; TPROXY interception `inet vpnmanager`; Flow Offload/br_netfilter/fw4 compatibility gates with refusal; immediate affected-flow termination; Phase 6→7 effective class contract; Dry Run | REQ-022, REQ-154, REQ-196–REQ-214 |
+| Routing | model 18: P0 `WAN_DOWN`, L1–L4, Always DIRECT, UDP, normalized ordered profiles (AND across condition types, OR within values, first match, DIRECT/PROXY/BLOCK per rule, explicit default/catch-all; D-39), balancer/fallback; TPROXY interception `inet vpnmanager`; Flow Offload/br_netfilter/fw4 compatibility gates with refusal; immediate affected-flow termination; Phase 6→7 effective class contract; Dry Run | REQ-022, REQ-154, REQ-196–REQ-214, REQ-220–REQ-222 |
+| Routing profile input | HAPP is an approved input/reference format only, translated with preserved order and explicit import reporting; no HAPP runtime engine; no FakeDNS/DNS settings in Phase 6 (D-40); Mihomo/Clash and sing-box permanently excluded (D-41) | REQ-223, REQ-224 |
+| GeoIP/GeoSite | RoscomVPN selected source (`roscomvpn-geoip`, `roscomvpn-geosite`, `roscomvpn-routing`), native `.dat` assets; Xray native geodata updater owns download/replace/reload on configurable schedule (`@every 24h` initial) through `direct` outbound; VPN Manager configures and reports honest observable status only; no parallel updater/cron/conversion (D-42–D-44) | REQ-225–REQ-229 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without
 roles, without external integrations, without project-owned health/log managers
@@ -94,7 +100,7 @@ page mentions it; the pinned source and the pinned binary are the authority.
 |---|---|---|---|---|
 | Undo | only safe changes, with dependency checks | no retroactive "undo" of network operations | risk | REQ-097 |
 | UDP allowlist | port/range list, validation | no "smart" application detection | not required | REQ-151 |
-| Manual server preference | persistent preferred server, temporary backup and automatic return after D-29 threshold | no group server pinning or ordered priority list | D-30; native limitation P6-01 | REQ-133, REQ-205, REQ-206 |
+| Manual server preference | persistent preferred server, temporary backup, mandatory override cleanup/native fallback, return only after exactly 3 successes; reused Xray Observatory + approved RoutingService boundary (P6-01 closed) | no group server pinning or ordered priority list; no separate health manager/probe | D-30/D-35; D-34/D-38 | REQ-133, REQ-205, REQ-206, REQ-217 |
 | Subscription auto-update | toggle + 6 / 12 / 24 hours | no schedule UI and no project-owned scheduler | standard `crond` | REQ-134 |
 
 ---
@@ -118,6 +124,7 @@ page mentions it; the pinned source and the pinned binary are the authority.
 | Existing connections during fallback and recovery | whether they migrate | W-03 | migration is not promised |
 | Server UDP support | actual | W-06 | the allowlist does not guarantee tunnelling |
 | `logrotate` in the target build | package exists in the official feed; verify installation as a dependency, `daily` + `minsize`, `crond`, `copytruncate`, flash space | W-15 (new) | not considered confirmed |
+| Native geodata updater resources on AX3000T | overlay `/usr/share/xray` + temp/backup storage, peak RAM/CPU during download/swap/reload, low-memory/storage, live traffic impact, hard-kill recovery; file sizes (~493 KiB total) are not RAM | scenario 286; D-43/D-44 | target values NOT TESTED; no RAM estimate from file size; safe refusal/no parallel updater |
 
 Rule: no parameter in this table is presented as confirmed; in documents 10–20
 they are marked [T].
@@ -154,8 +161,10 @@ configuration changes, not an event feed; it is not moved to `defer`.
    Malware/Phishing, list download/update/deduplication/validation, whitelist,
    `temp_blocklist_off`, per-device and per-group sets, list statistics and
    history, Quick Block.
-2. **P4 / User BLOCK** and any user blocking; no separate audit of the existence
-   or management of User BLOCK.
+2. **P4 / User BLOCK and any user-blocking subsystem/Quick Block** (distinct from
+the approved per-rule L3 BLOCK action in D-39, which maps only to Xray
+`blackhole` and has no blocklist/whitelist/statistics subsystem); no separate audit
+of the existence or management of User BLOCK.
 3. **P0 as a subsystem:** project-owned marking of service traffic, `SO_MARK`,
    static sets of "service" addresses, a dedicated `output` chain as an
    application feature. Only the requirement "router's own traffic does not go
@@ -167,9 +176,12 @@ configuration changes, not an event feed; it is not moved to `defer`.
    DNS Manager itself is approved for v1 as Phase 7 and is not in this excluded
    list; its scope restrictions are recorded in `analysis/14` §1.11 and
    `ROADMAP.md` Phase 7.
-6. **Project-owned failover:** `server_priority`, ordered priority list,
-   `server_health`, `last_working_server`, 2/3 failure thresholds, "3 × 5 minute"
-   failback, per-device `proxy_fallback`.
+6. **Project-owned failover daemon/probe/priority subsystem:** `server_priority`,
+   ordered priority list, `server_health`, `last_working_server`, per-device
+   `proxy_fallback`, custom probe/health manager. D-29/D-30/D-31/D-35/D-36 are
+   implemented by the existing Xray Manager controller consuming Xray Observatory
+   and approved RoutingService methods; the old statement that no 2/3 thresholds
+   or 3 × 5-minute failback exist is superseded for Phase 6 by D-29/D-35.
 7. **Manual log clearing** with retention of N lines, a separate delete-logs
    button, Xray restart for clearing/rotation.
 8. **IPv6 policy**, IPv6 filters, IPv6 tests; OpenWrt IPv6 settings are not
@@ -186,14 +198,17 @@ configuration changes, not an event feed; it is not moved to `defer`.
     are never imported or generated from input; outbound chaining, listeners,
     custom socket options and unknown connection-affecting fields are rejected.
 15. **`metrics`, `/debug/vars` and a project-owned HTTP interface** for reading
-    Xray state are not used (OQ-14, variant B). Only the local gRPC
-    `ObservatoryService` on `127.0.0.1` with a single service in `api.services`
-    is allowed; LAN/WAN access is forbidden; no project-owned probe, health
-    mechanism or daemon network port is created. Other Xray API services require
-    a separate owner decision. Static checks of the `api` block (`api.tag`,
-    non-empty `api.listen`, IPv4 loopback only, no unix socket, exactly one
-    service, presence of `observatory`) are part of generator checks and create
-    no new features.
+    Xray state are not used (OQ-14, variant B). D-34 allows exactly the local gRPC
+    `ObservatoryService` and built-in `RoutingService` on literal IPv4 loopback
+    `127.0.0.1:<port>`; VPN Manager calls only `GetBalancerInfo` and
+    `OverrideBalancerTarget`, while `AddRule`/`RemoveRule` remain unused/unapproved.
+    Registering RoutingService exposes all its methods to local processes reaching
+    loopback; loopback is not process authorization and this is documented as an
+    accepted exposure, not claimed disabled. LAN/WAN/LuCI access is forbidden; no
+    project-owned probe, health mechanism or daemon network port is created. Other
+    Xray API services require a separate owner decision. Static generator checks
+    reject forbidden listeners/services (empty, `localhost`, IPv6, `0.0.0.0`, LAN/WAN,
+    unix socket, invalid port, wrong service set) and create no new features.
 16. **Device groups, group IDs, membership, group routing, group UI/API and
     group bulk operations** (D-17): excluded from v1 and Phase 5.
 17. **MAC merging (automatic or manual), merge workflows/API and transfer of
@@ -218,6 +233,10 @@ configuration changes, not an event feed; it is not moved to `defer`.
     routing, DNS, Xray config or system network configuration** (D-17…D-21):
     excluded; Device Manager passes desired state only and Policy Manager
     remains the sole networking owner.
+23. **Mihomo/Clash and sing-box compatibility** (D-41): permanently excluded — no imports, no Mihomo rule providers, no `.srs` support, no conversion adapters, no runtime dependencies and no future compatibility commitments.
+24. **HAPP as runtime engine or HAPP DNS/FakeDNS in Phase 6** (D-40): HAPP is an approved input/reference format only; `RemoteDNS*`, `DomesticDNS*`, `DnsHosts`, `FakeDNS` and `UseChunkFiles` are not implemented in Phase 6 (DNS is Phase 7; FakeDNS/chunk support requires separate approval).
+25. **VPN Manager parallel geodata downloader/updater/cron/conversion pipeline** (D-42–D-44): excluded; native Xray updater owns download/replace/reload, VPN Manager configures URLs/schedule and exposes honest observable status. `.mrs`/`.srs` and non-RoscomVPN conversion are not used.
+26. **Nested arbitrary AND/OR, NOT expressions, scripts, custom expression engine, keyword/regexp rules or LAN-client process/application matching in routing profiles** (D-39): excluded; per-rule BLOCK is the only added action.
 
 ---
 
@@ -237,10 +256,14 @@ configuration changes, not an event feed; it is not moved to `defer`.
    (`alive`/`delay` from gRPC) and the **derived fallback expectation**. The UI
    shows a warning marked "derived" and does not claim to know the actually
    selected Xray outbound (OQ-14, variant B).
-5. Pinned one server manually → the active manual selection is visible; if the
-   pinned server fails, `fallbackTag` applies (override is implemented by
-   narrowing `selector`, 18 §7.4.1); returning to automatic mode restores the
-   strategy.
+5. Selected a preferred server manually → it is a persistent preference; if it
+   becomes unavailable, an available backup is used while the preference stays
+   unchanged; if the backup also becomes unavailable or no eligible server remains,
+   the runtime override is cleared before native `fallbackTag` applies (`true`
+   DIRECT/`false` block); return to the preferred server happens only after three
+   consecutive successful five-minute Observatory checks; returning to automatic
+   mode clears the override and restores the selected strategy (D-30/D-31/
+   D-35/D-36; old selector-narrowing note 18 §7.4.1 is historical).
 6. Enabled subscription auto-update → selected 6 / 12 / 24 hours; the first
    scheduled run follows the selected interval, manual download is always
    available; the schedule is not shown.

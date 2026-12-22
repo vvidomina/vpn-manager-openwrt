@@ -132,7 +132,7 @@ The manual selection is **preserved** while the selected server remains in the n
 }
 ```
 
-`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is a meaningful persistent preference under `manual` and references a `srv_id` of the current set; temporary failover never overwrites it (D-30). `direct_on_failure` is a global setting, `true` by default, governing the D-22 situations only and never Policy Manager failure. `udp.allowlist` is the only UDP parameter. Observatory probe interval 300 s and concurrency are Xray settings; D-29 thresholds (2 consecutive failures unavailable, 3 successful five-minute cycles recovered) are fixed Phase 6 constants, not user settings. Derived failure/success counters are runtime-only and not persisted; no parallel `server_health` entity exists. Selection preferences (`selection_mode`, `manual_server_id`, and the currently working automatic replacement if required for no-return) are runtime/settings state only as needed; no continuous health history is stored. The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed.
+`strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is a meaningful persistent preference under `manual` and references a `srv_id` of the current set; temporary failover never overwrites it (D-30). `direct_on_failure` is a global setting, `true` by default, governing the D-22 situations only and never Policy Manager failure. `udp.allowlist` is the only UDP parameter. Observatory probe interval 300 s and concurrency are Xray settings; D-29 thresholds (2 consecutive failures unavailable, 3 successful five-minute cycles recovered) are fixed Phase 6 constants, not user settings. Derived failure/success counters are runtime-only and not persisted; no parallel `server_health` entity exists. Selection preferences (`selection_mode`, `manual_server_id`) are persisted settings; the current runtime override target, active replacement and D-29 consecutive-failure/success counters are runtime-only and never persisted. The persistent manual preference is never overwritten by a temporary backup, and no dangling preference/override survives server or subscription deletion (D-35/D-36/D-37). No continuous health history is stored. The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed. Geodata URL/schedule configuration is generated from the normative native-updater configuration (D-43), not a new user setting; observed geodata status is read-only and not persisted.
 
 ### 4.2 `servers.json` (fragment)
 
@@ -204,11 +204,11 @@ The fields are additive and old records load with their zero values, so **no sch
 
 **Corrective note (Task 107).** The `state` field of `profiles.json` is a saved state, not proof of what Xray runs. Built-in profiles are created as `saved`. The API derives `applied` or `pending_reconnect` only for the profile of the running configuration, using the in-memory applied snapshot; `applied` is never persisted, so a daemon restart cannot claim that a saved profile is active. The snapshot also contains a digest of the exact compiler input (settings, compiled ruleset and server specifications), so a profile edit or a server-to-profile assignment change is reported as pending even when the selection strategy did not change. See `analysis/107`.
 
-A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP mode is not set in a profile — UDP is determined by the L2 level (allowlist) of the model in №18.
+**Historical note (superseded for Phase 6 by D-39):** Phase 4 has no blocking level; only `direct` and `proxy` are allowed, and UDP is not set in a profile (L2 allowlist in `analysis/18`). Phase 6 adds the approved per-rule BLOCK action mapped only to Xray's `blackhole` outbound; Quick Block/UDP modes/Blocklists remain excluded. Always DIRECT and L2 UDP default stay above profile rules.
 
 **Corrective note (Task 140).** The profile RPC parser requires every documented field (`name`, `domain_strategy`, `global_proxy`, `route_order`, `lists.direct`, `lists.proxy`; each rule requires `type` and `value`; `port` is required only for a port rule) and validates the result through `Profile.Validate`; missing/wrongly typed fields or invalid enums/lists return `VM_ERR_VALIDATION` and never partly write `profiles.json`. `id` remains optional on create and only a wrong-typed `id` is rejected. Built-in profiles (`prf_default`, `prf_restricted`) cannot be removed by `Remove` (`VM_ERR_FORBIDDEN`); Default remains editable, `prf_restricted` remains read-only.
 
-**GeoIP/GeoSite support and missing assets (Task 144).** `geoip` and `geosite` remain supported rule types in the model, validation, compiler and API. The package does not bundle `geoip.dat` or `geosite.dat`, and no downloader, updater, timer or GeoData Manager is added. A profile that needs a missing asset can be saved, but activation is refused before validation, start or publication with `VM_ERR_NOT_FOUND` and a message that names the asset and its expected path (for example `/usr/share/xray/geosite.dat`). The check mirrors the pinned Xray v26.11.9 asset lookup (`/usr/bin`, `/usr/local/share/xray`, `/usr/share/xray`, `/opt/share/xray`, plus `XRAY_LOCATION_ASSET` when set); the approved path is `/usr/share/xray`. The API presents such a profile as `invalid`; profiles without geo rules remain usable. Invalid rule syntax or an invalid geo code is a separate `VM_ERR_VALIDATION` failure, and a general Xray startup failure remains a process error. Geodata delivery and update management are a later Roadmap item whose phase is not yet assigned.
+**GeoIP/GeoSite support and missing assets (Task 144).** `geoip` and `geosite` remain supported rule types in the model, validation, compiler and API. The package does not bundle `geoip.dat` or `geosite.dat`, and no downloader, updater, timer or GeoData Manager is added. A profile that needs a missing asset can be saved, but activation is refused before validation, start or publication with `VM_ERR_NOT_FOUND` and a message that names the asset and its expected path (for example `/usr/share/xray/geosite.dat`). The check mirrors the pinned Xray v26.11.9 asset lookup (`/usr/bin`, `/usr/local/share/xray`, `/usr/share/xray`, `/opt/share/xray`, plus `XRAY_LOCATION_ASSET` when set); the approved path is `/usr/share/xray`. The API presents such a profile as `invalid`; profiles without geo rules remain usable. Invalid rule syntax or an invalid geo code is a separate `VM_ERR_VALIDATION` failure, and a general Xray startup failure remains a process error. Geodata delivery and update management **are now assigned to Phase 6 with Xray's native updater** (D-42/D-43/D-44; `analysis/10` §16.11): RoscomVPN publishes `.dat` artifacts, Xray downloads/replaces/reloads them from `/usr/share/xray` on the configured schedule, VPN Manager configures URLs/schedule and exposes honest status. No parallel downloader/updater/cron/conversion exists. The earlier statement that the phase was unassigned is superseded; `/usr/share/xray` remains the approved asset directory and missing assets still refuse activation.
 
 **Approved rule semantics (M-10, implemented in Task 146).** `domain` means exact domain match and compiles to Xray `full:`; it matches only the specified name. `suffix` means the specified domain and all its subdomains and compiles to Xray `domain:`; one optional leading dot is accepted and removed. Domain boundary matching is mandatory: for `example.com`, `example.com` matches both, `www.example.com` and `mail.example.com` match only `suffix`, and `notexample.com` and `example.org` match neither. `keyword` and `regexp` are not supported types. Validation enforces DNS label boundaries (non-empty labels, at most 63 characters per label, at most 253 total, labels start and end with an alphanumeric character, internal hyphen and underscore allowed, trailing dot rejected) and rejects Xray matcher prefixes such as `full:`, `domain:`, `keyword:` and `regexp:` as domain values. Mixed case is accepted as stored; there is no normalization or migration of stored profiles. Pinned Xray v26.11.9 parses `full:`/`domain:` rules in `common/geodata/rule_parser.go`, lowercases the match pattern in `common/geodata/domain_matcher.go`, lowercases the requested domain in `app/router/condition.go`, and matches the domain itself and all subdomains with `domain:` and only the exact domain with `full:` (`common/geodata/strmatcher/matchers.go`). Task 146 supersedes the earlier Task 144 wording that M-10 awaited owner input (`analysis/146`).
 
@@ -250,7 +250,55 @@ A profile has no blocking level: only `direct` and `proxy` are allowed. The UDP 
 
 **Deletion.** Deleting a confirmed-offline record removes the complete object (id, label, mode) in one atomic write. No hidden assignment, tombstone or restore copy remains. A later observation of the same MAC creates a new default record: `label=""`, `mode="follow"`.
 
-### 4.5 `state.json` (a hint, not the truth)
+### 4.5 Phase 6 normalized profile/rule model and HAPP provenance (`profiles.json` target schema)
+
+Phase 6 implementation target, not implemented by Task 187. The existing v1 `profiles.json` (schema version 1) remains valid in the current code and migrates deterministically; no parallel profile store is added.
+
+```json
+{
+  "schema_version": 2,
+  "profiles": [{
+    "id": "prf_default",
+    "name": "Default",
+    "mode": "selective",
+    "default_action": "proxy",
+    "rules": [
+      {
+        "id": "rule_1",
+        "order": 10,
+        "conditions": [
+          {"type": "suffix", "values": ["example.com", "example.net"]},
+          {"type": "port", "values": ["443", "8000-8010"]}
+        ],
+        "action": "proxy"
+      }
+    ],
+    "geo": {"geoip_category": null, "geosite_category": null},
+    "domain_strategy": "IPIfNonMatch",
+    "provenance": {"format": "native", "import_report": null},
+    "revision": 1,
+    "state": "saved"
+  }]
+}
+```
+
+| Field | Meaning and constraint |
+|---|---|
+| `mode` | `global_proxy` \| `global_direct` \| `selective`; preserves existing product semantics and is a UI/preset distinction over one compiled structure. Global Proxy = explicit default `proxy` with optional ordered exceptions (e.g. DIRECT/BLOCK rules); Global Direct = explicit default `direct` with optional ordered exceptions (e.g. PROXY/BLOCK rules); Selective = explicit ordered rules with explicit `default_action` (`direct` or `proxy`, never implicit BLOCK). Rules are never discarded merely because a global default is chosen |
+| `rules[].id` | stable profile-local rule identity; unique, non-empty; generated server-side if omitted |
+| `rules[].order` | explicit total order (ascending, unique); rules with ambiguous/duplicate order are rejected; first match wins |
+| `rules[].conditions[]` | ONE OR MORE condition groups; different groups are AND; `values[]` inside one group are OR. Allowed types for v1: `domain` (exact `full:`), `suffix` (`domain:`), `ip` (IP/CIDR), `geoip`, `geosite`, `port` (single/range). Unknown/unsupported types are rejected |
+| `rules[].action` | `direct` \| `proxy` \| `block`; exact compiler mapping: `direct`→`direct` outbound, `proxy`→approved balancer/proxy outbound, `block`→`blackhole` outbound. BLOCK never maps to DIRECT |
+| `geo` | optional validated GeoIP/GeoSite category references resolved against loaded RoscomVPN `.dat`; missing/unknown category is a validation/activation error |
+| `default_action` | explicit deterministic catch-all action for unmatched traffic (`direct` or `proxy`); every generated config has an explicit catch-all; BLOCK is available per rule only |
+| `domain_strategy` | verified native Xray value `AsIs` \| `IPIfNonMatch` \| `IpOnDemand`; preserves existing semantics; no DNS interception/DNS policy is added in Phase 6 |
+| `provenance` | `native` or `happ`; for HAPP stores non-raw provenance and the import report (imported/ignored/unsupported/attention fields, RouteOrder, source URLs, semantic differences); raw HAPP JSON is never persisted |
+
+**Legacy v1 migration.** `global_proxy=true` maps to default action `proxy` (Global Proxy preset), `global_proxy=false` maps to default action `direct` (Global Direct preset); existing `lists` are retained as ordered exceptions in existing `route_order` expansion order and become rules in array order. A profile with rules may be presented as Selective only when the user explicitly chooses that mode/default; migration never discards rules or changes outcome. `direct`/`proxy` action mapping and domain/suffix/ip/geoip/geosite/port validation remain unchanged. Migration is deterministic and preserves behavior; it is a Phase 6 implementation requirement, not a change performed by this documentation task.
+
+**HAPP import boundary (D-40).** `GlobalProxy` accepts bool or `"true"`/`"false"`: true maps to default PROXY (Global Proxy preset), false to default DIRECT (Global Direct preset), with routing lists still applied as ordered exceptions (HAPP default proxy/direct is the fallback when no rule matches). `RouteOrder` is a dash-joined group order string: accepted permutations of the words `block`, `proxy`, `direct` (e.g. `block-proxy-direct`, `block-direct-proxy`, `proxy-direct-block`, `proxy-block-direct`, `direct-proxy-block`, `direct-block-proxy`); each group covers its Sites+Ip lists, first matching group wins, repeats are ignored, and input array order inside a group is preserved in provenance. If `RouteOrder` is absent or unrecognized, the importer must not guess: the official HAPP default profile omits it and public secondary sources disagree on the default, so it is flagged as requiring explicit confirmation/order. `DirectSites/DirectIp`, `ProxySites/ProxyIp`, `BlockSites/BlockIp` map respectively to DIRECT/PROXY/BLOCK rule groups; site entries may use native HAPP/Xray forms such as `domain:`/`full:`/`geosite:` and IP entries IP/CIDR/`geoip:`; unsupported matcher syntax is reported/rejected, not reinterpreted. `RemoteDNS*`, `DomesticDNS*`, `DnsHosts`, `FakeDNS` and DNS transport fields are reported as ignored/deferred and not stored as active Phase 6 profile behavior; `UseChunkFiles` is unsupported/deferred; `Geoipurl`/`Geositeurl` are provenance/source checks (non-RoscomVPN or arbitrary URLs are flagged, not fetched); `LastUpdated` is metadata; unknown fields and unsupported syntax are reported/rejected. Phase 6 adds no HAPP runtime engine, no FakeDNS and no DNS settings; Mihomo/sing-box are excluded (D-41).
+
+### 4.6 `state.json` (a hint, not the truth)
 
 ```json
 {"schema_version":1,"intent":"enabled","config_state":"Applied","last_tx":"tx_…","updated":1795344000000}

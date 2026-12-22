@@ -715,7 +715,8 @@ APK post-install and procd lifecycle ordering is verified on the target SDK duri
 | `Switch` | **owner** | initiates | — | preserves rules |
 | nftables, mark, `ip rule` | — | — | — | **owner** |
 | Computation of states S1–S6 | — | — | **owner** | — |
-| Server selection | Xray’s own Observatory | — | displays | — |
+| Server selection | Existing Xray Manager controller: Observatory + approved RoutingService `GetBalancerInfo`/`OverrideBalancerTarget` (D-34/D-35/D-36) | triggers controlled config changes only when required | displays raw/derived selection and honest fallback | — |
+| Geodata download/replace/reload | Xray-native `geodata` updater (configured by Xray Manager, D-43/D-44); no VPN Manager downloader | — | displays observable file/error status | — |
 
 No module bypasses the resource owner: only Xray Manager writes the Xray config and starts the process; only Policy Manager changes rules; only Storage writes project files.
 
@@ -725,9 +726,9 @@ No module bypasses the resource owner: only Xray Manager writes the Xray config 
 
 Task 79 implements the process half of the contract in `internal/xray`: `Start`, `Stop` and `Status` behind the single launcher of §8.2, with the lock, child-exit detection and cleanup described there. `Build`, `Validate`, `Preflight`, `VerifyTraffic` and `Switch` remain not implemented: configuration generation and `xray run -test` validation belong to the configuration phase, and the traffic proof to the transaction phase.
 
-### 10.3. Observatory/gRPC
+### 10.3. Observatory/gRPC and approved RoutingService
 
-Approved (OQ-14, option B): listener only on `127.0.0.1:<port>`, in `api.services` exactly `ObservatoryService`, without Metrics, `/debug/vars`, HTTP API, dokodemo-door, separate routing. Deadline for one call — 2 s, no automatic retries.
+Approved (OQ-14, option B; extended by D-34/D-38): listener only on literal IPv4 `127.0.0.1:<port>`, in `api.services` exactly `ObservatoryService` and `RoutingService`, without Metrics, `/debug/vars`, HTTP API, dokodemo-door or separate routing. Deadline for one call — 2 s, no automatic retries. VPN Manager calls only `RoutingService.GetBalancerInfo` and `OverrideBalancerTarget`; `AddRule`, `RemoveRule` and other methods remain unapproved/unused. Registering `RoutingService` exposes all its methods to any local process able to reach loopback; loopback is a transport restriction, not process authorization or authentication, and this exposure is accepted/documented (D-34).
 
 Properties verified against source (do not confuse with on-device verification):
 
@@ -736,7 +737,10 @@ Properties verified against source (do not confuse with on-device verification):
 | `ObservatoryService.GetOutboundStatus(GetOutboundStatusRequest) → GetOutboundStatusResponse{status: ObservationResult}` | `app/observatory/command/command.proto` (`v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`) | confirmed against source |
 | `ObservationResult.status[]` — `repeated OutboundStatus` | `app/observatory/config.proto` | confirmed |
 | Fields of `OutboundStatus`: `alive`, `delay` (ms), `last_error_reason`, `outbound_tag`, `last_seen_time`, `last_try_time`, `health_ping` | same | confirmed |
-| `api.services` accepts a service name; unknown name is silently ignored | `infra/conf/api.go` (U9-H3 reconciliation) | confirmed against source |
+| `api.services` accepts a service name; unknown name is silently ignored | `infra/conf/api.go` (U9-H3 reconciliation; v26.11.9) | confirmed against source |
+| RoutingService methods `GetBalancerInfo`/`OverrideBalancerTarget`; override set/empty-target clear, no dedicated clear RPC; override lost on restart; no validation of target | `app/router/command/command.proto`, `app/router/balancing.go`, `balancing_override.go` (`v26.11.9`, commit `676eaf66...`) | confirmed against source; implementation not authorized |
+| Registering RoutingService exposes all methods; API commander does not enforce loopback/auth/TLS (only `api.listen` operator restriction); all-service exposure to local processes | `app/router/command/command.go`, `infra/conf/api.go`, `app/commander/*` (`v26.11.9`) | confirmed against source; accepted security limitation |
+| Native Xray geodata updater config `geodata {cron,outbound,assets}`; no checksum/status API; sequential pair reload; temp/backup same-dir; no startup run/catch-up; missing initial files fatal | `app/geodata/*`, `infra/conf/geodata.go` (`v26.11.9`) | confirmed against source; target resources NOT TESTED |
 | Units of `last_try_time` (seconds in the U9 model) | requires verification on target build | `[Т]` |
 | Presence of `ObservatoryService` in the specific `xray-core` build for 25.12 | not verified (package removed by task No. 55) | `[Т]` |
 
@@ -764,9 +768,9 @@ Four different things are separated:
 3. Actual service state S1–S6, computed from six indicators.
 4. Derived `fallback` (`source="derived"`, `basis="no_alive_outbound"`).
 
-`GetOutboundStatus` **does not report** which outbound is selected for a particular connection and does not confirm application of `fallbackTag`. Fallback computed by the application is always marked `derived`; events `service.fallback_entered|left` are too. Mixed freshness: `state=ok` with at least one fresh record; availability verdict only from fresh records. When `observability.state != ok` fields `servers`/`fallback` are not filled or are marked stale; substituting “healthy”/“unavailable” is forbidden.
+`GetOutboundStatus` **does not report** which outbound is selected for a particular connection and does not confirm application of `fallbackTag`. `GetBalancerInfo` reports the runtime override and principle target, which the controller sets, but not the outbound actually used by a stream; runtime override is reported separately from persistent preference and derived fallback. Fallback computed by the application is always marked `derived`; events `service.fallback_entered|left` are too. Mixed freshness: `state=ok` with at least one fresh record; availability verdict only from fresh records. When `observability.state != ok` fields `servers`/`fallback` are not filled or are marked stale; substituting “healthy”/“unavailable” is forbidden. Geodata status exposes only configured schedule/URLs, file presence/size/mtime and sanitized observed errors; native updater has no status API/last-result, so no update success is fabricated.
 
-There are no own health probes, custom failover or own health listener.
+There are no own health probes, custom failover or own health listener. The Xray Manager selection controller is part of the existing component, consumes only Observatory results, and changes targets only through the two approved RoutingService methods; no separate daemon/scheduler exists.
 
 ### 10.6. Xray version matrix
 
@@ -804,6 +808,13 @@ Runtime interaction rules:
 - DNS failure behavior is defined independently from traffic fallback; `PROXY_FALLBACK_DIRECT` is not silently inherited.
 - DNS cache behavior must not allow results obtained under one routing/DNS policy to leak into another.
 - No second daemon, timer, scheduler, health manager or dependency is added without a documented platform-capability gap.
+
+### 10.8 Geodata runtime ownership (Phase 6, D-42–D-44)
+
+- RoscomVPN publishes `geoip.dat`/`geosite.dat`; Xray's native `geodata` updater downloads over HTTPS, replaces and reloads them. VPN Manager configures canonical URLs, the initial `@every 24h` schedule (configurable via native `geodata.cron`), `outbound: "direct"` and asset paths under `/usr/share/xray`; it adds no downloader, updater daemon, cron job, conversion pipeline or data manager.
+- Initial files must exist before startup at `/usr/share/xray/geoip.dat` and `/usr/share/xray/geosite.dat`; missing initial files are fatal. The updater has no immediate startup run and no missed-schedule catch-up; `SkipIfStillRunning` prevents overlap; update/reload works without Xray restart.
+- Native limits are recorded in `analysis/10` §16.11 and report `analysis/192`: no checksum/signature/content validation, sequential non-atomic asset pair, possible mixed in-memory state on partial reload failure, no fsync, hard-kill risk, no status API/metrics/last-result, info-log observability, no retry loop. Last-known-good files are preserved where native swap permits; no stronger guarantee is claimed.
+- Status exposes only observable file presence/size/mtime and sanitized observed Xray errors. AX3000T resource behavior remains a target gate (scenario 286) with before/after measurement; file sizes are not RAM estimates.
 
 ---
 
@@ -1064,7 +1075,7 @@ Q-3 on path is closed: Xray configuration is `/etc/vpnmanager/xray/config.json`.
 ## 15.2 Phase 6 runtime ownership closure (2026-12-21; D-22…D-33)
 
 - **Policy Manager** owns `inet vpnmanager` (separate from `inet fw4`), fwmark, `ip rule`, policy routing table/local route and TPROXY lifecycle; it does not modify fw4, UCI firewall, global sysctls or Flow Offload. Keepalive/cleanup covers orphaned table, rule, route and mark use on shutdown/reboot; `fw4 reload`/restart and firewall stop/flush are target gates (`TV-03`).
-- **Xray Manager / ProcessManager** own Xray config/process/singleton. Observatory remains the only probe source. D-29/D-30/D-31 thresholds/manual return/no-return are not native in Xray v26.11.9; smallest alternative is a controller inside Xray Manager using `RoutingService` with owner approval P6-01. No parallel health daemon or own probe.
+- **Xray Manager / ProcessManager** own Xray config/process/singleton. Observatory remains the only probe source. D-29/D-30/D-31 thresholds/manual return/no-return are not native in Xray v26.11.9; D-34 approves the existing Xray Manager controller using only `RoutingService.GetBalancerInfo`/`OverrideBalancerTarget` (P6-01 closed by D-38), with runtime override cleanup/fallback life cycle per D-35/D-36. No parallel health daemon or own probe.
 - **Transaction Manager** owns staged apply/rollback/last-good; Policy Manager owns applied policy state. Policy apply failure preserves/restores last applied policy; no previous policy → VPN inactive; failed restoration → `DEGRADED/POLICY_EMERGENCY`; `direct_on_failure` never applies to Policy Manager failure. Engine failure follows D-16/D-22/D-26 separately.
 - **DNS Manager (Phase 7)** consumes Policy Manager effective `DIRECT`/`PROXY` class through internal interface and uses Policy Manager for any interception request; it owns no nftables/fwmark/ip-rule/route in Phase 6. No DNS implementation in Phase 6.
 - **Runtime gates** `TV-01`–`TV-05` (`br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY target validation, exact affected-flow termination) remain NOT TESTED; unsafe/unknown incompatible conditions refuse TPROXY activation. `kmod-nft-tproxy` and `conntrack` 1.4.8-r1 are capability preflight items, not auto-installed in this task.
