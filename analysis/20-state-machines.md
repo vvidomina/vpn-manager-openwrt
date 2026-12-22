@@ -4,7 +4,7 @@ Date: 26.11.2026 (U9 revision).
 Basis: specification v1.0 §7 (VPN states), §13 (reliability, Maintenance Mode); owner decisions U9 (26.11.2026); D-14 and the six signs (No. 10 §5.2) are preserved.
 Status: **[У]** consolidated model. The previous U8 revision (server failover states, `last_working_server`, Blocklists) has been replaced: these entities do not exist in U9. DNS states were removed under U9 and are reintroduced at the approved contract level for Phase 7 by the owner decision recorded in `analysis/14` §1.11; they are distinct from Xray and routing states.
 
-**Phase 6 closure note (2026-12-21; D-22…D-33; Task 187 update 2026-12-22 D-34…D-45).** This revision supersedes the U9 statements that `direct_on_failure` never allows DIRECT on Xray exit, that failed rollback is only `ENGINE_DOWN` with no separate policy emergency, and that manual selection never tries another server. The source of probes remains Xray Observatory; D-29 adds only a derived threshold/selection controller in Xray Manager using approved `RoutingService` methods `GetBalancerInfo`/`OverrideBalancerTarget` (D-34; P6-01 closed by D-38). Internal per-device failover states and custom probes remain removed. `FALLBACK_*` describes the all-servers-unavailable selection condition while Xray runs; engine failure, manual stop, policy apply failure, failed rollback, WAN_DOWN and early boot are represented separately as specified below. Routing rule modes/actions (including per-rule BLOCK) and the Xray-native geodata updater are not VPN service states; they are defined in §4.4 and §5.1.
+**Phase 6 closure note (2026-12-21; D-22…D-33; Task 187 update 2026-12-22 D-34…D-45; Task 188 correction 2026-12-22 D-46…D-52).** This revision supersedes the U9 statements that `direct_on_failure` never allows DIRECT on Xray exit, that failed rollback is only `ENGINE_DOWN` with no separate policy emergency, and the old selection-controller model. The source of probes remains Xray Observatory; automatic selection is native Xray Balancer/strategy behavior (D-46) and manual mode uses approved `RoutingService` methods `GetBalancerInfo`/`OverrideBalancerTarget` within the D-47 boundary (P6-01 closed by D-38/D-46). Internal per-device failover states and custom probes remain removed. `FALLBACK_*` describes the all-servers-unavailable selection condition while Xray runs; engine failure, manual stop, policy apply failure, failed rollback, WAN_DOWN and early boot are represented separately as specified below. Routing rule modes/actions (including per-rule BLOCK) and the Xray-native geodata updater are not VPN service states; they are defined in §4.4 and §5.1.
 
 **What was removed from the model:** custom `server_health` probing, `SWITCHING`, per-device `PROXY_FALLBACK_DIRECT`, custom probe thresholds, `last_working_server`, Blocklists states, “server health” as a stored entity. DNS states and DNS fallback remain Phase 7 concerns under the owner decision recorded in `analysis/14` §1.11.
 
@@ -22,7 +22,7 @@ Status: **[У]** consolidated model. The previous U8 revision (server failover s
 
 Separate from the three axes there are:
 
-- **server selection mode** — `auto` (selected strategy, D-31) or `manual` (persistent preferred server with temporary failover and recovery return, D-30); derived availability uses D-29 thresholds from Xray Observatory;
+- **server selection mode** — `auto` (exact native strategy/Observatory semantics, D-46) or `manual` (persistent preferred server with runtime override; automatic backup/return is an unresolved owner decision D-47); no derived availability thresholds; raw Observatory remains the only probe source;
 - **subscription operation state** — `idle` / `updating` / `ok` / `error` (with preservation of the previous set);
 - **auto-update setting** — disabled (by default) or 6 / 12 / 24 hours.
 
@@ -51,7 +51,7 @@ These entities are not VPN service states and do not change `runtime_state` by t
 
 **Separate conditions, not duplicate states:**
 - **Xray engine failure** (`DEGRADED/ENGINE_DOWN`, D-16/D-26): `vpnmand` survives, no automatic Xray restart/timer/watchdog, explicit admin recovery; policy behavior follows `direct_on_failure` (D-22): `true` → explicit DIRECT fallback for VPN-intended traffic, `false` → fail-closed blocking. Running Xray alone never yields `ACTIVE`.
-- **All servers unavailable** while Xray runs: `FALLBACK_DIRECT` or `FALLBACK_BLOCK` by `direct_on_failure`; selection may fail over per D-30/D-31; no replacement triggers the same approved fallback.
+- **All servers unavailable** while Xray runs: `FALLBACK_DIRECT` or `FALLBACK_BLOCK` by `direct_on_failure`; native selection/`fallbackTag` applies per D-46 (and the D-47 boundary for manual override); no target from the native strategy triggers the same approved fallback.
 - **Policy application failure** (`DEGRADED/POLICY_NOT_APPLIED` or preserved last-good working state): if a previous working policy exists it is preserved/restored; if none exists VPN is inactive and not reported active/protected; failed apply is never success.
 - **Rollback failure** (`DEGRADED/POLICY_EMERGENCY`): critical error, no silent DIRECT, explicit recovery consistent with last verifiably applied state.
 - **Initial activation failure:** no previously working policy → VPN inactive (`DEGRADED/POLICY_NOT_APPLIED` or `STARTING` timeout), never `ACTIVE`; no silent DIRECT.
@@ -64,7 +64,7 @@ These entities are not VPN service states and do not change `runtime_state` by t
 2. `DISABLED_BY_USER` is not an error, does not start recovery and does not create `DEGRADED`; with `direct_on_failure=false` the stop policy blocks VPN-intended traffic and this is intentional, not a failure.
 3. Any state in which VPN-intended traffic goes DIRECT with `intent=enabled` must have a warning and an event; Policy Manager failure never transitions to DIRECT.
 4. The six signs (S1–S6) and their TTLs are No. 10 §5.2; they are not redefined here.
-5. Raw Observatory data is not stored as a custom health entity. D-29 derived counters/availability are owned by Xray Manager selection logic and published separately from raw `alive`/delay/freshness; no own probe and no parallel health daemon exist.
+5. Raw Observatory data is not stored as a custom health entity. Phase 6 publishes raw `alive`/delay/freshness as observation only and implements no derived multi-failure/multi-success counters (D-46/D-51); no own probe, timer or parallel health daemon exists.
 
 ---
 
@@ -77,15 +77,15 @@ These entities are not VPN service states and do not change `runtime_state` by t
 | What does not change | Always DIRECT remains DIRECT; UDP by default DIRECT remains DIRECT; router system traffic is not affected; `intent`, configuration, profiles, strategy do not change | same |
 | Warning | permanent, visible on all tabs, not hidden | permanent; wording “VPN unavailable, traffic blocked” |
 | Exit | Xray Observatory again provides available outbound → traffic returns to the balancer | same |
-| Who determines it | Xray Observatory/balancer plus Xray Manager selection controller using approved `GetBalancerInfo`/`OverrideBalancerTarget` (D-34…D-36); runtime override is cleared before native `fallbackTag` is relied on; Policy Manager applies explicit fallback on engine failure | same |
-| How the application learns | derived from local gRPC `ObservatoryService.GetOutboundStatus` data (OQ-14, variant B) with D-29 thresholds and published with `source=derived`; actual selected outbound/fallbackTag use is not directly observed (§3.1) | same |
+| Who determines it | Native Xray Observatory/balancer/strategy (D-46) plus approved `GetBalancerInfo`/`OverrideBalancerTarget` for manual mode (D-34/D-47); native `fallbackTag` applies when override is empty and strategy yields no target; Policy Manager applies explicit fallback on engine failure | same |
+| How the application learns | from local gRPC `ObservatoryService.GetOutboundStatus` raw observations and derived fallback (`source=derived`); no D-29 thresholds; actual selected outbound/`fallbackTag` use is not directly observed (§3.1) | same |
 
 **What is not in the model:**
 
 1. Per-device failover states or per-device `proxy_fallback`; `direct_on_failure` is global.
 2. A parallel server-health daemon, own probes or an ordered server priority list.
-3. The old U9 rule that manual selection never tries another server: superseded by D-30/D-35 temporary failover with persistent preference. Temporary failover never overwrites the preference; cleanup clears an unavailable backup/no-server override before native fallback; manual recovery returns only after three successful five-minute cycles.
-4. Automatic strategies that continuously move between healthy servers or automatically return to a recovered original server: D-31 forbids active roaming and automatic return after replacement.
+3. Manual selection: the Task 187 temporary-backup/return-after-three-successes lifecycle is superseded by D-46/D-47. Only source-confirmed behavior is specified (override set/clear via the two RPC methods, persistence of preference, cleanup on deletion, loss on Xray restart); automatic backup/return is an unresolved owner decision D-47.
+4. Automatic selection: no manager controller or no-return/sticky promise exists; exact native strategy behavior applies (D-46), and `random`/`roundRobin` are not promised to keep one persistent active server.
 5. Treating Policy Manager failure as `FALLBACK_*`: policy failure preserves last applied policy or enters `DEGRADED/POLICY_EMERGENCY`; it never uses `direct_on_failure`.
 
 **What is approved and preserved:** with `direct_on_failure=true`, VPN-intended traffic may go DIRECT in the approved engine/all-servers-unavailable/manual-stop/boot-restoration situations, with warning and event; with `false` it is blocked. A silent PROXY→DIRECT transition without warning/event is impossible.
@@ -167,33 +167,34 @@ stateDiagram-v2
 
 | Aspect | Rule |
 |---|---|
-| Mode `auto` | the selected strategy applies (`random`, `roundRobin`, `leastPing`, `leastLoad`); default `random`; no persistent manual preference is created |
-| Manual preference (D-30/D-35) | manually selected server P is persistent; while available runtime override is P; when P is unavailable, preserve P and use eligible backup B via runtime override; if B becomes unavailable, clear override with verified `OverrideBalancerTarget(target="")` and confirm via `GetBalancerInfo`, preserve P, allow native `fallbackTag`; P returns only after exactly three consecutive successful five-minute checks; preference is never overwritten |
-| Automatic strategy (D-31/D-36) | selected strategy applies at initial selection; no continuous movement between healthy servers; on active-server failure use an available replacement; keep replacement stable via override only if needed; after original recovery remain on current working server, no automatic return; clear override if no eligible replacement remains |
-| No eligible server | override is cleared; native `fallbackTag` and D-22 approved engine-failure DIRECT/blocking behavior apply (`true` → DIRECT allowed; `false` → blocked); no unavailable forced target; do not claim fallback active before actual state/policy confirmation |
-| Return to `auto` | runtime override is cleared and selected strategy restored; configuration change goes through `APPLYING`; no unnecessary restart for target changes only |
+| Mode `auto` (D-46) | exact native Xray Balancer/strategy selection using native Observatory observations (`random`, `roundRobin`, `leastPing`, `leastLoad`); default `random`; no persistent manual preference, no manager controller/timer/threshold |
+| Manual preference (D-47 boundary) | preferred server P is persisted; explicit action sets runtime override P and confirms via `GetBalancerInfo`; empty-target clear returns to native strategy; override is lost on Xray restart; automatic backup/return and guarantee of no unavailable forced override are an unresolved owner decision (D-47) |
+| Automatic strategy (D-46) | native strategy semantics per connection; `random`/`roundRobin` choose per connection (no persistent active server; Observatory filter only with `fallbackTag`); `leastPing`/`leastLoad` use observed alive candidates; a single failed observation is sufficient for availability to such a strategy; no replacement/no-return/continuous-movement promise beyond exact native behavior |
+| No target from native strategy | with empty override, native `fallbackTag` and D-22 approved engine-failure DIRECT/blocking behavior apply (`true` → DIRECT allowed; `false` → blocked); do not claim fallback active before actual state/policy confirmation; a stale manual override can bypass `fallbackTag` (D-47 limitation) |
+| Return to `auto` | runtime override is cleared with `OverrideBalancerTarget(target="")` and confirmed; selected strategy restored; configuration change goes through `APPLYING`; no unnecessary restart for target changes only |
 | Successful subscription update | manual preference preserved if selected server remains by exact normalized match; otherwise preference/override cleared and an approved available alternative (random available alternative when no other approved choice) selected; never dangling; failed update preserves last-known-good |
 | Deletion / no servers (D-37) | inactive server delete immediate; active server delete selects random available remaining (or approved manual alternative) and cleans override; subscription delete removes its servers and preserves profiles/rules; last subscription may be deleted; with no servers Xray stays stopped, autostart cannot start it, adding a subscription later does not autostart; autostart preserved across upgrade |
-| Display | UI shows automatic mode or manual preference, runtime override confirmed via `GetBalancerInfo`, native fallback expectation, and persistent preference separately; raw Observatory state vs derived availability distinct; actual per-connection outbound is not reported by Xray |
-| Storage | mode and preferred server identifier are settings; runtime override and D-29 counters are runtime-only and lost on restart, then re-derived or cleared |
+| Display | UI shows automatic mode or manual preference, confirmed runtime override from `GetBalancerInfo`, native fallback expectation, and persistent preference separately; raw Observatory state is observation only (no derived thresholds); actual per-connection outbound is not reported by Xray |
+| Storage | mode and preferred server identifier are settings; runtime override is runtime-only and lost on restart; no derived counters exist |
 
-Source: existing Xray Observatory with D-29 thresholds; no parallel health manager or own probe. Native Xray v26.11.9 cannot implement thresholds/manual return/no-return by itself; D-34 approves the controller inside Xray Manager using only `GetBalancerInfo`/`OverrideBalancerTarget`. Registering `RoutingService` exposes all its methods to local processes reaching loopback; loopback is not process authorization; `AddRule`/`RemoveRule` are not called. The old U9 single-server-only override table is superseded by D-30/D-31/D-34/D-35.
+Source: existing Xray Observatory is the only probe source; no parallel health manager, own probe, timer or selection controller exists. Automatic selection is exact native Xray Balancer/strategy behavior (D-46); manual mode uses only `GetBalancerInfo`/`OverrideBalancerTarget` within the D-47 boundary (unresolved owner decision on automatic backup/return). Registering `RoutingService` exposes all its methods to local processes reaching loopback; loopback is not process authorization; `AddRule`/`RemoveRule` are not called. The old U9 single-server-only override table and the Task 187 threshold controller are historical/superseded.
 
-### 4.4 Override cleanup and routing-model boundary (D-35/D-36/D-39)
+### 4.4 Override and selection-model boundary (D-39/D-46/D-47)
 
 | Event | Persistent preference | Runtime override | Native fallback / action |
 |---|---|---|---|
-| P available | P | set P | override wins |
-| P unavailable, B available | P | set B | override B wins |
-| B unavailable / no eligible backup | P | clear via `OverrideBalancerTarget(target="")`, confirm `GetBalancerInfo` | native `fallbackTag` (`direct_on_failure` true DIRECT / false blackhole); no unavailable forced override |
-| P recovers | P | set P only after 3 consecutive successful 5-minute checks | override P; no restart |
+| User selects P | P stored | explicit action sets override P; confirm via `GetBalancerInfo` | override P wins |
+| Return to auto | cleared | clear via `OverrideBalancerTarget(target="")`, confirm | native strategy applies |
 | P deleted / subscription removed | clear P | clear and confirm; never dangling | choose approved available alternative or native fallback |
-| Xray restart | P retained if valid | runtime override reset by Xray; controller re-derives/clears | no stale applied-override claim |
-| Automatic replacement fails | no manual preference | clear if no eligible replacement; otherwise next replacement | native fallback or next available; no auto-return to recovered former server |
+| Xray restart | P retained if valid | runtime override reset by Xray; no automatic re-apply without approved D-47 mechanism | no stale applied-override claim |
+| P unavailable while override active | P retained | **no automatic change specified** | override P can bypass `fallbackTag`; D-47 owner decision required |
+| Automatic mode | no manual preference | no override/controller created | exact native strategy + `fallbackTag`; no replacement/no-return promise beyond native behavior |
+
+**D-47 owner blocker.** Automatic manual backup/return and automatic cleanup of an unavailable forced override require a manager-side selection/observation controller and thresholds that D-46 forbids without explicit approval; `GetBalancerInfo` exposes no liveness/timestamps. The owner must choose (A) sticky manual override set/cleared by explicit action with the documented bypass limitation or (B) an approved manual-only controller reading existing raw `ObservatoryService.GetOutboundStatus` observations with native single-observation `Alive` semantics (no custom probe, added timer or superseded thresholds).
 
 Routing profiles are separate configuration state: modes Global Proxy/Global Direct/Selective, ordered rules with ID/conditions/action DIRECT/PROXY/BLOCK, explicit default/catch-all; validation failures keep the previous applied profile and never activate an invalid ruleset (D-39). BLOCK maps only to `blackhole`; Always DIRECT/L2 UDP default remain Policy Manager priorities above profile rules.
 
-**Server selection on cold start.** Until the first Observatory cycle completes, `random`/`roundRobin` consider unchecked outbound available; `leastPing`/`leastLoad` without suitable results do not work like `random`. This limitation is shown as `DEGRADED/COLD_START` only in diagnostics and is not a service error.
+**Server selection on cold start (native; D-46).** Until Observatory records a result, `random`/`roundRobin` consider unchecked outbound available (they consult Observatory only with `fallbackTag`); `leastPing`/`leastLoad` without observed alive candidates yield no target and may use `fallbackTag`. This native startup window is shown as `DEGRADED/COLD_START` only in diagnostics and is not a service error.
 
 ---
 
@@ -220,7 +221,7 @@ Rules:
 
 | State/event | Meaning and required behavior |
 |---|---|
-| `present` | `geoip.dat` and `geosite.dat` exist as regular files under `/usr/share/xray`; missing initial files are fatal at Xray startup |
+| `present` | `geoip.dat` and `geosite.dat` exist as regular files under `/usr/share/xray`; missing initial files are fatal at Xray startup (`app/geodata.New` rejects via `ResolveAsset`/`os.Stat`; routing geodata matchers also fail at startup when referenced files/codes are missing). Exact v26.11.9 offers no native bootstrap download for missing initial assets (D-48): the LuCI-confirmed installation workflow requires an unresolved owner decision on initial provisioning (manual placement, package-shipped seed, or separately approved one-time bootstrap) |
 | `scheduled` | native `geodata.cron` initial `@every 24h`, configurable; no immediate startup run and no missed-schedule catch-up; no VPN Manager timer/cron |
 | `updating` | Xray performs HTTPS download via `outbound: "direct"`; `SkipIfStillRunning`; VPN Manager does not duplicate or schedule the operation |
 | `swap_reload` | Xray swaps files sequentially and calls reload; works without Xray restart; existing connections are not actively moved, new connections use reloaded registries |
@@ -350,7 +351,7 @@ Diagnostics distinguishes the following states; they are not interchangeable:
 
 State `fallback_expected` does not mean that Xray actually applied `fallbackTag`: the selected outbound is not reported by the API. No own probe or own failover is created for these states.
 
-**Task 140 diagnostic semantics (pinned Xray v26.11.9).** The verdict uses the running balancer's effective `selector` (manual override narrows it to the pinned server), strategy and `fallbackTag`, read from the running configuration; every observed server row remains in `servers[]` with `selected` marking membership. For `leastPing`/`leastLoad`, fallback is derived during cold start (`basis=cold_start`, even with no result yet) and when no fresh or stale selected outbound is alive (`basis=no_alive_outbound`). For `random`/`roundRobin`, fallback is derived only when every selected outbound has a status, at least one fresh record exists, and none is alive: unobserved candidates are considered alive by Xray, so cold start does not justify a fallback claim. Missing candidates, stale observations without an all-dead verdict, and an unreadable running configuration or settings suppress the fallback claim. The actual selected outbound remains unobserved; `source=derived` is preserved.
+**Task 140 diagnostic semantics (pinned Xray v26.11.9).** The verdict uses the running balancer's effective `selector` (a runtime override takes precedence over the candidate set rather than narrowing `selector`), strategy and `fallbackTag`, read from the running configuration; every observed server row remains in `servers[]` with `selected` marking membership. For `leastPing`/`leastLoad`, fallback is derived during cold start (`basis=cold_start`, even with no result yet) and when no fresh or stale selected outbound is alive (`basis=no_alive_outbound`). For `random`/`roundRobin`, fallback is derived only when every selected outbound has a status, at least one fresh record exists, and none is alive: unobserved candidates are considered alive by Xray, so cold start does not justify a fallback claim. Missing candidates, stale observations without an all-dead verdict, and an unreadable running configuration or settings suppress the fallback claim. The actual selected outbound remains unobserved; `source=derived` is preserved.
 
 **Three different failures (U9-H2, report No. 39).** They must not be mixed:
 
@@ -510,9 +511,9 @@ Status-refresh intervals remain **[Т]**: 2–5 s with an open operation window,
 | `ACTIVE` | unexpected Xray exit, `direct_on_failure=false` | `DEGRADED/ENGINE_DOWN` + fail-closed policy | D-22/D-26; VPN-intended traffic blocked; no DIRECT |
 | `ACTIVE` | user stops VPN, `direct_on_failure=true` | `STOPPING` → `DISABLED_BY_USER` | DIRECT for VPN-intended; Always DIRECT unaffected; reason USER_STOP |
 | `ACTIVE` | user stops VPN, `direct_on_failure=false` | `STOPPING` → `DISABLED_BY_USER` | blocking stop policy retained; Always DIRECT works; not a crash |
-| `ACTIVE` | no available outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | computed from Observatory data (OQ-14 B) + D-29/D-30/D-31 selection; actual selection not observed |
+| `ACTIVE` | no target from native strategy / no available outbound, `direct_on_failure=true` | `FALLBACK_DIRECT` | computed from Observatory raw data (OQ-14 B) and native strategy/fallback (D-46); actual selection not observed |
 | `ACTIVE` | no available outbound, `direct_on_failure=false` | `FALLBACK_BLOCK` | same; VPN-intended traffic blocked |
-| `FALLBACK_DIRECT` | available outbound appeared | `ACTIVE` | next `probeInterval` pause; manual preference returns after 3 successes; automatic remains on working replacement (D-30/D-31) |
+| `FALLBACK_DIRECT` | available outbound appeared | `ACTIVE` | after the next native Observation cycle updates `Alive` (D-46); no threshold/controller; manual override behavior depends on unresolved D-47 |
 | `FALLBACK_BLOCK` | available outbound appeared | `ACTIVE` | same |
 | `ACTIVE` | strategy change / manual override / new configuration | `APPLYING` | transaction |
 | `APPLYING` | trial ok | `ACTIVE` | — |
@@ -552,13 +553,13 @@ Transitions and retry/timeout parameters are to be specified during Phase 7 usin
 1. Exact delay of detecting server failure: depends on the position of the failure relative to the Observatory cycle, HTTP probe time (5 s timeout) and the 300 s pause; instant failover is not promised.
 2. Behavior of already open connections on transition to `fallbackTag` and after server recovery — technical check [Т].
 3. Behavior of `leastPing`/`leastLoad` before the first suitable observation results — [Т]. For `leastLoad` the label is clarified (OQ-15, variant A): with standard Observatory selection relies on available delay data (No. 21 §4.4).
-4. Exact cycle periodicity — [Т]: 300 s is described as a pause after a set of probes; the upper estimate of the interval of one record's update is `probeInterval + 2 × max_probe_time` (concurrent) and `N × (probeInterval + max_probe_time)` (sequential), §7.2.
+4. Exact cycle periodicity (D-51; source-confirmed in `app/observatory/observer.go` v26.11.9): with `enableConcurrency: true` a cycle launches all probes, waits for all results, then sleeps the configured `probeInterval`; in sequential mode the interval follows each probe. `last_try_time` is recorded when a probe result completes. There is no fixed start-to-start guarantee; "five-minute intervals" between observation timestamps is not promised and `probeInterval: 300s` is a configured pause, not a period guarantee.
 5. UI update parameters are measured.
 6. Observability of `FALLBACK_*` and server availability — OQ-14, variant B: source gRPC `ObservatoryService` on loopback; the API does not report the selected outbound or triggering of `fallbackTag` (§3.1).
 7. Completeness of interception, target gates and the route of the router's own connections — [Т], `analysis/21`; No. 23 §9 new scenarios.
-8. Server-selection controller mechanism (D-29/D-30/D-31): D-34 approves the built-in `RoutingService` boundary and D-38 closes P6-01 as an owner-decision blocker; runtime override lifecycle is specified in §4/§4.4 and is not an open model question. Implementation remains not authorized by Task 187.
+8. Server-selection mechanism: automatic selection is exact native Xray Balancer/strategy behavior (D-46); D-34 approves the built-in `RoutingService` boundary and D-38 closes P6-01 as an owner-decision blocker. Manual override automatic backup/return/unavailable-cleanup is the unresolved owner decision D-47; GeoIP/GeoSite initial bootstrap is the unresolved owner decision D-48. Implementation remains not authorized.
 9. Target-only states for `br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY table/mark/hook validation and exact affected-flow termination (`TV-01`–`TV-05`); safe refusal is defined, target values NOT TESTED.
 10. Early-boot period before `vpnmand` policy initialization is an accepted leak risk (D-25); no protection is claimed and no extra init/watchdog is introduced.
 11. Geodata native updater target resource behavior (overlay/temp/backup space, peak RAM/CPU, low-memory, live traffic impact, hard-kill recovery) and exact RoscomVPN category contents are technical checks/host or AX3000T evidence; limitations are documented, target values NOT TESTED.
 
-**There are no remaining open model questions from P6-01:** OQ-14 and OQ-15 are closed; D-22…D-45 resolve the Phase 6 failure/selection/priority/interface/routing/geodata model questions. P6-01 is closed by D-34/D-38. Technical checks [Т] and target gates remain not PASS until executed on AX3000T.
+**Task 188 open owner decisions remain:** D-47 (manual override automatic backup/return and unavailable-override cleanup) and D-48 (GeoIP/GeoSite initial bootstrap for the LuCI-confirmed installation UX). **Open model questions from P6-01:** OQ-14 and OQ-15 are closed; D-22…D-52 resolve or explicitly mark blocked the Phase 6 failure/selection/priority/interface/routing/geodata/DNS-contract questions. P6-01 is closed by D-34/D-38. Technical checks [Т] and target gates remain not PASS until executed on AX3000T.
