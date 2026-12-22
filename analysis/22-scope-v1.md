@@ -36,7 +36,7 @@ excluded features exist.
 | States | D-14 (six attributes), `DISABLED_BY_USER` (user stop; DIRECT or blocking per `direct_on_failure`), `FALLBACK_DIRECT`, `FALLBACK_BLOCK`, `WAN_DOWN`, `EMERGENCY_DIRECT` (explicit only), `MAINTENANCE`, `DEGRADED/ENGINE_DOWN`, `DEGRADED/POLICY_NOT_APPLIED`, `DEGRADED/POLICY_EMERGENCY`; early boot before Manager policy is an accepted leak risk | REQ-037–039, REQ-196–REQ-214 |
 | Staged apply | phases, `xray -test`, trial, commit/rollback, recovery after reboot | REQ-013, 104 |
 | Subscriptions and servers | one active subscription; server set from the subscription; atomic replacement by a non-empty response; retain the previous set on error/empty response; URI and Xray JSON import for VLESS, VMess, Trojan and Hysteria2; typed conversion of accepted Xray outbounds; non-mutating preview and confirmation | REQ-020, 021, 023, 026–028, 130–135, 171–178 |
-| Server selection | exact native Xray Observatory/balancer strategies: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; single-observation native availability, per-connection `random`/`roundRobin`, no manager controller/thresholds/timer (D-46/D-51); manual persistent preference with source-confirmed runtime override set/clear only (D-47 boundary); automatic manual backup/return and guarantee of no unavailable forced override are an **open owner decision P6-02/D-47**; approved built-in `RoutingService` with only `GetBalancerInfo`/`OverrideBalancerTarget` callable by VPN Manager (D-34; P6-01 closed by D-38). No parallel health manager or own probe | REQ-130, REQ-131, REQ-133, REQ-205, REQ-206, REQ-215–REQ-219, REQ-229 |
+| Server selection | exact native Xray Observatory/balancer strategies: `random` (default), `roundRobin`, `leastPing`, `leastLoad`; single-observation native availability, per-connection `random`/`roundRobin`, no manager controller/thresholds/timer (D-46/D-51); manual persistent preference with source-confirmed runtime override set/clear only (D-47 boundary); automatic backup/return is not provided in v1 (D-47 Option B, Task 192); approved built-in `RoutingService` with only `GetBalancerInfo`/`OverrideBalancerTarget` callable by VPN Manager (D-34; P6-01 closed by D-38). No parallel health manager or own probe | REQ-130, REQ-131, REQ-133, REQ-205, REQ-206, REQ-215–REQ-219, REQ-229 |
 | Observatory | `enableConcurrency: true`, `probeInterval: "300s"`, `probeUrl`; `fallbackTag` to DIRECT or `blackhole` | REQ-130–132 |
 | `direct_on_failure` | global setting `Разрешить DIRECT при сбое VPN`, enabled by default; governs all-servers-unavailable, unexpected Xray exit, manual stop and boot restoration: enabled permits DIRECT for VPN-intended traffic, disabled blocks it; never authorizes DIRECT for Policy Manager/transaction failure; Always DIRECT unaffected; no fail-open | REQ-132, REQ-196–REQ-201, REQ-212 |
 | DNS | Before Phase 7 acceptance: standard router DNS for all devices. After Phase 7 acceptance: DNS Manager applies the approved DNS policy (Local/DIRECT and Always DIRECT use the DIRECT/local DNS path; VPN-routed traffic uses the DNS path selected by the effective routing and DNS policy). DNS Manager is approved for v1 as Phase 7 and owns DNS policy, DNS configuration and DNS runtime only, using the Policy Manager interface for firewall rules | REQ-140–142 (historical), REQ-188–REQ-195 |
@@ -52,7 +52,7 @@ excluded features exist.
 | UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
 | Routing | model 18: P0 `WAN_DOWN`, L1–L4, Always DIRECT, UDP, normalized ordered profiles (AND across condition types, OR within values, first match, DIRECT/PROXY/BLOCK per rule, explicit default/catch-all; D-39), balancer/fallback; TPROXY interception `inet vpnmanager`; Flow Offload/br_netfilter/fw4 compatibility gates with refusal; immediate affected-flow termination; Phase 6→7 effective class contract; Dry Run | REQ-022, REQ-154, REQ-196–REQ-214, REQ-220–REQ-222 |
 | Routing profile input | HAPP is an approved input/reference format only, translated with preserved order and explicit import reporting; no HAPP runtime engine; no FakeDNS/DNS settings in Phase 6 (D-40); Mihomo/Clash and sing-box permanently excluded (D-41) | REQ-223, REQ-224 |
-| GeoIP/GeoSite | RoscomVPN selected source (`roscomvpn-geoip`, `roscomvpn-geosite`, `roscomvpn-routing`), native `.dat` assets; Xray native geodata updater owns download/replace/reload on configurable schedule (`@every 24h` initial) through `direct` outbound; VPN Manager configures and reports honest observable status only; no parallel updater/cron/conversion (D-42–D-44); **initial installation bootstrap is an open owner decision P6-03/D-48** because exact v26.11.9 cannot download missing initial assets; approved LuCI-confirmed installation UX is blocked until decided | REQ-225–REQ-229, REQ-231 |
+| GeoIP/GeoSite | RoscomVPN selected source (`roscomvpn-geoip`, `roscomvpn-geosite`, `roscomvpn-routing`), native `.dat` assets; Xray native geodata updater owns download/replace/reload on configurable schedule (`@every 24h` initial) through `direct` outbound; VPN Manager configures and reports honest observable status only; no parallel updater/cron/conversion (D-42–D-44); **initial installation bootstrap is resolved by Task 192 (D-48): bundling is not approved; initial provisioning is manual placement or a separately approved bootstrap** because exact v26.11.9 cannot download missing initial assets; approved LuCI-confirmed installation UX is blocked until decided | REQ-225–REQ-229, REQ-231 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without
 roles, without external integrations, without project-owned health/log managers
@@ -100,7 +100,7 @@ page mentions it; the pinned source and the pinned binary are the authority.
 |---|---|---|---|---|
 | Undo | only safe changes, with dependency checks | no retroactive "undo" of network operations | risk | REQ-097 |
 | UDP allowlist | port/range list, validation | no "smart" application detection | not required | REQ-151 |
-| Manual server preference | persistent preferred server; source-confirmed runtime override set/clear via approved RoutingService boundary (P6-01 closed); automatic backup/return and unavailable-override cleanup are an open owner decision P6-02/D-47 | no group server pinning or ordered priority list; no separate health manager/probe/controller by default | D-34/D-38/D-46/D-47 | REQ-133, REQ-205, REQ-206, REQ-217 |
+| Manual server preference | persistent preferred server; source-confirmed runtime override set/clear via approved RoutingService boundary (P6-01 closed); automatic backup/return is not provided in v1 (D-47 Option B, Task 192) | no group server pinning or ordered priority list; no separate health manager/probe/controller by default | D-34/D-38/D-46/D-47 | REQ-133, REQ-205, REQ-206, REQ-217 |
 | Subscription auto-update | toggle + 6 / 12 / 24 hours | no schedule UI and no project-owned scheduler | standard `crond` | REQ-134 |
 
 ---
@@ -182,9 +182,9 @@ of the existence or management of User BLOCK.
    timers and derived availability thresholds. D-46 (Task 188) supersedes the
    Task 187 D-29 thresholds and D-31/D-36 controller: automatic selection is exact
    native Xray Balancer/strategy behavior. Manual preference/runtime override
-   uses only the approved RoutingService methods within the D-47 boundary; the
-   open owner decision P6-02/D-47 determines whether sticky manual override or an
-   explicitly approved manual-only cleanup/backup/return controller applies.
+       uses only the approved RoutingService methods within the D-47 boundary; D-47
+    is resolved to Option B (Task 192): sticky manual override with documented
+    bypass limitation, no automatic backup/return in v1.
 7. **Manual log clearing** with retention of N lines, a separate delete-logs
    button, Xray restart for clearing/rotation.
 8. **IPv6 policy**, IPv6 filters, IPv6 tests; OpenWrt IPv6 settings are not
@@ -238,7 +238,7 @@ of the existence or management of User BLOCK.
     remains the sole networking owner.
 23. **Mihomo/Clash and sing-box compatibility** (D-41): permanently excluded — no imports, no Mihomo rule providers, no `.srs` support, no conversion adapters, no runtime dependencies and no future compatibility commitments.
 24. **HAPP as runtime engine or HAPP DNS/FakeDNS in Phase 6** (D-40): HAPP is an approved input/reference format only; `RemoteDNS*`, `DomesticDNS*`, `DnsHosts`, `FakeDNS` and `UseChunkFiles` are not implemented in Phase 6 (DNS is Phase 7; FakeDNS/chunk support requires separate approval).
-25. **VPN Manager parallel geodata downloader/updater/cron/conversion pipeline** (D-42–D-44, D-48): excluded; native Xray updater owns download/replace/reload, VPN Manager configures URLs/schedule and exposes honest observable status. `.mrs`/`.srs` and non-RoscomVPN conversion are not used. **Open owner decision P6-03/D-48:** initial provisioning of missing `.dat` assets cannot be done by Xray itself; manual placement, package-shipped seed, or a separately approved one-time bootstrap must be chosen; no hidden seed/downloader exists.
+25. **VPN Manager parallel geodata downloader/updater/cron/conversion pipeline** (D-42–D-44, D-48): excluded; native Xray updater owns download/replace/reload, VPN Manager configures URLs/schedule and exposes honest observable status. `.mrs`/`.srs` and non-RoscomVPN conversion are not used. **Resolved by Task 192 (D-48):** initial provisioning of missing `.dat` assets cannot be done by Xray itself; bundling is not approved, so provisioning is manual placement or a separately approved one-time bootstrap; no hidden seed/downloader exists.
 26. **Nested arbitrary AND/OR, NOT expressions, scripts, custom expression engine, keyword/regexp rules or LAN-client process/application matching in routing profiles** (D-39): excluded; per-rule BLOCK is the only added action.
 
 ---
@@ -262,7 +262,7 @@ of the existence or management of User BLOCK.
 5. Selected a preferred server manually → it is a persistent preference; the
    runtime override can be set to it and cleared with the verified empty target;
    override is lost on Xray restart. Automatic backup/return and automatic cleanup
-   of an unavailable forced override are the **open owner decision P6-02/D-47**:
+       of an unavailable forced override are resolved by Task 192 (D-47 Option B):
    either sticky manual override with the documented `fallbackTag` bypass
    limitation, or an explicitly approved manual-only controller reading raw
    Observatory observations. Returning to automatic mode clears the override and
