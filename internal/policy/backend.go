@@ -13,7 +13,12 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-const maxRememberedPlans = 32
+const (
+	maxRememberedPlans = 32
+	// maxAppliedHistory bounds proven-applied records to the current generation
+	// and the immediately previous successfully applied generation.
+	maxAppliedHistory = 2
+)
 
 // Backend is the production IPv4 Policy Manager kernel backend.
 type Backend struct {
@@ -567,6 +572,15 @@ func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requi
 	return nil
 }
 
+func (b *Backend) planInAppliedHistory(planID string) bool {
+	for _, rec := range b.appliedGenerations {
+		if rec.plan.plan.PlanID == planID {
+			return true
+		}
+	}
+	return false
+}
+
 func (b *Backend) rememberPlan(ep *executionPlan) {
 	if _, ok := b.knownPlans[ep.plan.PlanID]; ok {
 		return
@@ -577,13 +591,37 @@ func (b *Backend) rememberPlan(ep *executionPlan) {
 		id := b.planOrder[0]
 		b.planOrder = b.planOrder[1:]
 		keep := (b.staged != nil && b.staged.plan.PlanID == id) ||
-			(b.applied != nil && b.applied.plan.plan.PlanID == id)
+			(b.applied != nil && b.applied.plan.plan.PlanID == id) ||
+			b.planInAppliedHistory(id)
 		if keep {
 			b.planOrder = append(b.planOrder, id)
 			continue
 		}
 		delete(b.knownPlans, id)
 	}
+}
+
+// recordApplied stores a newly verified applied generation while retaining
+// only the current generation and the immediately previous successfully
+// applied generation. The bounded history prevents obsolete execution plans
+// and nft scripts from remaining reachable indefinitely.
+func (b *Backend) recordApplied(record *appliedRecord) {
+	next := make(map[uint64]*appliedRecord, maxAppliedHistory)
+	if b.applied != nil {
+		if b.applied.plan.generation != record.plan.generation {
+			next[b.applied.plan.generation] = b.applied
+		} else {
+			for gen, rec := range b.appliedGenerations {
+				if gen != record.plan.generation {
+					next[gen] = rec
+					break
+				}
+			}
+		}
+	}
+	next[record.plan.generation] = record
+	b.appliedGenerations = next
+	b.applied = record
 }
 
 func (b *Backend) validatePlanReference(plan Plan) (*executionPlan, error) {
@@ -904,8 +942,7 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 		Generation: ep.generation,
 	}
 	record := &appliedRecord{plan: ep, applied: applied}
-	b.appliedGenerations[ep.generation] = record
-	b.applied = record
+	b.recordApplied(record)
 	if currentStaged {
 		b.staged = nil
 	}
@@ -1085,6 +1122,7 @@ func (b *Backend) Remove(ctx context.Context) error {
 			"exact project ip rule or route exists without an owned policy table; ownership is ambiguous, refusing removal")
 	}
 	if !insp.ownOwned && b.applied == nil && b.emergency == nil && ip.ownRuleCount == 0 && ip.ownRouteCount == 0 {
+		b.appliedGenerations = make(map[uint64]*appliedRecord)
 		b.staged = nil
 		b.emergency = nil
 		return nil

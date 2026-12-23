@@ -12,6 +12,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 // Command is a single argv-based command. No shell is involved.
@@ -254,7 +256,10 @@ func (p OSProbe) BridgeNetfilter() (bool, bool, error) {
 
 // FlowOffloadConfig reports software and hardware Flow Offload settings from
 // /etc/config/firewall. If the file is absent, no OpenWrt Flow Offload config
-// is present. It never edits the file; malformed values are errors.
+// is present. It never edits the file. A recognized Flow Offload directive
+// requires one explicit valid boolean value; missing, empty, malformed or
+// unsupported values are errors and never treated as disabled. Unrelated UCI
+// directives are ignored.
 func (p OSProbe) FlowOffloadConfig() (bool, bool, error) {
 	path := p.pathOr(p.firewallConfigPath, "/etc/config/firewall")
 	data, err := p.readFile(path)
@@ -269,23 +274,26 @@ func (p OSProbe) FlowOffloadConfig() (bool, bool, error) {
 	lineNo := 0
 	for scanner.Scan() {
 		lineNo++
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 || fields[0] != "option" {
+		line := scanner.Text()
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[0] != "option" {
 			continue
 		}
-		value := strings.Trim(fields[2], "'\"")
-		switch fields[1] {
-		case "flow_offloading":
-			parsed, err := uciBool(value)
-			if err != nil {
-				return false, false, fmt.Errorf("%s line %d flow_offloading: %w", path, lineNo, err)
-			}
+		name := fields[1]
+		if name != "flow_offloading" && name != "flow_offloading_hw" {
+			continue
+		}
+		raw, err := parseUCIFlowValue(line, name)
+		if err != nil {
+			return false, false, fmt.Errorf("%s line %d %s: %w", path, lineNo, name, err)
+		}
+		parsed, err := uciBool(raw)
+		if err != nil {
+			return false, false, fmt.Errorf("%s line %d %s: %w", path, lineNo, name, err)
+		}
+		if name == "flow_offloading" {
 			software = parsed
-		case "flow_offloading_hw":
-			parsed, err := uciBool(value)
-			if err != nil {
-				return false, false, fmt.Errorf("%s line %d flow_offloading_hw: %w", path, lineNo, err)
-			}
+		} else {
 			hardware = parsed
 		}
 	}
@@ -293,6 +301,48 @@ func (p OSProbe) FlowOffloadConfig() (bool, bool, error) {
 		return false, false, fmt.Errorf("scan %s: %w", path, err)
 	}
 	return software, hardware, nil
+}
+
+// parseUCIFlowValue extracts the single value of a recognized UCI option
+// line. It accepts unquoted or quoted values, an optional trailing comment,
+// and rejects missing values, unterminated quotes and extra trailing data.
+func parseUCIFlowValue(line, name string) (string, error) {
+	rest := strings.TrimSpace(line)
+	rest = strings.TrimSpace(rest[len("option"):])
+	rest = strings.TrimSpace(rest[len(name):])
+	if rest == "" {
+		return "", errors.New("missing UCI value")
+	}
+	if rest[0] == '\'' || rest[0] == '"' {
+		quote := rest[0]
+		rest = rest[1:]
+		end := strings.IndexByte(rest, quote)
+		if end < 0 {
+			return "", errors.New("unterminated quoted UCI value")
+		}
+		value := rest[:end]
+		rawTrailing := rest[end+1:]
+		if rawTrailing != "" {
+			first, _ := utf8.DecodeRuneInString(rawTrailing)
+			if !unicode.IsSpace(first) {
+				return "", fmt.Errorf("unexpected trailing data %q", strings.TrimSpace(rawTrailing))
+			}
+		}
+		trailing := strings.TrimSpace(rawTrailing)
+		if trailing != "" && trailing[0] != '#' {
+			return "", fmt.Errorf("unexpected trailing data %q", trailing)
+		}
+		return value, nil
+	}
+	if i := strings.IndexFunc(rest, unicode.IsSpace); i >= 0 {
+		value := rest[:i]
+		trailing := strings.TrimSpace(rest[i:])
+		if trailing != "" && trailing[0] != '#' {
+			return "", fmt.Errorf("unexpected trailing data %q", trailing)
+		}
+		return value, nil
+	}
+	return rest, nil
 }
 
 func uciBool(v string) (bool, error) {

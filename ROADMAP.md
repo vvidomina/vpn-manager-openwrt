@@ -730,6 +730,8 @@ Work (implemented specification):
 
 **Corrective status, 2026-12-23 (Task 197 — Task 196 audit fixes, not complete).** Closed Task 196 audit findings M-01, M-02 and M-03 in `internal/policy`: capability probes fail closed on unknown/unreadable/malformed state; Rollback requires a proven previously applied generation and matching Applied record; post-Apply verification and read-only Status revalidate critical platform capabilities. Host unit/command tests, WSL2 race and isolated WSL2 namespace tests pass. No AX3000T or production Xray integration change; target tests remain NOT TESTED and production integration remains BLOCKED by the absent approved Xray listener/readiness contract. Report: `analysis/203-phase6-task197-policy-manager-backend-audit-fixes.md`.
 
+**Corrective status, 2026-12-23 (Task 198 — capability parsing and bounded rollback history, not complete).** Closed the remaining Task 197 audit findings in `internal/policy`: Flow Offload UCI directives fail closed on missing/empty/malformed values, and proven-applied generation history is bounded to the current and immediately previous successful generation; `Remove` clears it. Host tests, WSL2 race and isolated WSL2 namespace tests pass. No AX3000T or production Xray integration change; target tests remain NOT TESTED and production integration remains BLOCKED. Report: `analysis/204-phase6-task198-policy-manager-capability-parsing-and-bounded-history.md`.
+
 This is the highest-risk phase. It must not be rushed or combined with unrelated UI/maintenance work.
 
 Work:

@@ -184,6 +184,7 @@ func TestStagePreflightCapabilityRefusals(t *testing.T) {
 		{"bridge netfilter probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 		{"bridge netfilter probe I/O error", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("input/output error") }, vmerrors.CodeCapability},
 		{"flow offload probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.flowErr = errors.New("permission denied") }, vmerrors.CodeCapability},
+		{"flow offload malformed UCI", func(_ *fakeRunner, h *fakeHostProbe) { h.flowErr = errors.New("malformed UCI boolean value") }, vmerrors.CodeCapability},
 		{"tproxy module probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.tproxyErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 		{"interface probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.ifaceErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 	}
@@ -1032,6 +1033,98 @@ func TestRollbackRequiresPreviouslyAppliedGeneration(t *testing.T) {
 	})
 }
 
+func TestBoundedAppliedGenerationHistory(t *testing.T) {
+	b, f, _, _ := newTestBackend(t)
+	ctx := context.Background()
+
+	const appliedCount = 40
+	applied := make(map[uint64]Applied, appliedCount)
+	for gen := uint64(1); gen <= appliedCount; gen++ {
+		p := stageTestPlan(t, b, f, testDesired(gen))
+		applied[gen] = applyTestPlan(t, b, f, p)
+		if len(b.appliedGenerations) > maxAppliedHistory {
+			t.Fatalf("applied history grew beyond bound after generation %d: %d > %d", gen, len(b.appliedGenerations), maxAppliedHistory)
+		}
+	}
+	if len(b.appliedGenerations) != maxAppliedHistory {
+		t.Fatalf("applied history size = %d, want bounded %d", len(b.appliedGenerations), maxAppliedHistory)
+	}
+	if len(b.knownPlans) > maxRememberedPlans {
+		t.Fatalf("knownPlans size = %d, want bounded %d", len(b.knownPlans), maxRememberedPlans)
+	}
+	if _, ok := b.appliedGenerations[appliedCount]; !ok {
+		t.Fatalf("current generation %d is missing from applied history", appliedCount)
+	}
+	if _, ok := b.appliedGenerations[appliedCount-1]; !ok {
+		t.Fatalf("immediately previous generation %d is missing from applied history", appliedCount-1)
+	}
+	for _, expired := range []uint64{1, appliedCount - 2} {
+		if _, ok := b.appliedGenerations[expired]; ok {
+			t.Fatalf("expired generation %d is still retained in applied history", expired)
+		}
+	}
+	if b.applied == nil || b.applied.applied.Generation != appliedCount {
+		t.Fatalf("current applied generation = %+v, want %d", b.applied, appliedCount)
+	}
+
+	t.Run("current generation remains valid", func(t *testing.T) {
+		before := len(f.recorded())
+		if err := b.Rollback(ctx, applied[appliedCount]); err != nil {
+			t.Fatalf("Rollback to current generation %d: %v", appliedCount, err)
+		}
+		requireNoKernelMutationSince(t, f, before)
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != appliedCount || st.ExpectedGeneration != appliedCount {
+			t.Fatalf("current generation status mismatch: %+v err=%v", st, err)
+		}
+	})
+
+	t.Run("expired generation rejected without kernel mutation", func(t *testing.T) {
+		expired := uint64(appliedCount - 2)
+		before := len(f.recorded())
+		err := b.Rollback(ctx, applied[expired])
+		requireCode(t, err, vmerrors.CodeInvalidState)
+		requireNoKernelMutationSince(t, f, before)
+		if b.applied == nil || b.applied.applied.Generation != appliedCount {
+			t.Fatalf("rejected expired rollback changed current generation: %+v", b.applied)
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != appliedCount || st.ExpectedGeneration != appliedCount {
+			t.Fatalf("rejected expired rollback changed kernel state: %+v err=%v", st, err)
+		}
+	})
+
+	t.Run("retained previous generation rollback succeeds", func(t *testing.T) {
+		previous := uint64(appliedCount - 1)
+		if err := b.Rollback(ctx, applied[previous]); err != nil {
+			t.Fatalf("Rollback to retained previous generation %d: %v", previous, err)
+		}
+		if len(b.appliedGenerations) > maxAppliedHistory {
+			t.Fatalf("applied history exceeded bound after rollback: %d", len(b.appliedGenerations))
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != previous || st.ExpectedGeneration != previous {
+			t.Fatalf("rollback readback mismatch for generation %d: %+v err=%v", previous, st, err)
+		}
+	})
+
+	t.Run("Remove clears bounded history", func(t *testing.T) {
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		if len(b.appliedGenerations) != 0 || b.applied != nil {
+			t.Fatalf("Remove did not clear applied history: history=%d applied=%v", len(b.appliedGenerations), b.applied != nil)
+		}
+		before := len(f.recorded())
+		err := b.Rollback(ctx, applied[appliedCount-1])
+		requireCode(t, err, vmerrors.CodeInvalidState)
+		requireNoKernelMutationSince(t, f, before)
+		if len(b.appliedGenerations) != 0 {
+			t.Fatalf("rejected rollback after Remove repopulated history: %d", len(b.appliedGenerations))
+		}
+	})
+}
+
 func TestCriticalCapabilityRevalidation(t *testing.T) {
 	ctx := context.Background()
 	t.Run("apply succeeds with approved capabilities", func(t *testing.T) {
@@ -1119,6 +1212,7 @@ func TestCriticalCapabilityRevalidation(t *testing.T) {
 		{"Flow Offload enabled between Stage and Apply", func(h *fakeHostProbe) { h.flowHW = true }, "Flow Offload is enabled"},
 		{"br_netfilter enabled between Stage and Apply", func(h *fakeHostProbe) { h.bridgeEnabled = true }, "br_netfilter"},
 		{"capability probe unreadable between Stage and Apply", func(h *fakeHostProbe) { h.bridgeErr = errors.New("permission denied") }, "br_netfilter probe failed"},
+		{"Flow Offload malformed UCI between Stage and Apply", func(h *fakeHostProbe) { h.flowErr = errors.New("malformed UCI boolean value") }, "Flow Offload configuration probe failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b, f, h, _ := newTestBackend(t)

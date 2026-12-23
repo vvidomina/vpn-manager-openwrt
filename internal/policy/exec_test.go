@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 )
 
@@ -268,6 +269,83 @@ func TestFlowOffloadConfigProbeStates(t *testing.T) {
 	if err == nil || sw || hw {
 		t.Fatalf("malformed Flow Offload = software=%v hardware=%v err=%v, want an error", sw, hw, err)
 	}
+
+	t.Run("valid boolean values for both directives", func(t *testing.T) {
+		enabledValues := []string{"1", "on", "true", "yes", "enabled", "'1'", "\"yes\"", "1 # comment"}
+		disabledValues := []string{"0", "off", "false", "no", "disabled", "'0'", "\"false\"", "0 # comment"}
+		for _, option := range []string{"flow_offloading", "flow_offloading_hw"} {
+			for i, value := range enabledValues {
+				path := filepath.Join(dir, "valid-enabled-"+option+"-"+strconv.Itoa(i))
+				writeProbeFile(t, path, "option "+option+" "+value+"\n")
+				p := OSProbe{firewallConfigPath: path}
+				sw, hw, err := p.FlowOffloadConfig()
+				wantSW := option == "flow_offloading"
+				wantHW := option == "flow_offloading_hw"
+				if err != nil || sw != wantSW || hw != wantHW {
+					t.Fatalf("option %s value %q = software=%v hardware=%v err=%v, want software=%v hardware=%v,nil", option, value, sw, hw, err, wantSW, wantHW)
+				}
+			}
+			for i, value := range disabledValues {
+				path := filepath.Join(dir, "valid-disabled-"+option+"-"+strconv.Itoa(i))
+				writeProbeFile(t, path, "option "+option+" "+value+"\n")
+				p := OSProbe{firewallConfigPath: path}
+				sw, hw, err := p.FlowOffloadConfig()
+				if err != nil || sw || hw {
+					t.Fatalf("option %s value %q = software=%v hardware=%v err=%v, want false,false,nil", option, value, sw, hw, err)
+				}
+			}
+		}
+	})
+
+	t.Run("missing value for both directives", func(t *testing.T) {
+		for _, option := range []string{"flow_offloading", "flow_offloading_hw"} {
+			path := filepath.Join(dir, "missing-value-"+option)
+			writeProbeFile(t, path, "config defaults 'defaults'\n\toption "+option+"\n")
+			p := OSProbe{firewallConfigPath: path}
+			sw, hw, err := p.FlowOffloadConfig()
+			if err == nil || sw || hw {
+				t.Fatalf("option %s missing value = software=%v hardware=%v err=%v, want an error", option, sw, hw, err)
+			}
+		}
+	})
+
+	t.Run("empty value for both directives", func(t *testing.T) {
+		for _, option := range []string{"flow_offloading", "flow_offloading_hw"} {
+			for i, value := range []string{"''", "\"\""} {
+				path := filepath.Join(dir, "empty-value-"+option+"-"+strconv.Itoa(i))
+				writeProbeFile(t, path, "option "+option+" "+value+"\n")
+				p := OSProbe{firewallConfigPath: path}
+				sw, hw, err := p.FlowOffloadConfig()
+				if err == nil || sw || hw {
+					t.Fatalf("option %s value %s = software=%v hardware=%v err=%v, want an error", option, value, sw, hw, err)
+				}
+			}
+		}
+	})
+
+	t.Run("malformed values for both directives", func(t *testing.T) {
+		for _, option := range []string{"flow_offloading", "flow_offloading_hw"} {
+			for i, value := range []string{"'maybe'", "'1 0'", "'on", "'1' extra", "1 extra", "# comment", "'1'#comment"} {
+				path := filepath.Join(dir, "malformed-"+option+"-"+strconv.Itoa(i))
+				writeProbeFile(t, path, "option "+option+" "+value+"\n")
+				p := OSProbe{firewallConfigPath: path}
+				sw, hw, err := p.FlowOffloadConfig()
+				if err == nil || sw || hw {
+					t.Fatalf("option %s value %q = software=%v hardware=%v err=%v, want an error", option, value, sw, hw, err)
+				}
+			}
+		}
+	})
+
+	t.Run("unrelated directives remain ignored", func(t *testing.T) {
+		path := filepath.Join(dir, "unrelated")
+		writeProbeFile(t, path, "config defaults 'defaults'\n\toption\n\toption foo\n\toption flow_offloading_vendor 'maybe'\n\toption flow_offloading_hw_extra '1'\n\tlist flow_offloading 'invalid'\n\toption flow_offloading '1'\n")
+		p := OSProbe{firewallConfigPath: path}
+		sw, hw, err := p.FlowOffloadConfig()
+		if err != nil || !sw || hw {
+			t.Fatalf("unrelated directives changed parsing = software=%v hardware=%v err=%v, want true,false,nil", sw, hw, err)
+		}
+	})
 
 	t.Run("permission denied", func(t *testing.T) {
 		p := OSProbe{firewallConfigPath: enabledPath, readFileFn: func(path string) ([]byte, error) {
