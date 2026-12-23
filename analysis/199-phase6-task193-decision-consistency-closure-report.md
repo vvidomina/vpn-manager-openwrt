@@ -1,7 +1,7 @@
 # Task 193 — Phase 6 Decision Consistency and Documentation Closure
 
 **Date:** 2026-12-22
-**Historical status note (Task 194, 2026-12-23):** this report records the Task 193 consistency pass. Its conclusion that no active contradictory wording remains was superseded by Task 194, which closed the remaining active P6-02/D-47, P6-04/D-53 and DQ-09 references and narrowed P6-03/D-48 to the initial-provisioning decision.
+**Historical status note (Task 194/195, 2026-12-23):** this report records the Task 193 consistency pass. Its conclusion that no active contradictory wording remains was superseded by Task 194, which closed the remaining active P6-02/D-47, P6-04/D-53 and DQ-09 references and narrowed P6-03/D-48 to the initial-provisioning decision. The licensing/EULA evidence recorded below is historical evidence only; it is not an active requirement or unresolved legal blocker.
 **Scope:** documentation and source verification only. No code, package, router or network changes.
 **Branch:** `work` (HEAD `e164835` before this task).
 **Pinned Xray:** `v26.11.9`, commit `676eaf66f8f05d4d558ee7a74b4736623d3feeb9`.
