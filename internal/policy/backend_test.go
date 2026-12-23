@@ -181,6 +181,11 @@ func TestStagePreflightCapabilityRefusals(t *testing.T) {
 		{"flowtable in ruleset", func(f *fakeRunner, _ *fakeHostProbe) { f.flowtable = true }, vmerrors.CodeCapability},
 		{"fw4 input drop", func(f *fakeRunner, _ *fakeHostProbe) { f.fw4Drop = true }, vmerrors.CodeCapability},
 		{"host probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.err = errors.New("probe failed") }, vmerrors.CodeCapability},
+		{"bridge netfilter probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("permission denied") }, vmerrors.CodeCapability},
+		{"bridge netfilter probe I/O error", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("input/output error") }, vmerrors.CodeCapability},
+		{"flow offload probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.flowErr = errors.New("permission denied") }, vmerrors.CodeCapability},
+		{"tproxy module probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.tproxyErr = errors.New("permission denied") }, vmerrors.CodeCapability},
+		{"interface probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.ifaceErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -905,6 +910,265 @@ func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
 	}
 	if strings.Count(script, "\tdrop\n") != 2 {
 		t.Fatalf("expected exactly two terminal drop rules, got script:\n%s", script)
+	}
+}
+
+func mutatingCall(c Command) bool {
+	joined := strings.Join(c.Args, " ")
+	if c.Name == "nft" && (joined == "-f -" || strings.HasPrefix(joined, "delete ")) {
+		return true
+	}
+	if c.Name == "ip" && (strings.Contains(joined, " add ") || strings.Contains(joined, " del ")) {
+		return true
+	}
+	return false
+}
+
+func requireNoKernelMutationSince(t *testing.T, f *fakeRunner, since int) {
+	t.Helper()
+	for _, c := range f.recorded()[since:] {
+		if mutatingCall(c) {
+			t.Fatalf("unexpected kernel mutation: %s %s", c.Name, strings.Join(c.Args, " "))
+		}
+	}
+}
+
+func requireReadOnlyCallsSince(t *testing.T, f *fakeRunner, since int) {
+	t.Helper()
+	for _, c := range f.recorded()[since:] {
+		joined := strings.Join(c.Args, " ")
+		switch {
+		case c.Name == "nft" && joined == "-j list ruleset":
+		case c.Name == "ip" && (joined == "-4 rule show" || joined == "-4 route show table 1000"):
+		default:
+			t.Fatalf("Status or verification executed a non-read-only command: %s %s", c.Name, joined)
+		}
+	}
+}
+
+func TestRollbackRequiresPreviouslyAppliedGeneration(t *testing.T) {
+	b, f, _, _ := newTestBackend(t)
+	ctx := context.Background()
+	p1 := stageTestPlan(t, b, f, testDesired(1))
+	a1 := applyTestPlan(t, b, f, p1)
+	p2 := stageTestPlan(t, b, f, testDesired(2)) // staged only, never applied
+	p3 := stageTestPlan(t, b, f, testDesired(3))
+	a3 := applyTestPlan(t, b, f, p3)
+	if a3.Generation != 3 || b.applied == nil || b.applied.applied.Generation != 3 {
+		t.Fatalf("precondition: expected applied generation 3, got %+v", a3)
+	}
+	since := len(f.recorded())
+
+	assertUnchanged := func(t *testing.T, wantGen uint64) {
+		t.Helper()
+		if b.applied == nil || b.applied.applied.Generation != wantGen {
+			t.Fatalf("applied generation changed after rejected rollback: %+v", b.applied)
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != wantGen || st.ExpectedGeneration != wantGen {
+			t.Fatalf("kernel state changed after rejected rollback: %+v err=%v", st, err)
+		}
+	}
+
+	t.Run("staged-only plan", func(t *testing.T) {
+		stagedOnly := Applied{Plan: p2, Table: TableRef, Rules: p2.Rules, Generation: 2, AppliedAt: a3.AppliedAt}
+		err := b.Rollback(ctx, stagedOnly)
+		requireCode(t, err, vmerrors.CodeInvalidState)
+		assertUnchanged(t, 3)
+	})
+	t.Run("unknown plan", func(t *testing.T) {
+		unknown := Applied{Plan: Plan{PlanID: "not-staged", Generation: 1}, Table: TableRef, Generation: 1}
+		err := b.Rollback(ctx, unknown)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	t.Run("modified plan identity", func(t *testing.T) {
+		mod := a1
+		mod.Plan.PlanID = "substituted-plan"
+		err := b.Rollback(ctx, mod)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	t.Run("mismatched Applied.Generation", func(t *testing.T) {
+		mod := a1
+		mod.Generation = 2
+		err := b.Rollback(ctx, mod)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	t.Run("substituted Applied record fields", func(t *testing.T) {
+		mod := a1
+		mod.Table = "inet foreign"
+		err := b.Rollback(ctx, mod)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	t.Run("substituted Applied timestamp", func(t *testing.T) {
+		mod := a1
+		mod.Rules++
+		err := b.Rollback(ctx, mod)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	t.Run("modified generation metadata", func(t *testing.T) {
+		mod := a1
+		mod.Generation = 9
+		mod.Plan.Generation = 9
+		mod.Plan.Desired.Generation = 9
+		err := b.Rollback(ctx, mod)
+		requireCode(t, err, vmerrors.CodeInvalidArgument)
+		assertUnchanged(t, 3)
+	})
+	requireNoKernelMutationSince(t, f, since)
+
+	t.Run("valid previously applied generation", func(t *testing.T) {
+		if err := b.Rollback(ctx, a1); err != nil {
+			t.Fatalf("Rollback to applied generation 1: %v", err)
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != 1 || st.ExpectedGeneration != 1 {
+			t.Fatalf("valid rollback readback mismatch: %+v err=%v", st, err)
+		}
+	})
+}
+
+func TestCriticalCapabilityRevalidation(t *testing.T) {
+	ctx := context.Background()
+	t.Run("apply succeeds with approved capabilities", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || !st.Present || !st.Owned || !st.ListenerReady {
+			t.Fatalf("approved capabilities produced unhealthy status: %+v err=%v", st, err)
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*fakeHostProbe)
+		want   string
+	}{
+		{"Flow Offload software enabled after Apply", func(h *fakeHostProbe) { h.flowSW = true }, "Flow Offload is enabled"},
+		{"Flow Offload hardware enabled after Apply", func(h *fakeHostProbe) { h.flowHW = true }, "Flow Offload is enabled"},
+		{"br_netfilter enabled after Apply", func(h *fakeHostProbe) { h.bridgePresent = true; h.bridgeEnabled = true }, "br_netfilter"},
+		{"Flow Offload probe unreadable after Apply", func(h *fakeHostProbe) { h.flowErr = errors.New("permission denied") }, "Flow Offload configuration probe failed"},
+		{"br_netfilter probe unreadable after Apply", func(h *fakeHostProbe) { h.bridgeErr = errors.New("input/output error") }, "br_netfilter probe failed"},
+		{"br-lan probe unreadable after Apply", func(h *fakeHostProbe) { h.ifaceErr = errors.New("permission denied") }, "probe failed"},
+		{"br-lan disappears after Apply", func(h *fakeHostProbe) { h.brlanExists = false }, "interface br-lan must exist and be a bridge"},
+		{"br-lan stops being a bridge after Apply", func(h *fakeHostProbe) { h.brlanBridge = false }, "interface br-lan must exist and be a bridge"},
+	} {
+		t.Run("Status detects: "+tc.name, func(t *testing.T) {
+			b, f, h, _ := newTestBackend(t)
+			p := stageTestPlan(t, b, f, testDesired(1))
+			applyTestPlan(t, b, f, p)
+			tc.mutate(h)
+			before := len(f.recorded())
+			st, err := b.Status(ctx)
+			if err != nil {
+				t.Fatalf("Status returned transport error instead of mismatch: %v", err)
+			}
+			if !st.Mismatch {
+				t.Fatalf("Status did not detect platform capability mismatch: %+v", st)
+			}
+			found := false
+			for _, d := range st.Details {
+				if strings.Contains(d, tc.want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Fatalf("Status details %v do not contain %q", st.Details, tc.want)
+			}
+			requireReadOnlyCallsSince(t, f, before)
+		})
+	}
+
+	t.Run("Status detects nftables flowtable after Apply without repair", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.flowtable = true
+		before := len(f.recorded())
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch {
+			t.Fatalf("flowtable mismatch not detected: %+v err=%v", st, err)
+		}
+		found := false
+		for _, d := range st.Details {
+			if strings.Contains(d, "flowtable") {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("Status details %v do not mention flowtable", st.Details)
+		}
+		requireReadOnlyCallsSince(t, f, before)
+		if !f.flowtable {
+			t.Fatal("Status removed the foreign flowtable configuration")
+		}
+	})
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*fakeHostProbe)
+		want   string
+	}{
+		{"Flow Offload enabled between Stage and Apply", func(h *fakeHostProbe) { h.flowHW = true }, "Flow Offload is enabled"},
+		{"br_netfilter enabled between Stage and Apply", func(h *fakeHostProbe) { h.bridgeEnabled = true }, "br_netfilter"},
+		{"capability probe unreadable between Stage and Apply", func(h *fakeHostProbe) { h.bridgeErr = errors.New("permission denied") }, "br_netfilter probe failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, h, _ := newTestBackend(t)
+			p := stageTestPlan(t, b, f, testDesired(1))
+			tc.mutate(h)
+			since := len(f.recorded())
+			_, err := b.Apply(ctx, p)
+			requireCode(t, err, vmerrors.CodeCapability)
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Apply error %q does not report %q", err.Error(), tc.want)
+			}
+			requireNoKernelMutationSince(t, f, since)
+			if b.applied != nil || f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+				t.Fatalf("Apply published or created resources after capability refusal: applied=%v table=%v rules=%d routes=%d",
+					b.applied != nil, f.ownEntries != nil, len(f.rules), len(f.routes))
+			}
+		})
+	}
+
+	for _, tc := range []struct {
+		name   string
+		mutate func(*fakeRunner, *fakeHostProbe)
+		want   string
+	}{
+		{"Flow Offload enabled during Apply", func(_ *fakeRunner, h *fakeHostProbe) { h.flowSW = true }, "Flow Offload is enabled"},
+		{"br-lan disappears during Apply", func(_ *fakeRunner, h *fakeHostProbe) { h.brlanExists = false }, "interface br-lan must exist and be a bridge"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, h, _ := newTestBackend(t)
+			f.afterNftApply = func(fr *fakeRunner) {
+				fr.afterNftApply = nil
+				tc.mutate(fr, h)
+			}
+			p := stageTestPlan(t, b, f, testDesired(1))
+			_, err := b.Apply(ctx, p)
+			requireCode(t, err, vmerrors.CodeCapability)
+			if !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Apply error %q does not report %q", err.Error(), tc.want)
+			}
+			if b.applied != nil {
+				t.Fatalf("ACTIVE/Applied was published after post-install capability mismatch: %+v", b.applied.applied)
+			}
+			if f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+				t.Fatalf("failed initial apply left resources: table=%v rules=%d routes=%d", f.ownEntries != nil, len(f.rules), len(f.routes))
+			}
+			st, err := b.Status(ctx)
+			if err != nil || !st.Mismatch {
+				t.Fatalf("Status did not report the post-Apply platform mismatch: %+v err=%v", st, err)
+			}
+		})
 	}
 }
 

@@ -375,6 +375,10 @@ type fakeHostProbe struct {
 	flowSW          bool
 	flowHW          bool
 	err             error
+	ifaceErr        error
+	tproxyErr       error
+	bridgeErr       error
+	flowErr         error
 }
 
 func newFakeHostProbe() *fakeHostProbe {
@@ -393,6 +397,9 @@ func (h *fakeHostProbe) InterfaceInfo(name string) (bool, bool, error) {
 	if h.err != nil {
 		return false, false, h.err
 	}
+	if h.ifaceErr != nil {
+		return false, false, h.ifaceErr
+	}
 	switch name {
 	case DefaultIngress:
 		return h.brlanExists, h.brlanBridge, nil
@@ -407,6 +414,9 @@ func (h *fakeHostProbe) TProxyModule() (bool, bool, error) {
 	if h.err != nil {
 		return false, false, h.err
 	}
+	if h.tproxyErr != nil {
+		return false, false, h.tproxyErr
+	}
 	return h.tproxyLoaded, h.tproxyAvailable, nil
 }
 
@@ -414,12 +424,18 @@ func (h *fakeHostProbe) BridgeNetfilter() (bool, bool, error) {
 	if h.err != nil {
 		return false, false, h.err
 	}
+	if h.bridgeErr != nil {
+		return false, false, h.bridgeErr
+	}
 	return h.bridgePresent, h.bridgeEnabled, nil
 }
 
 func (h *fakeHostProbe) FlowOffloadConfig() (bool, bool, error) {
 	if h.err != nil {
 		return false, false, h.err
+	}
+	if h.flowErr != nil {
+		return false, false, h.flowErr
 	}
 	return h.flowSW, h.flowHW, nil
 }

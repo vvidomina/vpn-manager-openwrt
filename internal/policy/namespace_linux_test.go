@@ -999,7 +999,8 @@ func TestNamespaceTPROXYListenerGatingStalePartialFailureAndRollback(t *testing.
 	f.assertNoProjectResources(t)
 
 	f.startListeners(nsTProxyPort)
-	if _, err := f.backend.Apply(ctx, plan2); err != nil {
+	a2, err := f.backend.Apply(ctx, plan2)
+	if err != nil {
 		t.Fatalf("Apply generation 2: %v", err)
 	}
 	f.assertHealthy(t, 2)
@@ -1009,7 +1010,7 @@ func TestNamespaceTPROXYListenerGatingStalePartialFailureAndRollback(t *testing.
 	d3.Generation = 3
 	_, a3 := f.applyPlan(t, d3)
 	f.assertHealthy(t, 3)
-	if err := f.backend.Rollback(ctx, Applied{Plan: plan2, Generation: 2}); err != nil {
+	if err := f.backend.Rollback(ctx, a2); err != nil {
 		t.Fatalf("Rollback to generation 2: %v", err)
 	}
 	f.assertHealthy(t, 2)
@@ -1038,7 +1039,7 @@ func TestNamespaceTPROXYListenerGatingStalePartialFailureAndRollback(t *testing.
 	_, a5 := f.applyPlan(t, d5)
 	f.assertHealthy(t, 5)
 	fr.arm()
-	err = f.backend.Rollback(ctx, Applied{Plan: plan2, Generation: 2})
+	err = f.backend.Rollback(ctx, a2)
 	requireCode(t, err, vmerrors.CodePolicyEmergency)
 	st, err := f.backend.Status(ctx)
 	if err != nil || !st.Emergency || !st.Mismatch {

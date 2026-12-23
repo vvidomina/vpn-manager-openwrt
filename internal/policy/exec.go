@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net"
 	"os"
 	"os/exec"
@@ -56,14 +57,56 @@ type HostProbe interface {
 }
 
 // OSProbe reads platform state from sysfs, procfs and /etc/config/firewall.
-type OSProbe struct{}
+// Optional path and filesystem overrides exist only for focused unit tests;
+// zero-value OSProbe always uses production kernel paths and os functions.
+type OSProbe struct {
+	sysClassNetDir      string
+	sysModuleDir        string
+	osReleasePath       string
+	modulesRoot         string
+	bridgeNetfilterPath string
+	firewallConfigPath  string
+	statFn              func(string) (os.FileInfo, error)
+	readFileFn          func(string) ([]byte, error)
+	readDirFn           func(string) ([]os.DirEntry, error)
+}
 
-func pathExists(path string) (bool, error) {
-	_, err := os.Stat(path)
+func (p OSProbe) stat(path string) (os.FileInfo, error) {
+	if p.statFn != nil {
+		return p.statFn(path)
+	}
+	return os.Stat(path)
+}
+
+func (p OSProbe) readFile(path string) ([]byte, error) {
+	if p.readFileFn != nil {
+		return p.readFileFn(path)
+	}
+	return os.ReadFile(path)
+}
+
+func (p OSProbe) readDir(path string) ([]os.DirEntry, error) {
+	if p.readDirFn != nil {
+		return p.readDirFn(path)
+	}
+	return os.ReadDir(path)
+}
+
+func (p OSProbe) pathOr(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
+}
+
+// pathExists distinguishes confirmed absence from an unreadable or otherwise
+// failed path. Only fs.ErrNotExist means the path is absent.
+func (p OSProbe) pathExists(path string) (bool, error) {
+	_, err := p.stat(path)
 	if err == nil {
 		return true, nil
 	}
-	if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+	if errors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	return false, err
@@ -85,7 +128,7 @@ func safeIfaceName(name string) bool {
 // InterfaceInfo reports whether a Linux interface exists and is a bridge.
 // It uses net.Interfaces (netns-aware) and sysfs, with an iproute2 detail
 // fallback when sysfs is mounted for a different network namespace.
-func (OSProbe) InterfaceInfo(name string) (bool, bool, error) {
+func (p OSProbe) InterfaceInfo(name string) (bool, bool, error) {
 	if !safeIfaceName(name) {
 		return false, false, fmt.Errorf("invalid interface name %q", name)
 	}
@@ -95,13 +138,13 @@ func (OSProbe) InterfaceInfo(name string) (bool, bool, error) {
 		}
 		return false, false, err
 	}
-	base := "/sys/class/net/" + name
-	sysfsExists, err := pathExists(base)
+	base := filepath.Join(p.pathOr(p.sysClassNetDir, "/sys/class/net"), name)
+	sysfsExists, err := p.pathExists(base)
 	if err != nil {
 		return true, false, err
 	}
 	if sysfsExists {
-		bridge, err := pathExists(base + "/bridge")
+		bridge, err := p.pathExists(filepath.Join(base, "bridge"))
 		if err != nil {
 			return true, false, err
 		}
@@ -121,85 +164,111 @@ func (OSProbe) InterfaceInfo(name string) (bool, bool, error) {
 }
 
 // TProxyModule reports whether nft_tproxy/nf_tproxy_ipv4 are loaded or
-// available in the running kernel's module tree.
-func (OSProbe) TProxyModule() (bool, bool, error) {
-	loaded1, err := pathExists("/sys/module/nft_tproxy")
+// available in the running kernel's module tree. Permission, I/O and parse
+// errors are returned as errors and never collapsed into "unavailable".
+func (p OSProbe) TProxyModule() (bool, bool, error) {
+	sysModuleDir := p.pathOr(p.sysModuleDir, "/sys/module")
+	loaded1, err := p.pathExists(filepath.Join(sysModuleDir, "nft_tproxy"))
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("probe nft_tproxy sysfs module: %w", err)
 	}
-	loaded2, err := pathExists("/sys/module/nf_tproxy_ipv4")
+	loaded2, err := p.pathExists(filepath.Join(sysModuleDir, "nf_tproxy_ipv4"))
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("probe nf_tproxy_ipv4 sysfs module: %w", err)
 	}
 	loaded := loaded1 && loaded2
 	if loaded {
 		return true, true, nil
 	}
-	relBytes, err := os.ReadFile("/proc/sys/kernel/osrelease")
+	relBytes, err := p.readFile(p.pathOr(p.osReleasePath, "/proc/sys/kernel/osrelease"))
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("read kernel osrelease: %w", err)
 	}
 	rel := strings.TrimSpace(string(relBytes))
-	if rel == "" {
-		return false, false, nil
+	if rel == "" || strings.ContainsAny(rel, "/\\") {
+		return false, false, fmt.Errorf("malformed kernel osrelease value %q", rel)
 	}
-	modRoot := filepath.Join("/lib/modules", rel, "kernel")
-	nftOK, err := moduleFileExists(filepath.Join(modRoot, "net/netfilter"), "nft_tproxy.ko")
+	modulesRoot := p.pathOr(p.modulesRoot, "/lib/modules")
+	modRoot := filepath.Join(modulesRoot, rel, "kernel")
+	nftOK, err := p.moduleFileExists(filepath.Join(modRoot, "net/netfilter"), "nft_tproxy.ko")
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("probe nft_tproxy module tree: %w", err)
 	}
-	v4OK, err := moduleFileExists(filepath.Join(modRoot, "net/ipv4/netfilter"), "nf_tproxy_ipv4.ko")
+	v4OK, err := p.moduleFileExists(filepath.Join(modRoot, "net/ipv4/netfilter"), "nf_tproxy_ipv4.ko")
 	if err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("probe nf_tproxy_ipv4 module tree: %w", err)
 	}
 	if nftOK && v4OK {
 		return false, true, nil
 	}
-	builtin, err := os.ReadFile(filepath.Join("/lib/modules", rel, "modules.builtin"))
-	if err == nil {
-		text := string(builtin)
-		if strings.Contains(text, "/nft_tproxy.ko") && strings.Contains(text, "/nf_tproxy_ipv4.ko") {
-			return false, true, nil
-		}
+	builtinPath := filepath.Join(modulesRoot, rel, "modules.builtin")
+	builtin, err := p.readFile(builtinPath)
+	if err != nil {
+		return false, false, fmt.Errorf("read %s: %w", builtinPath, err)
+	}
+	text := string(builtin)
+	if strings.Contains(text, "/nft_tproxy.ko") && strings.Contains(text, "/nf_tproxy_ipv4.ko") {
+		return false, true, nil
 	}
 	return false, false, nil
 }
 
-func moduleFileExists(dir, base string) (bool, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, base+"*"))
+func (p OSProbe) moduleFileExists(dir, base string) (bool, error) {
+	entries, err := p.readDir(dir)
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
 		return false, err
 	}
-	return len(matches) > 0, nil
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), base) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // BridgeNetfilter reads the IPv4 bridge-netfilter sysctl without changing it.
-func (OSProbe) BridgeNetfilter() (bool, bool, error) {
-	const path = "/proc/sys/net/bridge/bridge-nf-call-iptables"
-	data, err := os.ReadFile(path)
+// An absent sysctl is confirmed absence; unreadable or malformed state is an
+// error and is not treated as disabled.
+func (p OSProbe) BridgeNetfilter() (bool, bool, error) {
+	path := p.pathOr(p.bridgeNetfilterPath, "/proc/sys/net/bridge/bridge-nf-call-iptables")
+	data, err := p.readFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return false, false, nil
 		}
-		return false, false, err
+		return false, false, fmt.Errorf("read %s: %w", path, err)
 	}
-	return true, strings.TrimSpace(string(data)) == "1", nil
+	value := strings.TrimSpace(string(data))
+	switch value {
+	case "0":
+		return true, false, nil
+	case "1":
+		return true, true, nil
+	default:
+		return false, false, fmt.Errorf("malformed bridge-netfilter sysctl %s value %q", path, value)
+	}
 }
 
 // FlowOffloadConfig reports software and hardware Flow Offload settings from
 // /etc/config/firewall. If the file is absent, no OpenWrt Flow Offload config
-// is present. It never edits the file.
-func (OSProbe) FlowOffloadConfig() (bool, bool, error) {
-	data, err := os.ReadFile("/etc/config/firewall")
+// is present. It never edits the file; malformed values are errors.
+func (p OSProbe) FlowOffloadConfig() (bool, bool, error) {
+	path := p.pathOr(p.firewallConfigPath, "/etc/config/firewall")
+	data, err := p.readFile(path)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+		if errors.Is(err, fs.ErrNotExist) {
 			return false, false, nil
 		}
-		return false, false, err
+		return false, false, fmt.Errorf("read %s: %w", path, err)
 	}
 	var software, hardware bool
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	lineNo := 0
 	for scanner.Scan() {
+		lineNo++
 		fields := strings.Fields(scanner.Text())
 		if len(fields) < 3 || fields[0] != "option" {
 			continue
@@ -207,22 +276,32 @@ func (OSProbe) FlowOffloadConfig() (bool, bool, error) {
 		value := strings.Trim(fields[2], "'\"")
 		switch fields[1] {
 		case "flow_offloading":
-			software = uciBool(value)
+			parsed, err := uciBool(value)
+			if err != nil {
+				return false, false, fmt.Errorf("%s line %d flow_offloading: %w", path, lineNo, err)
+			}
+			software = parsed
 		case "flow_offloading_hw":
-			hardware = uciBool(value)
+			parsed, err := uciBool(value)
+			if err != nil {
+				return false, false, fmt.Errorf("%s line %d flow_offloading_hw: %w", path, lineNo, err)
+			}
+			hardware = parsed
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return false, false, err
+		return false, false, fmt.Errorf("scan %s: %w", path, err)
 	}
 	return software, hardware, nil
 }
 
-func uciBool(v string) bool {
+func uciBool(v string) (bool, error) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "1", "on", "true", "yes", "enabled":
-		return true
+		return true, nil
+	case "0", "off", "false", "no", "disabled":
+		return false, nil
 	default:
-		return false
+		return false, fmt.Errorf("malformed UCI boolean value %q", v)
 	}
 }

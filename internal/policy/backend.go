@@ -22,13 +22,14 @@ type Backend struct {
 	listener ListenerChecker
 	now      func() time.Time
 
-	mu             sync.Mutex
-	knownPlans     map[string]*executionPlan
-	planOrder      []string
-	staged         *executionPlan
-	applied        *appliedRecord
-	emergency      *emergencyRecord
-	lastGeneration uint64
+	mu                 sync.Mutex
+	knownPlans         map[string]*executionPlan
+	planOrder          []string
+	staged             *executionPlan
+	applied            *appliedRecord
+	appliedGenerations map[uint64]*appliedRecord
+	emergency          *emergencyRecord
+	lastGeneration     uint64
 }
 
 type appliedRecord struct {
@@ -52,11 +53,12 @@ func NewBackend(runner Runner, host HostProbe, listener ListenerChecker) *Backen
 		host = OSProbe{}
 	}
 	return &Backend{
-		runner:     runner,
-		host:       host,
-		listener:   listener,
-		now:        time.Now,
-		knownPlans: make(map[string]*executionPlan),
+		runner:             runner,
+		host:               host,
+		listener:           listener,
+		now:                time.Now,
+		knownPlans:         make(map[string]*executionPlan),
+		appliedGenerations: make(map[uint64]*appliedRecord),
 	}
 }
 
@@ -352,27 +354,32 @@ func checkNftPreflight(st *nftState, insp *nftInspection) error {
 				fmt.Sprintf("fwmark 0x%x is already used by foreign nftables rule in %s %s chain %q", FwMark, r.Family, r.Table, r.Chain))
 		}
 	}
-	if st.tablesIn("inet", "fw4") {
-		var input *nftChainInfo
-		for i := range st.Chains {
-			c := &st.Chains[i]
-			if c.Family == "inet" && c.Table == "fw4" && c.Hook == "input" {
-				input = c
-				break
-			}
+	return checkFw4Input(st)
+}
+
+func checkFw4Input(st *nftState) error {
+	if !st.tablesIn("inet", "fw4") {
+		return nil
+	}
+	var input *nftChainInfo
+	for i := range st.Chains {
+		c := &st.Chains[i]
+		if c.Family == "inet" && c.Table == "fw4" && c.Hook == "input" {
+			input = c
+			break
 		}
-		if input == nil {
-			return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-				"inet fw4 is present but its INPUT base chain is not observable; TPROXY activation refused")
-		}
-		if input.Policy != "accept" {
-			return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-				fmt.Sprintf("inet fw4 INPUT policy is %q; TPROXY-delivered traffic acceptance is not proven and fw4 is not modified by Policy Manager", input.Policy))
-		}
-		if n := len(st.rulesIn("inet", "fw4", input.Name)); n > 0 {
-			return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-				fmt.Sprintf("inet fw4 INPUT chain has %d rule(s); TPROXY-delivered traffic acceptance cannot be proven without modifying fw4", n))
-		}
+	}
+	if input == nil {
+		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
+			"inet fw4 is present but its INPUT base chain is not observable; TPROXY activation refused")
+	}
+	if input.Policy != "accept" {
+		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
+			fmt.Sprintf("inet fw4 INPUT policy is %q; TPROXY-delivered traffic acceptance is not proven and fw4 is not modified by Policy Manager", input.Policy))
+	}
+	if n := len(st.rulesIn("inet", "fw4", input.Name)); n > 0 {
+		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
+			fmt.Sprintf("inet fw4 INPUT chain has %d rule(s); TPROXY-delivered traffic acceptance cannot be proven without modifying fw4", n))
 	}
 	return nil
 }
@@ -403,53 +410,55 @@ func (b *Backend) listRouteTable(ctx context.Context) (routeTableState, error) {
 	return parseRouteTable(stdout), nil
 }
 
+// capabilityIssues revalidates the critical platform capabilities required by
+// Apply. Probe errors, malformed values and incompatible state are reported as
+// issues; they are never treated as absent or disabled capabilities.
+func (b *Backend) capabilityIssues() []string {
+	var issues []string
+	exists, bridge, err := b.host.InterfaceInfo(DefaultIngress)
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("interface %s probe failed: %v", DefaultIngress, err))
+	} else if !exists || !bridge {
+		issues = append(issues, fmt.Sprintf("interface %s must exist and be a bridge (exists=%v bridge=%v)", DefaultIngress, exists, bridge))
+	}
+	loExists, _, err := b.host.InterfaceInfo("lo")
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("interface lo probe failed: %v", err))
+	} else if !loExists {
+		issues = append(issues, "loopback interface lo is required for the local policy route")
+	}
+	loaded, available, err := b.host.TProxyModule()
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("TPROXY kernel support probe failed: %v", err))
+	} else if !loaded && !available {
+		issues = append(issues, "TPROXY kernel support (nft_tproxy/nf_tproxy_ipv4) is unavailable")
+	}
+	present, enabled, err := b.host.BridgeNetfilter()
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("br_netfilter probe failed: %v", err))
+	} else if present && enabled {
+		// Enabled br_netfilter runs TPROXY early in br_nf_pre_routing(); the
+		// later IPv4 receive path orphans the socket association, so a TPROXY
+		// listener never receives the connection. Disabled/absent br_netfilter
+		// keeps the normal IP prerouting path for traffic routed through
+		// br-lan to the router gateway. Policy Manager never changes it.
+		issues = append(issues, "br_netfilter IPv4 bridge hook is enabled (incompatible with TPROXY socket delivery on bridged traffic); Policy Manager does not change br_netfilter or sysctls")
+	}
+	sw, hw, err := b.host.FlowOffloadConfig()
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("Flow Offload configuration probe failed: %v", err))
+	} else if sw || hw {
+		issues = append(issues, fmt.Sprintf("Flow Offload is enabled (software=%v hardware=%v); TPROXY activation refused without changing Flow Offload", sw, hw))
+	}
+	return issues
+}
+
 func (b *Backend) preflight(ctx context.Context, ep *executionPlan) (*kernelSnapshot, error) {
 	if err := b.checkTools(); err != nil {
 		return nil, err
 	}
-	exists, bridge, err := b.host.InterfaceInfo(DefaultIngress)
-	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeCapability, "policy.preflight", err)
-	}
-	if !exists || !bridge {
-		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			fmt.Sprintf("interface %s must exist and be a bridge (exists=%v bridge=%v)", DefaultIngress, exists, bridge))
-	}
-	loExists, _, err := b.host.InterfaceInfo("lo")
-	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeCapability, "policy.preflight", err)
-	}
-	if !loExists {
-		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight", "loopback interface lo is required for the local policy route")
-	}
-	loaded, available, err := b.host.TProxyModule()
-	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeCapability, "policy.preflight", err)
-	}
-	if !loaded && !available {
-		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			"TPROXY kernel support (nft_tproxy/nf_tproxy_ipv4) is unavailable")
-	}
-	present, enabled, err := b.host.BridgeNetfilter()
-	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeCapability, "policy.preflight", err)
-	}
-	// Enabled br_netfilter runs TPROXY early in br_nf_pre_routing(); the later
-	// IPv4 receive path orphans the socket association, so a TPROXY listener
-	// never receives the connection. Disabled/absent br_netfilter keeps the
-	// normal IP prerouting path for traffic routed through br-lan to the
-	// router gateway. Policy Manager never changes br_netfilter or sysctls.
-	if present && enabled {
-		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			"br_netfilter IPv4 bridge hook is enabled (incompatible with TPROXY socket delivery on bridged traffic); Policy Manager does not change br_netfilter or sysctls")
-	}
-	sw, hw, err := b.host.FlowOffloadConfig()
-	if err != nil {
-		return nil, vmerrors.Wrap(vmerrors.CodeCapability, "policy.preflight", err)
-	}
-	if sw || hw {
-		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			fmt.Sprintf("Flow Offload is enabled (software=%v hardware=%v); TPROXY activation refused without changing Flow Offload", sw, hw))
+	if issues := b.capabilityIssues(); len(issues) > 0 {
+		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight", strings.Join(issues, "; "))
 	}
 	st, err := b.inspectNft(ctx)
 	if err != nil {
@@ -547,13 +556,8 @@ func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requi
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
 			fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
 	}
-	exists, bridge, err := b.host.InterfaceInfo(DefaultIngress)
-	if err != nil {
-		return vmerrors.Wrap(vmerrors.CodeCapability, "policy.verify", err)
-	}
-	if !exists || !bridge {
-		return vmerrors.New(vmerrors.CodeCapability, "policy.verify",
-			fmt.Sprintf("interface %s disappeared or is no longer a bridge", DefaultIngress))
+	if issues := b.capabilityIssues(); len(issues) > 0 {
+		return vmerrors.New(vmerrors.CodeCapability, "policy.verify", strings.Join(issues, "; "))
 	}
 	if requireListener {
 		if err := b.listenerReady(ctx, ep); err != nil {
@@ -899,7 +903,9 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 		AppliedAt:  b.now().UTC(),
 		Generation: ep.generation,
 	}
-	b.applied = &appliedRecord{plan: ep, applied: applied}
+	record := &appliedRecord{plan: ep, applied: applied}
+	b.appliedGenerations[ep.generation] = record
+	b.applied = record
 	if currentStaged {
 		b.staged = nil
 	}
@@ -958,8 +964,17 @@ func (b *Backend) cleanupFailedInitialApply(ctx context.Context, ep *executionPl
 	return nil
 }
 
-// Rollback restores the previous known-good applied generation and verifies
-// the readback. Failure enters POLICY_EMERGENCY and preserves routing support.
+func sameAppliedRecord(got, recorded Applied) bool {
+	return got.Generation == recorded.Generation &&
+		got.Table == recorded.Table &&
+		got.Rules == recorded.Rules &&
+		got.AppliedAt.Equal(recorded.AppliedAt)
+}
+
+// Rollback restores a generation this backend instance proves was previously
+// and successfully applied, then verifies the readback. A staged-only,
+// unknown, modified or substituted record is rejected without kernel changes.
+// Failure enters POLICY_EMERGENCY and preserves routing support.
 func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -968,12 +983,24 @@ func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 		return vmerrors.New(vmerrors.CodePolicyEmergency, "policy.rollback",
 			"Policy Manager is in POLICY_EMERGENCY; explicit Remove is required: "+b.emergency.reason)
 	}
+	if prev.Generation == 0 || prev.Plan.Generation != prev.Generation {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "policy.rollback", "Applied record generation metadata is missing or inconsistent with Plan.Generation")
+	}
 	target, err := b.validatePlanReference(prev.Plan)
 	if err != nil {
 		return err
 	}
 	if b.applied == nil {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.rollback", "no applied generation exists to roll back from")
+	}
+	record := b.appliedGenerations[target.generation]
+	if record == nil || record.plan != target {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.rollback",
+			fmt.Sprintf("generation %d was not successfully applied by this Policy Manager instance", target.generation))
+	}
+	if !sameAppliedRecord(prev, record.applied) {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "policy.rollback",
+			"Applied record does not match the successfully applied record for this generation")
 	}
 	if target.generation > b.applied.plan.generation {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.rollback", "rollback target generation is newer than the applied generation")
@@ -1012,14 +1039,7 @@ func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 	if err := b.verifyPlanStatus(ctx, target, true); err != nil {
 		return failRollback(err)
 	}
-	applied := Applied{
-		Plan:       target.plan,
-		Table:      TableRef,
-		Rules:      target.totalRules,
-		AppliedAt:  b.now().UTC(),
-		Generation: target.generation,
-	}
-	b.applied = &appliedRecord{plan: target, applied: applied}
+	b.applied = record
 	b.staged = nil
 	return nil
 }
@@ -1138,6 +1158,7 @@ func (b *Backend) Remove(ctx context.Context) error {
 		return vmerrors.New(vmerrors.CodeRoute, "policy.remove", fmt.Sprintf("routing table %d not clean after cleanup", RoutingTable))
 	}
 	b.applied = nil
+	b.appliedGenerations = make(map[uint64]*appliedRecord)
 	b.staged = nil
 	b.emergency = nil
 	return nil
@@ -1226,6 +1247,12 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 	}
 	if len(st.Flowtables) > 0 && b.applied != nil {
 		addDetail("Flow Offload flowtable state is present while policy generation %d is expected", b.applied.plan.generation)
+	}
+	if err := checkFw4Input(st); err != nil {
+		addDetail("%s", err.Error())
+	}
+	for _, issue := range b.capabilityIssues() {
+		addDetail("critical platform capability mismatch: %s", issue)
 	}
 
 	ip := analyzeIPState(rules, routes, ownTableOwned)
