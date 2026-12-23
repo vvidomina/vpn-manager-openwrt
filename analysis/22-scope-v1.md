@@ -52,7 +52,7 @@ excluded features exist.
 | UI | tabs without separate sections for removed subsystems; DNS settings and diagnostics accessible after Phase 7 with placement determined in Phase 8; persistent status; Saved/Applied/Pending; audit trail; no external notifications | REQ-099, 120–122 |
 | Routing | model 18: P0 `WAN_DOWN`, L1–L4, Always DIRECT, UDP, normalized ordered profiles (AND across condition types, OR within values, first match, DIRECT/PROXY/BLOCK per rule, explicit default/catch-all; D-39), balancer/fallback; TPROXY interception `inet vpnmanager`; Flow Offload/br_netfilter/fw4 compatibility gates with refusal; immediate affected-flow termination; Phase 6→7 effective class contract; Dry Run | REQ-022, REQ-154, REQ-196–REQ-214, REQ-220–REQ-222 |
 | Routing profile input | HAPP is an approved input/reference format only, translated with preserved order and explicit import reporting; no HAPP runtime engine; no FakeDNS/DNS settings in Phase 6 (D-40); Mihomo/Clash and sing-box permanently excluded (D-41) | REQ-223, REQ-224 |
-| GeoIP/GeoSite | RoscomVPN selected source (`roscomvpn-geoip`, `roscomvpn-geosite`, `roscomvpn-routing`), native `.dat` assets; Xray native geodata updater owns download/replace/reload on configurable schedule (`@every 24h` initial) through `direct` outbound; VPN Manager configures and reports honest observable status only; no parallel updater/cron/conversion (D-42–D-44); **initial installation bootstrap is resolved by Task 192 (D-48): bundling is not approved; initial provisioning is manual placement or a separately approved bootstrap** because exact v26.11.9 cannot download missing initial assets; the LuCI-confirmed installation UX is blocked until provisioning exists | REQ-225–REQ-229, REQ-231 |
+| GeoIP/GeoSite | RoscomVPN selected source (`roscomvpn-geoip`, `roscomvpn-geosite`, `roscomvpn-routing`), native `.dat` assets; Xray native geodata updater owns download/replace/reload on configurable schedule (`@every 24h` initial) through `direct` outbound; VPN Manager configures and reports honest observable status only; no parallel updater/cron/conversion (D-42–D-44); **initial installation bootstrap: D-48 is CLOSED for bundling by Task 192 (not approved; package-shipped seed eliminated); only the initial-provisioning method remains an owner decision (manual placement or a separately approved bootstrap)** because exact v26.11.9 cannot download missing initial assets; the LuCI-confirmed installation UX is blocked until provisioning is decided | REQ-225–REQ-229, REQ-231 |
 
 **v1 principle:** everything listed is implemented without IPv6 policy, without
 roles, without external integrations, without project-owned health/log managers
@@ -238,7 +238,7 @@ of the existence or management of User BLOCK.
     remains the sole networking owner.
 23. **Mihomo/Clash and sing-box compatibility** (D-41): permanently excluded — no imports, no Mihomo rule providers, no `.srs` support, no conversion adapters, no runtime dependencies and no future compatibility commitments.
 24. **HAPP as runtime engine or HAPP DNS/FakeDNS in Phase 6** (D-40): HAPP is an approved input/reference format only; `RemoteDNS*`, `DomesticDNS*`, `DnsHosts`, `FakeDNS` and `UseChunkFiles` are not implemented in Phase 6 (DNS is Phase 7; FakeDNS/chunk support requires separate approval).
-25. **VPN Manager parallel geodata downloader/updater/cron/conversion pipeline** (D-42–D-44, D-48): excluded; native Xray updater owns download/replace/reload, VPN Manager configures URLs/schedule and exposes honest observable status. `.mrs`/`.srs` and non-RoscomVPN conversion are not used. **Resolved by Task 192 (D-48):** initial provisioning of missing `.dat` assets cannot be done by Xray itself; bundling is not approved, so provisioning is manual placement or a separately approved one-time bootstrap; no hidden seed/downloader exists.
+25. **VPN Manager parallel geodata downloader/updater/cron/conversion pipeline** (D-42–D-44, D-48): excluded; native Xray updater owns download/replace/reload, VPN Manager configures URLs/schedule and exposes honest observable status. `.mrs`/`.srs` and non-RoscomVPN conversion are not used. **Resolved by Task 192 (D-48, CLOSED for bundling):** initial provisioning of missing `.dat` assets cannot be done by Xray itself; bundling is not approved and the package-shipped seed option is eliminated, so the remaining owner decision is manual placement or a separately approved one-time bootstrap; no hidden seed/downloader exists.
 26. **Nested arbitrary AND/OR, NOT expressions, scripts, custom expression engine, keyword/regexp rules or LAN-client process/application matching in routing profiles** (D-39): excluded; per-rule BLOCK is the only added action.
 
 ---
@@ -261,11 +261,12 @@ of the existence or management of User BLOCK.
    selected Xray outbound (OQ-14, variant B).
 5. Selected a preferred server manually → it is a persistent preference; the
    runtime override can be set to it and cleared with the verified empty target;
-   override is lost on Xray restart. Automatic backup/return and automatic cleanup
-       of an unavailable forced override are resolved by Task 192 (D-47 Option B):
-   either sticky manual override with the documented `fallbackTag` bypass
-   limitation, or an explicitly approved manual-only controller reading raw
-   Observatory observations. Returning to automatic mode clears the override and
+   override is lost on Xray restart. D-47 is CLOSED by owner-approved Option B (Task 192): the manual override is
+   sticky, set and cleared by explicit user action, with the documented
+   `fallbackTag` bypass limitation when the forced server is unavailable;
+   automatic backup/return and automatic cleanup are not provided in v1
+   (post-v1 TODO); Option A (manager-side cleanup/backup/return controller) is
+   superseded/not selected. Returning to automatic mode clears the override and
    restores the selected strategy. Automatic selection uses exact native
    Balancer/strategy behavior (D-46/D-47; old selector-narrowing note 18 §7.4.1 is
    historical).

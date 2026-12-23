@@ -1,6 +1,7 @@
 # Task 192 — Phase 6 Decision Consolidation and Documentation Corrections
 
 **Date:** 2026-12-22
+**Historical status note (Task 194, 2026-12-23):** this report records the Task 192 state at its time of writing. D-47 (Option B) and D-53 (Option A) are now CLOSED; D-48 is CLOSED for bundling (not approved) and only the initial-provisioning method remains an owner decision. Earlier open-decision wording in this report is historical.
 **Scope:** documentation and source verification only. No code, package, router or network changes.
 **Branch:** `work` (HEAD `738993e` before this task). Protected untracked files `.wsl_tmp_config` and `task77-documentation-corrections.patch` preserved.
 
