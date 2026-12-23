@@ -1,0 +1,926 @@
+package policy
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+)
+
+func requireCode(t *testing.T, err error, code vmerrors.Code) {
+	t.Helper()
+	if !vmerrors.Is(err, code) {
+		t.Fatalf("error code = %q (%v), want %q", vmerrors.CodeOf(err), err, code)
+	}
+}
+
+func TestStageValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		d    Desired
+		code vmerrors.Code
+	}{
+		{"empty mode", Desired{Generation: 1, TProxyPort: 18080}, vmerrors.CodeValidation},
+		{"direct unsupported", Desired{Mode: ModeDirect, Generation: 1, TProxyPort: 18080}, vmerrors.CodeUnsupported},
+		{"block unsupported", Desired{Mode: ModeBlock, Generation: 1, TProxyPort: 18080}, vmerrors.CodeUnsupported},
+		{"zero generation", Desired{Mode: ModeCapture, TProxyPort: 18080}, vmerrors.CodeValidation},
+		{"zero port", Desired{Mode: ModeCapture, Generation: 1}, vmerrors.CodeValidation},
+		{"port too high", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 65536}, vmerrors.CodeValidation},
+		{"wrong ingress", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, Ingress: "eth0"}, vmerrors.CodeValidation},
+		{"bad udp range", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, UDPPorts: []PortRange{{From: 10, To: 5}}}, vmerrors.CodeValidation},
+		{"udp port zero", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, UDPPorts: []PortRange{{From: 0, To: 10}}}, vmerrors.CodeValidation},
+		{"dns udp port rejected", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, UDPPorts: []PortRange{{From: 53, To: 53}}}, vmerrors.CodeValidation},
+		{"dns inside range rejected", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, UDPPorts: []PortRange{{From: 50, To: 60}}}, vmerrors.CodeValidation},
+		{"bad always direct mac", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, AlwaysDirect: []string{"not-a-mac"}}, vmerrors.CodeValidation},
+		{"multicast mac rejected", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, AlwaysDirect: []string{"01:00:5e:00:00:01"}}, vmerrors.CodeValidation},
+		{"broadcast mac rejected", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, AlwaysDirect: []string{"ff:ff:ff:ff:ff:ff"}}, vmerrors.CodeValidation},
+		{"all zero mac rejected", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, AlwaysDirect: []string{"00:00:00:00:00:00"}}, vmerrors.CodeValidation},
+		{"bad proxy mac", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 18080, ProxyMACs: []string{"zz:bb:cc:dd:ee:ff"}}, vmerrors.CodeValidation},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, fake, _, _ := newTestBackend(t)
+			_, err := b.Stage(context.Background(), tc.d)
+			requireCode(t, err, tc.code)
+			for _, c := range fake.recorded() {
+				if c.Name != "nft" && c.Name != "ip" {
+					t.Fatalf("invalid plan executed command %q", c.Name)
+				}
+			}
+		})
+	}
+}
+
+func TestStageDeterministicPlanAndImmutability(t *testing.T) {
+	b, fake, _, _ := newTestBackend(t)
+	d1 := testDesired(7)
+	d1.UDPPorts = []PortRange{{From: 6000, To: 6005}, {From: 443, To: 443}}
+	d1.AlwaysDirect = []string{"AA:BB:CC:DD:EE:FF", "aa:bb:cc:dd:ee:ff"}
+	p1 := stageTestPlan(t, b, fake, d1)
+
+	// Mutating the caller's slice must not mutate the immutable plan.
+	d1.UDPPorts[0] = PortRange{From: 1, To: 2}
+
+	d2 := testDesired(7)
+	d2.UDPPorts = []PortRange{{From: 443, To: 443}, {From: 6000, To: 6005}}
+	d2.AlwaysDirect = []string{"aa:bb:cc:dd:ee:ff"}
+	p2, err := b.Stage(context.Background(), d2)
+	if err != nil {
+		t.Fatalf("restage same generation: %v", err)
+	}
+	if p1.PlanID != p2.PlanID || p1.Rules != p2.Rules || p1.Table != p2.Table {
+		t.Fatalf("plan is not deterministic: %+v vs %+v", p1, p2)
+	}
+	if p2.Desired.UDPPorts[0] != (PortRange{From: 443, To: 443}) || p2.Desired.UDPPorts[1] != (PortRange{From: 6000, To: 6005}) {
+		t.Fatalf("normalized ports not preserved: %+v", p2.Desired.UDPPorts)
+	}
+	if p2.Desired.AlwaysDirect[0] != "aa:bb:cc:dd:ee:ff" || len(p2.Desired.AlwaysDirect) != 1 {
+		t.Fatalf("normalized MACs not preserved: %+v", p2.Desired.AlwaysDirect)
+	}
+	p3 := stageTestPlan(t, b, fake, testDesired(8))
+	if p3.PlanID == p1.PlanID {
+		t.Fatal("different generation produced identical PlanID")
+	}
+	if p3.Rules != p1.Rules || p3.Table != TableRef || p3.FwMark != FwMark || p3.RoutingTable != RoutingTable || p3.HookPriority != HookPriority {
+		t.Fatalf("unexpected plan fields: %+v", p3)
+	}
+}
+
+func TestStageSideEffectFreeAndSyntax(t *testing.T) {
+	b, fake, _, _ := newTestBackend(t)
+	plan := stageTestPlan(t, b, fake, testDesired(1))
+
+	if plan.Rules != 13 {
+		t.Fatalf("rules with proxy scope = %d, want 13", plan.Rules)
+	}
+	for _, c := range fake.recorded() {
+		joined := strings.Join(c.Args, " ")
+		switch {
+		case c.Name == "nft" && joined == "-j list ruleset":
+		case c.Name == "nft" && joined == "-c -f -":
+		case c.Name == "ip" && (joined == "-4 rule show" || joined == "-4 route show table 1000"):
+		default:
+			t.Fatalf("Stage executed a non-read-only command: %s %s", c.Name, joined)
+		}
+	}
+	if fake.countExact("nft", "-f", "-") != 0 || fake.countCalls("ip", "add") != 0 || fake.countCalls("ip", "del") != 0 {
+		t.Fatal("Stage mutated kernel state")
+	}
+
+	script := plan.exec.script
+	// Required precedence order in the prerouting chain.
+	order := []string{
+		`iifname != "br-lan" return`,
+		`ether saddr @always_direct return`,
+		`udp dport 53 return`,
+		`tcp dport 53 return`,
+		`ether saddr != @proxy_clients return`,
+		`udp dport @udp_allow goto tproxy_udp`,
+		`meta l4proto udp return`,
+		`meta l4proto tcp goto tproxy_tcp`,
+	}
+	pos := -1
+	for _, needle := range order {
+		i := strings.Index(script, needle)
+		if i < 0 {
+			t.Fatalf("script missing %q", needle)
+		}
+		if i <= pos {
+			t.Fatalf("script rule %q is out of precedence order", needle)
+		}
+		pos = i
+	}
+	// Terminal failure handling after each TPROXY statement.
+	for _, proto := range []string{"tcp", "udp"} {
+		needle := "meta l4proto " + proto + " tproxy ip to 127.0.0.1:18080 meta mark set 0x1000 accept"
+		i := strings.Index(script, needle)
+		if i < 0 {
+			t.Fatalf("missing %s tproxy rule", proto)
+		}
+		rest := script[i+len(needle):]
+		j := strings.Index(rest, "drop")
+		if j < 0 || strings.TrimSpace(rest[:j]) != "" {
+			t.Fatalf("terminal drop must immediately follow %s tproxy rule", proto)
+		}
+	}
+	if strings.Contains(script, "flush ruleset") || strings.Contains(script, "inet fw4") {
+		t.Fatal("generated script contains a forbidden broad or foreign operation")
+	}
+
+	// Unscoped plan omits proxy_clients guard and has one fewer rule.
+	b2, fake2, _, _ := newTestBackend(t)
+	d := testDesired(1)
+	d.ProxyMACs = nil
+	p2 := stageTestPlan(t, b2, fake2, d)
+	if p2.Rules != 12 {
+		t.Fatalf("rules without proxy scope = %d, want 12", p2.Rules)
+	}
+	if strings.Contains(p2.exec.script, "proxy_clients return") {
+		t.Fatal("unscoped plan must not contain proxy_clients guard")
+	}
+}
+
+func TestStagePreflightCapabilityRefusals(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*fakeRunner, *fakeHostProbe)
+		code  vmerrors.Code
+	}{
+		{"missing nft tool", func(f *fakeRunner, _ *fakeHostProbe) { f.missingTools["nft"] = true }, vmerrors.CodeCapability},
+		{"missing ip tool", func(f *fakeRunner, _ *fakeHostProbe) { f.missingTools["ip"] = true }, vmerrors.CodeCapability},
+		{"br-lan missing", func(_ *fakeRunner, h *fakeHostProbe) { h.brlanExists = false }, vmerrors.CodeCapability},
+		{"br-lan not bridge", func(_ *fakeRunner, h *fakeHostProbe) { h.brlanBridge = false }, vmerrors.CodeCapability},
+		{"lo missing", func(_ *fakeRunner, h *fakeHostProbe) { h.loExists = false }, vmerrors.CodeCapability},
+		{"tproxy module unavailable", func(_ *fakeRunner, h *fakeHostProbe) { h.tproxyLoaded = false; h.tproxyAvailable = false }, vmerrors.CodeCapability},
+		{"bridge netfilter enabled", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgePresent = true; h.bridgeEnabled = true }, vmerrors.CodeCapability},
+		{"flow offload software", func(_ *fakeRunner, h *fakeHostProbe) { h.flowSW = true }, vmerrors.CodeCapability},
+		{"flow offload hardware", func(_ *fakeRunner, h *fakeHostProbe) { h.flowHW = true }, vmerrors.CodeCapability},
+		{"flowtable in ruleset", func(f *fakeRunner, _ *fakeHostProbe) { f.flowtable = true }, vmerrors.CodeCapability},
+		{"fw4 input drop", func(f *fakeRunner, _ *fakeHostProbe) { f.fw4Drop = true }, vmerrors.CodeCapability},
+		{"host probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.err = errors.New("probe failed") }, vmerrors.CodeCapability},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, h, _ := newTestBackend(t)
+			tc.setup(f, h)
+			_, err := b.Stage(context.Background(), testDesired(1))
+			requireCode(t, err, tc.code)
+			if f.countExact("nft", "-f", "-") != 0 || f.countCalls("nft", "delete") != 0 || f.countCalls("ip", "add") != 0 {
+				t.Fatal("refused Stage changed kernel state")
+			}
+		})
+	}
+}
+
+func TestStageResourceConflicts(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*fakeRunner)
+		code  vmerrors.Code
+	}{
+		{"foreign inet vpnmanager table", func(f *fakeRunner) { f.setOwnTableForeign() }, vmerrors.CodeTableBusy},
+		{"foreign hook priority -145", func(f *fakeRunner) { f.foreignHook = true }, vmerrors.CodeTableBusy},
+		{"foreign nft mark", func(f *fakeRunner) { f.foreignMark = true }, vmerrors.CodeMarkBusy},
+		{"foreign ip rule mark", func(f *fakeRunner) { f.setRuleLines("100:\tfrom all fwmark 0x1000 lookup 200") }, vmerrors.CodeMarkBusy},
+		{"foreign ip rule table", func(f *fakeRunner) { f.setRuleLines("100:\tfrom all lookup 1000") }, vmerrors.CodeTableBusy},
+		{"foreign route in table 1000", func(f *fakeRunner) { f.setRouteLines("10.0.0.0/24 via 192.0.2.1 dev eth0") }, vmerrors.CodeTableBusy},
+		{"project local route without owned table", func(f *fakeRunner) { f.setRouteLines("local default dev lo scope host") }, vmerrors.CodeTableBusy},
+		{"exact rule without owned table", func(f *fakeRunner) { f.setRuleLines("32765:\tfrom all fwmark 0x1000 lookup 1000") }, vmerrors.CodeMarkBusy},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, _, _ := newTestBackend(t)
+			tc.setup(f)
+			_, err := b.Stage(context.Background(), testDesired(1))
+			requireCode(t, err, tc.code)
+			if f.countExact("nft", "-f", "-") != 0 || f.countCalls("ip", "add") != 0 {
+				t.Fatal("conflicting Stage changed kernel state")
+			}
+		})
+	}
+}
+
+func TestOwnedPreExistingResourcesAndStalePlans(t *testing.T) {
+	b, f, _, _ := newTestBackend(t)
+	ctx := context.Background()
+	p1 := stageTestPlan(t, b, f, testDesired(1))
+	a1 := applyTestPlan(t, b, f, p1)
+
+	// Stage a new generation over owned resources must not mutate them.
+	mutBefore := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add")
+	p2, err := b.Stage(ctx, testDesired(2))
+	if err != nil {
+		t.Fatalf("Stage generation 2: %v", err)
+	}
+	f.registerPlan(p2)
+	if got := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add"); got != mutBefore {
+		t.Fatal("Stage changed kernel state while a prior generation exists")
+	}
+
+	// plan1 is stale once generation 2 was staged.
+	_, err = b.Apply(ctx, p1)
+	requireCode(t, err, vmerrors.CodeInvalidState)
+	if b.applied.applied.Generation != 1 {
+		t.Fatal("stale Apply replaced the applied generation")
+	}
+	// Restaging an old generation is stale.
+	_, err = b.Stage(ctx, testDesired(1))
+	requireCode(t, err, vmerrors.CodeValidation)
+	// Same generation with different desired policy is rejected.
+	d := testDesired(2)
+	d.TProxyPort = 18081
+	_, err = b.Stage(ctx, d)
+	requireCode(t, err, vmerrors.CodeValidation)
+
+	// Tampered plan fields are rejected.
+	tampered := p2
+	tampered.Desired.TProxyPort = 18099
+	_, err = b.Apply(ctx, tampered)
+	requireCode(t, err, vmerrors.CodeInvalidArgument)
+	unknown := Applied{Plan: Plan{PlanID: "not-staged", Generation: 1}}
+	err = b.Rollback(ctx, unknown)
+	requireCode(t, err, vmerrors.CodeInvalidArgument)
+
+	// Stage and apply generation 2, then Remove invalidates old plans.
+	a2 := applyTestPlan(t, b, f, p2)
+	if a2.Generation != 2 {
+		t.Fatalf("applied generation = %d", a2.Generation)
+	}
+	if err := b.Remove(ctx); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	_, err = b.Apply(ctx, p2)
+	requireCode(t, err, vmerrors.CodeInvalidState)
+	if a1.Generation != 1 {
+		t.Fatal("unexpected first applied generation")
+	}
+}
+
+func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
+	b, f, _, l := newTestBackend(t)
+	ctx := context.Background()
+	plan := stageTestPlan(t, b, f, testDesired(1))
+	applied, err := b.Apply(ctx, plan)
+	if err != nil {
+		t.Fatalf("Apply: %v", err)
+	}
+	if applied.Generation != 1 || applied.Rules != 13 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
+		t.Fatalf("unexpected Applied: %+v", applied)
+	}
+	// Install order: route add, rule add, then atomic nft batch.
+	calls := f.recorded()
+	var order []string
+	for _, c := range calls {
+		joined := strings.Join(c.Args, " ")
+		switch {
+		case c.Name == "ip" && strings.HasPrefix(joined, "-4 route add"):
+			order = append(order, "route")
+		case c.Name == "ip" && strings.HasPrefix(joined, "-4 rule add"):
+			order = append(order, "rule")
+		case c.Name == "nft" && joined == "-f -":
+			order = append(order, "nft")
+		}
+	}
+	want := []string{"route", "rule", "nft"}
+	if strings.Join(order, ",") != strings.Join(want, ",") {
+		t.Fatalf("install order = %v, want %v", order, want)
+	}
+
+	st, err := b.Status(ctx)
+	if err != nil {
+		t.Fatalf("Status: %v", err)
+	}
+	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 13 {
+		t.Fatalf("unexpected Status after Apply: %+v", st)
+	}
+	if l.callCount() < 2 {
+		t.Fatalf("listener readiness checks = %d, want pre and post apply checks", l.callCount())
+	}
+
+	mutBefore := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add")
+	applied2, err := b.Apply(ctx, plan)
+	if err != nil {
+		t.Fatalf("repeated Apply: %v", err)
+	}
+	if applied2.AppliedAt != applied.AppliedAt {
+		t.Fatal("idempotent Apply returned a different Applied record")
+	}
+	if got := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add"); got != mutBefore {
+		t.Fatal("repeated Apply mutated an already healthy policy")
+	}
+	if len(f.rules) != 1 || len(f.routes) != 1 {
+		t.Fatalf("duplicate resources after repeated Apply: rules=%d routes=%d", len(f.rules), len(f.routes))
+	}
+
+	// Replacement uses one atomic batch with delete+add in the same stdin.
+	p2 := stageTestPlan(t, b, f, testDesired(2))
+	applyTestPlan(t, b, f, p2)
+	var batch string
+	for _, c := range f.recorded() {
+		if c.Name == "nft" && strings.Join(c.Args, " ") == "-f -" && strings.Contains(string(c.Stdin), "gen:2") {
+			batch = string(c.Stdin)
+		}
+	}
+	if !strings.HasPrefix(batch, "delete table inet vpnmanager\n") || !strings.Contains(batch, "table inet vpnmanager {") {
+		t.Fatalf("replacement batch is not atomic delete+add: %q", batch)
+	}
+	if len(f.rules) != 1 || len(f.routes) != 1 {
+		t.Fatalf("resources duplicated on generation replacement: rules=%d routes=%d", len(f.rules), len(f.routes))
+	}
+}
+
+func TestApplyListenerReadinessGating(t *testing.T) {
+	cases := []struct {
+		name  string
+		setup func(*Backend, *fakeListener)
+	}{
+		{"nil checker", func(b *Backend, _ *fakeListener) { b.listener = nil }},
+		{"listener not ready", func(_ *Backend, l *fakeListener) { l.ready = false }},
+		{"listener check error", func(_ *Backend, l *fakeListener) { l.err = errors.New("listener probe failed") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			b, f, _, l := newTestBackend(t)
+			tc.setup(b, l)
+			plan := stageTestPlan(t, b, f, testDesired(1))
+			mutBefore := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add")
+			_, err := b.Apply(context.Background(), plan)
+			requireCode(t, err, vmerrors.CodeTProxyUnavailable)
+			if got := f.countExact("nft", "-f", "-") + f.countCalls("ip", "add"); got != mutBefore {
+				t.Fatal("Apply mutated kernel state without a ready listener")
+			}
+			if f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+				t.Fatal("resources exist after listener gating refusal")
+			}
+		})
+	}
+}
+
+func TestApplyFailureAndRecovery(t *testing.T) {
+	ctx := context.Background()
+	t.Run("route add failure", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.failRouteAdd = true
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodeRoute)
+		if f.countCalls("ip", "add") != 1 || f.countExact("nft", "-f", "-") != 0 || len(f.rules) != 0 {
+			t.Fatal("unexpected mutation after route add failure")
+		}
+	})
+	t.Run("rule add failure cleans created route", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.failRuleAdd = true
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodeRule)
+		if f.countExact("nft", "-f", "-") != 0 || len(f.routes) != 0 || len(f.rules) != 0 {
+			t.Fatalf("created route not cleaned after rule failure: routes=%d rules=%d", len(f.routes), len(f.rules))
+		}
+	})
+	t.Run("nft apply failure initial cleans routing", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.failNftApply = true
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodeNft)
+		if f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+			t.Fatalf("resources leaked after nft failure: table=%v rules=%d routes=%d", f.ownEntries != nil, len(f.rules), len(f.routes))
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Present || st.Mismatch || st.Emergency {
+			t.Fatalf("unexpected status after clean initial failure: %+v err=%v", st, err)
+		}
+	})
+	t.Run("nft apply failure preserves previous generation", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		f.failNftApply = true
+		_, err := b.Apply(ctx, p2)
+		requireCode(t, err, vmerrors.CodeNft)
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != 1 || st.ExpectedGeneration != 1 || len(f.rules) != 1 || len(f.routes) != 1 {
+			t.Fatalf("previous generation not preserved: status=%+v err=%v rules=%d routes=%d", st, err, len(f.rules), len(f.routes))
+		}
+	})
+	t.Run("post-apply readback mismatch initial cleans owned resources", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.afterNftApply = func(fr *fakeRunner) {
+			fr.afterNftApply = nil
+			fr.mutateOwnTable(func(entries []any) []any {
+				// Remove one tproxy rule while keeping the owner table comment.
+				var out []any
+				removed := false
+				for _, e := range entries {
+					if !removed {
+						if r, ok := e.(map[string]any)["rule"]; ok {
+							rm := r.(map[string]any)
+							if rm["chain"] == chainTProxyTCP {
+								removed = true
+								continue
+							}
+						}
+					}
+					out = append(out, e)
+				}
+				return out
+			})
+		}
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodeInvalidState)
+		if f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+			t.Fatalf("partial apply resources not cleaned: table=%v rules=%d routes=%d", f.ownEntries != nil, len(f.rules), len(f.routes))
+		}
+	})
+	t.Run("failed table cleanup preserves created routing support", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.failNftDelete = true
+		f.afterNftApply = func(fr *fakeRunner) {
+			fr.afterNftApply = nil
+			fr.mutateOwnTable(func(entries []any) []any {
+				var out []any
+				removed := false
+				for _, e := range entries {
+					if !removed {
+						if r, ok := e.(map[string]any)["rule"]; ok {
+							rm := r.(map[string]any)
+							if rm["chain"] == chainTProxyTCP {
+								removed = true
+								continue
+							}
+						}
+					}
+					out = append(out, e)
+				}
+				return out
+			})
+		}
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		if f.ownEntries == nil || len(f.rules) != 1 || len(f.routes) != 1 {
+			t.Fatalf("failed cleanup removed protective routing: table=%v rules=%d routes=%d", f.ownEntries != nil, len(f.rules), len(f.routes))
+		}
+		st, err := b.Status(ctx)
+		if err != nil || !st.Emergency || !st.Mismatch {
+			t.Fatalf("expected emergency status after failed cleanup: %+v err=%v", st, err)
+		}
+		f.failNftDelete = false
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("Remove after emergency cleanup failure: %v", err)
+		}
+		if f.ownEntries != nil || len(f.rules) != 0 || len(f.routes) != 0 {
+			t.Fatalf("resources remained after recovery Remove: table=%v rules=%d routes=%d", f.ownEntries != nil, len(f.rules), len(f.routes))
+		}
+	})
+	t.Run("post-apply listener loss restores previous", func(t *testing.T) {
+		b, f, _, l := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		l.fn = func(call, _ int) (bool, error) { return call == 1, nil }
+		_, err := b.Apply(ctx, p2)
+		requireCode(t, err, vmerrors.CodeTProxyUnavailable)
+		l.fn = nil
+		l.ready = true
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != 1 {
+			t.Fatalf("previous generation not restored after listener loss: %+v err=%v", st, err)
+		}
+	})
+	t.Run("failed initial cleanup enters emergency and Remove recovers", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.failNftApply = true
+		f.failRouteDel = true
+		p := stageTestPlan(t, b, f, testDesired(1))
+		_, err := b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		st, err := b.Status(ctx)
+		if err != nil || !st.Emergency || !st.Mismatch {
+			t.Fatalf("expected emergency status: %+v err=%v", st, err)
+		}
+		// Apply is blocked until explicit recovery.
+		_, err = b.Apply(ctx, p)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		// Remove is explicit recovery and can remove positively owned residual routing.
+		f.failRouteDel = false
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("Remove after emergency: %v", err)
+		}
+		st, err = b.Status(ctx)
+		if err != nil || st.Present || st.Emergency || st.Mismatch || len(f.rules) != 0 || len(f.routes) != 0 {
+			t.Fatalf("state not clean after emergency Remove: status=%+v err=%v rules=%d routes=%d", st, err, len(f.rules), len(f.routes))
+		}
+	})
+	t.Run("previous restore failure enters emergency", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		f.afterNftApply = func(fr *fakeRunner) {
+			fr.afterNftApply = nil
+			fr.mutateOwnTable(func(entries []any) []any {
+				// Corrupt generation while keeping owner prefix.
+				out := append([]any(nil), entries...)
+				if len(out) > 0 {
+					if t, ok := out[0].(map[string]any)["table"]; ok {
+						t.(map[string]any)["comment"] = ownerComment(99)
+					}
+				}
+				return out
+			})
+			fr.failNftApply = true
+		}
+		_, err := b.Apply(ctx, p2)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		if b.emergency == nil {
+			t.Fatal("emergency state not recorded")
+		}
+		st, err := b.Status(ctx)
+		if err != nil || !st.Emergency || !st.Mismatch {
+			t.Fatalf("expected emergency status: %+v err=%v", st, err)
+		}
+	})
+}
+
+func TestRollbackSuccessAndFailure(t *testing.T) {
+	ctx := context.Background()
+	t.Run("successful rollback verifies previous generation", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		a1 := applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		applyTestPlan(t, b, f, p2)
+		if err := b.Rollback(ctx, a1); err != nil {
+			t.Fatalf("Rollback: %v", err)
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || st.Generation != 1 || st.ExpectedGeneration != 1 || len(f.rules) != 1 || len(f.routes) != 1 {
+			t.Fatalf("rollback readback mismatch: %+v err=%v rules=%d routes=%d", st, err, len(f.rules), len(f.routes))
+		}
+		mutBefore := f.countExact("nft", "-f", "-")
+		if err := b.Rollback(ctx, a1); err != nil {
+			t.Fatalf("repeated Rollback: %v", err)
+		}
+		if f.countExact("nft", "-f", "-") != mutBefore {
+			t.Fatal("repeated Rollback mutated healthy state")
+		}
+	})
+	t.Run("failed rollback enters emergency and preserves current resources", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		a1 := applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		applyTestPlan(t, b, f, p2)
+		f.failNftApply = true
+		err := b.Rollback(ctx, a1)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		st, err := b.Status(ctx)
+		if err != nil || !st.Emergency || !st.Mismatch {
+			t.Fatalf("failed rollback did not report emergency: %+v err=%v", st, err)
+		}
+		if f.ownEntries == nil || len(f.rules) != 1 || len(f.routes) != 1 {
+			t.Fatal("protective resources were removed on failed rollback")
+		}
+		// Further Apply/Rollback are refused; explicit Remove recovers.
+		_, err = b.Apply(ctx, p2)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("Remove after failed rollback: %v", err)
+		}
+		st, err = b.Status(ctx)
+		if err != nil || st.Present || st.Emergency || st.Mismatch {
+			t.Fatalf("state not clean after recovery: %+v err=%v", st, err)
+		}
+	})
+	t.Run("listener loss before rollback enters emergency", func(t *testing.T) {
+		b, f, _, l := newTestBackend(t)
+		p1 := stageTestPlan(t, b, f, testDesired(1))
+		a1 := applyTestPlan(t, b, f, p1)
+		p2 := stageTestPlan(t, b, f, testDesired(2))
+		applyTestPlan(t, b, f, p2)
+		l.ready = false
+		err := b.Rollback(ctx, a1)
+		requireCode(t, err, vmerrors.CodePolicyEmergency)
+		if b.emergency == nil || f.ownEntries == nil {
+			t.Fatal("rollback failure did not preserve emergency state/resources")
+		}
+	})
+}
+
+func TestRemoveOwnershipOrderAndIdempotency(t *testing.T) {
+	ctx := context.Background()
+	t.Run("safe order and foreign preservation", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		// Add a foreign table and foreign ip rule outside the project identity.
+		f.foreignEntries = []any{
+			map[string]any{"table": map[string]any{"family": "inet", "name": "foreign_keep", "handle": 90}},
+			map[string]any{"chain": map[string]any{"family": "inet", "table": "foreign_keep", "name": "input", "type": "filter", "hook": "input", "prio": 10, "policy": "accept", "handle": 90}},
+		}
+		f.rules = append(f.rules, "100:\tfrom all fwmark 0x2000 lookup 200")
+		callsBefore := len(f.recorded())
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("Remove: %v", err)
+		}
+		var order []string
+		for _, c := range f.recorded()[callsBefore:] {
+			joined := strings.Join(c.Args, " ")
+			switch {
+			case c.Name == "nft" && joined == "delete table inet vpnmanager":
+				order = append(order, "nft")
+			case c.Name == "ip" && strings.HasPrefix(joined, "-4 rule del"):
+				order = append(order, "rule")
+			case c.Name == "ip" && strings.HasPrefix(joined, "-4 route del"):
+				order = append(order, "route")
+			}
+		}
+		if strings.Join(order, ",") != "nft,rule,route" {
+			t.Fatalf("removal order = %v, want nft,rule,route", order)
+		}
+		if f.ownEntries != nil || len(f.rules) != 1 || len(f.routes) != 0 {
+			t.Fatalf("owned resources not removed cleanly: table=%v rules=%v routes=%v", f.ownEntries != nil, f.rules, f.routes)
+		}
+		if len(f.foreignEntries) != 2 {
+			t.Fatal("foreign nftables resources were removed")
+		}
+		st, err := b.Status(ctx)
+		if err != nil || st.Present || st.Owned || st.Mismatch {
+			// The foreign ip rule 0x2000/table 200 is not a project conflict;
+			// project state itself must be absent and clean.
+			t.Fatalf("unexpected status after Remove: %+v err=%v", st, err)
+		}
+		// Repeated Remove is idempotent and performs no mutation.
+		mutBefore := len(f.recorded())
+		if err := b.Remove(ctx); err != nil {
+			t.Fatalf("repeated Remove: %v", err)
+		}
+		for _, c := range f.recorded()[mutBefore:] {
+			joined := strings.Join(c.Args, " ")
+			if strings.Contains(joined, " add ") || strings.Contains(joined, " del ") || strings.Contains(joined, "delete") || joined == "-f -" {
+				t.Fatalf("repeated Remove mutated state: %s %s", c.Name, joined)
+			}
+		}
+	})
+	t.Run("foreign table refused without deletion", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.setOwnTableForeign()
+		err := b.Remove(ctx)
+		requireCode(t, err, vmerrors.CodeTableBusy)
+		if f.countCalls("nft", "delete") != 0 || f.countCalls("ip", "del") != 0 {
+			t.Fatal("Remove touched foreign resources")
+		}
+	})
+	t.Run("foreign ip rule mark refused before deletion", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.rules = append(f.rules, "99:\tfrom all fwmark 0x1000 lookup 100")
+		err := b.Remove(ctx)
+		requireCode(t, err, vmerrors.CodeMarkBusy)
+		if f.countCalls("nft", "delete") != 0 || f.countCalls("ip", "del") != 0 {
+			t.Fatal("Remove proceeded despite ambiguous/foreign mark state")
+		}
+		if f.ownEntries == nil {
+			t.Fatal("policy table was deleted before conflict refusal")
+		}
+	})
+	t.Run("duplicate exact rule refused", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.rules = append(f.rules, "32764:\tfrom all fwmark 0x1000 lookup 1000")
+		err := b.Remove(ctx)
+		requireCode(t, err, vmerrors.CodeMarkBusy)
+		if f.countCalls("nft", "delete") != 0 || f.countCalls("ip", "del") != 0 {
+			t.Fatal("Remove acted on duplicate exact rule")
+		}
+	})
+	t.Run("rule delete failure is explicit residual", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.failRuleDel = true
+		err := b.Remove(ctx)
+		requireCode(t, err, vmerrors.CodeRule)
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch {
+			t.Fatalf("expected mismatch after partial Remove: %+v err=%v", st, err)
+		}
+		if len(f.routes) != 1 {
+			t.Fatal("route removed despite failed ip rule deletion")
+		}
+	})
+}
+
+func TestStatusReadOnlyMismatchDetection(t *testing.T) {
+	ctx := context.Background()
+	t.Run("all healthy", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		before := len(f.recorded())
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || !st.Present || !st.Owned || !st.ListenerReady {
+			t.Fatalf("unexpected healthy status: %+v err=%v", st, err)
+		}
+		for _, c := range f.recorded()[before:] {
+			joined := strings.Join(c.Args, " ")
+			if c.Name == "nft" && joined != "-j list ruleset" {
+				t.Fatalf("Status executed non-read-only nft command: %s", joined)
+			}
+			if c.Name == "ip" && joined != "-4 rule show" && joined != "-4 route show table 1000" {
+				t.Fatalf("Status executed non-read-only ip command: %s", joined)
+			}
+		}
+	})
+	t.Run("external table deletion detected without repair", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.ownEntries = nil
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch || st.Present || st.Owned {
+			t.Fatalf("missing table not detected: %+v err=%v", st, err)
+		}
+		if f.ownEntries != nil {
+			t.Fatal("Status repaired kernel state")
+		}
+	})
+	t.Run("external rule deletion detected without repair", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.rules = nil
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch {
+			t.Fatalf("missing ip rule not detected: %+v err=%v", st, err)
+		}
+		if len(f.rules) != 0 {
+			t.Fatal("Status repaired ip rule")
+		}
+	})
+	t.Run("external route deletion detected without repair", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.routes = nil
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch {
+			t.Fatalf("missing route not detected: %+v err=%v", st, err)
+		}
+		if len(f.routes) != 0 {
+			t.Fatal("Status repaired route")
+		}
+	})
+	t.Run("generation mismatch detected", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.mutateOwnTable(func(entries []any) []any {
+			if len(entries) > 0 {
+				if tbl, ok := entries[0].(map[string]any)["table"]; ok {
+					tbl.(map[string]any)["comment"] = ownerComment(42)
+				}
+			}
+			return entries
+		})
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch || st.Generation != 42 || st.ExpectedGeneration != 1 {
+			t.Fatalf("generation mismatch not detected: %+v err=%v", st, err)
+		}
+	})
+	t.Run("external rule modification detected", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		f.mutateOwnTable(func(entries []any) []any {
+			for _, e := range entries {
+				r, ok := e.(map[string]any)["rule"]
+				if !ok {
+					continue
+				}
+				rm := r.(map[string]any)
+				if rm["chain"] == chainTProxyTCP {
+					rm["expr"] = []any{map[string]any{"drop": nil}}
+					break
+				}
+			}
+			return entries
+		})
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch {
+			t.Fatalf("rule modification not detected: %+v err=%v", st, err)
+		}
+	})
+	t.Run("listener loss detected", func(t *testing.T) {
+		b, f, _, l := newTestBackend(t)
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		l.ready = false
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch || st.ListenerReady {
+			t.Fatalf("listener loss not detected: %+v err=%v", st, err)
+		}
+	})
+	t.Run("foreign table and resources detected", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.setOwnTableForeign()
+		st, err := b.Status(ctx)
+		if err != nil || !st.Mismatch || !st.Present || st.Owned {
+			t.Fatalf("foreign table not reported: %+v err=%v", st, err)
+		}
+		b2, f3, _, _ := newTestBackend(t)
+		f3.foreignHook = true
+		f3.foreignMark = true
+		st2, err := b2.Status(ctx)
+		if err != nil || !st2.Mismatch || len(st2.Details) < 2 {
+			t.Fatalf("foreign nft resources not reported: %+v err=%v", st2, err)
+		}
+	})
+}
+
+func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
+	// Test script structure directly for all approved precedence rules.
+	b, f, _, _ := newTestBackend(t)
+	d := Desired{
+		Mode:         ModeCapture,
+		Generation:   3,
+		UDPPorts:     []PortRange{{From: 443, To: 443}, {From: 6000, To: 6005}, {From: 6006, To: 6010}},
+		AlwaysDirect: []string{"aa:bb:cc:dd:ee:ff"},
+		ProxyMACs:    []string{"02:00:00:00:00:02"},
+		TProxyPort:   19090,
+	}
+	p := stageTestPlan(t, b, f, d)
+	script := p.exec.script
+	// Always DIRECT returns before every interception path, including UDP allowlist.
+	always := strings.Index(script, "ether saddr @always_direct return")
+	udpAllow := strings.Index(script, "udp dport @udp_allow goto tproxy_udp")
+	tcp := strings.Index(script, "meta l4proto tcp goto tproxy_tcp")
+	dnsUDP := strings.Index(script, "udp dport 53 return")
+	dnsTCP := strings.Index(script, "tcp dport 53 return")
+	udpDefault := strings.Index(script, "meta l4proto udp return")
+	if !(always >= 0 && always < dnsUDP && always < dnsTCP && always < udpAllow && always < udpDefault && always < tcp) {
+		t.Fatalf("Always DIRECT precedence not encoded:\n%s", script)
+	}
+	if !(dnsUDP < udpAllow && dnsTCP < tcp) {
+		t.Fatalf("DNS exclusion must precede interception:\n%s", script)
+	}
+	if !(udpAllow < udpDefault && udpDefault < tcp) {
+		t.Fatalf("UDP allowlist/default/TCP order not encoded:\n%s", script)
+	}
+	if !strings.Contains(script, "elements = { 443, 6000-6010 }") {
+		t.Fatalf("normalized UDP allowlist missing: %s", script)
+	}
+	if !strings.Contains(script, "meta l4proto tcp tproxy ip to 127.0.0.1:19090 meta mark set 0x1000 accept") ||
+		!strings.Contains(script, "meta l4proto udp tproxy ip to 127.0.0.1:19090 meta mark set 0x1000 accept") {
+		t.Fatalf("mark/port TPROXY statements missing:\n%s", script)
+	}
+	if strings.Count(script, "\tdrop\n") != 2 {
+		t.Fatalf("expected exactly two terminal drop rules, got script:\n%s", script)
+	}
+}
+
+func TestConcurrentStageAndStatusRace(t *testing.T) {
+	b, f, _, _ := newTestBackend(t)
+	p := stageTestPlan(t, b, f, testDesired(1))
+	applyTestPlan(t, b, f, p)
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := b.Status(context.Background()); err != nil {
+				t.Errorf("Status: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+}

@@ -1,14 +1,14 @@
-// Package vmerrors содержит утверждённые коды ошибок VM_ERR_* (документ №12 §1)
-// и типизированную ошибку с контекстом. Ошибка подсистемы не смешивается с
-// состоянием VPN: состояние вычисляется отдельно (internal/state).
+// Package vmerrors defines the approved VM_ERR_* error codes (document 12 §1)
+// and a typed error with context. A subsystem error is not mixed with VPN state:
+// state is computed separately (internal/state).
 package vmerrors
 
 import "fmt"
 
-// Code — стабильный идентификатор ошибки.
+// Code is a stable error identifier.
 type Code string
 
-// Утверждённые коды (№12 §1, №11 §1).
+// Approved error codes (document 12 §1, document 11 §1).
 const (
 	CodeInvalidArgument Code = "VM_ERR_INVALID_ARGUMENT"
 	CodeNotFound        Code = "VM_ERR_NOT_FOUND"
@@ -24,9 +24,19 @@ const (
 	CodeInvalidState    Code = "VM_ERR_INVALID_STATE"
 	CodeRolledBack      Code = "VM_ERR_ROLLED_BACK"
 	CodeDeviceLimit     Code = "VM_ERR_DEVICE_LIMIT"
+
+	// Phase 6 Policy Manager codes (analysis/11 §3).
+	CodeNft               Code = "VM_ERR_NFT"
+	CodeRoute             Code = "VM_ERR_ROUTE"
+	CodeRule              Code = "VM_ERR_RULE"
+	CodeMarkBusy          Code = "VM_ERR_MARK_BUSY"
+	CodeTableBusy         Code = "VM_ERR_TABLE_BUSY"
+	CodeTProxyUnavailable Code = "VM_ERR_TPROXY_UNAVAILABLE"
+	CodeCapability        Code = "VM_ERR_CAPABILITY"
+	CodePolicyEmergency   Code = "VM_ERR_POLICY_EMERGENCY"
 )
 
-// Error — ошибка с кодом, операцией и исходной причиной.
+// Error is an error with a code, operation and underlying cause.
 type Error struct {
 	Code Code
 	Op   string
@@ -53,17 +63,17 @@ func (e *Error) Error() string {
 
 func (e *Error) Unwrap() error { return e.Err }
 
-// New создаёт ошибку без исходной причины.
+// New creates an error without an underlying cause.
 func New(code Code, op, msg string) *Error {
 	return &Error{Code: code, Op: op, Msg: msg}
 }
 
-// Wrap оборачивает причину, сохраняя код.
+// Wrap wraps a cause while preserving the code.
 func Wrap(code Code, op string, err error) *Error {
 	return &Error{Code: code, Op: op, Err: err}
 }
 
-// CodeOf возвращает код ошибки или пустую строку, если код не определён.
+// CodeOf returns the error code or an empty string when no code is set.
 func CodeOf(err error) Code {
 	for err != nil {
 		if e, ok := err.(*Error); ok {
@@ -78,10 +88,11 @@ func CodeOf(err error) Code {
 	return ""
 }
 
-// Is сообщает, совпадает ли код ошибки с ожидаемым.
+// Is reports whether the error code matches the expected code.
 func Is(err error, code Code) bool { return CodeOf(err) == code }
 
-// Unsupported — заглушка этапа 1: функциональность не реализована.
+// Unsupported is the stage-1 placeholder for unimplemented functionality.
+// The message is kept for compatibility with existing tests and callers.
 func Unsupported(op, feature string) *Error {
 	return New(CodeUnsupported, op, "не реализовано на этапе 1: "+feature)
 }

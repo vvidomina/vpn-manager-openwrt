@@ -726,6 +726,8 @@ Work (implemented specification):
 
 **D-06 ownership (owner Option 1, Task 165, 2026-12-19):** the full staged apply/trial/commit/rollback lifecycle and the Transaction Manager (P0–P8, trial traffic verification, commit/rollback, journal/last-good recovery) belong to Phase 6. Phase 4 does not implement a partial Transaction Manager and does not claim D-06 satisfaction; until Phase 6, `vpnmanager.config.apply` and `config.discard` remain explicitly unsupported (`VM_ERR_UNSUPPORTED`). Stop/Start is not an approved substitute for D-06.
 
+**Status change, 2026-12-23 (Task 196 — initial Phase 6 production slice, not complete).** Implemented the real IPv4 Policy Manager kernel backend and guarded TPROXY lifecycle in `internal/policy` (`Stage`/`Apply`/`Rollback`/`Remove`/`Status`), with host unit/command tests and WSL2 network-namespace integration tests passing. `cmd/vpnmand` still uses `policy.NewStub()`: production integration is blocked by the absent approved Xray transparent-listener/readiness contract; no Xray config/inbound or process ownership was changed. AX3000T was read-only preflight only; packet tests are NOT TESTED (Flow Offload software+hardware/flowtable, fw4 INPUT drop, no production listener) and no router mutation was made; TV-01…TV-05 remain NOT TESTED. Full Phase 6 routing/transaction/selection/geodata/UI work and acceptance remain open; Phase 6 is not complete or accepted. Report: `analysis/202-phase6-task196-policy-manager-backend-implementation-report.md`.
+
 This is the highest-risk phase. It must not be rushed or combined with unrelated UI/maintenance work.
 
 Work:

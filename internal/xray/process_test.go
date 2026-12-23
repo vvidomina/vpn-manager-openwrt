@@ -1308,10 +1308,16 @@ func TestNoLaunchPathBypassesTheLauncher(t *testing.T) {
 	// the Xray binary and the lock descriptor travels with it.
 	// process.go is the only launch path. validate.go runs the same binary in
 	// check-only mode (`run -test`) and never starts a listening process, so it
-	// is allowed only with exactly that argument shape.
+	// is allowed only with exactly that argument shape. Non-Xray tool helpers
+	// may execute nft/ip and read-only device discovery commands, but must not
+	// reference the Xray binary or use os.StartProcess.
 	allowed := map[string]bool{
 		filepath.Join("internal", "xray", "process.go"):  true,
 		filepath.Join("internal", "xray", "validate.go"): true,
+	}
+	toolExecAllowed := map[string]bool{
+		filepath.Join("internal", "devices", "discovery.go"): true,
+		filepath.Join("internal", "policy", "exec.go"):       true,
 	}
 	var offenders []string
 	for _, sub := range []string{"internal", "cmd"} {
@@ -1335,7 +1341,13 @@ func TestNoLaunchPathBypassesTheLauncher(t *testing.T) {
 				return err
 			}
 			if !allowed[rel] {
-				offenders = append(offenders, rel)
+				if toolExecAllowed[rel] {
+					if strings.Contains(strings.ToLower(src), "xray") || strings.Contains(src, "os.StartProcess") {
+						offenders = append(offenders, rel+" (non-tool launch)")
+					}
+				} else {
+					offenders = append(offenders, rel)
+				}
 			}
 			if rel == filepath.Join("internal", "xray", "validate.go") &&
 				!strings.Contains(src, `"run", "-test", "-config"`) {

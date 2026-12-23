@@ -1,6 +1,8 @@
-// Package policy — политика перехвата трафика (nftables, fwmark, ip rule).
-// Контракт — документ №11 §3. Этап 1: только интерфейс и заглушка. Правила не
-// создаются, firewall не изменяется, состояния политики не имитируются.
+// Package policy implements the Policy Manager contract (document 11 §3).
+// The initial production slice owns only the project IPv4 TPROXY resources:
+// the inet vpnmanager nftables table, fwmark 0x1000, routing table 1000 and
+// its exact local route, and the matching ip rule. It never touches inet fw4,
+// UCI, sysctls, Flow Offload settings or DNS state.
 package policy
 
 import (
@@ -10,54 +12,82 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-// Mode — режим политики для клиентского трафика.
+// Mode is the policy mode for client traffic.
 type Mode string
 
 const (
-	ModeCapture Mode = "capture" // трафик устройств направляется в VPN
-	ModeDirect  Mode = "direct"  // перехват отсутствует
-	ModeBlock   Mode = "block"   // fallback Xray blackhole, без DIRECT
+	ModeCapture Mode = "capture" // client traffic selected for PROXY is captured
+	ModeDirect  Mode = "direct"  // no interception
+	ModeBlock   Mode = "block"   // explicit fail-closed handling, not DIRECT
 )
 
-// PortRange — диапазон UDP-портов allowlist (№18 §5).
+// PortRange is one UDP allowlist range (document 18 §5).
 type PortRange struct {
 	From int
 	To   int
 }
 
-// Desired — требуемая политика от Transaction Manager (вход Stage).
-// Пользовательские строки здесь не интерпретируются как команды.
+// Desired is the requested policy passed to Stage. User strings are never
+// interpreted as commands or nftables syntax fragments.
 type Desired struct {
 	Mode         Mode
+	Generation   uint64
 	UDPPorts     []PortRange
-	AlwaysDirect []string // MAC-адреса устройств с приоритетом Always DIRECT
+	AlwaysDirect []string // MAC addresses with Always DIRECT priority
+	ProxyMACs    []string // optional selected-for-PROXY MAC scope; empty means all non-Always DIRECT clients
+	Ingress      string   // optional; empty defaults to br-lan (the only supported ingress)
+	TProxyPort   int      // required transparent listener port
 }
 
-// Plan — подготовленная, но не применённая политика (`nft -c` без изменений).
+// Plan is an immutable, generation-bound Stage result. Kernel state is not
+// changed until Apply succeeds and verifies the readback.
 type Plan struct {
-	Desired Desired
-	Table   string
-	Rules   int
+	Desired      Desired
+	Table        string
+	Generation   uint64
+	PlanID       string
+	FwMark       uint32
+	RoutingTable int
+	HookPriority int
+	Ingress      string
+	TProxyPort   int
+	Rules        int
+	exec         *executionPlan
 }
 
-// Applied — применённая политика; используется для отката.
+// Applied is the last successfully applied and verified policy generation.
 type Applied struct {
-	Plan      Plan
-	Table     string
-	Rules     int
-	AppliedAt time.Time
+	Plan       Plan
+	Table      string
+	Rules      int
+	AppliedAt  time.Time
+	Generation uint64
 }
 
-// Status — наблюдаемое состояние политики: наличие, счётчики, расхождения.
+// Status is a read-only comparison of expected and actual kernel state.
 type Status struct {
-	Present  bool
-	Table    string
-	Rules    int
-	Mismatch bool
+	Present            bool
+	Table              string
+	Rules              int
+	Mismatch           bool
+	Owned              bool
+	Generation         uint64
+	ExpectedGeneration uint64
+	ListenerReady      bool
+	Emergency          bool
+	Details            []string
 }
 
-// Policy — контракт Policy Manager (№11 §3). Вызывается только Transaction
-// Manager; Diagnostics читает Status и ничего не меняет.
+// ListenerChecker is the approved integration boundary for Xray transparent
+// listener readiness. A running Xray process alone is not proof of readiness.
+// The production Xray Manager does not yet provide this contract; callers must
+// inject an approved implementation (tests use a dedicated fake/listener).
+type ListenerChecker interface {
+	TProxyReady(ctx context.Context, port int) (bool, error)
+}
+
+// Policy is the Policy Manager contract (document 11 §3). Only the lifecycle
+// operations in the initial slice are present on the existing interface.
 type Policy interface {
 	Stage(ctx context.Context, d Desired) (Plan, error)
 	Apply(ctx context.Context, plan Plan) (Applied, error)
@@ -66,42 +96,42 @@ type Policy interface {
 	Status(ctx context.Context) (Status, error)
 }
 
-// Stub — заглушка этапа 1: любая операция возвращает VM_ERR_UNSUPPORTED.
+// Stub is the Stage-1 placeholder; every operation returns VM_ERR_UNSUPPORTED.
 type Stub struct{}
 
-// NewStub создаёт заглушку.
+// NewStub creates the placeholder implementation.
 func NewStub() *Stub { return &Stub{} }
 
-// Name реализует core.Component.
+// Name implements core.Component.
 func (*Stub) Name() string { return "policy" }
 
-// Start реализует core.Component; системных действий нет.
-func (*Stub) Start(ctx context.Context) error { return nil }
+// Start implements core.Component; it performs no system actions.
+func (*Stub) Start(context.Context) error { return nil }
 
-// Stop реализует core.Component; системных действий нет.
-func (*Stub) Stop(ctx context.Context) error { return nil }
+// Stop implements core.Component; it performs no system actions.
+func (*Stub) Stop(context.Context) error { return nil }
 
-// Stage реализует Policy; правила не подготавливаются.
-func (*Stub) Stage(ctx context.Context, d Desired) (Plan, error) {
-	return Plan{}, vmerrors.Unsupported("policy.stage", "Policy Manager и nftables (этап 3)")
+// Stage implements Policy; no rules are prepared.
+func (*Stub) Stage(context.Context, Desired) (Plan, error) {
+	return Plan{}, vmerrors.Unsupported("policy.stage", "Policy Manager and nftables (stage 3)")
 }
 
-// Apply реализует Policy; правила не применяются.
-func (*Stub) Apply(ctx context.Context, plan Plan) (Applied, error) {
-	return Applied{}, vmerrors.Unsupported("policy.apply", "Policy Manager и nftables (этап 3)")
+// Apply implements Policy; no rules are applied.
+func (*Stub) Apply(context.Context, Plan) (Applied, error) {
+	return Applied{}, vmerrors.Unsupported("policy.apply", "Policy Manager and nftables (stage 3)")
 }
 
-// Rollback реализует Policy; откатывать нечего.
-func (*Stub) Rollback(ctx context.Context, prev Applied) error {
-	return vmerrors.Unsupported("policy.rollback", "откат политики (этап 3)")
+// Rollback implements Policy; there is nothing to roll back.
+func (*Stub) Rollback(context.Context, Applied) error {
+	return vmerrors.Unsupported("policy.rollback", "policy rollback (stage 3)")
 }
 
-// Remove реализует Policy; правила не удаляются.
-func (*Stub) Remove(ctx context.Context) error {
-	return vmerrors.Unsupported("policy.remove", "удаление правил (этап 3)")
+// Remove implements Policy; no rules are removed.
+func (*Stub) Remove(context.Context) error {
+	return vmerrors.Unsupported("policy.remove", "rule removal (stage 3)")
 }
 
-// Status реализует Policy; наблюдаемого состояния политики нет.
-func (*Stub) Status(ctx context.Context) (Status, error) {
-	return Status{}, vmerrors.Unsupported("policy.status", "наблюдение политики (этап 3)")
+// Status implements Policy; there is no observable policy state.
+func (*Stub) Status(context.Context) (Status, error) {
+	return Status{}, vmerrors.Unsupported("policy.status", "policy status (stage 3)")
 }

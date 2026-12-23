@@ -641,7 +641,7 @@ Engine failure follows D-22/D-26 separately: `direct_on_failure=false` keeps fai
 - `inet vpnmanager` is separate from `inet fw4`. `fw4 reload`/restart and `/etc/init.d/firewall stop` behaviour are target-verified gates; `firewall stop`/`fw4 flush` can remove all tables, so external removal must be detected and recovered explicitly.
 - Hook priority is numeric `-145` after fw4 mangle (-150) and before dstnat (-100), avoiding a tie at `-150`; table `1000`, mark `0x1000` and priority remain proposed until `TV-04` target validation.
 - TPROXY-delivered packets traverse INPUT; Policy Manager does not modify `inet fw4`. If existing fw4 INPUT does not accept them, activation is refused until native fw4 integration is demonstrated necessary and separately approved (`TV-03`).
-- `br_netfilter` state is `NOT TESTED`; module/sysctls affect whether bridged traffic reaches `inet` prerouting. No runtime fix is claimed or exists in this task; without a proven safe path activation is refused (`TV-01`).
+- `br_netfilter` state is `NOT TESTED` on the target. Module/sysctls affect whether bridged traffic reaches `inet` prerouting. On kernel 6.18 (WSL2 host integration test and the known OpenWrt socket-orphan interaction), enabled IPv4 bridge netfilter runs TPROXY early in `br_nf_pre_routing()` and the later receive path orphans the socket association, so a transparent listener never receives bridged traffic. Policy Manager preflight therefore refuses enabled `br_netfilter` without changing sysctls; absent/disabled bridge netfilter is accepted for routed LAN traffic through the `br-lan` gateway (normal IP prerouting path), verified in isolated network namespaces, while L2-bridged frames not addressed to the router are outside interception. Target packet-path proof remains `TV-01` NOT TESTED (`analysis/202`).
 - Flow Offload (software/hardware) can bypass hooks for offloaded flows. Settings never changed; incompatibility detection uses UCI/flowtables/conntrack flags; unsafe bypass refuses activation and shows the approved persistent warning only when detected (`TV-02`).
 
 ### 16.6 Connections, UDP and Hysteria2
@@ -652,7 +652,7 @@ Policy changes apply immediately. Transaction/Policy Manager terminates only con
 
 | Gate | Evidence status | Required safe handling |
 |---|---|---|
-| `TV-01` br_netfilter/bridge path | Source/package evidence only; target state NOT TESTED | Refuse TPROXY activation if module/sysctls/path not proven compatible without global changes |
+| `TV-01` br_netfilter/bridge path | Source/package evidence; AX3000T read-only preflight observed `br_netfilter` absent; WSL2 namespace tests pass with bridge netfilter disabled in the isolated namespace; target packet path NOT TESTED | Refuse TPROXY activation when bridge netfilter is enabled (known TPROXY socket-orphan interaction) or the path cannot be proven compatible; never change `br_netfilter` or sysctls |
 | `TV-02` Flow Offload compatibility | Source/defaults only; target matrix NOT TESTED | Refuse activation on demonstrated unsafe bypass; never auto-disable; warning only when detected |
 | `TV-03` firewall4 INPUT/lifecycle | Exact fw4 source/revision inspected; target behaviour NOT TESTED | Verify reload/restart/flush/INPUT; refuse activation if fw4 INPUT drops TPROXY traffic without approved integration |
 | `TV-04` TPROXY target validation (table/mark/hook/module) | Source/spec evidence; target occupancy NOT TESTED | Refuse activation on mark/table/hook conflict or missing `kmod-nft-tproxy` |
