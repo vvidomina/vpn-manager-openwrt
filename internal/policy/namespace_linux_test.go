@@ -761,9 +761,9 @@ func TestNamespaceTPROXYPacketPath(t *testing.T) {
 			t.Fatalf("router-local TCP port %d did not reach local service: %s", port, out)
 		}
 	}
-	out := f.clientUDP(nsRouterLANIP, 6000, 1500, "local-u")
-	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "router-local-udp:local-u") {
-		t.Fatalf("router-local UDP did not reach local service: %s", out)
+	localOut := f.clientUDP(nsRouterLANIP, 6000, 1500, "local-u")
+	if !strings.HasPrefix(localOut, "OK ") || !strings.Contains(localOut, "router-local-udp:local-u") {
+		t.Fatalf("router-local UDP did not reach local service: %s", localOut)
 	}
 	assertNoChannelEvent(t, f.tcpEvents, "tcp ", 250*time.Millisecond)
 	assertNoChannelEvent(t, f.udpEvents, "udp ", 250*time.Millisecond)
