@@ -1201,3 +1201,110 @@ func TestNamespaceTPROXYForeignAndFW4Refusal(t *testing.T) {
 	// Stage still has no kernel resources after all refusals.
 	f.assertNoProjectResources(t)
 }
+
+// TestNamespaceTask202DirectFallbackAndRecovery proves on an isolated kernel
+// packet path that an explicit ModeDirect generation carries VPN-intended TCP
+// and UDP over WAN DIRECT after listener loss, keeps DNS/direct exceptions
+// working, and that a later capture generation restores TPROXY delivery.
+func TestNamespaceTask202DirectFallbackAndRecovery(t *testing.T) {
+	f := newNSFixture(t)
+	f.addForeignNft(t, "foreign_keep", `table inet foreign_keep {
+	chain input {
+		type filter hook input priority 10; policy accept;
+	}
+}`)
+	f.addForeignRouting(t)
+	foreignBefore := f.foreignSnapshot(t)
+	f.startListeners(nsTProxyPort)
+	ctx := context.Background()
+
+	capture := Desired{
+		Mode:       ModeCapture,
+		Generation: 1,
+		UDPPorts:   []PortRange{{From: 6000, To: 6000}},
+		ProxyMACs:  []string{nsClientMAC},
+		TProxyPort: nsTProxyPort,
+	}
+	_, _ = f.applyPlan(t, capture)
+	f.assertHealthy(t, 1)
+	drainChannel(f.upstream.events)
+	drainChannel(f.tcpEvents)
+	out := f.clientTCP(nsUpstreamIP, 8080, 1500)
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "proxy-tcp") {
+		t.Fatalf("initial capture TCP was not proxied: %s", out)
+	}
+
+	// Unexpected engine exit: listener disappears and the explicit DIRECT
+	// policy generation is applied through the same backend transaction.
+	f.closeListeners()
+	st, err := f.backend.Status(ctx)
+	if err != nil || !st.Mismatch || st.ListenerReady {
+		t.Fatalf("capture listener loss not detected: %+v err=%v", st, err)
+	}
+	direct := Desired{
+		Mode:       ModeDirect,
+		Generation: 2,
+		Reason:     xrayDirectFallbackReason,
+		UDPPorts:   []PortRange{{From: 6000, To: 6000}},
+		ProxyMACs:  []string{nsClientMAC},
+		TProxyPort: nsTProxyPort,
+	}
+	f.applyPlan(t, direct)
+	st, err = f.backend.Status(ctx)
+	if err != nil || st.Mismatch || !st.Owned || st.Generation != 2 || st.Mode != ModeDirect || st.ListenerReady {
+		t.Fatalf("DIRECT generation status = %+v err=%v", st, err)
+	}
+	if got := f.mustRun("nft", "list", "table", "inet", "vpnmanager"); !strings.Contains(got, "accept") || strings.Contains(got, "tproxy") {
+		t.Fatalf("DIRECT generation kernel table is not explicit direct classification:\n%s", got)
+	}
+
+	drainChannel(f.upstream.events)
+	drainChannel(f.tcpEvents)
+	out = f.clientTCP(nsUpstreamIP, 8080, 1500)
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "upstream:8080") {
+		t.Fatalf("DIRECT fallback TCP did not use WAN DIRECT: %s", out)
+	}
+	if _, ok := waitChannel(f.upstream.events, "tcp 8080", 2*time.Second); !ok {
+		t.Fatal("upstream did not receive DIRECT fallback TCP")
+	}
+	assertNoChannelEvent(t, f.tcpEvents, "tcp ", 200*time.Millisecond)
+
+	drainChannel(f.upstream.events)
+	drainChannel(f.udpEvents)
+	out = f.clientUDP(nsUpstreamIP, 6000, 1500, "fallback-u")
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "upstream:6000") {
+		t.Fatalf("DIRECT fallback allowlisted UDP did not use WAN DIRECT: %s", out)
+	}
+	if _, ok := waitChannel(f.upstream.events, "udp 6000", 2*time.Second); !ok {
+		t.Fatal("upstream did not receive DIRECT fallback UDP")
+	}
+	assertNoChannelEvent(t, f.udpEvents, "udp ", 200*time.Millisecond)
+
+	drainChannel(f.upstream.events)
+	drainChannel(f.udpEvents)
+	out = f.clientUDP(nsUpstreamIP, 53, 1500, "fallback-dns")
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "upstream:53") {
+		t.Fatalf("DIRECT fallback DNS UDP failed: %s", out)
+	}
+	assertNoChannelEvent(t, f.udpEvents, "udp ", 200*time.Millisecond)
+
+	if after := f.foreignSnapshot(t); after != foreignBefore {
+		t.Fatalf("foreign firewall/routing state changed by DIRECT fallback:\nbefore:\n%s\nafter:\n%s", foreignBefore, after)
+	}
+
+	// Explicit recovery: fresh listener and a new capture generation restore PROXY.
+	f.startListeners(nsTProxyPort)
+	recovery := capture
+	recovery.Generation = 3
+	f.applyPlan(t, recovery)
+	f.assertHealthy(t, 3)
+	drainChannel(f.upstream.events)
+	drainChannel(f.tcpEvents)
+	out = f.clientTCP(nsUpstreamIP, 8080, 1500)
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "proxy-tcp") {
+		t.Fatalf("recovery capture TCP was not proxied: %s", out)
+	}
+	if after := f.foreignSnapshot(t); after != foreignBefore {
+		t.Fatalf("foreign state changed during recovery:\nbefore:\n%s\nafter:\n%s", foreignBefore, after)
+	}
+}

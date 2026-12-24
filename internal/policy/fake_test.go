@@ -312,11 +312,17 @@ func entriesForExecutionPlan(ep *executionPlan) []any {
 	items = append(items, map[string]any{"set": udpSet})
 	items = append(items,
 		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainPreRouting, "handle": 1, "comment": chainComment(chainPreRouting, gen), "type": "filter", "hook": "prerouting", "prio": HookPriority, "policy": "accept"}},
-		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyTCP, "handle": 2, "comment": chainComment(chainTProxyTCP, gen)}},
-		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyUDP, "handle": 3, "comment": chainComment(chainTProxyUDP, gen)}},
 	)
+	chains := []string{chainPreRouting}
+	if ep.desired.Mode != ModeDirect {
+		items = append(items,
+			map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyTCP, "handle": 2, "comment": chainComment(chainTProxyTCP, gen)}},
+			map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyUDP, "handle": 3, "comment": chainComment(chainTProxyUDP, gen)}},
+		)
+		chains = append(chains, chainTProxyTCP, chainTProxyUDP)
+	}
 	handle := 10
-	for _, chain := range []string{chainPreRouting, chainTProxyTCP, chainTProxyUDP} {
+	for _, chain := range chains {
 		for _, lit := range ep.ruleExprs[chain] {
 			var expr any
 			if err := json.Unmarshal([]byte(lit), &expr); err != nil {

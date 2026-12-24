@@ -179,9 +179,9 @@ func normalizePortRanges(in []PortRange) ([]PortRange, error) {
 }
 
 func normalizeDesired(d Desired) (Desired, error) {
-	if d.Mode != ModeCapture {
+	if d.Mode != ModeCapture && d.Mode != ModeDirect {
 		switch d.Mode {
-		case ModeDirect, ModeBlock:
+		case ModeBlock:
 			return Desired{}, vmerrors.New(vmerrors.CodeUnsupported, "policy.stage",
 				fmt.Sprintf("policy mode %q is outside the initial TPROXY slice", d.Mode))
 		default:
@@ -214,8 +214,9 @@ func normalizeDesired(d Desired) (Desired, error) {
 		return Desired{}, validationErr(err.Error())
 	}
 	return Desired{
-		Mode:         ModeCapture,
+		Mode:         d.Mode,
 		Generation:   d.Generation,
+		Reason:       strings.TrimSpace(d.Reason),
 		UDPPorts:     udp,
 		AlwaysDirect: always,
 		ProxyMACs:    proxy,
@@ -247,8 +248,8 @@ func formatPortRanges(ranges []PortRange) string {
 func planIDFor(d Desired) string {
 	udp := formatPortRanges(d.UDPPorts)
 	h := sha256.New()
-	fmt.Fprintf(h, "vpnmanager-policy-v1|gen=%d|mode=%s|ingress=%s|port=%d|udp=%s|always=%s|proxy=%s|table=%d|mark=0x%x|prio=%d",
-		d.Generation, d.Mode, d.Ingress, d.TProxyPort, udp,
+	fmt.Fprintf(h, "vpnmanager-policy-v1|gen=%d|mode=%s|reason=%s|ingress=%s|port=%d|udp=%s|always=%s|proxy=%s|table=%d|mark=0x%x|prio=%d",
+		d.Generation, d.Mode, d.Reason, d.Ingress, d.TProxyPort, udp,
 		strings.Join(d.AlwaysDirect, ","), strings.Join(d.ProxyMACs, ","),
 		RoutingTable, FwMark, HookPriority)
 	return hex.EncodeToString(h.Sum(nil))
@@ -280,6 +281,40 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 	writeSet(setAlwaysDirect, "ether_addr", strings.Join(d.AlwaysDirect, ", "), setComment(setAlwaysDirect, gen))
 	writeSet(setProxyClients, "ether_addr", strings.Join(d.ProxyMACs, ", "), setComment(setProxyClients, gen))
 	writeSet(setUDPAllow, "inet_service", formatPortRanges(d.UDPPorts), setComment(setUDPAllow, gen))
+
+	if d.Mode == ModeDirect {
+		fmt.Fprintf(&b, "\tchain %s {\n", chainPreRouting)
+		fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
+		fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainPreRouting, gen))
+		directRules := make([]string, 0, 10)
+		add := func(text, expr string) {
+			rule(chainPreRouting, text)
+			directRules = append(directRules, expr)
+		}
+		add(fmt.Sprintf("iifname != %q return", d.Ingress),
+			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
+		add("ether saddr @always_direct return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
+		add("udp dport 53 return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":53}},{"return":null}]`)
+		add("tcp dport 53 return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":53}},{"return":null}]`)
+		if len(d.ProxyMACs) > 0 {
+			add("ether saddr != @proxy_clients return",
+				`[{"match":{"op":"!=","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@proxy_clients"}},{"return":null}]`)
+		}
+		add("udp dport @udp_allow accept",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":"@udp_allow"}},{"accept":null}]`)
+		add("meta l4proto udp accept",
+			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"accept":null}]`)
+		add("meta l4proto tcp accept",
+			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"accept":null}]`)
+		add("accept", `[{"accept":null}]`)
+		b.WriteString("\t}\n")
+		b.WriteString("}\n")
+		ruleExprs = map[string][]string{chainPreRouting: directRules}
+		return b.String(), rulesByChain, ruleExprs
+	}
 
 	fmt.Fprintf(&b, "\tchain %s {\n", chainPreRouting)
 	fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
@@ -386,6 +421,7 @@ func planMatchesExecutionPlan(plan Plan, ep *executionPlan) bool {
 		plan.Rules == ep.plan.Rules &&
 		plan.Desired.Mode == ep.plan.Desired.Mode &&
 		plan.Desired.Generation == ep.plan.Desired.Generation &&
+		plan.Desired.Reason == ep.plan.Desired.Reason &&
 		plan.Desired.Ingress == ep.plan.Desired.Ingress &&
 		plan.Desired.TProxyPort == ep.plan.Desired.TProxyPort &&
 		plan.FwMark == ep.plan.FwMark &&
@@ -727,6 +763,9 @@ func verifyOwnedTable(st *nftState, ep *executionPlan) error {
 	}
 
 	wantChains := []string{chainPreRouting, chainTProxyTCP, chainTProxyUDP}
+	if ep.desired.Mode == ModeDirect {
+		wantChains = []string{chainPreRouting}
+	}
 	chains := st.chainsIn(TableFamily, TableName)
 	if len(chains) != len(wantChains) {
 		return fmt.Errorf("unexpected chain count in %s: got %d, want %d", TableRef, len(chains), len(wantChains))

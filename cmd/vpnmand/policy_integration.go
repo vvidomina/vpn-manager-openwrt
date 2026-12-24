@@ -7,6 +7,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
@@ -65,6 +66,77 @@ func (l xrayTProxyListener) TProxyReadiness(ctx context.Context, port int) (poli
 type policyLifecycle interface {
 	Apply(context.Context) (policy.Applied, error)
 	Remove(context.Context) error
+}
+
+// engineDownPolicy is the Coordinator boundary used by the unexpected-exit
+// callback. It is separate from the enable/disable API surface so lifecycle
+// tests can verify the exact transition without a second policy controller.
+type engineDownPolicy interface {
+	HandleUnexpectedExit(context.Context, int) (policy.EngineDownOutcome, error)
+}
+
+// handleUnexpectedXrayExit publishes the verified outcome of the serialized
+// Policy Manager engine-down transition. DIRECT is reported only after the
+// Coordinator verifies its explicit generation; every error leaves protective
+// policy in place and is published as a policy error or emergency.
+func handleUnexpectedXrayExit(ctx context.Context, coord engineDownPolicy, info xray.ExitInfo, degrade func(string) error, log logging.Logger) {
+	if coord == nil {
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d); Policy Manager unavailable",
+			xray.EngineDownReason, info.PID, info.Code)
+		if err := degrade(reason); err != nil && log != nil {
+			log.Error("engine-down state not published", "error", err)
+		}
+		return
+	}
+	outcome, err := coord.HandleUnexpectedExit(ctx, info.PID)
+	if err != nil {
+		prefix := "DEGRADED/ENGINE_DOWN: POLICY_ERROR"
+		if vmerrors.Is(err, vmerrors.CodePolicyEmergency) {
+			prefix = "DEGRADED/POLICY_EMERGENCY"
+		}
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d); DIRECT fallback not applied: %v",
+			prefix, info.PID, info.Code, err)
+		if derr := degrade(reason); derr != nil && log != nil {
+			log.Error("engine-down policy-error state not published", "error", derr)
+		}
+		if log != nil {
+			log.Error("engine-down policy transition failed; protective policy preserved",
+				"pid", info.PID, "exit_code", info.Code, "error", err)
+		}
+		return
+	}
+	if outcome.Verified && outcome.Mode == policy.ModeDirect && !outcome.FailClosed {
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d); DIRECT_FALLBACK_ACTIVE verified policy generation %d reason %s",
+			xray.EngineDownReason, info.PID, info.Code, outcome.Generation, outcome.Reason)
+		if derr := degrade(reason); derr != nil && log != nil {
+			log.Error("direct-fallback state not published", "error", derr)
+		}
+		if log != nil {
+			log.Info("engine-down DIRECT fallback applied and verified by Policy Manager",
+				"pid", info.PID, "exit_code", info.Code, "policy_generation", outcome.Generation, "reason", outcome.Reason)
+		}
+		return
+	}
+	if outcome.Verified && outcome.FailClosed {
+		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d); FAIL_CLOSED verified protective policy generation %d",
+			xray.EngineDownReason, info.PID, info.Code, outcome.Generation)
+		if derr := degrade(reason); derr != nil && log != nil {
+			log.Error("fail-closed state not published", "error", derr)
+		}
+		if log != nil {
+			log.Error("engine-down fail-closed behavior verified; no DIRECT fallback",
+				"pid", info.PID, "exit_code", info.Code, "policy_generation", outcome.Generation)
+		}
+		return
+	}
+	reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d); no active policy generation",
+		xray.EngineDownReason, info.PID, info.Code)
+	if derr := degrade(reason); derr != nil && log != nil {
+		log.Error("engine-down state not published", "error", derr)
+	}
+	if log != nil {
+		log.Error("engine-down with no active policy generation", "pid", info.PID, "exit_code", info.Code)
+	}
 }
 
 // policyRuntime coordinates planned Xray enable/disable with Policy Manager:

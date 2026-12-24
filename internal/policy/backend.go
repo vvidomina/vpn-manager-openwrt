@@ -848,8 +848,10 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 	if err != nil {
 		return Applied{}, err
 	}
-	if err := b.listenerReady(ctx, ep); err != nil {
-		return Applied{}, err
+	if ep.plan.Desired.Mode == ModeCapture {
+		if err := b.listenerReady(ctx, ep); err != nil {
+			return Applied{}, err
+		}
 	}
 	prev := b.applied
 	if prev == nil && snap.insp.ownOwned {
@@ -861,8 +863,9 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 			fmt.Sprintf("owned table generation %d differs from applied generation %d; external modification detected", snap.insp.ownGeneration, prev.plan.generation))
 	}
 
+	requireListener := ep.plan.Desired.Mode == ModeCapture
 	if currentApplied {
-		if err := b.verifyPlanStatus(ctx, ep, true); err == nil {
+		if err := b.verifyPlanStatus(ctx, ep, requireListener); err == nil {
 			return b.applied.applied, nil
 		}
 	}
@@ -901,7 +904,7 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 	if err := b.nftApplyPlan(ctx, ep, snap.insp.ownOwned); err != nil {
 		return failApply(err)
 	}
-	if err := b.verifyPlanStatus(ctx, ep, true); err != nil {
+	if err := b.verifyPlanStatus(ctx, ep, requireListener); err != nil {
 		return failApply(err)
 	}
 	// If this plan updates an applied generation, routing was already present
@@ -1015,8 +1018,9 @@ func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 	if target.generation > b.applied.plan.generation {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.rollback", "rollback target generation is newer than the applied generation")
 	}
+	requireListener := target.plan.Desired.Mode == ModeCapture
 	if target.generation == b.applied.plan.generation && target.plan.PlanID == b.applied.plan.plan.PlanID {
-		if err := b.verifyPlanStatus(ctx, target, true); err == nil {
+		if err := b.verifyPlanStatus(ctx, target, requireListener); err == nil {
 			return nil
 		} else {
 			reason := "rollback target is already applied but current state verification failed: " + err.Error()
@@ -1034,8 +1038,10 @@ func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 	if err != nil {
 		return failRollback(err)
 	}
-	if err := b.listenerReady(ctx, target); err != nil {
-		return failRollback(err)
+	if requireListener {
+		if err := b.listenerReady(ctx, target); err != nil {
+			return failRollback(err)
+		}
 	}
 	if snap.insp.ownTable != nil && !snap.insp.ownOwned {
 		return failRollback(vmerrors.New(vmerrors.CodeTableBusy, "policy.rollback", "foreign policy table present"))
@@ -1046,12 +1052,33 @@ func (b *Backend) Rollback(ctx context.Context, prev Applied) error {
 	if err := b.nftApplyPlan(ctx, target, snap.insp.ownOwned); err != nil {
 		return failRollback(err)
 	}
-	if err := b.verifyPlanStatus(ctx, target, true); err != nil {
+	if err := b.verifyPlanStatus(ctx, target, requireListener); err != nil {
 		return failRollback(err)
 	}
 	b.applied = record
 	b.staged = nil
 	return nil
+}
+
+// VerifyApplied revalidates the last successfully applied generation without
+// accepting new configuration or requiring listener readiness. It is used for
+// fail-closed engine-down handling, where the existing capture plan with a
+// dead listener is the protective terminal-drop state. A mismatch never
+// triggers a policy change; the error is returned for policy-error reporting.
+func (b *Backend) VerifyApplied(ctx context.Context) (Applied, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.emergency != nil {
+		return Applied{}, vmerrors.New(vmerrors.CodePolicyEmergency, "policy.verify_applied",
+			"Policy Manager is in POLICY_EMERGENCY: "+b.emergency.reason)
+	}
+	if b.applied == nil {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.verify_applied", "no applied policy generation exists")
+	}
+	if err := b.verifyPlanStatus(ctx, b.applied.plan, false); err != nil {
+		return Applied{}, err
+	}
+	return b.applied.applied, nil
 }
 
 // Remove deletes only positively owned project resources in safe order:
@@ -1200,6 +1227,8 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 	out := Status{Emergency: b.emergency != nil}
 	if b.applied != nil {
 		out.ExpectedGeneration = b.applied.plan.generation
+		out.Mode = b.applied.plan.desired.Mode
+		out.Reason = b.applied.plan.desired.Reason
 	}
 	addDetail := func(format string, args ...any) {
 		out.Mismatch = true
@@ -1280,10 +1309,12 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		if ip.ownRouteCount != 1 {
 			addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
 		}
-		if _, err := b.listenerReadiness(ctx, b.applied.plan); err != nil {
-			addDetail("%s", err.Error())
-		} else {
-			out.ListenerReady = true
+		if b.applied.plan.desired.Mode == ModeCapture {
+			if _, err := b.listenerReadiness(ctx, b.applied.plan); err != nil {
+				addDetail("%s", err.Error())
+			} else {
+				out.ListenerReady = true
+			}
 		}
 		if !out.Present {
 			addDetail("owned table %s is missing", TableRef)

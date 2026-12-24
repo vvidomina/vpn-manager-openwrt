@@ -21,14 +21,20 @@ type Coordinator struct {
 	port         int
 	alwaysDirect func(context.Context) ([]string, error)
 	udpAllowlist func(context.Context) ([]PortRange, error)
+	directOnFail func(context.Context) (bool, error)
 	procRunning  func(context.Context) (bool, error)
+	procPID      func(context.Context) (int, error)
 	waitTimeout  time.Duration
 	waitInterval time.Duration
 	now          func() time.Time
 
-	mu         sync.Mutex
-	generation uint64
-	applied    bool
+	mu               sync.Mutex
+	generation       uint64
+	applied          bool
+	mode             Mode
+	engineDownDone   bool
+	engineDownErr    error
+	failClosedActive bool
 }
 
 // CoordinatorOptions configures the lifecycle coordinator.
@@ -52,6 +58,13 @@ type CoordinatorOptions struct {
 	// used only at daemon startup to decide whether interception restore is
 	// attempted; policy never starts, stops or restarts Xray.
 	ProcessRunning func(context.Context) (bool, error)
+	// ProcessPID returns the current owned Xray PID, or zero when stopped. It
+	// rejects late exit callbacks that belong to a stale process identity.
+	ProcessPID func(context.Context) (int, error)
+	// DirectOnFailure reads the effective persisted direct_on_failure value.
+	// A read error never authorizes DIRECT; it produces a policy error while
+	// preserving the last protective policy.
+	DirectOnFailure func(context.Context) (bool, error)
 	// WaitTimeout bounds how long Apply waits for listener readiness to settle
 	// after an Xray start. Zero uses DefaultCoordinatorWaitTimeout.
 	WaitTimeout time.Duration
@@ -72,7 +85,9 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 		port:         opts.TProxyPort,
 		alwaysDirect: opts.AlwaysDirect,
 		udpAllowlist: opts.UDPAllowlist,
+		directOnFail: opts.DirectOnFailure,
 		procRunning:  opts.ProcessRunning,
+		procPID:      opts.ProcessPID,
 		waitTimeout:  opts.WaitTimeout,
 		waitInterval: opts.WaitInterval,
 		now:          opts.Now,
@@ -174,6 +189,10 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 		return Applied{}, err
 	}
 	c.applied = true
+	c.mode = ModeCapture
+	c.engineDownDone = false
+	c.engineDownErr = nil
+	c.failClosedActive = false
 	return applied, nil
 }
 
@@ -196,6 +215,10 @@ func (c *Coordinator) Remove(ctx context.Context) error {
 		return err
 	}
 	c.applied = false
+	c.mode = ""
+	c.engineDownDone = false
+	c.engineDownErr = nil
+	c.failClosedActive = false
 	return nil
 }
 
@@ -206,6 +229,146 @@ func (c *Coordinator) Applied() bool {
 	defer c.mu.Unlock()
 	return c.applied
 }
+
+// EngineDownOutcome reports the verified effective policy after an unexpected
+// Xray exit. Verified is true only when the stated generation was confirmed by
+// the Policy Manager; errors are returned separately and never imply DIRECT.
+type EngineDownOutcome struct {
+	Mode       Mode
+	Generation uint64
+	Reason     string
+	Verified   bool
+	FailClosed bool
+}
+
+// HandleUnexpectedExit performs the explicit engine-down policy transition
+// after the Xray Manager has revoked readiness and detected an unexpected
+// child termination. It is serialized with Apply and Remove. A manual stop is
+// not an exit callback; a late callback for an older process is ignored when a
+// newer owned Xray process is running. Duplicate callbacks for an already
+// active DIRECT fallback verify the same generation and never create another.
+func (c *Coordinator) HandleUnexpectedExit(ctx context.Context, exitedPID int) (EngineDownOutcome, error) {
+	if c.backend == nil {
+		return EngineDownOutcome{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.engine_down", "policy backend is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if !c.applied {
+		// No active policy exists; this is not an active VPN transition and
+		// no DIRECT policy may be created from an inactive instance.
+		return EngineDownOutcome{}, nil
+	}
+	if c.procPID != nil {
+		pid, err := c.procPID(ctx)
+		if err != nil {
+			return EngineDownOutcome{}, vmerrors.Wrap(vmerrors.CodeInternal, "policy.engine_down", err)
+		}
+		if pid > 0 && pid != exitedPID {
+			// A newer Xray process is already active. The old exit callback
+			// must not overwrite its generation.
+			return EngineDownOutcome{Mode: c.mode, Generation: c.generation, Verified: true}, nil
+		}
+	}
+
+	if c.mode == ModeDirect {
+		applied, err := c.backend.VerifyApplied(ctx)
+		if err != nil {
+			return EngineDownOutcome{}, err
+		}
+		return EngineDownOutcome{Mode: ModeDirect, Generation: applied.Generation, Reason: applied.Plan.Desired.Reason, Verified: true}, nil
+	}
+	if c.engineDownDone {
+		if c.engineDownErr != nil {
+			return EngineDownOutcome{}, c.engineDownErr
+		}
+		if c.failClosedActive {
+			return EngineDownOutcome{Mode: ModeCapture, Generation: c.generation, Reason: xrayFailClosedReason, Verified: true, FailClosed: true}, nil
+		}
+	}
+	c.engineDownDone = true
+	fail := func(err error) (EngineDownOutcome, error) {
+		c.engineDownErr = err
+		return EngineDownOutcome{}, err
+	}
+
+	if c.directOnFail == nil {
+		return fail(vmerrors.New(vmerrors.CodeInvalidState, "policy.engine_down",
+			"effective direct_on_failure value is unavailable; DIRECT fallback refused"))
+	}
+	allowDirect, err := c.directOnFail(ctx)
+	if err != nil {
+		return fail(vmerrors.New(vmerrors.CodeCapability, "policy.engine_down",
+			"direct_on_failure could not be read; DIRECT fallback refused and protective policy preserved: "+err.Error()))
+	}
+
+	if !allowDirect {
+		applied, err := c.backend.VerifyApplied(ctx)
+		if err != nil {
+			return fail(err)
+		}
+		c.failClosedActive = true
+		return EngineDownOutcome{
+			Mode:       ModeCapture,
+			Generation: applied.Generation,
+			Reason:     xrayFailClosedReason,
+			Verified:   true,
+			FailClosed: true,
+		}, nil
+	}
+
+	if c.alwaysDirect == nil {
+		return fail(vmerrors.New(vmerrors.CodeInvalidState, "policy.engine_down",
+			"device state resolver is not configured; DIRECT fallback refused"))
+	}
+	macs, err := c.alwaysDirect(ctx)
+	if err != nil {
+		return fail(vmerrors.New(vmerrors.CodeCapability, "policy.engine_down",
+			"device desired state is unavailable; DIRECT fallback refused and protective policy preserved: "+err.Error()))
+	}
+	var udp []PortRange
+	if c.udpAllowlist != nil {
+		udp, err = c.udpAllowlist(ctx)
+		if err != nil {
+			return fail(vmerrors.New(vmerrors.CodeCapability, "policy.engine_down",
+				"UDP allowlist is unavailable; DIRECT fallback refused and protective policy preserved: "+err.Error()))
+		}
+	}
+	next := c.generation + 1
+	if next == 0 {
+		next = 1
+	}
+	desired := Desired{
+		Mode:         ModeDirect,
+		Generation:   next,
+		Reason:       xrayDirectFallbackReason,
+		AlwaysDirect: macs,
+		UDPPorts:     append([]PortRange(nil), udp...),
+		TProxyPort:   c.port,
+		Ingress:      DefaultIngress,
+	}
+	plan, err := c.backend.Stage(ctx, desired)
+	if err != nil {
+		return fail(err)
+	}
+	c.generation = next
+	applied, err := c.backend.Apply(ctx, plan)
+	if err != nil {
+		return fail(err)
+	}
+	c.mode = ModeDirect
+	return EngineDownOutcome{
+		Mode:       ModeDirect,
+		Generation: applied.Generation,
+		Reason:     applied.Plan.Desired.Reason,
+		Verified:   true,
+	}, nil
+}
+
+const (
+	xrayDirectFallbackReason = "ENGINE_DOWN_DIRECT_FALLBACK"
+	xrayFailClosedReason     = "ENGINE_DOWN_FAIL_CLOSED"
+)
 
 func (c *Coordinator) waitForReadiness(ctx context.Context) error {
 	if c.listener == nil {

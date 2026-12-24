@@ -282,19 +282,6 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	procOpts.Output = os.Stderr
 	procOpts.Log = log
 	xrayMgr := xray.NewProcessManager(procOpts)
-	// D-16: an already running Xray that terminates unexpectedly leaves the
-	// daemon alive, publishes DEGRADED/ENGINE_DOWN and is never restarted
-	// automatically. The daemon does not exit, so procd is not used as an
-	// indirect Xray restart path.
-	xrayMgr.OnExit = func(info xray.ExitInfo) {
-		reason := fmt.Sprintf("%s: xray exited unexpectedly (pid %d, exit code %d)",
-			xray.EngineDownReason, info.PID, info.Code)
-		if err := c.Degrade(reason); err != nil {
-			log.Error("engine-down state not published", "error", err)
-		}
-		log.Error("xray is down: explicit administrative recovery required",
-			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
-	}
 
 	// Persistent intent is authoritative for starting Xray at daemon startup.
 	// The intent reader also refuses to report enabled when the Profile
@@ -370,7 +357,38 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 		return ranges, nil
 	}
+	coordOpts.ProcessPID = func(ctx context.Context) (int, error) {
+		st, err := xrayMgr.Status(ctx)
+		if err != nil {
+			return 0, err
+		}
+		return st.PID, nil
+	}
+	coordOpts.DirectOnFailure = func(context.Context) (bool, error) {
+		if persistent == nil {
+			return false, fmt.Errorf("persistent storage is not initialized")
+		}
+		loaded, found, err := config.Load(persistent.Store, config.SettingsFileName)
+		if err != nil {
+			return false, err
+		}
+		if !found {
+			return false, fmt.Errorf("settings.json is missing")
+		}
+		return loaded.DirectOnFail, nil
+	}
 	policyCoord := policy.NewCoordinator(coordOpts)
+	// D-16/D-22/D-26: an unexpected Xray exit preserves vpnmand, revokes
+	// readiness in the ProcessManager and never restarts Xray. Policy Manager
+	// applies or verifies the effective engine-down policy without any
+	// implicit bypass; manual stop has its own lifecycle and no exit callback.
+	xrayMgr.OnExit = func(info xray.ExitInfo) {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		handleUnexpectedXrayExit(ctx, policyCoord, info, c.Degrade, log)
+		log.Error("xray is down: explicit administrative recovery required",
+			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
+	}
 
 	components := make([]core.Component, 0, 6)
 	if deviceMgr != nil {

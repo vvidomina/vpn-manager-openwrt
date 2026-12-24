@@ -24,8 +24,9 @@ func TestStageValidation(t *testing.T) {
 		code vmerrors.Code
 	}{
 		{"empty mode", Desired{Generation: 1, TProxyPort: 18080}, vmerrors.CodeValidation},
-		{"direct unsupported", Desired{Mode: ModeDirect, Generation: 1, TProxyPort: 18080}, vmerrors.CodeUnsupported},
 		{"block unsupported", Desired{Mode: ModeBlock, Generation: 1, TProxyPort: 18080}, vmerrors.CodeUnsupported},
+		{"direct zero generation", Desired{Mode: ModeDirect, TProxyPort: 18080}, vmerrors.CodeValidation},
+		{"direct zero port", Desired{Mode: ModeDirect, Generation: 1}, vmerrors.CodeValidation},
 		{"zero generation", Desired{Mode: ModeCapture, TProxyPort: 18080}, vmerrors.CodeValidation},
 		{"zero port", Desired{Mode: ModeCapture, Generation: 1}, vmerrors.CodeValidation},
 		{"port too high", Desired{Mode: ModeCapture, Generation: 1, TProxyPort: 65536}, vmerrors.CodeValidation},

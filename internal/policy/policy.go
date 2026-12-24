@@ -32,6 +32,7 @@ type PortRange struct {
 type Desired struct {
 	Mode         Mode
 	Generation   uint64
+	Reason       string
 	UDPPorts     []PortRange
 	AlwaysDirect []string // MAC addresses with Always DIRECT priority
 	ProxyMACs    []string // optional selected-for-PROXY MAC scope; empty means all non-Always DIRECT clients
@@ -73,6 +74,8 @@ type Status struct {
 	Owned              bool
 	Generation         uint64
 	ExpectedGeneration uint64
+	Mode               Mode
+	Reason             string
 	ListenerReady      bool
 	Emergency          bool
 	Details            []string
