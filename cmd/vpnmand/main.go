@@ -409,26 +409,10 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	ctx, stop := daemonContext(done)
 	defer stop()
 
-	if err := c.Start(ctx); err != nil {
-		// Diagnostic mode: the process keeps running, DEGRADED is already
-		// published and the API stays available.
-		log.Error("core is not ready: diagnostic mode",
-			"error", err, "state", string(c.Status().State))
-	}
-
-	// The runtime snapshot is a computed view, never a source of truth and
-	// never evidence of an active VPN.
-	if runtimeStore != nil {
-		if err := writeRuntimeSnapshot(runtimeStore, c.Status()); err != nil {
-			log.Error("runtime snapshot not written", "dir", *runtimeDir, "error", err)
-		}
-	}
-
-	log.Info("daemon started in foreground",
-		"config", *cfgPath, "runtime_dir", *runtimeDir,
-		"lock_dir", env.lockDir, "log_dir", env.logDir, "crontab_path", env.crontabPath,
-		"state", string(c.Status().State), "ready", c.Ready())
-
+	// Build the API and register the ubus transport before any component can
+	// start Xray or apply interception. A failed or unavailable API must leave
+	// the router non-intercepting, and an administrator must have a normal
+	// management path before persisted intent can activate policy.
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
 	svc.SetFlowOffload(policyBackend)
@@ -502,11 +486,43 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 				log.Error("ubus transport stopped with an error", "error", runErr)
 			}
 		}()
-		log.Info("ubus transport started", "socket", *ubusSocket)
+		select {
+		case <-srv.Ready():
+			log.Info("ubus transport ready", "socket", *ubusSocket)
+		case <-ctx.Done():
+			log.Error("ubus registration cancelled; components are not started")
+			stopUbus()
+			return 1
+		case <-time.After(5 * time.Second):
+			log.Error("ubus registration did not become ready; components are not started",
+				"socket", *ubusSocket)
+			stopUbus()
+			return 1
+		}
 	} else {
 		log.Info("ubus transport disabled by -ubus-socket")
 		close(ubusDone)
 	}
+
+	if err := c.Start(ctx); err != nil {
+		// Diagnostic mode: the process keeps running, DEGRADED is already
+		// published and the API stays available.
+		log.Error("core is not ready: diagnostic mode",
+			"error", err, "state", string(c.Status().State))
+	}
+
+	// The runtime snapshot is a computed view, never a source of truth and
+	// never evidence of an active VPN.
+	if runtimeStore != nil {
+		if err := writeRuntimeSnapshot(runtimeStore, c.Status()); err != nil {
+			log.Error("runtime snapshot not written", "dir", *runtimeDir, "error", err)
+		}
+	}
+
+	log.Info("daemon started in foreground",
+		"config", *cfgPath, "runtime_dir", *runtimeDir,
+		"lock_dir", env.lockDir, "log_dir", env.logDir, "crontab_path", env.crontabPath,
+		"state", string(c.Status().State), "ready", c.Ready())
 
 	waitForSignals(ctx, log, hupChannel(done))
 	log.Info("termination signal received")

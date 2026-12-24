@@ -35,6 +35,7 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 		type filter hook prerouting priority -145; policy accept;
 		comment "vpnmanager:v1:chain:prerouting:gen:1"
 		iifname != "br-lan" return
+		fib daddr type local return
 		ether saddr @always_direct return
 		udp dport 53 return
 		tcp dport 53 return
@@ -59,8 +60,8 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 	if plan.exec.script != want {
 		t.Fatalf("generated nft script differs:\n--- got ---\n%s\n--- want ---\n%s", plan.exec.script, want)
 	}
-	if plan.Rules != 13 {
-		t.Fatalf("rule count = %d, want 13", plan.Rules)
+	if plan.Rules != 14 {
+		t.Fatalf("rule count = %d, want 14", plan.Rules)
 	}
 }
 

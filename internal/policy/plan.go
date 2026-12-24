@@ -293,6 +293,11 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 		}
 		add(fmt.Sprintf("iifname != %q return", d.Ingress),
 			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
+		// Traffic addressed to a local router address must never enter the
+		// client interception path. fib daddr type local matches every local
+		// IPv4 destination; forwarded client traffic is untouched.
+		add("fib daddr type local return",
+			`[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
 		add("ether saddr @always_direct return",
 			`[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
 		add("udp dport 53 return",
@@ -320,9 +325,16 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 	fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
 	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainPreRouting, gen))
 
-	preRules := make([]string, 0, 9)
+	preRules := make([]string, 0, 10)
 	rule(chainPreRouting, fmt.Sprintf("iifname != %q return", d.Ingress))
 	preRules = append(preRules, `[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
+
+	// Router-local management traffic (SSH, LuCI and every other local
+	// destination) is excluded before any set lookup or TPROXY rule. The
+	// fib expression uses the kernel local route; it does not excuse
+	// forwarded client traffic to other addresses.
+	rule(chainPreRouting, "fib daddr type local return")
+	preRules = append(preRules, `[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
 
 	rule(chainPreRouting, "ether saddr @always_direct return")
 	preRules = append(preRules, `[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)

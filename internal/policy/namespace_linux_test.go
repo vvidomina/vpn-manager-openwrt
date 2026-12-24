@@ -714,6 +714,60 @@ func TestNamespaceTPROXYPacketPath(t *testing.T) {
 		t.Fatalf("Apply generation 1: %v", err)
 	}
 	f.assertHealthy(t, 1)
+
+	// 0. Router-local management destinations bypass TPROXY. Bind local
+	// services on the router bridge address; client traffic to them must
+	// arrive locally even for selected TCP and allowlisted UDP ports.
+	localTCP := func(port int) {
+		ln, err := net.Listen("tcp4", net.JoinHostPort(nsRouterLANIP, strconv.Itoa(port)))
+		if err != nil {
+			t.Fatalf("router-local TCP bind %d: %v", port, err)
+		}
+		t.Cleanup(func() { _ = ln.Close() })
+		go func() {
+			for {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+				_, _ = conn.Write([]byte(fmt.Sprintf("router-local:%d\n", port)))
+				_ = conn.Close()
+			}
+		}()
+	}
+	localTCP(22)
+	localTCP(80)
+	localUDP, err := net.ListenPacket("udp4", net.JoinHostPort(nsRouterLANIP, "6000"))
+	if err != nil {
+		t.Fatalf("router-local UDP bind: %v", err)
+	}
+	t.Cleanup(func() { _ = localUDP.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, src, err := localUDP.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			_, _ = localUDP.WriteTo([]byte("router-local-udp:"+strings.TrimSpace(string(buf[:n]))), src)
+		}
+	}()
+	drainChannel(f.tcpEvents)
+	drainChannel(f.udpEvents)
+	for _, port := range []int{22, 80} {
+		out := f.clientTCP(nsRouterLANIP, port, 1500)
+		if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, fmt.Sprintf("router-local:%d", port)) {
+			t.Fatalf("router-local TCP port %d did not reach local service: %s", port, out)
+		}
+	}
+	out := f.clientUDP(nsRouterLANIP, 6000, 1500, "local-u")
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "router-local-udp:local-u") {
+		t.Fatalf("router-local UDP did not reach local service: %s", out)
+	}
+	assertNoChannelEvent(t, f.tcpEvents, "tcp ", 250*time.Millisecond)
+	assertNoChannelEvent(t, f.udpEvents, "udp ", 250*time.Millisecond)
+
 	// 1. Selected TCP is intercepted and original destination is preserved.
 	drainChannel(f.upstream.events)
 	drainChannel(f.tcpEvents)
