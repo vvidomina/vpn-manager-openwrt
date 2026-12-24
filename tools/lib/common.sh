@@ -297,6 +297,7 @@ testbuild_target_for() {
 		usr/libexec/vpnmanager/vpmtestctl) printf '%s' /usr/libexec/vpnmanager/vpmtestctl ;;
 		etc/init.d/vpnmanager) printf '%s' /etc/init.d/vpnmanager ;;
 		etc/logrotate.d/vpnmanager) printf '%s' /etc/logrotate.d/vpnmanager ;;
+		usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft) printf '%s' /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft ;;
 		usr/share/vpnmanager/defaults/settings.json) printf '%s' /usr/share/vpnmanager/defaults/settings.json ;;
 		lib/upgrade/keep.d/vpnmanager) printf '%s' /lib/upgrade/keep.d/vpnmanager ;;
 		usr/share/rpcd/acl.d/luci-app-vpnmanager.json) printf '%s' /usr/share/rpcd/acl.d/luci-app-vpnmanager.json ;;
@@ -322,6 +323,7 @@ usr/sbin/vpnmand
 usr/libexec/vpnmanager/vpmtestctl
 etc/init.d/vpnmanager
 etc/logrotate.d/vpnmanager
+usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft
 usr/share/vpnmanager/defaults/settings.json
 lib/upgrade/keep.d/vpnmanager
 usr/share/rpcd/acl.d/luci-app-vpnmanager.json

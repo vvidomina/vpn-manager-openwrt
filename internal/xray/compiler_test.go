@@ -208,8 +208,25 @@ func TestGeneratedJSONShape(t *testing.T) {
 	if _, ok := doc["observatory"]; !ok {
 		t.Fatal("observatory block missing from JSON")
 	}
-	if strings.Contains(string(body), "inbounds\":[{\"tag\"") {
-		t.Fatal("compiler must not add a production inbound")
+	cfgOut, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if len(cfgOut.Inbounds) != 1 {
+		t.Fatalf("generated config must contain exactly one transparent inbound, got %d", len(cfgOut.Inbounds))
+	}
+	ib := cfgOut.Inbounds[0]
+	if ib.Tag != TProxyInboundTag || ib.Listen != TProxyListenAddress || ib.Port != TProxyListenPort || ib.Protocol != "dokodemo-door" {
+		t.Fatalf("unexpected transparent inbound: %+v", ib)
+	}
+	if ib.Settings["followRedirect"] != true || ib.Settings["network"] != "tcp,udp" {
+		t.Fatalf("unexpected transparent inbound settings: %+v", ib.Settings)
+	}
+	if ib.StreamSettings == nil || ib.StreamSettings.Sockopt == nil || ib.StreamSettings.Sockopt.TProxy != "tproxy" {
+		t.Fatalf("transparent inbound missing sockopt.tproxy: %+v", ib.StreamSettings)
+	}
+	if !strings.Contains(string(body), "\"tproxy\": \"tproxy\"") || !strings.Contains(string(body), "\"followRedirect\": true") {
+		t.Fatalf("marshalled config lacks transparent inbound fields: %s", body)
 	}
 }
 

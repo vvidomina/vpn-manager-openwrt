@@ -313,7 +313,49 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 		}
 		return loaded.Intent == config.IntentEnabled, nil
 	}
-	components := []core.Component{policy.NewStub()}
+	// Policy Manager integration: the real IPv4 backend validates fresh Xray
+	// listener readiness before Apply. vpnmand coordinates the components and
+	// owns neither the listener nor kernel policy state. The policy component
+	// is registered after xray so planned shutdown removes interception before
+	// the listener is stopped, and startup applies policy only after the
+	// already-running Xray process has fresh readiness evidence.
+	listener := xrayTProxyListener{mgr: xrayMgr}
+	policyBackend := policy.NewPlatformBackend(listener)
+	coordOpts := policy.CoordinatorOptions{
+		Backend:    policyBackend,
+		Listener:   listener,
+		TProxyPort: xray.TProxyListenPort,
+		ProcessRunning: func(ctx context.Context) (bool, error) {
+			st, err := xrayMgr.Status(ctx)
+			if err != nil {
+				return false, err
+			}
+			return st.Running, nil
+		},
+	}
+	if deviceMgr != nil {
+		dm := deviceMgr
+		coordOpts.AlwaysDirect = func(ctx context.Context) ([]string, error) {
+			assignments, err := dm.Resolve(ctx)
+			if err != nil {
+				return nil, err
+			}
+			macs := make([]string, 0)
+			for _, a := range assignments {
+				if a.Mode == devices.ModeAlwaysDirect {
+					macs = append(macs, a.MAC)
+				}
+			}
+			return macs, nil
+		}
+	} else {
+		coordOpts.AlwaysDirect = func(context.Context) ([]string, error) {
+			return nil, fmt.Errorf("device manager is not initialized")
+		}
+	}
+	policyCoord := policy.NewCoordinator(coordOpts)
+
+	components := make([]core.Component, 0, 6)
 	if deviceMgr != nil {
 		components = append(components, deviceMgr)
 	}
@@ -321,7 +363,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
-	components = append(components, txn.NewStub(), xray.NewComponentWithIntent(xrayMgr, xrayIntent))
+	components = append(components, txn.NewStub(), xray.NewComponentWithIntent(xrayMgr, xrayIntent), policyCoord)
 	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)
@@ -354,6 +396,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
+	svc.SetFlowOffload(policyBackend)
 	if deviceMgr != nil {
 		svc.SetDevices(deviceMgr)
 	}
@@ -386,7 +429,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			log.Error("engine not created", "error", eErr)
 		} else {
 			eng = e
-			svc.SetRuntime(eng)
+			svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord})
 		}
 	}
 	// A long operation runs on the daemon context, not on the request context

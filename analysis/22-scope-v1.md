@@ -298,3 +298,11 @@ of the existence or management of User BLOCK.
 | 2. Local development | unit/integration, emulation | router as a dev station |
 | 3. Controlled network features | Policy/Xray/subscriptions/logs within v1 | everything in §3 (meas) until separate windows |
 | 4. Tests on AX3000T | W-02…W-11, W-13, W-15 per plan 23 (W-01 **forbidden**; W-12 and W-14 removed) | anything not separately approved |
+
+---
+
+## 8. Task 200 scope notes and post-v1 TODO
+
+- **D-54 in v1:** both Software and Hardware Flow Offload must be disabled manually by the user in OpenWrt before TPROXY activation; VPN Manager never changes UCI or either setting. The Dashboard reads the shared Policy Manager capability result, shows both states separately, never shows unknown as disabled, and warns when either is enabled or unknown. Policy Manager refuses Apply server-side for enabled or unknown state. The agent's AX3000T Flow Offload disable/reload/restore test was a one-time test-only operation under owner authorization, not VPN Manager runtime behavior; original values were restored because no TPROXY policy remains.
+- **Post-v1 TODO:** selective Flow Offload for DIRECT traffic (exclude only VPN-managed/intercepted flows while keeping acceleration for DIRECT) is deferred; it is not implemented and must not be assumed by v1 docs or UI.
+- **No scope expansion:** Task 200 does not add DNS Manager, router-global DNS policy, IPv6, Transaction Manager, profile management, geodata provisioning, server selection, a parallel firewall manager, automatic Flow Offload changes, automatic PROXY-to-DIRECT fallback on local Xray failure, global conntrack flush or a new privileged helper/CAP_SYS_PTRACE.

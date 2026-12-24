@@ -1414,3 +1414,18 @@ AX3000T (`analysis/150`, `analysis/151`).
 - Workstream C: production APK installed, started, served `vpnmanager.config`, removed cleanly; no `vpmtestctl`; no residual vpnmand/Xray.
 - Host: `go test ./internal/api ./internal/engine ./internal/ubus ./internal/config -count=1` pass.
 - Not induced on target: stale >312 s, API-error-while-alive, deadline-exceeded-while-alive, unreadable settings; W-03 remains PARTIAL with Task 157 measurements.
+
+## Task 200 test evidence (2026-12-24; TPROXY integration, D-54, firewall4, Xray readiness, AX3000T)
+
+Task 200 extends scenarios 248–252 (Flow Offload), 263–269 (TPROXY preamble/precedence/listener gating) and 271–272 (fw4/bridge) with the following required coverage. Automated results and target NOT TESTED items are recorded in `analysis/206`.
+
+| Area | Required cases | Result |
+|---|---|---|
+| D-54 Flow Offload | software enabled refusal; hardware enabled refusal; UCI/runtime unknown refusal; both disabled allowed; API status separate states/warning; UI warning and unknown never shown disabled; server-side refusal independent of UI | Host tests PASS; AX3000T Flow Offload `1/1`→`0/0`→`1/1` persistent+runtime verified under test-only authorization; target activation NOT TESTED |
+| Xray listener/readiness | fixed config/port/wildcard/TCP+UDP/tproxy; real pinned v26.11.9 positive snapshot; stale process identity; config change; planned stop; unexpected process loss; pidfd permission-denied and unsupported; TCP-only; UDP-only; wrong `IP_TRANSPARENT`; port conflict/mismatch | Focused unit tests and real Xray isolated-namespace test PASS; target NOT TESTED |
+| Policy Manager integration/lifecycle | production wiring; Apply requires fresh readiness; Stage side-effect-free/foreign protection preserved; planned enable/disable ordering; unexpected Xray loss keeps fail-closed policy (no PROXY→DIRECT leak); recovery requires new readiness + Apply; removal idempotent/ownership-safe | Coordinator, `cmd/vpnmand` wrapper, namespace, focused tests PASS; target NOT TESTED |
+| Firewall4 admission | exact generated rule; active-drop admission accepted; empty/drop/refuse; late admission refused; foreign rule still refused; no fw4 modification; package payload/removal | Fake list and isolated namespace tests PASS; payload/tool checks PASS; target admission-rule validation NOT TESTED |
+| Policy precedence | Always DIRECT; DNS/53 excluded; selected PROXY; UDP default DIRECT + allowlist; TCP selected; terminal drop; original destination preserved (TPROXY does not rewrite destination) | Existing isolated namespace packet-path tests retained and PASS |
+| Static/regression | focused policy/xray/api/vpnmand, race affected packages, full suite, vet, gofmt, diff-check | Recorded in `analysis/206` |
+
+Target limits (Task 200 §7): no package install/remove, no reboot, no networking restart, no conntrack flush/deletion, no WAN/LAN change, no unrelated firewall/UCI/sysctl/module changes, no household test sources. New product build was not installed on AX3000T; target activation/readiness/firewall4/packet/lifecycle tests are NOT TESTED with the exact blocker recorded in `analysis/206`.

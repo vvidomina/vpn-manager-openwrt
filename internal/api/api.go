@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -92,6 +93,13 @@ type OperationResult struct {
 
 // Service is the implementation of the API methods. The feature surface is
 // optional: without it every feature method stays unsupported.
+// FlowOffloadProvider is the shared capability probe used by Policy Manager
+// preflight and the Dashboard. A nil provider is reported as unknown, never as
+// disabled.
+type FlowOffloadProvider interface {
+	FlowOffload(ctx context.Context) policy.FlowOffloadState
+}
+
 type Service struct {
 	core        Core
 	features    Features
@@ -101,8 +109,12 @@ type Service struct {
 	deviceActor func(ctx context.Context, sid string) string
 	deviceAllow func(ctx context.Context, sid, method string) bool
 	runtime     Runtime
+	flowOffload FlowOffloadProvider
 	baseCtx     context.Context
 }
+
+// SetFlowOffload registers the capability provider shared with Policy Manager.
+func (s *Service) SetFlowOffload(p FlowOffloadProvider) { s.flowOffload = p }
 
 // SetBaseContext sets the daemon-scoped context of background work. A long
 // operation must not inherit the request context, which ends with the reply.

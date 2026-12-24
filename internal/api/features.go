@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -111,6 +112,7 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		"config_error": snap.ConfigError,
 		"ready":        s.core.Ready(),
 		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
+		"flow_offload": s.flowOffloadResult(ctx),
 	}
 	if s.runtime == nil {
 		return res
@@ -150,6 +152,30 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		res["selection"] = selection
 	}
 	return res
+}
+
+// flowOffloadResult converts the shared Policy Manager capability result into
+// the Dashboard view. A missing or failed probe is unknown with a warning so
+// an unreadable state is never presented as disabled.
+func (s *Service) flowOffloadResult(ctx context.Context) map[string]any {
+	if s.flowOffload == nil {
+		return map[string]any{
+			"software": string(policy.OffloadUnknown),
+			"hardware": string(policy.OffloadUnknown),
+			"warning":  true,
+			"detail":   "Flow Offload capability probe is unavailable",
+		}
+	}
+	st := s.flowOffload.FlowOffload(ctx)
+	out := map[string]any{
+		"software": string(st.Software),
+		"hardware": string(st.Hardware),
+		"warning":  st.Warning,
+	}
+	if st.Detail != "" {
+		out["detail"] = st.Detail
+	}
+	return out
 }
 
 // observatoryMap converts the engine view into ubus-supported values. Every

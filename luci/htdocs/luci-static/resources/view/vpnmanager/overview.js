@@ -170,6 +170,14 @@ function pollOperation(opId, done) {
 	step();
 }
 
+function offloadStateText(value) {
+	if (value === 'disabled')
+		return _('выключено');
+	if (value === 'enabled')
+		return _('включено');
+	return _('неизвестно');
+}
+
 function observabilityText(obs) {
 	if (!obs)
 		return _('нет данных');
@@ -252,6 +260,24 @@ return view.extend({
 		var pendingNote = selectionKnown && selection.application_state === 'pending_reconnect'
 			? E('p', { 'class': 'alert-message warning' },
 				_('Сохранённые настройки не действуют. Xray использует конфигурацию, с которой был запущен. Чтобы применить сохранённые настройки, остановите и снова запустите Xray.'))
+			: null;
+
+		// D-27/D-54: the Flow Offload warning comes from the same capability
+		// probe Policy Manager uses for Apply. An unknown state is never shown as
+		// disabled, and the UI never changes these OpenWrt settings.
+		var flowOffload = (status.flow_offload && typeof status.flow_offload === 'object') ? status.flow_offload : null;
+		var flowSoftware = flowOffload ? flowOffload.software : null;
+		var flowHardware = flowOffload ? flowOffload.hardware : null;
+		var flowWarning = !flowOffload || flowOffload.warning === true ||
+			flowSoftware !== 'disabled' || flowHardware !== 'disabled';
+		var flowDetail = flowOffload && typeof flowOffload.detail === 'string' && flowOffload.detail !== ''
+			? flowOffload.detail : null;
+		var flowWarningNote = flowWarning
+			? E('div', { 'class': 'alert-message warning' }, [
+				E('p', {}, _('Обнаружена несовместимость Flow Offload. Системное ускорение сетевого трафика может обходить VPN-перехват. Проблема связана с настройками OpenWrt и не устраняется включением или выключением VPN Manager.')),
+				E('p', {}, _('Отключите программное и аппаратное ускорение Flow Offload в настройках OpenWrt вручную, прежде чем VPN Manager сможет включить перехват. VPN Manager не изменяет эти параметры.')),
+				flowDetail ? E('p', {}, flowDetail) : null
+			].filter(isPresent))
 			: null;
 
 		var nameByID = {};
@@ -391,8 +417,11 @@ return view.extend({
 				row(_('Режим выбора'), selection.mode === 'manual'
 					? _('вручную: %s').format(nameByID[selection.override_server_id] || selection.override_server_id)
 					: selection.mode === 'auto' ? _('автоматически') : _('нет данных')),
+				row(_('Flow Offload (программный)'), offloadStateText(flowSoftware)),
+				row(_('Flow Offload (аппаратный)'), offloadStateText(flowHardware)),
 				row(_('Наблюдение за состоянием'), datetime.format(status.observed_at, zone))
 			]),
+			flowWarningNote,
 			pendingNote,
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Состояние процесса и наблюдение за серверами не доказывают, что трафик устройств направлен через VPN.')),

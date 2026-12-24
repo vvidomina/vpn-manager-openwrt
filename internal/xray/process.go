@@ -108,6 +108,18 @@ type ProcessManager struct {
 	log         logging.Logger
 	procRoot    string
 
+	// Active configuration identity of the running child. The generation is
+	// monotonic for this manager instance; the hash is the exact bytes the
+	// running child was started from. TProxyReadiness requires both.
+	configHash    string
+	configGen     uint64
+	lastConfigGen uint64
+	cfgPath       string
+
+	// inspectSockets is nil in production (kernel probe); focused tests
+	// replace it to model socket results deterministically.
+	inspectSockets func(pid, port int) socketInspection
+
 	// OnExit is called from the wait goroutine after the child terminated
 	// without a Stop request (D-16). It must not call back into the manager.
 	OnExit func(ExitInfo)
@@ -247,6 +259,10 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	m.done = done
 	m.stopping = false
 	m.exit = ExitInfo{}
+	m.lastConfigGen++
+	m.configGen = m.lastConfigGen
+	m.configHash = configHash(configJSON)
+	m.cfgPath = cfgPath
 	m.mu.Unlock()
 
 	pid = cmd.Process.Pid
@@ -377,6 +393,9 @@ func (m *ProcessManager) wait(cmd *exec.Cmd, lock *os.File, done chan struct{}, 
 	m.done = nil
 	m.stopping = false
 	m.exit = info
+	m.configHash = ""
+	m.configGen = 0
+	m.cfgPath = ""
 	m.mu.Unlock()
 
 	close(done)

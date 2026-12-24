@@ -119,7 +119,7 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 			ProbeInterval:     firstNonEmpty(in.ProbeInterval, DefaultProbeInterval),
 			EnableConcurrency: true,
 		},
-		Inbounds:  []Inbound{},
+		Inbounds:  []Inbound{TProxyInbound()},
 		Outbounds: []Outbound{},
 		Routing: &Routing{
 			DomainStrategy: in.Ruleset.DomainStrategy,

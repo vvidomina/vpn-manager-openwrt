@@ -78,12 +78,75 @@ type Status struct {
 	Details            []string
 }
 
+// TPROXY listener readiness vocabulary (Task 200). A boolean is never enough:
+// readiness is a structured snapshot tied to one Xray process identity and one
+// active configuration identity, with separate TCP and UDP socket evidence.
+const (
+	ReadinessReady    = "ready"
+	ReadinessNotReady = "not_ready"
+	ReadinessUnknown  = "unknown"
+
+	// ListenerAddress is the wildcard IPv4 bind owned by Xray Manager.
+	ListenerAddress = "0.0.0.0"
+	// MaxReadinessAge bounds snapshot freshness; Policy Manager refuses older
+	// evidence, missing identity fields and contradictory socket results.
+	MaxReadinessAge = 5 * time.Second
+	// ReadinessClockSkew tolerates small wall-clock differences between the
+	// snapshot producer and the Policy Manager process.
+	ReadinessClockSkew = time.Second
+)
+
+// SocketReadiness is the verification result for one transparent socket.
+type SocketReadiness struct {
+	Verified      bool   `json:"verified"`
+	Address       string `json:"address"`
+	Port          int    `json:"port"`
+	IPTransparent bool   `json:"ip_transparent"`
+	Error         string `json:"error,omitempty"`
+}
+
+// ListenerReadiness is the structured readiness snapshot provided by the Xray
+// Manager. Policy Manager refuses Apply unless State is ready and every
+// identity, freshness and socket field validates.
+type ListenerReadiness struct {
+	State            string          `json:"state"`
+	Reason           string          `json:"reason,omitempty"`
+	PID              int             `json:"pid"`
+	StartTime        uint64          `json:"start_time"`
+	ConfigGeneration uint64          `json:"config_generation"`
+	ConfigHash       string          `json:"config_hash"`
+	Address          string          `json:"address"`
+	Port             int             `json:"port"`
+	TCP              SocketReadiness `json:"tcp"`
+	UDP              SocketReadiness `json:"udp"`
+	Evidence         string          `json:"evidence"`
+	SnapshotID       string          `json:"snapshot_id"`
+	ObservedAt       time.Time       `json:"observed_at"`
+}
+
 // ListenerChecker is the approved integration boundary for Xray transparent
 // listener readiness. A running Xray process alone is not proof of readiness.
-// The production Xray Manager does not yet provide this contract; callers must
-// inject an approved implementation (tests use a dedicated fake/listener).
 type ListenerChecker interface {
-	TProxyReady(ctx context.Context, port int) (bool, error)
+	TProxyReadiness(ctx context.Context, port int) (ListenerReadiness, error)
+}
+
+// OffloadState is the effective state of one Flow Offload setting. Unknown is
+// never presented or treated as disabled.
+type OffloadState string
+
+const (
+	OffloadDisabled OffloadState = "disabled"
+	OffloadEnabled  OffloadState = "enabled"
+	OffloadUnknown  OffloadState = "unknown"
+)
+
+// FlowOffloadState is the shared D-27/D-54 capability result used by both
+// Policy Manager preflight and the Dashboard.
+type FlowOffloadState struct {
+	Software OffloadState `json:"software"`
+	Hardware OffloadState `json:"hardware"`
+	Warning  bool         `json:"warning"`
+	Detail   string       `json:"detail,omitempty"`
 }
 
 // Policy is the Policy Manager contract (document 11 §3). Only the lifecycle

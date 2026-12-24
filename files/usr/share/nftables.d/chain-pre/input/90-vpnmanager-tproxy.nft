@@ -1,0 +1,4 @@
+# VPN Manager: admit only TPROXY-delivered traffic that carries the project mark
+# on the LAN bridge. firewall4 includes this file at chain-prepend of the input
+# chain; VPN Manager never edits inet fw4. Do not add listener-port exceptions.
+meta mark 0x1000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"

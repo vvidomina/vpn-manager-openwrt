@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type recordedCommand struct {
@@ -28,6 +29,8 @@ type fakeRunner struct {
 	routes         []string
 
 	fw4Drop          bool
+	fw4Admission     bool
+	fw4LateAdmission bool
 	flowtable        bool
 	foreignHook      bool
 	foreignMark      bool
@@ -155,12 +158,34 @@ func (f *fakeRunner) rulesetJSON() []byte {
 	items := []any{map[string]any{"metainfo": map[string]any{"version": "1.0.9", "json_schema_version": 1}}}
 	items = append(items, f.ownEntries...)
 	items = append(items, f.foreignEntries...)
-	if f.fw4Drop {
+	if f.fw4Drop || f.fw4Admission {
+		policy := "drop"
 		items = append(items,
 			map[string]any{"table": map[string]any{"family": "inet", "name": "fw4", "handle": 1}},
-			map[string]any{"chain": map[string]any{"family": "inet", "table": "fw4", "name": "input", "type": "filter", "hook": "input", "prio": 0, "policy": "drop", "handle": 1}},
-			map[string]any{"rule": map[string]any{"family": "inet", "table": "fw4", "chain": "input", "handle": 1, "expr": []any{map[string]any{"drop": nil}}}},
+			map[string]any{"chain": map[string]any{"family": "inet", "table": "fw4", "name": "input", "type": "filter", "hook": "input", "prio": 0, "policy": policy, "handle": 1}},
+			map[string]any{"rule": map[string]any{"family": "inet", "table": "fw4", "chain": "input", "handle": 2, "comment": "!fw4: Accept traffic from loopback", "expr": []any{
+				map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"meta": map[string]any{"key": "iif"}}, "right": "lo"}},
+				map[string]any{"accept": nil},
+			}}},
 		)
+		if f.fw4Admission {
+			admission := map[string]any{"rule": map[string]any{"family": "inet", "table": "fw4", "chain": "input", "handle": 3, "comment": Fw4AdmissionRuleComment, "expr": []any{
+				map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"meta": map[string]any{"key": "mark"}}, "right": float64(FwMark)}},
+				map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"meta": map[string]any{"key": "iifname"}}, "right": DefaultIngress}},
+				map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"meta": map[string]any{"key": "l4proto"}}, "right": map[string]any{"set": []string{"tcp", "udp"}}}},
+				map[string]any{"accept": nil},
+			}}}
+			blocking := map[string]any{"rule": map[string]any{"family": "inet", "table": "fw4", "chain": "input", "handle": 4, "comment": "!fw4: Handle inbound flows", "expr": []any{
+				map[string]any{"vmap": map[string]any{"key": map[string]any{"ct": map[string]any{"key": "state"}}, "data": map[string]any{"set": []any{[]any{"invalid", map[string]any{"drop": nil}}}}}},
+			}}}
+			if f.fw4LateAdmission {
+				items = append(items, blocking, admission)
+			} else {
+				items = append(items, admission, blocking)
+			}
+		} else if f.fw4Drop {
+			items = append(items, map[string]any{"rule": map[string]any{"family": "inet", "table": "fw4", "chain": "input", "handle": 4, "expr": []any{map[string]any{"drop": nil}}}})
+		}
 	}
 	if f.flowtable {
 		items = append(items, map[string]any{"flowtable": map[string]any{
@@ -445,19 +470,55 @@ type fakeListener struct {
 	calls int
 	ready bool
 	err   error
-	fn    func(call int, port int) (bool, error)
+	fn    func(call int, port int) (ListenerReadiness, error)
 }
 
 func newFakeListener(ready bool) *fakeListener { return &fakeListener{ready: ready} }
 
-func (l *fakeListener) TProxyReady(_ context.Context, port int) (bool, error) {
+func readyReadiness(port int, id string) ListenerReadiness {
+	sock := SocketReadiness{Verified: true, Address: ListenerAddress, Port: port, IPTransparent: true}
+	return ListenerReadiness{
+		State:            ReadinessReady,
+		PID:              4242,
+		StartTime:        77,
+		ConfigGeneration: 1,
+		ConfigHash:       strings.Repeat("a", 64),
+		Address:          ListenerAddress,
+		Port:             port,
+		TCP:              sock,
+		UDP:              sock,
+		Evidence:         "test",
+		SnapshotID:       id,
+		ObservedAt:       time.Now().UTC(),
+	}
+}
+
+func notReadyReadiness(port int, reason string) ListenerReadiness {
+	return ListenerReadiness{
+		State:      ReadinessNotReady,
+		Reason:     reason,
+		Address:    ListenerAddress,
+		Port:       port,
+		Evidence:   "test",
+		SnapshotID: "not-ready",
+		ObservedAt: time.Now().UTC(),
+	}
+}
+
+func (l *fakeListener) TProxyReadiness(_ context.Context, port int) (ListenerReadiness, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.calls++
 	if l.fn != nil {
 		return l.fn(l.calls, port)
 	}
-	return l.ready, l.err
+	if l.err != nil {
+		return ListenerReadiness{}, l.err
+	}
+	if !l.ready {
+		return notReadyReadiness(port, "listener_not_ready"), nil
+	}
+	return readyReadiness(port, fmt.Sprintf("snap-%d", l.calls)), nil
 }
 
 func (l *fakeListener) callCount() int {

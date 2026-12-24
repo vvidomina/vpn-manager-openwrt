@@ -179,7 +179,8 @@ func TestStagePreflightCapabilityRefusals(t *testing.T) {
 		{"flow offload software", func(_ *fakeRunner, h *fakeHostProbe) { h.flowSW = true }, vmerrors.CodeCapability},
 		{"flow offload hardware", func(_ *fakeRunner, h *fakeHostProbe) { h.flowHW = true }, vmerrors.CodeCapability},
 		{"flowtable in ruleset", func(f *fakeRunner, _ *fakeHostProbe) { f.flowtable = true }, vmerrors.CodeCapability},
-		{"fw4 input drop", func(f *fakeRunner, _ *fakeHostProbe) { f.fw4Drop = true }, vmerrors.CodeCapability},
+		{"fw4 input drop without admission", func(f *fakeRunner, _ *fakeHostProbe) { f.fw4Drop = true }, vmerrors.CodeCapability},
+		{"fw4 admission after blocking rule", func(f *fakeRunner, _ *fakeHostProbe) { f.fw4Admission = true; f.fw4LateAdmission = true }, vmerrors.CodeCapability},
 		{"host probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.err = errors.New("probe failed") }, vmerrors.CodeCapability},
 		{"bridge netfilter probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 		{"bridge netfilter probe I/O error", func(_ *fakeRunner, h *fakeHostProbe) { h.bridgeErr = errors.New("input/output error") }, vmerrors.CodeCapability},
@@ -510,7 +511,12 @@ func TestApplyFailureAndRecovery(t *testing.T) {
 		p1 := stageTestPlan(t, b, f, testDesired(1))
 		applyTestPlan(t, b, f, p1)
 		p2 := stageTestPlan(t, b, f, testDesired(2))
-		l.fn = func(call, _ int) (bool, error) { return call == 1, nil }
+		l.fn = func(call, port int) (ListenerReadiness, error) {
+			if call == 1 {
+				return readyReadiness(port, "snap-1"), nil
+			}
+			return notReadyReadiness(port, "injected-loss"), nil
+		}
 		_, err := b.Apply(ctx, p2)
 		requireCode(t, err, vmerrors.CodeTProxyUnavailable)
 		l.fn = nil

@@ -161,12 +161,19 @@ type fixtureListenerChecker struct {
 	mu    sync.Mutex
 	ready bool
 	port  int
+	seq   int
 }
 
-func (c *fixtureListenerChecker) TProxyReady(_ context.Context, port int) (bool, error) {
+func (c *fixtureListenerChecker) TProxyReadiness(_ context.Context, port int) (ListenerReadiness, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.ready && c.port == port && port != 0, nil
+	c.seq++
+	if !c.ready || c.port != port || port == 0 {
+		return notReadyReadiness(port, "fixture_listener_not_ready"), nil
+	}
+	snap := readyReadiness(port, fmt.Sprintf("fixture-%d", c.seq))
+	snap.Evidence = "namespace-test"
+	return snap, nil
 }
 
 func (c *fixtureListenerChecker) set(port int, ready bool) {
@@ -1107,16 +1114,41 @@ func TestNamespaceTPROXYForeignAndFW4Refusal(t *testing.T) {
 	}
 	f.mustRun("nft", "delete", "table", "inet", "fw4")
 
-	// Permissive empty fw4 INPUT does not block capability validation.
+	// Empty fw4 INPUT without the VPN Manager admission rule is refused:
+	// acceptance of TPROXY-delivered packets is not proven.
 	f.addForeignNft(t, "fw4", `table inet fw4 {
 	chain input {
 		type filter hook input priority filter; policy accept;
 	}
 }`)
+	_, err = f.backend.Stage(ctx, d)
+	requireCode(t, err, vmerrors.CodeCapability)
+	f.assertNoProjectResources(t)
+	f.mustRun("nft", "delete", "table", "inet", "fw4")
+
+	// Supported fw4 extension: chain-prepend admission for TPROXY-marked LAN
+	// traffic in an fw4 INPUT drop chain permits Stage without touching fw4.
+	// chain-prepend admission for TPROXY-marked LAN
+	// traffic in an fw4 INPUT drop chain permits Stage without touching fw4.
+	f.addForeignNft(t, "fw4", `table inet fw4 {
+	chain input {
+		type filter hook input priority filter; policy drop;
+		iif "lo" accept
+		meta mark 0x1000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"
+		ct state vmap { established : accept, related : accept, invalid : drop }
+		jump handle_reject
+	}
+	chain handle_reject {
+		reject
+	}
+}`)
 	if _, err := f.backend.Stage(ctx, d); err != nil {
-		t.Fatalf("Stage with provably permissive fw4 INPUT: %v", err)
+		t.Fatalf("Stage with supported fw4 admission rule: %v", err)
 	}
 	f.assertNoProjectResources(t)
+	if out := f.mustRun("nft", "list", "table", "inet", "fw4"); !strings.Contains(out, "vpnmanager:tproxy-input") {
+		t.Fatalf("fw4 admission rule lost: %s", out)
+	}
 	f.mustRun("nft", "delete", "table", "inet", "fw4")
 
 	// Foreign unmarked inet vpnmanager table ownership is never assumed.

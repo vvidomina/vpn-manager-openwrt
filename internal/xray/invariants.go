@@ -6,6 +6,28 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
+// invariantTProxyInbound proves that the generated configuration contains
+// exactly the Xray Manager-owned transparent listener and nothing else.
+func invariantTProxyInbound(cfg *Config) error {
+	if len(cfg.Inbounds) != 1 {
+		return invariant("generated configuration must contain exactly one transparent inbound")
+	}
+	ib := cfg.Inbounds[0]
+	if ib.Tag != TProxyInboundTag || ib.Listen != TProxyListenAddress || ib.Port != TProxyListenPort || ib.Protocol != "dokodemo-door" {
+		return invariant("transparent inbound identity/address/port/protocol mismatch")
+	}
+	if ib.Settings["network"] != "tcp,udp" || ib.Settings["followRedirect"] != true {
+		return invariant("transparent inbound settings must enable TCP+UDP followRedirect")
+	}
+	if len(ib.Settings) != 2 {
+		return invariant("transparent inbound has unexpected settings")
+	}
+	if ib.StreamSettings == nil || ib.StreamSettings.Sockopt == nil || ib.StreamSettings.Sockopt.TProxy != "tproxy" {
+		return invariant("transparent inbound must set sockopt.tproxy=tproxy")
+	}
+	return nil
+}
+
 // CheckInvariants proves the configuration-level guarantees of document 18
 // section 7.3.1 (G2-G6) and section 7.4.1. It cannot prove device interception
 // or system traffic routing: those belong to Phase 6.
@@ -19,8 +41,8 @@ func CheckInvariants(cfg *Config, in BuildInput) error {
 	if err := invariantObservatory(cfg); err != nil {
 		return err
 	}
-	if len(cfg.Inbounds) != 0 {
-		return invariant("generated configuration contains an inbound")
+	if err := invariantTProxyInbound(cfg); err != nil {
+		return err
 	}
 	for _, o := range cfg.Outbounds {
 		if !strings.HasPrefix(o.Tag, ServerTagPfx) {

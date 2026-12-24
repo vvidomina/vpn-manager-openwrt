@@ -188,6 +188,8 @@ cp files/init.d/vpnmanager "$OUT/root/etc/init.d/vpnmanager"
 cp files/usr/share/vpnmanager/defaults/settings.json "$OUT/root/usr/share/vpnmanager/defaults/settings.json"
 cp files/lib/upgrade/keep.d/vpnmanager "$OUT/root/lib/upgrade/keep.d/vpnmanager"
 cp files/etc/logrotate.d/vpnmanager "$OUT/root/etc/logrotate.d/vpnmanager"
+mkdir -p "$OUT/root/usr/share/nftables.d/chain-pre/input"
+cp files/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "$OUT/root/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
 cp luci/acl.d/luci-app-vpnmanager.json "$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
 # LuCI pages. The menu model resolves each entry to a view file below
@@ -203,6 +205,7 @@ cp "$XRAY_BIN" "$OUT/root/usr/bin/xray"
 
 chmod 0755 "$OUT/root/usr/sbin/vpnmand" "$OUT/root/usr/libexec/vpnmanager/vpmtestctl" "$OUT/root/etc/init.d/vpnmanager" "$OUT/root/usr/bin/xray"
 chmod 0644 "$OUT/root/etc/logrotate.d/vpnmanager" "$OUT/root/usr/share/vpnmanager/defaults/settings.json" "$OUT/root/lib/upgrade/keep.d/vpnmanager" \
+	"$OUT/root/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft" \
 	"$OUT/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" "$OUT/root/usr/share/luci/menu.d/luci-app-vpnmanager.json" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/overview.js" \
 	"$OUT/root/www/luci-static/resources/view/vpnmanager/profiles.js" \

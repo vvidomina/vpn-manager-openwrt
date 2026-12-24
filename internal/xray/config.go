@@ -7,9 +7,10 @@ import "encoding/json"
 // always marshal to identical JSON. Maps inside server settings are rendered by
 // encoding/json, which sorts keys.
 //
-// The generated document has no production inbound: system traffic capture is
-// Phase 6. A loopback-only inbound exists only in the isolated host test
-// harness and is never produced by the compiler.
+// The generated document contains exactly one production inbound: the
+// Xray Manager-owned transparent TPROXY listener (dokodemo-door, TCP and UDP,
+// wildcard IPv4 bind, fixed port). Ordinary access to that listener is
+// prevented by firewall policy, never by the listener bind address.
 
 // Config is one complete Xray configuration.
 type Config struct {
@@ -45,11 +46,22 @@ type ObservatoryConfig struct {
 
 // Inbound is one Xray inbound.
 type Inbound struct {
-	Tag      string         `json:"tag"`
-	Listen   string         `json:"listen"`
-	Port     int            `json:"port"`
-	Protocol string         `json:"protocol"`
-	Settings map[string]any `json:"settings,omitempty"`
+	Tag            string                 `json:"tag"`
+	Listen         string                 `json:"listen"`
+	Port           int                    `json:"port"`
+	Protocol       string                 `json:"protocol"`
+	Settings       map[string]any         `json:"settings,omitempty"`
+	StreamSettings *InboundStreamSettings `json:"streamSettings,omitempty"`
+}
+
+// InboundStreamSettings is the transport layer of an inbound.
+type InboundStreamSettings struct {
+	Sockopt *SockoptConfig `json:"sockopt,omitempty"`
+}
+
+// SockoptConfig is the inbound socket option block.
+type SockoptConfig struct {
+	TProxy string `json:"tproxy,omitempty"`
 }
 
 // Outbound is one Xray outbound. Settings depend on Protocol.

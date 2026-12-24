@@ -354,39 +354,17 @@ func checkNftPreflight(st *nftState, insp *nftInspection) error {
 		if insp.ownOwned && r.Family == TableFamily && r.Table == TableName {
 			continue
 		}
+		// The single VPN Manager-owned fw4 admission rule is the only
+		// non-project-table rule allowed to reference the project mark.
+		if isFw4InputAdmission(r, st) {
+			continue
+		}
 		if ruleUsesMark(r, FwMark) {
 			return vmerrors.New(vmerrors.CodeMarkBusy, "policy.preflight",
 				fmt.Sprintf("fwmark 0x%x is already used by foreign nftables rule in %s %s chain %q", FwMark, r.Family, r.Table, r.Chain))
 		}
 	}
 	return checkFw4Input(st)
-}
-
-func checkFw4Input(st *nftState) error {
-	if !st.tablesIn("inet", "fw4") {
-		return nil
-	}
-	var input *nftChainInfo
-	for i := range st.Chains {
-		c := &st.Chains[i]
-		if c.Family == "inet" && c.Table == "fw4" && c.Hook == "input" {
-			input = c
-			break
-		}
-	}
-	if input == nil {
-		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			"inet fw4 is present but its INPUT base chain is not observable; TPROXY activation refused")
-	}
-	if input.Policy != "accept" {
-		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			fmt.Sprintf("inet fw4 INPUT policy is %q; TPROXY-delivered traffic acceptance is not proven and fw4 is not modified by Policy Manager", input.Policy))
-	}
-	if n := len(st.rulesIn("inet", "fw4", input.Name)); n > 0 {
-		return vmerrors.New(vmerrors.CodeCapability, "policy.preflight",
-			fmt.Sprintf("inet fw4 INPUT chain has %d rule(s); TPROXY-delivered traffic acceptance cannot be proven without modifying fw4", n))
-	}
-	return nil
 }
 
 func (b *Backend) listIPRules(ctx context.Context) ([]ipRuleEntry, error) {
@@ -418,7 +396,7 @@ func (b *Backend) listRouteTable(ctx context.Context) (routeTableState, error) {
 // capabilityIssues revalidates the critical platform capabilities required by
 // Apply. Probe errors, malformed values and incompatible state are reported as
 // issues; they are never treated as absent or disabled capabilities.
-func (b *Backend) capabilityIssues() []string {
+func (b *Backend) capabilityIssues(ctx context.Context) []string {
 	var issues []string
 	exists, bridge, err := b.host.InterfaceInfo(DefaultIngress)
 	if err != nil {
@@ -449,11 +427,18 @@ func (b *Backend) capabilityIssues() []string {
 		// br-lan to the router gateway. Policy Manager never changes it.
 		issues = append(issues, "br_netfilter IPv4 bridge hook is enabled (incompatible with TPROXY socket delivery on bridged traffic); Policy Manager does not change br_netfilter or sysctls")
 	}
-	sw, hw, err := b.host.FlowOffloadConfig()
-	if err != nil {
-		issues = append(issues, fmt.Sprintf("Flow Offload configuration probe failed: %v", err))
-	} else if sw || hw {
-		issues = append(issues, fmt.Sprintf("Flow Offload is enabled (software=%v hardware=%v); TPROXY activation refused without changing Flow Offload", sw, hw))
+	flow := b.FlowOffload(ctx)
+	if flow.Software != OffloadDisabled || flow.Hardware != OffloadDisabled {
+		var msg string
+		if flow.Software == OffloadEnabled || flow.Hardware == OffloadEnabled {
+			msg = fmt.Sprintf("Flow Offload is enabled (software=%s hardware=%s); TPROXY activation refused without changing Flow Offload", flow.Software, flow.Hardware)
+		} else {
+			msg = fmt.Sprintf("Flow Offload state is unknown (software=%s hardware=%s); TPROXY activation refused without changing Flow Offload", flow.Software, flow.Hardware)
+		}
+		if flow.Detail != "" {
+			msg += ": " + flow.Detail
+		}
+		issues = append(issues, msg)
 	}
 	return issues
 }
@@ -462,7 +447,7 @@ func (b *Backend) preflight(ctx context.Context, ep *executionPlan) (*kernelSnap
 	if err := b.checkTools(); err != nil {
 		return nil, err
 	}
-	if issues := b.capabilityIssues(); len(issues) > 0 {
+	if issues := b.capabilityIssues(ctx); len(issues) > 0 {
 		return nil, vmerrors.New(vmerrors.CodeCapability, "policy.preflight", strings.Join(issues, "; "))
 	}
 	st, err := b.inspectNft(ctx)
@@ -504,20 +489,8 @@ func (b *Backend) nftCheck(ctx context.Context, script string) error {
 }
 
 func (b *Backend) listenerReady(ctx context.Context, ep *executionPlan) error {
-	if b.listener == nil {
-		return vmerrors.New(vmerrors.CodeTProxyUnavailable, "policy.listener",
-			"no approved TPROXY listener readiness checker is configured")
-	}
-	ready, err := b.listener.TProxyReady(ctx, ep.plan.TProxyPort)
-	if err != nil {
-		return vmerrors.Wrap(vmerrors.CodeTProxyUnavailable, "policy.listener",
-			fmt.Errorf("TPROXY listener readiness check failed: %w", err))
-	}
-	if !ready {
-		return vmerrors.New(vmerrors.CodeTProxyUnavailable, "policy.listener",
-			fmt.Sprintf("TPROXY listener on port %d is not ready", ep.plan.TProxyPort))
-	}
-	return nil
+	_, err := b.listenerReadiness(ctx, ep)
+	return err
 }
 
 func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requireListener bool) error {
@@ -561,7 +534,7 @@ func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requi
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
 			fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
 	}
-	if issues := b.capabilityIssues(); len(issues) > 0 {
+	if issues := b.capabilityIssues(ctx); len(issues) > 0 {
 		return vmerrors.New(vmerrors.CodeCapability, "policy.verify", strings.Join(issues, "; "))
 	}
 	if requireListener {
@@ -1289,7 +1262,7 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 	if err := checkFw4Input(st); err != nil {
 		addDetail("%s", err.Error())
 	}
-	for _, issue := range b.capabilityIssues() {
+	for _, issue := range b.capabilityIssues(ctx) {
 		addDetail("critical platform capability mismatch: %s", issue)
 	}
 
@@ -1307,17 +1280,10 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		if ip.ownRouteCount != 1 {
 			addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
 		}
-		if b.listener != nil {
-			ready, err := b.listener.TProxyReady(ctx, b.applied.plan.plan.TProxyPort)
-			if err != nil {
-				addDetail("TPROXY listener readiness check failed: %v", err)
-			} else if !ready {
-				addDetail("TPROXY listener on port %d is not ready", b.applied.plan.plan.TProxyPort)
-			} else {
-				out.ListenerReady = true
-			}
+		if _, err := b.listenerReadiness(ctx, b.applied.plan); err != nil {
+			addDetail("%s", err.Error())
 		} else {
-			addDetail("no approved TPROXY listener readiness checker is configured")
+			out.ListenerReady = true
 		}
 		if !out.Present {
 			addDetail("owned table %s is missing", TableRef)

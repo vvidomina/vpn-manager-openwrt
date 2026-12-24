@@ -22,6 +22,12 @@ Purpose: one place where for any packet of a client device the **single** result
 | DNS level D0–D5 (`decide(domain, device)`) | Absent. DNS is the router's standard DNS (§6) |
 | Server priorities, `server_health`, `last_working_server`, 2/3-failure thresholds, failback “3 successful checks × 5 minutes” | Historical U9 replacement by Xray Observatory/four strategies; **Task 188 (D-46) also supersedes the D-29 two-failure/three-success thresholds and the D-35/D-36 manager selection controller; automatic selection is native only; manual backup/return is not provided in v1 (D-47 Option B, Task 192)**; Phase 6 refines this with D-29 derived thresholds, D-30/D-35 manual preference/override cleanup/return and D-31/D-36 automatic replacement/no-return through the existing Xray Manager controller (no separate health entity) |
 
+### 1.0.1 Task 200 TPROXY integration invariants (D-54)
+
+- **TPROXY preserves the original destination.** TPROXY does not rewrite the destination IP address or port; the packet reaches the local transparent listener through policy routing and `IP_TRANSPARENT`. The existing precedence (Always DIRECT → DNS/53 excluded → optional selected PROXY scope → UDP default DIRECT with approved allowlist → selected TCP intercepted → terminal drop) is unchanged.
+- **D-54 activation gate.** Both Software and Hardware Flow Offload must be confirmed disabled before TPROXY activation; an enabled or unknown state refuses Apply server-side and produces the Dashboard warning/separate state rows. VPN Manager never changes UCI. Selective Flow Offload for DIRECT traffic is post-v1 TODO.
+- **Local Xray failure.** Unexpected Xray process loss invalidates readiness and keeps the applied fail-closed policy, including terminal drop; automatic PROXY-to-DIRECT/WAN fallback solely because of local Xray process failure is forbidden. Server-unavailable fallback policy (`direct_on_failure`) is separate and unchanged.
+
 ### 1.1 Blocklists and related functions are excluded entirely
 
 The custom Blocklists subsystem is not implemented in U9 and is not retained as a deferred feature: no AdBlock and no ads/tracker lists, no Malware/Phishing, no downloading/updating/merging/deduplication/validation of lists, no whitelist, no `temp_blocklist_off`, no DNS filtering, no individual sets per device and group, no statistics, history or Quick Block. If needed, the user installs specialized OpenWrt packages (for example Adblock or AdGuard Home) independently; VPN Manager is not a DNS filter and does not manage those packages.

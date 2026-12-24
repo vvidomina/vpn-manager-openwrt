@@ -30,6 +30,7 @@ ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnman
 go build -o "$HELPER" ./cmd/vpmtestctl
 mkdir -p "$R" "$SRC/root/usr/sbin" "$SRC/root/usr/libexec/vpnmanager" "$SRC/root/etc/init.d" \
 	"$SRC/root/etc/logrotate.d" \
+	"$SRC/root/usr/share/nftables.d/chain-pre/input" \
 	"$SRC/root/usr/share/vpnmanager/defaults" "$SRC/root/lib/upgrade/keep.d" \
 	"$SRC/root/usr/share/rpcd/acl.d" "$SRC/root/usr/share/luci/menu.d" \
 	"$SRC/root/www/luci-static/resources/view/vpnmanager"
@@ -38,6 +39,7 @@ cp files/init.d/vpnmanager "$SRC/root/etc/init.d/vpnmanager"
 cp files/usr/share/vpnmanager/defaults/settings.json "$SRC/root/usr/share/vpnmanager/defaults/settings.json"
 cp files/lib/upgrade/keep.d/vpnmanager "$SRC/root/lib/upgrade/keep.d/vpnmanager"
 cp files/etc/logrotate.d/vpnmanager "$SRC/root/etc/logrotate.d/vpnmanager"
+cp files/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "$SRC/root/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
 cp luci/acl.d/luci-app-vpnmanager.json "$SRC/root/usr/share/rpcd/acl.d/luci-app-vpnmanager.json"
 cp luci/menu.d/luci-app-vpnmanager.json "$SRC/root/usr/share/luci/menu.d/luci-app-vpnmanager.json"
 for luci_view in overview profiles subscriptions server devices logs datetime; do
@@ -47,7 +49,7 @@ done
 cp "$HELPER" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 chmod 0755 "$SRC/root/usr/sbin/vpnmand" "$SRC/root/etc/init.d/vpnmanager" "$SRC/root/usr/libexec/vpnmanager/vpmtestctl"
 : > "$SRC/install-manifest.txt"
-for p in usr/sbin/vpnmand etc/init.d/vpnmanager etc/logrotate.d/vpnmanager usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl \
+for p in usr/sbin/vpnmand etc/init.d/vpnmanager etc/logrotate.d/vpnmanager usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft usr/share/vpnmanager/defaults/settings.json lib/upgrade/keep.d/vpnmanager usr/libexec/vpnmanager/vpmtestctl \
 	usr/share/rpcd/acl.d/luci-app-vpnmanager.json usr/share/luci/menu.d/luci-app-vpnmanager.json \
 	www/luci-static/resources/view/vpnmanager/overview.js www/luci-static/resources/view/vpnmanager/profiles.js \
 	www/luci-static/resources/view/vpnmanager/subscriptions.js www/luci-static/resources/view/vpnmanager/server.js \
@@ -710,6 +712,9 @@ done
 assert_present /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry installed"
 assert_present /usr/share/rpcd/acl.d/luci-app-vpnmanager.json "ACL installed"
 assert_present /etc/logrotate.d/vpnmanager "logrotate configuration installed"
+assert_present /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "firewall4 chain-prepend admission file installed"
+[ "$(stat -c '%a' "$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft")" = 644 ] && ok "firewall4 admission file mode 0644" || bad "firewall4 admission file mode is not 0644"
+grep -Fq 'meta mark 0x1000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"' "$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft" && ok "firewall4 admission rule is mark-scoped and identifiable" || bad "firewall4 admission rule content mismatch"
 [ "$(stat -c '%a' "$R/etc/logrotate.d/vpnmanager")" = 644 ] && ok "logrotate configuration mode 0644" || bad "logrotate configuration mode is not 0644"
 grep -Fq '/var/log/vpnmanager/vpnmanager.log' "$R/etc/logrotate.d/vpnmanager" && ok "logrotate covers the daemon log" || bad "logrotate does not cover vpnmanager.log"
 grep -Fq '/var/log/vpnmanager/xray/access.log' "$R/etc/logrotate.d/vpnmanager" && grep -Fq '/var/log/vpnmanager/xray/error.log' "$R/etc/logrotate.d/vpnmanager" && ok "logrotate covers both Xray logs" || bad "logrotate does not cover Xray logs"
@@ -727,6 +732,7 @@ done
 assert_absent /usr/share/luci/menu.d/luci-app-vpnmanager.json "menu entry removed"
 assert_absent /usr/share/rpcd/acl.d/luci-app-vpnmanager.json "ACL removed"
 assert_absent /etc/logrotate.d/vpnmanager "logrotate configuration removed"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "firewall4 admission file removed"
 assert_content "$R/etc/vpnmanager/settings.json" keep-me "user data preserved by ordinary removal"
 # Normal cache removal preserves logs; --all removes them with the other roots.
 mkdir -p "$R/var/log/vpnmanager"

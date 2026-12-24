@@ -429,11 +429,12 @@ type nftSetInfo struct {
 }
 
 type nftRuleInfo struct {
-	Family string          `json:"family"`
-	Table  string          `json:"table"`
-	Chain  string          `json:"chain"`
-	Handle int             `json:"handle"`
-	Expr   json.RawMessage `json:"expr"`
+	Family  string          `json:"family"`
+	Table   string          `json:"table"`
+	Chain   string          `json:"chain"`
+	Handle  int             `json:"handle"`
+	Comment string          `json:"comment"`
+	Expr    json.RawMessage `json:"expr"`
 }
 
 type nftFlowtableInfo struct {
