@@ -131,7 +131,7 @@ func requiredRevision(args map[string]any, method string) (int64, error) {
 // rejected so a caller cannot believe another setting was saved.
 func applyConfigPatch(cfg config.Config, patch map[string]any, method string) (config.Config, error) {
 	for key := range patch {
-		if key != "direct_on_failure" {
+		if key != "direct_on_failure" && key != "udp" {
 			return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
 				fmt.Sprintf("unsupported settings field: %s", key))
 		}
@@ -143,6 +143,61 @@ func applyConfigPatch(cfg config.Config, patch map[string]any, method string) (c
 				"direct_on_failure must be a boolean")
 		}
 		cfg.DirectOnFail = value
+	}
+	if raw, exists := patch["udp"]; exists {
+		udp, ok := raw.(map[string]any)
+		if !ok {
+			return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method, "udp must be an object")
+		}
+		for key := range udp {
+			if key != "allowlist" {
+				return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+					fmt.Sprintf("unsupported udp field: %s", key))
+			}
+		}
+		items, ok := udp["allowlist"].([]any)
+		if !ok {
+			return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+				"udp.allowlist must be an array")
+		}
+		allowlist := make([]config.PortRange, 0, len(items))
+		for i, item := range items {
+			entry, ok := item.(map[string]any)
+			if !ok {
+				return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+					fmt.Sprintf("udp.allowlist[%d] must be an object", i))
+			}
+			for key := range entry {
+				if key != "from" && key != "to" && key != "port" {
+					return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+						fmt.Sprintf("unsupported udp.allowlist[%d] field: %s", i, key))
+				}
+			}
+			from, fromOK := strictInt(entry["from"])
+			to, toOK := strictInt(entry["to"])
+			if port, hasPort := entry["port"]; hasPort {
+				if _, hasFrom := entry["from"]; hasFrom {
+					return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+						fmt.Sprintf("udp.allowlist[%d] must use either port or from/to", i))
+				}
+				if _, hasTo := entry["to"]; hasTo {
+					return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+						fmt.Sprintf("udp.allowlist[%d] must use either port or from/to", i))
+				}
+				p, ok := strictInt(port)
+				if !ok {
+					return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+						fmt.Sprintf("udp.allowlist[%d].port must be an integer", i))
+				}
+				from, to, fromOK, toOK = p, p, true, true
+			}
+			if !fromOK || !toOK {
+				return config.Config{}, vmerrors.New(vmerrors.CodeInvalidArgument, method,
+					fmt.Sprintf("udp.allowlist[%d] requires integer from and to", i))
+			}
+			allowlist = append(allowlist, config.PortRange{From: from, To: to})
+		}
+		cfg.UDP.Allowlist = allowlist
 	}
 	if err := cfg.Validate(); err != nil {
 		return config.Config{}, err

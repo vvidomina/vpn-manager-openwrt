@@ -353,6 +353,23 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 			return nil, fmt.Errorf("device manager is not initialized")
 		}
 	}
+	coordOpts.UDPAllowlist = func(context.Context) ([]policy.PortRange, error) {
+		if persistent == nil {
+			return nil, fmt.Errorf("persistent storage is not initialized")
+		}
+		loaded, found, err := config.Load(persistent.Store, config.SettingsFileName)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("settings.json is missing")
+		}
+		ranges := make([]policy.PortRange, 0, len(loaded.UDP.Allowlist))
+		for _, r := range loaded.UDP.Allowlist {
+			ranges = append(ranges, policy.PortRange{From: r.From, To: r.To})
+		}
+		return ranges, nil
+	}
 	policyCoord := policy.NewCoordinator(coordOpts)
 
 	components := make([]core.Component, 0, 6)

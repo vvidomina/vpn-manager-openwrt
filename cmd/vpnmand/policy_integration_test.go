@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
 )
@@ -110,6 +112,42 @@ func TestPolicyRuntimeEnableRequiresSuccessfulPolicyApply(t *testing.T) {
 	}
 	if eng.disableCalls != 1 {
 		t.Fatalf("Xray was not stopped after missing policy coordinator: %d", eng.disableCalls)
+	}
+}
+
+type fakeConfigEngineRuntime struct {
+	fakeEngineRuntime
+	view engine.ConfigView
+}
+
+func (f *fakeConfigEngineRuntime) GetConfig(context.Context) (engine.ConfigView, error) {
+	return f.view, nil
+}
+
+func (f *fakeConfigEngineRuntime) SaveConfig(_ context.Context, cfg config.Config, _ int64) (engine.ConfigView, error) {
+	f.view.Settings = cfg
+	f.view.Revision++
+	return f.view, nil
+}
+
+func TestPolicyRuntimeExposesConfigAPI(t *testing.T) {
+	svc := api.New(nil)
+	r := &policyRuntime{Runtime: &fakeConfigEngineRuntime{view: engine.ConfigView{
+		Revision: 7, Settings: config.Default(), ConfigState: "Saved",
+	}}}
+	svc.SetRuntime(r)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "get", map[string]any{})
+	if err != nil {
+		t.Fatalf("config.get through policyRuntime: %v", err)
+	}
+	if res["revision"] != int64(7) {
+		t.Fatalf("revision = %v, want 7", res["revision"])
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "set", map[string]any{
+		"patch": map[string]any{"udp": map[string]any{"allowlist": []any{map[string]any{"port": 443}}}},
+		"expected_revision": 7,
+	}); err != nil {
+		t.Fatalf("config.set through policyRuntime: %v", err)
 	}
 }
 

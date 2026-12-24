@@ -20,6 +20,7 @@ type Coordinator struct {
 	listener     ListenerChecker
 	port         int
 	alwaysDirect func(context.Context) ([]string, error)
+	udpAllowlist func(context.Context) ([]PortRange, error)
 	procRunning  func(context.Context) (bool, error)
 	waitTimeout  time.Duration
 	waitInterval time.Duration
@@ -43,6 +44,10 @@ type CoordinatorOptions struct {
 	// means device state is unavailable and activation is refused, never
 	// treated as an empty device set.
 	AlwaysDirect func(context.Context) ([]string, error)
+	// UDPAllowlist resolves the saved UDP allowlist. A resolver error refuses
+	// activation; a nil resolver keeps the approved default (empty allowlist,
+	// so all UDP goes DIRECT).
+	UDPAllowlist func(context.Context) ([]PortRange, error)
 	// ProcessRunning reports whether the owned Xray process is running. It is
 	// used only at daemon startup to decide whether interception restore is
 	// attempted; policy never starts, stops or restarts Xray.
@@ -66,6 +71,7 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 		listener:     opts.Listener,
 		port:         opts.TProxyPort,
 		alwaysDirect: opts.AlwaysDirect,
+		udpAllowlist: opts.UDPAllowlist,
 		procRunning:  opts.ProcessRunning,
 		waitTimeout:  opts.WaitTimeout,
 		waitInterval: opts.WaitInterval,
@@ -135,6 +141,14 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 		return Applied{}, vmerrors.New(vmerrors.CodeCapability, "policy.apply",
 			"device desired state is unavailable; TPROXY activation refused: "+err.Error())
 	}
+	var udp []PortRange
+	if c.udpAllowlist != nil {
+		udp, err = c.udpAllowlist(ctx)
+		if err != nil {
+			return Applied{}, vmerrors.New(vmerrors.CodeCapability, "policy.apply",
+				"UDP allowlist is unavailable; TPROXY activation refused: "+err.Error())
+		}
+	}
 	if err := c.waitForReadiness(ctx); err != nil {
 		return Applied{}, err
 	}
@@ -147,6 +161,7 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 		Mode:         ModeCapture,
 		Generation:   next,
 		AlwaysDirect: macs,
+		UDPPorts:     append([]PortRange(nil), udp...),
 		TProxyPort:   c.port,
 		Ingress:      DefaultIngress,
 	}

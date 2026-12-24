@@ -5,6 +5,8 @@ import (
 	"fmt"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
@@ -111,4 +113,26 @@ func (r *policyRuntime) Disable(ctx context.Context) error {
 		return err
 	}
 	return r.Runtime.Disable(ctx)
+}
+
+// GetConfig and SaveConfig keep the engine's settings surface visible through
+// the policy wrapper. Embedding api.Runtime hides methods outside that
+// interface, so config.get/set would otherwise report the engine unavailable
+// even when the engine is running.
+func (r *policyRuntime) GetConfig(ctx context.Context) (engine.ConfigView, error) {
+	cr, ok := r.Runtime.(api.ConfigRuntime)
+	if !ok {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.get",
+			"engine is not available")
+	}
+	return cr.GetConfig(ctx)
+}
+
+func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error) {
+	cr, ok := r.Runtime.(api.ConfigRuntime)
+	if !ok {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
+			"engine is not available")
+	}
+	return cr.SaveConfig(ctx, cfg, expectedRevision)
 }

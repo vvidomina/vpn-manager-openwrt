@@ -234,6 +234,57 @@ func TestCoordinatorLifecycleAndReadiness(t *testing.T) {
 		assertNoKernelMutation(t, f.recorded()[before:])
 	})
 
+	t.Run("udp allowlist resolver feeds apply and errors refuse", func(t *testing.T) {
+		b, f, _, l := newTestBackend(t)
+		calls := 0
+		c := NewCoordinator(CoordinatorOptions{
+			Backend:      b,
+			Listener:     l,
+			TProxyPort:   coordPort,
+			AlwaysDirect: func(context.Context) ([]string, error) { return []string{"aa:bb:cc:dd:ee:ff"}, nil },
+			UDPAllowlist: func(context.Context) ([]PortRange, error) {
+				calls++
+				return []PortRange{{From: 6000, To: 6005}}, nil
+			},
+			WaitTimeout:  100 * time.Millisecond,
+			WaitInterval: time.Millisecond,
+		})
+		plan, err := b.Stage(ctx, Desired{
+			Mode:         ModeCapture,
+			Generation:   1,
+			AlwaysDirect: []string{"aa:bb:cc:dd:ee:ff"},
+			UDPPorts:     []PortRange{{From: 6000, To: 6005}},
+			TProxyPort:   coordPort,
+			Ingress:      DefaultIngress,
+		})
+		if err != nil {
+			t.Fatalf("stage expected plan: %v", err)
+		}
+		f.registerPlan(plan)
+		if applied, err := c.Apply(ctx); err != nil || applied.Generation != 1 {
+			t.Fatalf("Apply = %+v err=%v", applied, err)
+		}
+		if calls != 1 {
+			t.Fatalf("udp allowlist resolver calls = %d, want 1", calls)
+		}
+
+		b2, f2, _, l2 := newTestBackend(t)
+		c2 := NewCoordinator(CoordinatorOptions{
+			Backend:      b2,
+			Listener:     l2,
+			TProxyPort:   coordPort,
+			AlwaysDirect: func(context.Context) ([]string, error) { return nil, nil },
+			UDPAllowlist: func(context.Context) ([]PortRange, error) { return nil, errors.New("settings.json unreadable") },
+		})
+		before := len(f2.recorded())
+		_, err = c2.Apply(ctx)
+		requireCode(t, err, vmerrors.CodeCapability)
+		if !strings.Contains(err.Error(), "UDP allowlist") {
+			t.Fatalf("refusal %q lacks UDP allowlist", err.Error())
+		}
+		assertNoKernelMutation(t, f2.recorded()[before:])
+	})
+
 	t.Run("listener loss keeps fail-closed policy and recovery needs fresh readiness", func(t *testing.T) {
 		c, b, f, l := newCoordinator(t)
 		registerCoordinatorPlan(t, b, f, 1)

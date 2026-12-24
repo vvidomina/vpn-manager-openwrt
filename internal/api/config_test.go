@@ -79,6 +79,61 @@ func TestConfigGetSetAndValidate(t *testing.T) {
 	}
 }
 
+func TestConfigSetUDPAllowlist(t *testing.T) {
+	rt := &fakeConfigRuntime{cfg: config.Default(), rev: 7}
+	svc := newConfigService(rt)
+	ctx := context.Background()
+
+	res, err := svc.Invoke(ctx, "vpnmanager.config", "set", map[string]any{
+		"patch": map[string]any{"udp": map[string]any{"allowlist": []any{
+			map[string]any{"from": 6000, "to": 6005},
+			map[string]any{"port": 443},
+		}}},
+		"expected_revision": 7,
+	})
+	if err != nil {
+		t.Fatalf("set udp: %v", err)
+	}
+	if res["revision"] != int64(8) || res["config_state"] != "Saved" {
+		t.Fatalf("set response = %+v", res)
+	}
+	if len(rt.cfg.UDP.Allowlist) != 2 || rt.cfg.UDP.Allowlist[0] != (config.PortRange{From: 6000, To: 6005}) || rt.cfg.UDP.Allowlist[1] != (config.PortRange{From: 443, To: 443}) {
+		t.Fatalf("allowlist = %+v", rt.cfg.UDP.Allowlist)
+	}
+
+	res, err = svc.Invoke(ctx, "vpnmanager.config", "get", map[string]any{})
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	list := res["settings"].(map[string]any)["udp"].(map[string]any)["allowlist"].([]any)
+	if len(list) != 2 {
+		t.Fatalf("get allowlist = %+v", list)
+	}
+
+	saved := append([]config.PortRange(nil), rt.cfg.UDP.Allowlist...)
+	bad := []map[string]any{
+		{"udp": "bad"},
+		{"udp": map[string]any{"mode": "proxy"}},
+		{"udp": map[string]any{"allowlist": "bad"}},
+		{"udp": map[string]any{"allowlist": []any{"bad"}}},
+		{"udp": map[string]any{"allowlist": []any{map[string]any{"from": 6000}}}},
+		{"udp": map[string]any{"allowlist": []any{map[string]any{"from": 6000, "to": 6005, "extra": 1}}}},
+		{"udp": map[string]any{"allowlist": []any{map[string]any{"port": 443, "from": 443}}}},
+		{"udp": map[string]any{"allowlist": []any{map[string]any{"port": 0}}}},
+		{"udp": map[string]any{"allowlist": []any{map[string]any{"from": 6005, "to": 6000}}}},
+	}
+	for i, patch := range bad {
+		if _, err := svc.Invoke(ctx, "vpnmanager.config", "set", map[string]any{
+			"patch": map[string]any{"udp": patch["udp"]}, "expected_revision": 8,
+		}); err == nil {
+			t.Fatalf("bad udp case %d accepted: %+v", i, patch)
+		}
+	}
+	if len(rt.cfg.UDP.Allowlist) != len(saved) || rt.cfg.UDP.Allowlist[0] != saved[0] || rt.cfg.UDP.Allowlist[1] != saved[1] || rt.rev != 8 {
+		t.Fatalf("rejected requests changed allowlist: %+v rev=%d", rt.cfg.UDP.Allowlist, rt.rev)
+	}
+}
+
 func TestConfigSetRejectsBadInputAndConflicts(t *testing.T) {
 	rt := &fakeConfigRuntime{cfg: config.Default(), rev: 7}
 	svc := newConfigService(rt)
