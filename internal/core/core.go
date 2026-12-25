@@ -395,54 +395,44 @@ func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
 	started := append([]Component(nil), c.started...)
 	c.mu.Unlock()
 
-	toStop := make([]Component, 0, len(started))
-	for _, comp := range started {
+	// Track cleanup failures by index into the snapshot, never by the
+	// Component interface value: a Component implementation may be
+	// dynamically non-comparable (for example a struct containing a slice),
+	// and using it as a map key or comparing interface values would panic.
+	failed := make([]bool, len(started))
+	var errs []error
+	for i := len(started) - 1; i >= 0; i-- {
+		comp := started[i]
 		if retainRetained {
 			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
 				continue
 			}
 		}
-		toStop = append(toStop, comp)
-	}
-
-	failed := make(map[Component]struct{})
-	var errs []error
-	for i := len(toStop) - 1; i >= 0; i-- {
-		comp := toStop[i]
 		stopCtx, cancel := context.WithTimeout(ctx, c.stopT)
 		err := c.safeStop(stopCtx, comp)
 		cancel()
 		if err != nil {
 			c.log.Error("компонент не остановлен", "component", comp.Name(), "error", err)
-			failed[comp] = struct{}{}
+			failed[i] = true
 			errs = append(errs, err)
 		}
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	retained := make([]Component, 0)
-	for _, comp := range c.started {
+	// Rebuild ownership from the original snapshot, preserving order. Keep
+	// retained components (when retainRetained) and components whose Stop
+	// failed; never compare Component interface values.
+	newStarted := make([]Component, 0, len(started))
+	for i, comp := range started {
+		keep := false
 		if retainRetained {
 			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
-				retained = append(retained, comp)
-				continue
-			}
-		}
-		if _, ok := failed[comp]; ok {
-			retained = append(retained, comp)
-		}
-	}
-	// Remove successfully stopped components while preserving the original
-	// order of the components that remain owned.
-	newStarted := make([]Component, 0, len(retained))
-	for _, comp := range c.started {
-		keep := false
-		for _, r := range retained {
-			if r == comp {
 				keep = true
-				break
 			}
+		}
+		if failed[i] {
+			keep = true
 		}
 		if keep {
 			newStarted = append(newStarted, comp)

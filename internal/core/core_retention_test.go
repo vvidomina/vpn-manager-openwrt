@@ -378,3 +378,228 @@ func TestCoreOwnershipCancellationRetry(t *testing.T) {
 		t.Fatalf("retry with fresh context must succeed: %v", err)
 	}
 }
+
+// uncomparableState holds mutable state for uncomparableComponent. The
+// component value itself contains a slice, so its dynamic value is not
+// comparable and cannot be used as a map key or compared directly.
+type uncomparableState struct {
+	startErr  error
+	stopErr   error
+	order     *[]string
+	stopCalls int
+}
+
+type uncomparableComponent struct {
+	name     string
+	state    *uncomparableState
+	values   []string
+	retained bool
+}
+
+func newUncomparable(name string, retained bool, order *[]string, startErr, stopErr error) uncomparableComponent {
+	return uncomparableComponent{
+		name: name,
+		state: &uncomparableState{
+			startErr: startErr,
+			stopErr:  stopErr,
+			order:    order,
+		},
+		values:   []string{name},
+		retained: retained,
+	}
+}
+
+func (u uncomparableComponent) Name() string { return u.name }
+
+func (u uncomparableComponent) Start(ctx context.Context) error {
+	if u.state != nil && u.state.startErr != nil {
+		return u.state.startErr
+	}
+	if u.state != nil && u.state.order != nil {
+		*u.state.order = append(*u.state.order, "start:"+u.name)
+	}
+	return nil
+}
+
+func (u uncomparableComponent) Stop(ctx context.Context) error {
+	if u.state != nil {
+		u.state.stopCalls++
+	}
+	if u.state != nil && u.state.order != nil {
+		*u.state.order = append(*u.state.order, "stop:"+u.name)
+	}
+	if u.state != nil {
+		return u.state.stopErr
+	}
+	return nil
+}
+
+func (u uncomparableComponent) RetainOnFailure() bool { return u.retained }
+
+func TestCoreOwnershipUncomparableRollbackCleanupFailure(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	ok := newUncomparable("ok", false, order, nil, errors.New("stop boom"))
+	bad := newUncomparable("bad", false, order, vmerrors.New(vmerrors.CodeStorage, "test", "start boom"), nil)
+	c := newRetentionCore(t, st, ok, bad)
+
+	err := c.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "start boom") || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("expected startup and cleanup errors, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "ok" {
+		t.Fatalf("failed cleanup must remain owned: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	if err := c.Stop(context.Background()); err == nil || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("first retry must fail: %v", err)
+	}
+	ok.state.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("second retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipUncomparableMultiple(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	a := newUncomparable("a", false, order, nil, errors.New("a stop boom"))
+	b := newUncomparable("b", false, order, nil, errors.New("b stop boom"))
+	bad := newUncomparable("bad", false, order, vmerrors.New(vmerrors.CodeStorage, "test", "start boom"), nil)
+	c := newRetentionCore(t, st, a, b, bad)
+
+	err := c.Start(context.Background())
+	if err == nil {
+		t.Fatal("expected startup error")
+	}
+	if !errors.Is(err, bad.state.startErr) {
+		t.Fatalf("expected joined error to contain startup error: %v", err)
+	}
+	if !errors.Is(err, a.state.stopErr) {
+		t.Fatalf("expected joined error to contain a cleanup error: %v", err)
+	}
+	if !errors.Is(err, b.state.stopErr) {
+		t.Fatalf("expected joined error to contain b cleanup error: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 2 || c.started[0].Name() != "a" || c.started[1].Name() != "b" {
+		t.Fatalf("failed components must remain owned in order: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	a.state.stopErr = nil
+	if err := c.Stop(context.Background()); err == nil || !strings.Contains(err.Error(), "b stop boom") {
+		t.Fatalf("partial retry must fail: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "b" {
+		t.Fatalf("successfully cleaned component must be removed: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	b.state.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("final retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipUncomparableCleanupOrder(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	a := newUncomparable("a", false, order, nil, errors.New("a stop boom"))
+	b := newUncomparable("b", false, order, nil, errors.New("b stop boom"))
+	bad := newUncomparable("bad", false, order, vmerrors.New(vmerrors.CodeStorage, "test", "start boom"), nil)
+	c := newRetentionCore(t, st, a, b, bad)
+
+	if err := c.Start(context.Background()); err == nil {
+		t.Fatal("expected startup error")
+	}
+	want := []string{"start:a", "start:b", "stop:b", "stop:a"}
+	if len(*order) != len(want) {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	for i := range want {
+		if (*order)[i] != want[i] {
+			t.Fatalf("order = %v, want %v", *order, want)
+		}
+	}
+}
+
+func TestCoreOwnershipUncomparableRetryable(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	a := newUncomparable("a", false, order, nil, errors.New("a stop boom"))
+	c := newRetentionCore(t, st, a)
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(context.Background()); err == nil {
+		t.Fatal("expected stop failure")
+	}
+	callsAfterFirst := a.state.stopCalls
+	if callsAfterFirst != 1 {
+		t.Fatalf("stop calls = %d, want 1", callsAfterFirst)
+	}
+
+	a.state.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	if a.state.stopCalls != callsAfterFirst+1 {
+		t.Fatalf("retry did not call Stop: %d", a.state.stopCalls)
+	}
+
+	callsAfterSuccess := a.state.stopCalls
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if a.state.stopCalls != callsAfterSuccess {
+		t.Fatalf("repeated stop added calls: %d", a.state.stopCalls)
+	}
+
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipUncomparableStatePublicationFailure(t *testing.T) {
+	fss := &failingStateStore{inner: state.NewStore(), failures: 1}
+	order := &[]string{}
+	ok := newUncomparable("ok", true, order, nil, errors.New("stop boom"))
+	c := newRetentionCore(t, fss, ok)
+
+	err := c.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "state set failed") || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("expected publication and cleanup errors, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "ok" {
+		t.Fatalf("failed cleanup must remain owned: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	ok.state.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}

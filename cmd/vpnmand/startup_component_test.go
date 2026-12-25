@@ -217,7 +217,7 @@ func TestVPNComponentCaptureFailureXrayStopErrorJoined(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	if !errors.Is(err, p.applyErr) {
-		// errors.Join supports Is
+		t.Fatalf("expected joined error to contain original error")
 	}
 	// Ensure both errors present in message.
 	if !containsErr(err, "readiness boom") || !containsErr(err, "stop boom") {
@@ -328,4 +328,144 @@ func containsErr(err error, sub string) bool {
 		}
 		return false
 	})()
+}
+
+func TestVPNComponentPartialCleanupPolicySuccessXrayFailureRetry(t *testing.T) {
+	ctx := context.Background()
+	x := &fakeXrayComp{stopErr: errors.New("xray stop boom")}
+	p := &fakePolicyCoord{}
+	vc := newVPNComp(x, p, nil)
+	if err := vc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := vc.Stop(ctx)
+	if err == nil || !containsErr(err, "xray stop boom") {
+		t.Fatalf("expected xray stop error, got %v", err)
+	}
+	if p.removeCalls != 1 {
+		t.Fatalf("policy remove calls = %d, want 1", p.removeCalls)
+	}
+	if x.stopCalls != 1 {
+		t.Fatalf("xray stop calls = %d, want 1", x.stopCalls)
+	}
+
+	x.stopErr = nil
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	if p.removeCalls != 1 {
+		t.Fatalf("policy removed again: %d", p.removeCalls)
+	}
+	if x.stopCalls != 2 {
+		t.Fatalf("xray stop not retried: %d", x.stopCalls)
+	}
+
+	removeCalls := p.removeCalls
+	stopCalls := x.stopCalls
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if p.removeCalls != removeCalls || x.stopCalls != stopCalls {
+		t.Fatalf("repeated stop had side effects: remove=%d/%d stop=%d/%d",
+			p.removeCalls, removeCalls, x.stopCalls, stopCalls)
+	}
+}
+
+func TestVPNComponentPartialCleanupPolicyFailureXraySuccessRetry(t *testing.T) {
+	ctx := context.Background()
+	x := &fakeXrayComp{}
+	p := &fakePolicyCoord{removeErr: errors.New("remove boom")}
+	vc := newVPNComp(x, p, nil)
+	if err := vc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := vc.Stop(ctx)
+	if err == nil || !containsErr(err, "remove boom") {
+		t.Fatalf("expected policy remove error, got %v", err)
+	}
+	if x.stopCalls != 1 {
+		t.Fatalf("xray stop calls = %d, want 1", x.stopCalls)
+	}
+
+	p.removeErr = nil
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	if p.removeCalls != 2 {
+		t.Fatalf("policy remove not retried: %d", p.removeCalls)
+	}
+	if x.stopCalls != 1 {
+		t.Fatalf("xray stopped again: %d", x.stopCalls)
+	}
+
+	removeCalls := p.removeCalls
+	stopCalls := x.stopCalls
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if p.removeCalls != removeCalls || x.stopCalls != stopCalls {
+		t.Fatalf("repeated stop had side effects")
+	}
+}
+
+func TestVPNComponentPartialCleanupBothFailRetry(t *testing.T) {
+	ctx := context.Background()
+	removeErr := errors.New("remove boom")
+	stopErr := errors.New("xray stop boom")
+	x := &fakeXrayComp{stopErr: stopErr}
+	p := &fakePolicyCoord{removeErr: removeErr}
+	vc := newVPNComp(x, p, nil)
+	if err := vc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	err := vc.Stop(ctx)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !errors.Is(err, removeErr) {
+		t.Fatalf("expected joined error to contain policy error: %v", err)
+	}
+	if !errors.Is(err, stopErr) {
+		t.Fatalf("expected joined error to contain xray error: %v", err)
+	}
+
+	p.removeErr = nil
+	x.stopErr = nil
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	if p.removeCalls < 2 || x.stopCalls < 2 {
+		t.Fatalf("cleanup not retried: remove=%d stop=%d", p.removeCalls, x.stopCalls)
+	}
+
+	removeCalls := p.removeCalls
+	stopCalls := x.stopCalls
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if p.removeCalls != removeCalls || x.stopCalls != stopCalls {
+		t.Fatalf("repeated stop had side effects")
+	}
+}
+
+func TestVPNComponentPartialCleanupRepeatedSuccessIdempotent(t *testing.T) {
+	ctx := context.Background()
+	x := &fakeXrayComp{}
+	p := &fakePolicyCoord{}
+	vc := newVPNComp(x, p, nil)
+	if err := vc.Start(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatal(err)
+	}
+	removeCalls := p.removeCalls
+	stopCalls := x.stopCalls
+	if err := vc.Stop(ctx); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if p.removeCalls != removeCalls || x.stopCalls != stopCalls {
+		t.Fatalf("repeated stop had side effects: remove=%d/%d stop=%d/%d",
+			p.removeCalls, removeCalls, x.stopCalls, stopCalls)
+	}
 }

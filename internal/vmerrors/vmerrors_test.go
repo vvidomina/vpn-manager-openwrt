@@ -41,3 +41,47 @@ func TestNilSafe(t *testing.T) {
 		t.Fatal("CodeOf(nil) должен быть пустым")
 	}
 }
+
+func TestCodeOfJoined(t *testing.T) {
+	vmErr := New(CodeStorage, "storage.read", "boom")
+	joined := errors.Join(errors.New("plain"), vmErr)
+	if got := CodeOf(joined); got != CodeStorage {
+		t.Fatalf("code = %q, want %q", got, CodeStorage)
+	}
+	if !errors.Is(joined, vmErr) {
+		t.Fatal("joined error must contain VM error")
+	}
+}
+
+func TestCodeOfJoinedLaterMember(t *testing.T) {
+	vmErr := New(CodeValidation, "validate", "bad")
+	joined := errors.Join(errors.New("plain first"), vmErr)
+	if got := CodeOf(joined); got != CodeValidation {
+		t.Fatalf("code = %q, want %q", got, CodeValidation)
+	}
+}
+
+func TestCodeOfNestedJoined(t *testing.T) {
+	vmErr := New(CodeInternal, "core", "panic")
+	inner := errors.Join(errors.New("plain"), vmErr)
+	outer := errors.Join(errors.New("outer plain"), inner)
+	if got := CodeOf(outer); got != CodeInternal {
+		t.Fatalf("code = %q, want %q", got, CodeInternal)
+	}
+}
+
+func TestCodeOfJoinedNoCode(t *testing.T) {
+	joined := errors.Join(errors.New("a"), errors.New("b"))
+	if got := CodeOf(joined); got != "" {
+		t.Fatalf("code = %q, want empty", got)
+	}
+}
+
+func TestCodeOfNilAndPlain(t *testing.T) {
+	if got := CodeOf(nil); got != "" {
+		t.Fatalf("nil code = %q", got)
+	}
+	if got := CodeOf(errors.New("plain")); got != "" {
+		t.Fatalf("plain code = %q", got)
+	}
+}

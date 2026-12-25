@@ -37,6 +37,8 @@ type vpnComponent struct {
 	mu              sync.Mutex
 	fallbackApplied bool
 	captureApplied  bool
+	policyRemoved   bool
+	xrayStopped     bool
 }
 
 func newVPNComponent(xrayMgr *xray.ProcessManager, intent func() (bool, error), coord *policy.Coordinator) *vpnComponent {
@@ -76,6 +78,10 @@ func (c *vpnComponent) setCapture(v bool) {
 func (c *vpnComponent) Start(ctx context.Context) error {
 	c.setFallback(false)
 	c.setCapture(false)
+	c.mu.Lock()
+	c.policyRemoved = false
+	c.xrayStopped = false
+	c.mu.Unlock()
 	enabled := true
 	if c.xrayIntent != nil {
 		v, err := c.xrayIntent()
@@ -119,21 +125,36 @@ func (c *vpnComponent) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop implements core.Component. Remove policy first, then stop Xray.
+// Stop implements core.Component. Remove policy first, then stop Xray. Partial
+// results are remembered so a later Stop retries only the operations that
+// failed and does not repeat successful cleanup.
 func (c *vpnComponent) Stop(ctx context.Context) error {
+	c.mu.Lock()
+	policyRemoved := c.policyRemoved
+	xrayStopped := c.xrayStopped
+	c.mu.Unlock()
+
 	var firstErr error
-	if c.policyCoord != nil {
+	if c.policyCoord != nil && !policyRemoved {
 		if err := c.policyCoord.Remove(ctx); err != nil {
 			firstErr = err
+		} else {
+			c.mu.Lock()
+			c.policyRemoved = true
+			c.mu.Unlock()
 		}
 	}
-	if c.xrayComp != nil {
+	if c.xrayComp != nil && !xrayStopped {
 		if err := c.xrayComp.Stop(ctx); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			} else {
 				return errors.Join(firstErr, err)
 			}
+		} else {
+			c.mu.Lock()
+			c.xrayStopped = true
+			c.mu.Unlock()
 		}
 	}
 	if firstErr != nil {
