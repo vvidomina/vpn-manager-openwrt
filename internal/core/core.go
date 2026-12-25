@@ -161,6 +161,14 @@ func (c *Core) Start(ctx context.Context) error {
 		c.mu.Unlock()
 		return vmerrors.New(vmerrors.CodeInvalidState, "core.start", "ядро уже запущено")
 	}
+	if len(c.started) > 0 {
+		// A previous lifecycle still has components that were not stopped
+		// successfully. Starting now would discard retained ownership and
+		// could overlap with components that are still running.
+		c.mu.Unlock()
+		return vmerrors.New(vmerrors.CodeInvalidState, "core.start",
+			"cleanup of previous lifecycle is incomplete (очистка не завершена)")
+	}
 	c.running = true
 	c.started = nil
 	comps := append([]Component(nil), c.components...)

@@ -719,3 +719,17 @@ Core owns a started component until that component's `Stop()` succeeds.
 - Protected fallback retention is unchanged.
 - Partial `vpnComponent` cleanup is safe: `Remove()` and `Xray Stop()` are retried
   independently on the next `Stop()` call.
+
+### 17.1 Start while cleanup is incomplete
+
+After a failed `Core.Stop()`, Core may retain components that still require
+cleanup. In that state Core is not running, but its owned set is not empty.
+
+- `Core.Start()` must reject a new lifecycle while the owned set is not empty.
+- The rejection must not clear, replace, or otherwise lose the retained
+  component references.
+- The rejection must not start any new component.
+- `Core.Stop()` remains retryable and clears the owned set only after all
+  retained components stop successfully.
+- After the owned set is empty, `Core.Start()` may start a new lifecycle
+  normally.

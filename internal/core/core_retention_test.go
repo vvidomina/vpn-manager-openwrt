@@ -603,3 +603,99 @@ func TestCoreOwnershipUncomparableStatePublicationFailure(t *testing.T) {
 	}
 	c.mu.Unlock()
 }
+
+type lifecycleComp struct {
+	name       string
+	order      *[]string
+	startErr   error
+	stopErr    error
+	startCalls int
+	stopCalls  int
+	retained   bool
+}
+
+func (l *lifecycleComp) Name() string { return l.name }
+
+func (l *lifecycleComp) Start(ctx context.Context) error {
+	l.startCalls++
+	if l.order != nil {
+		*l.order = append(*l.order, "start:"+l.name)
+	}
+	return l.startErr
+}
+
+func (l *lifecycleComp) Stop(ctx context.Context) error {
+	l.stopCalls++
+	if l.order != nil {
+		*l.order = append(*l.order, "stop:"+l.name)
+	}
+	return l.stopErr
+}
+
+func (l *lifecycleComp) RetainOnFailure() bool { return l.retained }
+
+func TestCoreLifecycleFailedStopRejectsStartThenRetrySucceeds(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	a := &lifecycleComp{name: "a", order: order}
+	b := &lifecycleComp{name: "b", order: order, stopErr: errors.New("b stop boom")}
+	c := newRetentionCore(t, st, a, b)
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	startCallsA := a.startCalls
+	startCallsB := b.startCalls
+
+	err := c.Stop(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "b stop boom") {
+		t.Fatalf("expected cleanup error, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "b" {
+		t.Fatalf("failed component must remain owned: %v", c.started)
+	}
+	c.mu.Unlock()
+	if a.stopCalls != 1 || b.stopCalls != 1 {
+		t.Fatalf("stop calls a=%d b=%d", a.stopCalls, b.stopCalls)
+	}
+
+	err = c.Start(context.Background())
+	if err == nil || !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+		t.Fatalf("expected start rejection, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "cleanup") {
+		t.Fatalf("expected cleanup-incomplete diagnostic, got %v", err)
+	}
+	if a.startCalls != startCallsA || b.startCalls != startCallsB {
+		t.Fatalf("start was retried during rejection: a=%d b=%d", a.startCalls, b.startCalls)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "b" {
+		t.Fatalf("ownership lost after rejected start: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	b.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	if b.stopCalls != 2 {
+		t.Fatalf("failed cleanup not retried: %d", b.stopCalls)
+	}
+	if a.stopCalls != 1 {
+		t.Fatalf("successful cleanup repeated: %d", a.stopCalls)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership not cleared: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatalf("start after cleanup must succeed: %v", err)
+	}
+	if a.startCalls != startCallsA+1 || b.startCalls != startCallsB+1 {
+		t.Fatalf("new lifecycle not started: a=%d b=%d", a.startCalls, b.startCalls)
+	}
+}
