@@ -225,6 +225,7 @@ func registrySource() []Object {
 			{Name: "set_udp", Access: AccessControl, Args: []Arg{
 				{Name: "allowlist", Type: TypeArray},
 			}},
+			{Name: "remove", Access: AccessControl},
 		}},
 		{Name: "vpnmanager.maintenance", Methods: []Method{
 			{Name: "status", Access: AccessRead},

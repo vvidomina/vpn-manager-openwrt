@@ -455,6 +455,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	svc := api.New(c)
 	svc.SetFeatures(subFeatures)
 	svc.SetFlowOffload(policyBackend)
+	svc.SetPolicy(policyCoord)
 	if deviceMgr != nil {
 		svc.SetDevices(deviceMgr)
 	}

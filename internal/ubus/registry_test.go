@@ -11,7 +11,7 @@ var expectedMethods = map[string][]string{
 	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"},
 	"vpnmanager.profiles":      {"list", "get", "save", "remove", "assign"},
 	"vpnmanager.devices":       {"list", "rename", "set_mode", "delete"},
-	"vpnmanager.policy":        {"status", "set_udp"},
+	"vpnmanager.policy":        {"status", "set_udp", "remove"},
 	"vpnmanager.maintenance":   {"status", "enter", "exit"},
 	"vpnmanager.audit":         {"list", "undo"},
 	"vpnmanager.logs":          {"list", "tail", "get_rotation"},
@@ -42,8 +42,8 @@ func TestRegistryObjectAndMethodSet(t *testing.T) {
 			}
 		}
 	}
-	if got := totalMethods(objects); got != 51 {
-		t.Fatalf("total methods = %d, want 51", got)
+	if got := totalMethods(objects); got != 52 {
+		t.Fatalf("total methods = %d, want 52", got)
 	}
 }
 
@@ -63,8 +63,8 @@ func TestRegistryAccessSplit(t *testing.T) {
 			}
 		}
 	}
-	// Matrix 12 section 6: 21 read, 27 control, 3 admin (delete, create, restore).
-	if read != 21 || control != 27 || admin != 3 {
+	// Matrix 12 section 6: 21 read, 28 control, 3 admin (delete, create, restore).
+	if read != 21 || control != 28 || admin != 3 {
 		t.Fatalf("access split = %d/%d/%d, want 21/27/3", read, control, admin)
 	}
 }

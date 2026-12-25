@@ -110,11 +110,23 @@ type Service struct {
 	deviceAllow func(ctx context.Context, sid, method string) bool
 	runtime     Runtime
 	flowOffload FlowOffloadProvider
+	policy      PolicyStatusProvider
 	baseCtx     context.Context
+}
+
+// PolicyStatusProvider is the read-only Policy Manager status and explicit
+// recovery surface used by vpnmanager.policy. A nil provider keeps the method
+// unsupported.
+type PolicyStatusProvider interface {
+	Status(ctx context.Context) (policy.Status, error)
+	Recover(ctx context.Context) error
 }
 
 // SetFlowOffload registers the capability provider shared with Policy Manager.
 func (s *Service) SetFlowOffload(p FlowOffloadProvider) { s.flowOffload = p }
+
+// SetPolicy registers the Policy Manager status and recovery surface.
+func (s *Service) SetPolicy(p PolicyStatusProvider) { s.policy = p }
 
 // SetBaseContext sets the daemon-scoped context of background work. A long
 // operation must not inherit the request context, which ends with the reply.

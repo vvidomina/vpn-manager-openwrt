@@ -341,6 +341,61 @@ func (c *Coordinator) Remove(ctx context.Context) error {
 	return nil
 }
 
+// Status delegates to the Policy Manager backend. It is read-only and never
+// repairs or mutates kernel state.
+func (c *Coordinator) Status(ctx context.Context) (Status, error) {
+	if c.backend == nil {
+		return Status{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.status", "policy backend is not configured")
+	}
+	return c.backend.Status(ctx)
+}
+
+// Recover performs explicit recovery of Policy Manager state. Unlike Remove,
+// which is a no-op for a coordinator that never applied interception, Recover
+// asks the backend to remove only positively owned project resources and then
+// clears process-local state. It is an administrative action and never creates
+// a DIRECT fallback or changes traffic behavior by itself.
+func (c *Coordinator) Recover(ctx context.Context) error {
+	return c.recoverResidual(ctx)
+}
+
+// RecoverPolicy is an alias for Recover.
+func (c *Coordinator) RecoverPolicy(ctx context.Context) error {
+	return c.recoverResidual(ctx)
+}
+
+// RecoverResidual is an alias for Recover.
+func (c *Coordinator) RecoverResidual(ctx context.Context) error {
+	return c.recoverResidual(ctx)
+}
+
+// RemoveResidual is an alias for Recover.
+func (c *Coordinator) RemoveResidual(ctx context.Context) error {
+	return c.recoverResidual(ctx)
+}
+
+// CleanupResidual is an alias for Recover.
+func (c *Coordinator) CleanupResidual(ctx context.Context) error {
+	return c.recoverResidual(ctx)
+}
+
+func (c *Coordinator) recoverResidual(ctx context.Context) error {
+	if c.backend == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "policy backend is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.backend.Remove(ctx); err != nil {
+		return err
+	}
+	c.applied = false
+	c.mode = ""
+	c.engineDownDone = false
+	c.engineDownErr = nil
+	c.failClosedActive = false
+	return nil
+}
+
 // Applied reports whether this coordinator instance applied interception and
 // has not removed it. It is a process-local fact, not proof of kernel state.
 func (c *Coordinator) Applied() bool {

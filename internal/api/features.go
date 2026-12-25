@@ -77,6 +77,28 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 			}
 			return map[string]any{"op_id": opID}, nil
 		}
+	case "vpnmanager.policy":
+		switch method {
+		case "status":
+			if s.policy == nil {
+				return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.policy.status",
+					"policy manager is not available")
+			}
+			st, err := s.policy.Status(ctx)
+			if err != nil {
+				return nil, err
+			}
+			return policyStatusMap(st), nil
+		case "remove":
+			if s.policy == nil {
+				return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.policy.remove",
+					"policy manager is not available")
+			}
+			if err := s.policy.Recover(ctx); err != nil {
+				return nil, err
+			}
+			return map[string]any{"ok": true}, nil
+		}
 	case "vpnmanager.config":
 		return s.configCall(ctx, method, args)
 	case "vpnmanager.profiles":
@@ -113,6 +135,7 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		"ready":        s.core.Ready(),
 		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
 		"flow_offload": s.flowOffloadResult(ctx),
+		"policy":       s.policyStatusResult(ctx),
 	}
 	if s.runtime == nil {
 		return res
@@ -699,4 +722,40 @@ func stringList(args map[string]any, name string) ([]string, error) {
 		out = append(out, s)
 	}
 	return out, nil
+}
+
+// policyStatusMap converts the Policy Manager status into ubus-supported
+// primitive values. It is read-only and performs no kernel mutation.
+func policyStatusMap(st policy.Status) map[string]any {
+	out := map[string]any{
+		"present":             st.Present,
+		"table":               st.Table,
+		"rules":               int64(st.Rules),
+		"mismatch":            st.Mismatch,
+		"owned":               st.Owned,
+		"generation":          int64(st.Generation),
+		"expected_generation": int64(st.ExpectedGeneration),
+		"mode":                string(st.Mode),
+		"reason":              st.Reason,
+		"listener_ready":      st.ListenerReady,
+		"emergency":           st.Emergency,
+	}
+	details := make([]any, 0, len(st.Details))
+	for _, d := range st.Details {
+		details = append(details, d)
+	}
+	out["details"] = details
+	return out
+}
+
+// policyStatusResult is used by vpnmanager.status and never mutates state.
+func (s *Service) policyStatusResult(ctx context.Context) map[string]any {
+	if s.policy == nil {
+		return map[string]any{"error": "policy manager is not available"}
+	}
+	st, err := s.policy.Status(ctx)
+	if err != nil {
+		return map[string]any{"error": err.Error()}
+	}
+	return policyStatusMap(st)
 }
