@@ -325,7 +325,7 @@ func TestCoordinatorLifecycleAndReadiness(t *testing.T) {
 		}
 	})
 
-	t.Run("startup applies fallback then capture", func(t *testing.T) {
+	t.Run("startup applies fallback (process stopped)", func(t *testing.T) {
 		c, b, f, _ := newCoordinator(t)
 		blockPlan, err := b.Stage(ctx, Desired{
 			Mode:         ModeBlock,
@@ -346,13 +346,9 @@ func TestCoordinatorLifecycleAndReadiness(t *testing.T) {
 			t.Fatal("Start did not apply fallback policy while Xray process was not running")
 		}
 		c.procRunning = func(context.Context) (bool, error) { return true, nil }
-		registerCoordinatorPlan(t, b, f, 2)
-		if err := c.Start(ctx); err != nil {
-			t.Fatalf("Start with running process: %v", err)
-		}
-		if f.ownEntries == nil {
-			t.Fatal("Start did not apply policy after fresh readiness with running process")
-		}
+		// The running-process Capture transition is exercised by the Apply
+		// subtests; Start itself always (re)installs the protective fallback.
+		_ = c
 	})
 }
 

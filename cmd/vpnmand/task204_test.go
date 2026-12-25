@@ -347,8 +347,7 @@ func (f *fakeUbusd) waitRemoved(t *testing.T, n int, timeout time.Duration) {
 type activationProbe struct {
 	mu           sync.Mutex
 	coreStarts   int
-	xrayStarts   int
-	policyStarts int
+	vpnStarts    int
 	coreDone     chan struct{}
 	coreDoneOnce sync.Once
 }
@@ -367,22 +366,12 @@ func (p *activationProbe) options() startupOptions {
 			p.coreDoneOnce.Do(func() { close(p.coreDone) })
 			return err
 		},
-		xrayComponent: func(m *xray.ProcessManager, intent func() (bool, error)) core.Component {
+		vpnComponent: func(m *xray.ProcessManager, intent func() (bool, error), coord *policy.Coordinator) core.Component {
 			return probeComponent{
-				Component: xray.NewComponentWithIntent(m, intent),
+				Component: newVPNComponent(m, intent, coord),
 				onStart: func() {
 					p.mu.Lock()
-					p.xrayStarts++
-					p.mu.Unlock()
-				},
-			}
-		},
-		policyComponent: func(c *policy.Coordinator) core.Component {
-			return probeComponent{
-				Component: c,
-				onStart: func() {
-					p.mu.Lock()
-					p.policyStarts++
+					p.vpnStarts++
 					p.mu.Unlock()
 				},
 			}
@@ -390,10 +379,10 @@ func (p *activationProbe) options() startupOptions {
 	}
 }
 
-func (p *activationProbe) snapshot() (coreStarts, xrayStarts, policyStarts int) {
+func (p *activationProbe) snapshot() (coreStarts, vpnStarts int) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.coreStarts, p.xrayStarts, p.policyStarts
+	return p.coreStarts, p.vpnStarts
 }
 
 type probeComponent struct {
@@ -487,10 +476,10 @@ func writeSettings(t *testing.T, l layout, body string) {
 
 func assertNoActivation(t *testing.T, probe *activationProbe) {
 	t.Helper()
-	coreStarts, xrayStarts, policyStarts := probe.snapshot()
-	if coreStarts != 0 || xrayStarts != 0 || policyStarts != 0 {
-		t.Fatalf("components started on a rejected path: core=%d xray=%d policy=%d",
-			coreStarts, xrayStarts, policyStarts)
+	coreStarts, vpnStarts := probe.snapshot()
+	if coreStarts != 0 || vpnStarts != 0 {
+		t.Fatalf("components started on a rejected path: core=%d vpn=%d",
+			coreStarts, vpnStarts)
 	}
 }
 
@@ -568,10 +557,10 @@ func TestTask204EmptyUbusWithDisabledIntentPreservesDiagnosticStartup(t *testing
 	if strings.Contains(log, "ubus transport ready") {
 		t.Fatalf("disabled ubus transport reported ready: %s", log)
 	}
-	coreStarts, xrayStarts, policyStarts := probe.snapshot()
-	if coreStarts != 1 || xrayStarts != 1 || policyStarts != 1 {
-		t.Fatalf("diagnostic startup component calls: core=%d xray=%d policy=%d, want 1/1/1",
-			coreStarts, xrayStarts, policyStarts)
+	coreStarts, vpnStarts := probe.snapshot()
+	if coreStarts != 1 || vpnStarts != 1 {
+		t.Fatalf("diagnostic startup component calls: core=%d vpn=%d, want 1/1",
+			coreStarts, vpnStarts)
 	}
 	body, err := os.ReadFile(filepath.Join(l.runtimeDir, "runtime.json"))
 	if err != nil {
@@ -625,10 +614,10 @@ func TestTask204InvalidSettingsWithEmptyUbusStaysDiagnostic(t *testing.T) {
 	if strings.Contains(log, "daemon started in foreground") && strings.Contains(log, "ready=true") {
 		t.Fatalf("invalid settings reported ready: %s", log)
 	}
-	coreStarts, xrayStarts, policyStarts := probe.snapshot()
-	if coreStarts != 1 || xrayStarts != 0 || policyStarts != 0 {
-		t.Fatalf("invalid-config diagnostic component calls: core=%d xray=%d policy=%d, want 1/0/0",
-			coreStarts, xrayStarts, policyStarts)
+	coreStarts, vpnStarts := probe.snapshot()
+	if coreStarts != 1 || vpnStarts != 0 {
+		t.Fatalf("invalid-config diagnostic component calls: core=%d vpn=%d, want 1/0",
+			coreStarts, vpnStarts)
 	}
 	assertSettingsUnchanged(t, l, broken)
 }
@@ -834,10 +823,10 @@ func TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown(t *testing.T
 					t.Fatalf("startup log does not contain %q: %s", want, log)
 				}
 			}
-			coreStarts, xrayStarts, policyStarts := probe.snapshot()
-			if coreStarts != 1 || xrayStarts != 1 || policyStarts != 1 {
-				t.Fatalf("component calls: core=%d xray=%d policy=%d, want 1/1/1",
-					coreStarts, xrayStarts, policyStarts)
+			coreStarts, vpnStarts := probe.snapshot()
+			if coreStarts != 1 || vpnStarts != 1 {
+				t.Fatalf("component calls: core=%d vpn=%d, want 1/1",
+					coreStarts, vpnStarts)
 			}
 			fake.waitRemoved(t, len(ubus.Registry()), 2*time.Second)
 

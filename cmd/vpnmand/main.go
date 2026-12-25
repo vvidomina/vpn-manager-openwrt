@@ -52,11 +52,10 @@ const ubusShutdownTimeout = 5 * time.Second
 // startupOptions carries the narrow startup seams used by tests. Zero values
 // select the production implementation and the approved registration deadline.
 type startupOptions struct {
-	readyTimeout    time.Duration
-	newUbusServer   func(ubus.Config) (*ubus.Server, error)
-	startCore       func(*core.Core, context.Context) error
-	xrayComponent   func(*xray.ProcessManager, func() (bool, error)) core.Component
-	policyComponent func(*policy.Coordinator) core.Component
+	readyTimeout  time.Duration
+	newUbusServer func(ubus.Config) (*ubus.Server, error)
+	startCore     func(*core.Core, context.Context) error
+	vpnComponent  func(*xray.ProcessManager, func() (bool, error), *policy.Coordinator) core.Component
 }
 
 // Approved package paths (document 52 section 9.3).
@@ -114,13 +113,10 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if startup.startCore == nil {
 		startup.startCore = func(c *core.Core, ctx context.Context) error { return c.Start(ctx) }
 	}
-	if startup.xrayComponent == nil {
-		startup.xrayComponent = func(m *xray.ProcessManager, intent func() (bool, error)) core.Component {
-			return xray.NewComponentWithIntent(m, intent)
+	if startup.vpnComponent == nil {
+		startup.vpnComponent = func(m *xray.ProcessManager, intent func() (bool, error), coord *policy.Coordinator) core.Component {
+			return newVPNComponent(m, intent, coord)
 		}
-	}
-	if startup.policyComponent == nil {
-		startup.policyComponent = func(c *policy.Coordinator) core.Component { return c }
 	}
 
 	fs := flag.NewFlagSet("vpnmand", flag.ContinueOnError)
@@ -440,7 +436,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
-	components = append(components, txn.NewStub(), startup.xrayComponent(xrayMgr, xrayIntent), startup.policyComponent(policyCoord))
+	components = append(components, txn.NewStub(), startup.vpnComponent(xrayMgr, xrayIntent, policyCoord))
 	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)

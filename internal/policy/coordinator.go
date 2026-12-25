@@ -127,10 +127,11 @@ func (c *Coordinator) Start(ctx context.Context) error {
 	if !enabled {
 		return nil
 	}
+	// Fail-closed interpretation when direct_on_failure cannot be read.
 	allowDirect := false
 	if c.directOnFail != nil {
-		v, err := c.directOnFail(ctx)
-		if err == nil {
+		v, derr := c.directOnFail(ctx)
+		if derr == nil {
 			allowDirect = v
 		}
 	}
@@ -141,21 +142,30 @@ func (c *Coordinator) Start(ctx context.Context) error {
 		fallbackReason = startupDirectFallbackReason
 	}
 
+	// Install and verify the approved fallback BEFORE any Xray startup or
+	// listener-readiness wait. A fallback apply failure prevents Xray start.
+	if err := c.applyMode(ctx, fallbackMode, fallbackReason); err != nil {
+		return err
+	}
+
+	// If Xray is already running (for example after a daemon restart), try to
+	// transition from fallback to Capture. A ProcessRunning error does not
+	// remove the fallback and does not start Xray.
 	running := false
 	if c.procRunning != nil {
-		r, err := c.procRunning(ctx)
-		if err != nil {
-			return vmerrors.Wrap(vmerrors.CodeInternal, "policy.start", err)
+		r, rerr := c.procRunning(ctx)
+		if rerr != nil {
+			return vmerrors.Wrap(vmerrors.CodeInternal, "policy.start", rerr)
 		}
 		running = r
 	}
 	if !running {
-		return c.applyMode(ctx, fallbackMode, fallbackReason)
-	}
-	if _, err := c.Apply(ctx); err == nil {
 		return nil
 	}
-	return c.applyMode(ctx, fallbackMode, fallbackReason)
+	if _, err := c.Apply(ctx); err != nil {
+		return err
+	}
+	return nil
 }
 
 // Disable applies the approved manual-stop policy before the engine stops.

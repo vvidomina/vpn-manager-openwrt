@@ -29,6 +29,15 @@ type Component interface {
 	Stop(ctx context.Context) error
 }
 
+// RetainedComponent is an optional component interface. A component that
+// implements it and returns true is not rolled back during a failed startup,
+// so resources it applied (such as a protective fallback policy) remain owned
+// and recoverable while the daemon stays in diagnostic mode. The component is
+// still stopped during a later normal daemon shutdown.
+type RetainedComponent interface {
+	RetainOnFailure() bool
+}
+
 // Operation states of a long operation (document 12 section 3.13). One
 // operation slot exists: the Core refuses a parallel operation and keeps the
 // last finished record for status queries.
@@ -179,7 +188,15 @@ func (c *Core) Start(ctx context.Context) error {
 	for _, comp := range comps {
 		if err := c.safeStart(ctx, comp); err != nil {
 			c.log.Error("компонент не запущен", "component", comp.Name(), "error", err)
-			stopErr := c.closeStarted(ctx)
+			// A retained component keeps its applied resources (for example the
+			// startup protective fallback) while the daemon stays available for
+			// diagnostics; it is tracked for cleanup on a later normal shutdown.
+			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
+				c.mu.Lock()
+				c.started = append(c.started, comp)
+				c.mu.Unlock()
+			}
+			stopErr := c.closeStarted(ctx, true)
 			reason := "DEGRADED: компонент " + comp.Name() + " не запущен: " + err.Error()
 			if stopErr != nil {
 				reason += "; остановка запущенных компонентов: " + stopErr.Error()
@@ -200,7 +217,7 @@ func (c *Core) Start(ctx context.Context) error {
 	}
 
 	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
-		c.closeStarted(ctx)
+		c.closeStarted(ctx, true)
 		c.mu.Lock()
 		c.ready = false
 		c.mu.Unlock()
@@ -263,7 +280,7 @@ func (c *Core) Stop(ctx context.Context) error {
 	c.ready = false
 	c.mu.Unlock()
 
-	err := c.closeStarted(ctx)
+	err := c.closeStarted(ctx, false)
 	c.log.Info("ядро остановлено")
 
 	if err != nil {
@@ -354,15 +371,35 @@ func (c *Core) publishDegraded(reason string, intentEnabled bool) {
 // closeStarted закрывает запущенные компоненты в обратном порядке,
 // ограничивая каждую остановку таймаутом. Паника одного компонента не
 // прерывает остановку остальных.
-func (c *Core) closeStarted(ctx context.Context) error {
+//
+// When retainRetained is true (startup rollback), components implementing
+// RetainedComponent and returning true are skipped, so their applied resources
+// stay owned while the daemon remains in diagnostic mode. They are still
+// stopped during a later normal shutdown (retainRetained false).
+func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
 	c.mu.Lock()
 	started := append([]Component(nil), c.started...)
-	c.started = nil
+	var toStop []Component
+	if retainRetained {
+		toStop = make([]Component, 0, len(started))
+		retained := make([]Component, 0)
+		for _, comp := range started {
+			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
+				retained = append(retained, comp)
+				continue
+			}
+			toStop = append(toStop, comp)
+		}
+		c.started = retained
+	} else {
+		toStop = started
+		c.started = nil
+	}
 	c.mu.Unlock()
 
 	var firstErr error
-	for i := len(started) - 1; i >= 0; i-- {
-		comp := started[i]
+	for i := len(toStop) - 1; i >= 0; i-- {
+		comp := toStop[i]
 		stopCtx, cancel := context.WithTimeout(ctx, c.stopT)
 		err := c.safeStop(stopCtx, comp)
 		cancel()
