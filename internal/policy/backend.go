@@ -526,13 +526,24 @@ func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requi
 	if ip.tableConflict != "" {
 		return vmerrors.New(vmerrors.CodeTableBusy, "policy.verify", ip.tableConflict)
 	}
-	if ip.ownRuleCount != 1 {
-		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-			fmt.Sprintf("project ip rule count is %d, want 1", ip.ownRuleCount))
-	}
-	if ip.ownRouteCount != 1 {
-		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-			fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
+	if ep.plan.Desired.Mode == ModeBlock {
+		if ip.ownRuleCount != 0 {
+			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+				fmt.Sprintf("project ip rule count is %d, want 0 for block mode", ip.ownRuleCount))
+		}
+		if ip.ownRouteCount != 0 {
+			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+				fmt.Sprintf("project local route count in table %d is %d, want 0 for block mode", RoutingTable, ip.ownRouteCount))
+		}
+	} else {
+		if ip.ownRuleCount != 1 {
+			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+				fmt.Sprintf("project ip rule count is %d, want 1", ip.ownRuleCount))
+		}
+		if ip.ownRouteCount != 1 {
+			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+				fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
+		}
 	}
 	if issues := b.capabilityIssues(ctx); len(issues) > 0 {
 		return vmerrors.New(vmerrors.CodeCapability, "policy.verify", strings.Join(issues, "; "))
@@ -871,14 +882,18 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 	}
 
 	prevTablePresent := prev != nil && snap.insp.ownOwned
-	createdRoute, createdRule, err := b.ensureRouting(ctx, snap)
-	if err != nil {
+	createdRoute, createdRule := false, false
+	var routeErr error
+	if ep.plan.Desired.Mode != ModeBlock {
+		createdRoute, createdRule, routeErr = b.ensureRouting(ctx, snap)
+	}
+	if routeErr != nil {
 		if err := b.cleanupCreatedRouting(ctx, createdRoute, createdRule); err != nil {
 			b.setEmergency(err.Error(), b.residualState(ctx))
 			return Applied{}, vmerrors.Wrap(vmerrors.CodePolicyEmergency, "policy.apply",
 				fmt.Errorf("routing installation failed and cleanup failed: %w", err))
 		}
-		return Applied{}, err
+		return Applied{}, routeErr
 	}
 
 	failApply := func(cause error) (Applied, error) {
@@ -1303,11 +1318,20 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		addDetail("%s", ip.tableConflict)
 	}
 	if b.applied != nil {
-		if ip.ownRuleCount != 1 {
-			addDetail("project ip rule count is %d, expected 1", ip.ownRuleCount)
-		}
-		if ip.ownRouteCount != 1 {
-			addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
+		if b.applied.plan.desired.Mode == ModeBlock {
+			if ip.ownRuleCount != 0 {
+				addDetail("project ip rule count is %d, expected 0 for block mode", ip.ownRuleCount)
+			}
+			if ip.ownRouteCount != 0 {
+				addDetail("project local route count in table %d is %d, expected 0 for block mode", RoutingTable, ip.ownRouteCount)
+			}
+		} else {
+			if ip.ownRuleCount != 1 {
+				addDetail("project ip rule count is %d, expected 1", ip.ownRuleCount)
+			}
+			if ip.ownRouteCount != 1 {
+				addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
+			}
 		}
 		if b.applied.plan.desired.Mode == ModeCapture {
 			if _, err := b.listenerReadiness(ctx, b.applied.plan); err != nil {

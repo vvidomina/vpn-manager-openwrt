@@ -179,14 +179,8 @@ func normalizePortRanges(in []PortRange) ([]PortRange, error) {
 }
 
 func normalizeDesired(d Desired) (Desired, error) {
-	if d.Mode != ModeCapture && d.Mode != ModeDirect {
-		switch d.Mode {
-		case ModeBlock:
-			return Desired{}, vmerrors.New(vmerrors.CodeUnsupported, "policy.stage",
-				fmt.Sprintf("policy mode %q is outside the initial TPROXY slice", d.Mode))
-		default:
-			return Desired{}, validationErr(fmt.Sprintf("invalid policy mode %q", d.Mode))
-		}
+	if d.Mode != ModeCapture && d.Mode != ModeDirect && d.Mode != ModeBlock {
+		return Desired{}, validationErr(fmt.Sprintf("invalid policy mode %q", d.Mode))
 	}
 	if d.Generation == 0 {
 		return Desired{}, validationErr("policy generation must be greater than zero")
@@ -291,6 +285,8 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 			rule(chainPreRouting, text)
 			directRules = append(directRules, expr)
 		}
+		add("meta nfproto != ipv4 return",
+			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
 		add(fmt.Sprintf("iifname != %q return", d.Ingress),
 			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
 		// Traffic addressed to a local router address must never enter the
@@ -325,7 +321,45 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 	fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
 	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainPreRouting, gen))
 
+	if d.Mode == ModeBlock {
+		blockRules := make([]string, 0, 12)
+		addBlock := func(text, expr string) {
+			rule(chainPreRouting, text)
+			blockRules = append(blockRules, expr)
+		}
+		addBlock("meta nfproto != ipv4 return",
+			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
+		addBlock(fmt.Sprintf("iifname != %q return", d.Ingress),
+			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
+		addBlock("fib daddr type local return",
+			`[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
+		addBlock("ether saddr @always_direct return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
+		addBlock("udp dport 53 return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":53}},{"return":null}]`)
+		addBlock("tcp dport 53 return",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":53}},{"return":null}]`)
+		if len(d.ProxyMACs) > 0 {
+			addBlock("ether saddr != @proxy_clients return",
+				`[{"match":{"op":"!=","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@proxy_clients"}},{"return":null}]`)
+		}
+		addBlock("udp dport @udp_allow drop",
+			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":"@udp_allow"}},{"drop":null}]`)
+		addBlock("meta l4proto udp return",
+			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"return":null}]`)
+		addBlock("meta l4proto tcp drop",
+			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"drop":null}]`)
+		addBlock("return", `[{"return":null}]`)
+		b.WriteString("\t}\n")
+		b.WriteString("}\n")
+		ruleExprs = map[string][]string{chainPreRouting: blockRules}
+		return b.String(), rulesByChain, ruleExprs
+	}
+
 	preRules := make([]string, 0, 10)
+	rule(chainPreRouting, "meta nfproto != ipv4 return")
+	preRules = append(preRules, `[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
+
 	rule(chainPreRouting, fmt.Sprintf("iifname != %q return", d.Ingress))
 	preRules = append(preRules, `[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
 
@@ -362,12 +396,14 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 
 	fmt.Fprintf(&b, "\tchain %s {\n", chainTProxyTCP)
 	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainTProxyTCP, gen))
+	rule(chainTProxyTCP, "meta nfproto != ipv4 return")
 	rule(chainTProxyTCP, fmt.Sprintf("meta l4proto tcp tproxy ip to %s:%d meta mark set 0x%x accept", TProxyLocalAddr, d.TProxyPort, FwMark))
 	rule(chainTProxyTCP, "drop")
 	b.WriteString("\t}\n")
 
 	fmt.Fprintf(&b, "\tchain %s {\n", chainTProxyUDP)
 	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainTProxyUDP, gen))
+	rule(chainTProxyUDP, "meta nfproto != ipv4 return")
 	rule(chainTProxyUDP, fmt.Sprintf("meta l4proto udp tproxy ip to %s:%d meta mark set 0x%x accept", TProxyLocalAddr, d.TProxyPort, FwMark))
 	rule(chainTProxyUDP, "drop")
 	b.WriteString("\t}\n")
@@ -376,10 +412,12 @@ func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleEx
 	ruleExprs = map[string][]string{
 		chainPreRouting: preRules,
 		chainTProxyTCP: {
+			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`,
 			fmt.Sprintf(`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"tproxy":{"family":"ip","addr":"%s","port":%d}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%d}},{"accept":null}]`, TProxyLocalAddr, d.TProxyPort, FwMark),
 			`[{"drop":null}]`,
 		},
 		chainTProxyUDP: {
+			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`,
 			fmt.Sprintf(`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"tproxy":{"family":"ip","addr":"%s","port":%d}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%d}},{"accept":null}]`, TProxyLocalAddr, d.TProxyPort, FwMark),
 			`[{"drop":null}]`,
 		},

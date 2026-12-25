@@ -43,11 +43,13 @@ func (f *fakeEngineRuntime) Disable(_ context.Context) error {
 }
 
 type fakePolicyLifecycle struct {
-	applyErr    error
-	removeErr   error
-	applyCalls  int
-	removeCalls int
-	order       *[]string
+	applyErr     error
+	removeErr    error
+	disableErr   error
+	applyCalls   int
+	removeCalls  int
+	disableCalls int
+	order        *[]string
 }
 
 func (f *fakePolicyLifecycle) Apply(context.Context) (policy.Applied, error) {
@@ -59,6 +61,14 @@ func (f *fakePolicyLifecycle) Apply(context.Context) (policy.Applied, error) {
 		return policy.Applied{}, f.applyErr
 	}
 	return policy.Applied{Generation: 1}, nil
+}
+
+func (f *fakePolicyLifecycle) Disable(context.Context) error {
+	f.disableCalls++
+	if f.order != nil {
+		*f.order = append(*f.order, "policy.disable")
+	}
+	return f.disableErr
 }
 
 func (f *fakePolicyLifecycle) Remove(context.Context) error {
@@ -161,16 +171,16 @@ func TestPolicyRuntimeDisableRemovesInterceptionBeforeStoppingListener(t *testin
 	if err := r.Disable(ctx); err != nil {
 		t.Fatalf("Disable: %v", err)
 	}
-	if strings.Join(order, ",") != "policy.remove,engine.disable" {
+	if strings.Join(order, ",") != "policy.disable,engine.disable" {
 		t.Fatalf("disable order = %v, want policy.remove before engine.disable", order)
 	}
 
 	order = nil
-	removeErr := errors.New("owned table removal failed")
+	disableErr := errors.New("owned table removal failed")
 	eng = &fakeEngineRuntime{order: &order}
-	pol = &fakePolicyLifecycle{removeErr: removeErr, order: &order}
+	pol = &fakePolicyLifecycle{disableErr: disableErr, order: &order}
 	r = &policyRuntime{Runtime: eng, coord: pol}
-	if err := r.Disable(ctx); !errors.Is(err, removeErr) {
+	if err := r.Disable(ctx); !errors.Is(err, disableErr) {
 		t.Fatalf("Disable error = %v", err)
 	}
 	if eng.disableCalls != 0 {

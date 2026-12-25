@@ -65,6 +65,7 @@ func (l xrayTProxyListener) TProxyReadiness(ctx context.Context, port int) (poli
 // wrapper. The production implementation is *policy.Coordinator.
 type policyLifecycle interface {
 	Apply(context.Context) (policy.Applied, error)
+	Disable(context.Context) error
 	Remove(context.Context) error
 }
 
@@ -181,7 +182,7 @@ func (r *policyRuntime) Disable(ctx context.Context) error {
 	if r.coord == nil {
 		return r.Runtime.Disable(ctx)
 	}
-	if err := r.coord.Remove(ctx); err != nil {
+	if err := r.coord.Disable(ctx); err != nil {
 		return err
 	}
 	return r.Runtime.Disable(ctx)

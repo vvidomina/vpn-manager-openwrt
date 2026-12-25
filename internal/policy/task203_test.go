@@ -139,7 +139,7 @@ func TestTask203RepeatedGenerationsDoNotAccumulateBypassRules(t *testing.T) {
 			if strings.Count(ep.script, task203LocalBypass) != 1 {
 				t.Fatalf("gen %d %s contains %d bypass rules", gen, mode, strings.Count(ep.script, task203LocalBypass))
 			}
-			if ep.totalRules > 14 {
+			if ep.totalRules > 17 {
 				t.Fatalf("gen %d %s has %d rules, rules accumulated", gen, mode, ep.totalRules)
 			}
 		}

@@ -418,6 +418,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		}
 		return loaded.DirectOnFail, nil
 	}
+	coordOpts.IntentEnabled = func(context.Context) (bool, error) { return xrayIntent() }
 	policyCoord := policy.NewCoordinator(coordOpts)
 	// D-16/D-22/D-26: an unexpected Xray exit preserves vpnmand, revokes
 	// readiness in the ProcessManager and never restarts Xray. Policy Manager

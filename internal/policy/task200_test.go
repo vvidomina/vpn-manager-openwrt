@@ -183,13 +183,15 @@ func TestCoordinatorLifecycleAndReadiness(t *testing.T) {
 		t.Helper()
 		b, f, _, l := newTestBackend(t)
 		c := NewCoordinator(CoordinatorOptions{
-			Backend:        b,
-			Listener:       l,
-			TProxyPort:     coordPort,
-			AlwaysDirect:   func(context.Context) ([]string, error) { return []string{"aa:bb:cc:dd:ee:ff"}, nil },
-			WaitTimeout:    100 * time.Millisecond,
-			WaitInterval:   time.Millisecond,
-			ProcessRunning: func(context.Context) (bool, error) { return false, nil },
+			Backend:         b,
+			Listener:        l,
+			TProxyPort:      coordPort,
+			AlwaysDirect:    func(context.Context) ([]string, error) { return []string{"aa:bb:cc:dd:ee:ff"}, nil },
+			WaitTimeout:     100 * time.Millisecond,
+			WaitInterval:    time.Millisecond,
+			ProcessRunning:  func(context.Context) (bool, error) { return false, nil },
+			IntentEnabled:   func(context.Context) (bool, error) { return true, nil },
+			DirectOnFailure: func(context.Context) (bool, error) { return false, nil },
 		})
 		return c, b, f, l
 	}
@@ -323,16 +325,28 @@ func TestCoordinatorLifecycleAndReadiness(t *testing.T) {
 		}
 	})
 
-	t.Run("startup applies only when process is running", func(t *testing.T) {
+	t.Run("startup applies fallback then capture", func(t *testing.T) {
 		c, b, f, _ := newCoordinator(t)
-		registerCoordinatorPlan(t, b, f, 1)
+		blockPlan, err := b.Stage(ctx, Desired{
+			Mode:         ModeBlock,
+			Generation:   1,
+			Reason:       startupFailClosedReason,
+			AlwaysDirect: []string{"aa:bb:cc:dd:ee:ff"},
+			TProxyPort:   coordPort,
+			Ingress:      DefaultIngress,
+		})
+		if err != nil {
+			t.Fatalf("stage block: %v", err)
+		}
+		f.registerPlan(blockPlan)
 		if err := c.Start(ctx); err != nil {
 			t.Fatalf("Start with stopped process: %v", err)
 		}
-		if f.ownEntries != nil {
-			t.Fatal("Start applied policy while Xray process was not running")
+		if f.ownEntries == nil {
+			t.Fatal("Start did not apply fallback policy while Xray process was not running")
 		}
 		c.procRunning = func(context.Context) (bool, error) { return true, nil }
+		registerCoordinatorPlan(t, b, f, 2)
 		if err := c.Start(ctx); err != nil {
 			t.Fatalf("Start with running process: %v", err)
 		}

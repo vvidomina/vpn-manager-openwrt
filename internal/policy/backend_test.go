@@ -24,7 +24,6 @@ func TestStageValidation(t *testing.T) {
 		code vmerrors.Code
 	}{
 		{"empty mode", Desired{Generation: 1, TProxyPort: 18080}, vmerrors.CodeValidation},
-		{"block unsupported", Desired{Mode: ModeBlock, Generation: 1, TProxyPort: 18080}, vmerrors.CodeUnsupported},
 		{"direct zero generation", Desired{Mode: ModeDirect, TProxyPort: 18080}, vmerrors.CodeValidation},
 		{"direct zero port", Desired{Mode: ModeDirect, Generation: 1}, vmerrors.CodeValidation},
 		{"zero generation", Desired{Mode: ModeCapture, TProxyPort: 18080}, vmerrors.CodeValidation},
@@ -94,8 +93,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	b, fake, _, _ := newTestBackend(t)
 	plan := stageTestPlan(t, b, fake, testDesired(1))
 
-	if plan.Rules != 14 {
-		t.Fatalf("rules with proxy scope = %d, want 14", plan.Rules)
+	if plan.Rules != 17 {
+		t.Fatalf("rules with proxy scope = %d, want 17", plan.Rules)
 	}
 	for _, c := range fake.recorded() {
 		joined := strings.Join(c.Args, " ")
@@ -157,8 +156,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	d := testDesired(1)
 	d.ProxyMACs = nil
 	p2 := stageTestPlan(t, b2, fake2, d)
-	if p2.Rules != 13 {
-		t.Fatalf("rules without proxy scope = %d, want 13", p2.Rules)
+	if p2.Rules != 16 {
+		t.Fatalf("rules without proxy scope = %d, want 16", p2.Rules)
 	}
 	if strings.Contains(p2.exec.script, "proxy_clients return") {
 		t.Fatal("unscoped plan must not contain proxy_clients guard")
@@ -296,7 +295,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied.Generation != 1 || applied.Rules != 14 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
+	if applied.Generation != 1 || applied.Rules != 17 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
 		t.Fatalf("unexpected Applied: %+v", applied)
 	}
 	// Install order: route add, rule add, then atomic nft batch.
@@ -322,7 +321,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 14 {
+	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 17 {
 		t.Fatalf("unexpected Status after Apply: %+v", st)
 	}
 	if l.callCount() < 2 {

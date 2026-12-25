@@ -16,17 +16,18 @@ import (
 // Coordinator serializes policy mutations and derives one monotonically
 // increasing policy generation per apply attempt.
 type Coordinator struct {
-	backend      *Backend
-	listener     ListenerChecker
-	port         int
-	alwaysDirect func(context.Context) ([]string, error)
-	udpAllowlist func(context.Context) ([]PortRange, error)
-	directOnFail func(context.Context) (bool, error)
-	procRunning  func(context.Context) (bool, error)
-	procPID      func(context.Context) (int, error)
-	waitTimeout  time.Duration
-	waitInterval time.Duration
-	now          func() time.Time
+	backend       *Backend
+	listener      ListenerChecker
+	port          int
+	alwaysDirect  func(context.Context) ([]string, error)
+	udpAllowlist  func(context.Context) ([]PortRange, error)
+	directOnFail  func(context.Context) (bool, error)
+	intentEnabled func(context.Context) (bool, error)
+	procRunning   func(context.Context) (bool, error)
+	procPID       func(context.Context) (int, error)
+	waitTimeout   time.Duration
+	waitInterval  time.Duration
+	now           func() time.Time
 
 	mu               sync.Mutex
 	generation       uint64
@@ -61,6 +62,9 @@ type CoordinatorOptions struct {
 	// ProcessPID returns the current owned Xray PID, or zero when stopped. It
 	// rejects late exit callbacks that belong to a stale process identity.
 	ProcessPID func(context.Context) (int, error)
+	// IntentEnabled reports whether persisted intent is enabled. It is used by
+	// startup to avoid activating policy when VPN intent is disabled.
+	IntentEnabled func(context.Context) (bool, error)
 	// DirectOnFailure reads the effective persisted direct_on_failure value.
 	// A read error never authorizes DIRECT; it produces a policy error while
 	// preserving the last protective policy.
@@ -80,17 +84,18 @@ const DefaultCoordinatorWaitTimeout = 3 * time.Second
 // NewCoordinator creates the lifecycle coordinator.
 func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 	c := &Coordinator{
-		backend:      opts.Backend,
-		listener:     opts.Listener,
-		port:         opts.TProxyPort,
-		alwaysDirect: opts.AlwaysDirect,
-		udpAllowlist: opts.UDPAllowlist,
-		directOnFail: opts.DirectOnFailure,
-		procRunning:  opts.ProcessRunning,
-		procPID:      opts.ProcessPID,
-		waitTimeout:  opts.WaitTimeout,
-		waitInterval: opts.WaitInterval,
-		now:          opts.Now,
+		backend:       opts.Backend,
+		listener:      opts.Listener,
+		port:          opts.TProxyPort,
+		alwaysDirect:  opts.AlwaysDirect,
+		udpAllowlist:  opts.UDPAllowlist,
+		directOnFail:  opts.DirectOnFailure,
+		intentEnabled: opts.IntentEnabled,
+		procRunning:   opts.ProcessRunning,
+		procPID:       opts.ProcessPID,
+		waitTimeout:   opts.WaitTimeout,
+		waitInterval:  opts.WaitInterval,
+		now:           opts.Now,
 	}
 	if c.waitTimeout <= 0 {
 		c.waitTimeout = DefaultCoordinatorWaitTimeout
@@ -107,25 +112,129 @@ func NewCoordinator(opts CoordinatorOptions) *Coordinator {
 // Name implements core.Component.
 func (c *Coordinator) Name() string { return "policy" }
 
-// Start implements core.Component. When the owned Xray process is already
-// running at daemon startup (persistent intent enabled), Policy Manager
-// attempts to reapply interception only after fresh listener readiness. A
-// pre-existing owned table without a recorded applied generation is refused by
-// the backend and stays in place as protective terminal-drop policy; no
-// automatic removal or DIRECT fallback is performed.
+// Start implements core.Component. It restores the approved policy when VPN
+// intent is enabled. With direct_on_failure=true, VPN-intended traffic uses an
+// explicit DIRECT fallback until capture can be applied; with false, it uses an
+// explicit fail-closed block policy. No automatic Xray start or restart occurs.
 func (c *Coordinator) Start(ctx context.Context) error {
-	if c.procRunning == nil {
+	if c.intentEnabled == nil {
 		return nil
 	}
-	running, err := c.procRunning(ctx)
+	enabled, err := c.intentEnabled(ctx)
 	if err != nil {
 		return vmerrors.Wrap(vmerrors.CodeInternal, "policy.start", err)
 	}
-	if !running {
+	if !enabled {
 		return nil
 	}
-	_, err = c.Apply(ctx)
-	return err
+	allowDirect := false
+	if c.directOnFail != nil {
+		v, err := c.directOnFail(ctx)
+		if err == nil {
+			allowDirect = v
+		}
+	}
+	fallbackMode := ModeBlock
+	fallbackReason := startupFailClosedReason
+	if allowDirect {
+		fallbackMode = ModeDirect
+		fallbackReason = startupDirectFallbackReason
+	}
+
+	running := false
+	if c.procRunning != nil {
+		r, err := c.procRunning(ctx)
+		if err != nil {
+			return vmerrors.Wrap(vmerrors.CodeInternal, "policy.start", err)
+		}
+		running = r
+	}
+	if !running {
+		return c.applyMode(ctx, fallbackMode, fallbackReason)
+	}
+	if _, err := c.Apply(ctx); err == nil {
+		return nil
+	}
+	return c.applyMode(ctx, fallbackMode, fallbackReason)
+}
+
+// Disable applies the approved manual-stop policy before the engine stops.
+// direct_on_failure=true uses an explicit DIRECT fallback; false blocks
+// VPN-intended traffic. It never removes interception without applying the
+// replacement policy first.
+func (c *Coordinator) Disable(ctx context.Context) error {
+	allowDirect := false
+	if c.directOnFail != nil {
+		v, err := c.directOnFail(ctx)
+		if err != nil {
+			return vmerrors.Wrap(vmerrors.CodeCapability, "policy.disable", err)
+		}
+		allowDirect = v
+	}
+	mode := ModeBlock
+	reason := manualStopFailClosedReason
+	if allowDirect {
+		mode = ModeDirect
+		reason = manualStopDirectReason
+	}
+	return c.applyMode(ctx, mode, reason)
+}
+
+func (c *Coordinator) applyMode(ctx context.Context, mode Mode, reason string) error {
+	if c.backend == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.apply_mode", "policy backend is not configured")
+	}
+	if c.port < 1 || c.port > 65535 {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.apply_mode", "transparent listener port is not configured")
+	}
+	if c.alwaysDirect == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.apply_mode", "device state resolver is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	macs, err := c.alwaysDirect(ctx)
+	if err != nil {
+		return vmerrors.New(vmerrors.CodeCapability, "policy.apply_mode",
+			"device desired state is unavailable: "+err.Error())
+	}
+	var udp []PortRange
+	if c.udpAllowlist != nil {
+		udp, err = c.udpAllowlist(ctx)
+		if err != nil {
+			return vmerrors.New(vmerrors.CodeCapability, "policy.apply_mode",
+				"UDP allowlist is unavailable: "+err.Error())
+		}
+	}
+	next := c.generation + 1
+	if next == 0 {
+		next = 1
+	}
+	c.generation = next
+	desired := Desired{
+		Mode:         mode,
+		Generation:   next,
+		Reason:       reason,
+		AlwaysDirect: macs,
+		UDPPorts:     append([]PortRange(nil), udp...),
+		TProxyPort:   c.port,
+		Ingress:      DefaultIngress,
+	}
+	plan, err := c.backend.Stage(ctx, desired)
+	if err != nil {
+		return err
+	}
+	applied, err := c.backend.Apply(ctx, plan)
+	if err != nil {
+		return err
+	}
+	c.applied = true
+	c.mode = mode
+	c.engineDownDone = false
+	c.engineDownErr = nil
+	c.failClosedActive = mode == ModeBlock
+	_ = applied
+	return nil
 }
 
 // Stop implements core.Component. Planned shutdown or restart disables
@@ -366,8 +475,12 @@ func (c *Coordinator) HandleUnexpectedExit(ctx context.Context, exitedPID int) (
 }
 
 const (
-	xrayDirectFallbackReason = "ENGINE_DOWN_DIRECT_FALLBACK"
-	xrayFailClosedReason     = "ENGINE_DOWN_FAIL_CLOSED"
+	xrayDirectFallbackReason    = "ENGINE_DOWN_DIRECT_FALLBACK"
+	xrayFailClosedReason        = "ENGINE_DOWN_FAIL_CLOSED"
+	startupDirectFallbackReason = "STARTUP_DIRECT_FALLBACK"
+	startupFailClosedReason     = "STARTUP_FAIL_CLOSED"
+	manualStopDirectReason      = "MANUAL_STOP_DIRECT_FALLBACK"
+	manualStopFailClosedReason  = "MANUAL_STOP_FAIL_CLOSED"
 )
 
 func (c *Coordinator) waitForReadiness(ctx context.Context) error {
