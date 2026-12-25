@@ -77,3 +77,63 @@ cmd/vpnmand failures remain unrelated to this change.
 
 M-04 and M-05 remain outside this task. Phase 6 is not complete and the
 Pre-deployment Safety Gate is not passed.
+
+## Finalization (Task207-R2-Correction-R1-Finalization)
+
+### Roadmap update summary
+
+`ROADMAP.md` now records Task207-R2-Correction-R1 on `work`, including the
+Core ownership fix, the regression test, the full WSL2 suite classification,
+and the remaining M-04/M-05 blockers. No deployment or Phase 6 acceptance is
+implied.
+
+### Final verification environment
+
+- Final pre-commit implementation HEAD tested: `2ab5f119edb43141afae8dc480b35d0f91f0b533`.
+- Working directory: `/tmp/vpn-verify-repo` (fresh clone of `work`).
+- Go version: `go1.27.4 linux/amd64`.
+- WSL2 Ubuntu 24.04.
+
+### Full-suite command and result
+
+Command: `go test -count=1 -timeout 300s ./...`
+
+Result: `PASS WITH 3 KNOWN BASELINE-REPRODUCED ENVIRONMENT-DEPENDENT FAILURES`.
+Exit code: `1`.
+
+Package outcomes: all packages `ok` except
+`github.com/vvidomina/vpn-manager-openwrt/cmd/vpnmand` (`FAIL`).
+
+### Exact known failures
+
+1. `TestRuntimeSnapshotDoesNotTouchSettings`
+   (`cmd/vpnmand/main_test.go:313`): state = "DEGRADED", expected STARTING for
+   a valid enabled intent.
+2. `TestRestartRecomputesState`
+   (`cmd/vpnmand/main_test.go:347`): state = "DEGRADED", expected STARTING after
+   restart.
+3. `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown`
+   (`cmd/vpnmand/task204_test.go:838`): runtime snapshot state DEGRADED instead
+   of STARTING; policy preflight fails because `br-lan` is absent,
+   `br_netfilter` IPv4 bridge hook is enabled and incompatible with TPROXY, and
+   nft is not permitted (root required).
+
+### Baseline comparison
+
+`analysis/214-phase6-task207-r2-cleanup-ownership-correction.md` records the same
+three failures on both Task 207-R2 and its baseline. The current failures have
+the same test names and the same root cause: missing WSL host capabilities
+(`br-lan`, `br_netfilter`, root/nft access). No materially different failure
+or new regression was found.
+
+### Final implementation status
+
+No Go implementation changes were made in this finalization task. The Core
+lifecycle fix and regression test from R1 remain in place.
+
+### Final Git state
+
+- Final commit SHA: to be recorded after push.
+- `origin/work` points to the final commit after push.
+- `main` remains unchanged at `4ce3471c5468049f7b92ef388629e0520783b4af`.
+- No router or household network operations were performed.
