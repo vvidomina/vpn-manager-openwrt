@@ -25,7 +25,7 @@ was performed.
 - Branch: `work`
 - Starting HEAD: `68f448f8bc77f557e56f4869efbf88d95f5aadc8` (Task 206 published head)
 - `main`: `4ce3471c5468049f7b92ef388629e0520783b4af`
-- Final published SHA: `226ba5204a9410032deb408ea0ea3356a9b47640` (see section 14)
+- Final published SHA: `13a2b96` (see section 13)
 
 ## 3. Task 207 commits
 
@@ -174,8 +174,8 @@ and management-plane preservation.
 ## 13. Git local/remote verification
 
 - Base: `68f448f8bc77f557e56f4869efbf88d95f5aadc8`
-- Task commit: `226ba5204a9410032deb408ea0ea3356a9b47640`
-- `origin/work` updated to `226ba5204a9410032deb408ea0ea3356a9b47640`.
+- Task commits: `226ba52` (code), `13a2b96` (report)
+- `origin/work` updated to `13a2b96`.
 - Working tree: clean except pre-existing untracked `.wsl_tmp_config` and
   `task77-documentation-corrections.patch`.
 
