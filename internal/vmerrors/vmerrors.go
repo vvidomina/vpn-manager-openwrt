@@ -7,7 +7,6 @@ import (
 	"fmt"
 )
 
-
 // Code is a stable error identifier.
 type Code string
 
