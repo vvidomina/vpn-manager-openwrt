@@ -530,7 +530,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		svc.SetDeviceAccessChecker(func(ctx context.Context, sid, method string) bool {
 			return auth.Authorize(ctx, sid, "vpnmanager.devices", method).Kind == ubus.DecisionAllow
 		})
-		srv.SetHandler(svc)
+		// The application handler stays unset until complete registration:
+		// objects added before a failure or timeout answer UNSUPPORTED and
+		// cannot run any API side effect before the startup gate passes.
 		go func() {
 			defer close(ubusDone)
 			if runErr := srv.Run(ubusCtx); runErr != nil {
@@ -547,6 +549,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 				log.Error("ubus registration cancelled; components are not started")
 				return 1
 			}
+			srv.SetHandler(svc)
 			log.Info("ubus transport ready", "socket", *ubusSocket)
 		case <-ctx.Done():
 			readyTimer.Stop()

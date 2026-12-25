@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -579,6 +580,57 @@ func TestTask204EmptyUbusWithDisabledIntentPreservesDiagnosticStartup(t *testing
 	if !strings.Contains(string(body), string(state.StateDisabledByUser)) {
 		t.Fatalf("runtime snapshot is not DISABLED_BY_USER: %s", body)
 	}
+}
+
+func TestTask204UbusServerCreationFailurePreventsStartup(t *testing.T) {
+	l := newLayout(t)
+	env := testEnvironment(t)
+	const settings = `{"schema_version":1,"intent":"enabled"}`
+	writeSettings(t, l, settings)
+	probe := newActivationProbe()
+	opts := probe.options()
+	opts.newUbusServer = func(ubus.Config) (*ubus.Server, error) {
+		return nil, errors.New("test ubus server creation failure")
+	}
+	h := startDaemon(layoutArgs(l, "/tmp/unused-ubus.sock"), env, opts)
+	defer h.stop()
+	if code := h.wait(t, 3*time.Second); code != 1 {
+		t.Fatalf("exit code = %d, want 1: %s", code, h.buf.String())
+	}
+	log := h.buf.String()
+	if !strings.Contains(log, "ubus server not created; components are not started") {
+		t.Fatalf("startup log does not report server creation failure: %s", log)
+	}
+	if strings.Contains(log, "daemon started in foreground") || strings.Contains(log, "ubus transport ready") {
+		t.Fatalf("daemon reported startup without a ubus server: %s", log)
+	}
+	assertNoActivation(t, probe)
+	assertSettingsUnchanged(t, l, settings)
+}
+
+func TestTask204InvalidSettingsWithEmptyUbusStaysDiagnostic(t *testing.T) {
+	l := newLayout(t)
+	env := testEnvironment(t)
+	const broken = `{"schema_version":1,"intent":"enabled",}`
+	writeSettings(t, l, broken)
+	probe := newActivationProbe()
+	var buf syncBuffer
+	if code := runWithOptions(l.args(), &buf, closedChannel(), env, probe.options()); code != 0 {
+		t.Fatalf("exit code = %d, want 0 diagnostic mode: %s", code, buf.String())
+	}
+	log := buf.String()
+	if !strings.Contains(log, "ubus transport disabled by -ubus-socket") || !strings.Contains(log, "ready=false") {
+		t.Fatalf("diagnostic mode not reported for invalid settings: %s", log)
+	}
+	if strings.Contains(log, "daemon started in foreground") && strings.Contains(log, "ready=true") {
+		t.Fatalf("invalid settings reported ready: %s", log)
+	}
+	coreStarts, xrayStarts, policyStarts := probe.snapshot()
+	if coreStarts != 1 || xrayStarts != 0 || policyStarts != 0 {
+		t.Fatalf("invalid-config diagnostic component calls: core=%d xray=%d policy=%d, want 1/0/0",
+			coreStarts, xrayStarts, policyStarts)
+	}
+	assertSettingsUnchanged(t, l, broken)
 }
 
 func TestTask204UbusdConnectionFailurePreventsStartup(t *testing.T) {
