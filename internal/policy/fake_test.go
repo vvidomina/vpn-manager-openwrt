@@ -67,6 +67,15 @@ func (f *fakeRunner) registerPlan(plan Plan) {
 	f.planScripts[plan.exec.script] = plan.exec
 }
 
+func (f *fakeRunner) registerExecutionPlan(ep *executionPlan) {
+	if ep == nil {
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.planScripts[ep.script] = ep
+}
+
 func (f *fakeRunner) LookPath(name string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

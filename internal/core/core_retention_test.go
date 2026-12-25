@@ -1,0 +1,265 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"io"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+)
+
+type retainedComp struct {
+	name     string
+	order    *[]string
+	startErr error
+	stopErr  error
+	retained bool
+}
+
+func (r *retainedComp) Name() string { return r.name }
+
+func (r *retainedComp) Start(ctx context.Context) error {
+	if r.startErr != nil {
+		return r.startErr
+	}
+	if r.order != nil {
+		*r.order = append(*r.order, "start:"+r.name)
+	}
+	return nil
+}
+
+func (r *retainedComp) Stop(ctx context.Context) error {
+	if r.order != nil {
+		*r.order = append(*r.order, "stop:"+r.name)
+	}
+	return r.stopErr
+}
+
+func (r *retainedComp) RetainOnFailure() bool { return r.retained }
+
+type failingStateStore struct {
+	inner    *state.Store
+	failures int
+	calls    int
+}
+
+func (f *failingStateStore) Set(s state.Snapshot) error {
+	f.calls++
+	if f.calls <= f.failures {
+		return errors.New("state set failed")
+	}
+	return f.inner.Set(s)
+}
+
+func (f *failingStateStore) Snapshot() state.Snapshot { return f.inner.Snapshot() }
+
+func newRetentionCore(t *testing.T, st StateStore, comps ...Component) *Core {
+	t.Helper()
+	cfg := config.Default()
+	cfg.Intent = config.IntentDisabled
+	log := logging.New(io.Discard, logging.LevelError)
+	c := New(cfg, log, st, WithStopTimeout(200*time.Millisecond))
+	for _, comp := range comps {
+		if err := c.Register(comp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+func TestCoreRetentionRetainedStartLaterFails(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "boom")}
+	c := newRetentionCore(t, st, retained, bad)
+
+	err := c.Start(context.Background())
+	if err == nil {
+		t.Fatal("expected startup error")
+	}
+	if c.Ready() {
+		t.Fatal("core must not be ready")
+	}
+	want := []string{"start:retained"}
+	if len(*order) != len(want) || (*order)[0] != want[0] {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	// retained stays tracked; normal shutdown removes it.
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	want2 := []string{"start:retained", "stop:retained"}
+	if len(*order) != len(want2) {
+		t.Fatalf("order = %v, want %v", *order, want2)
+	}
+	for i := range want2 {
+		if (*order)[i] != want2[i] {
+			t.Fatalf("order = %v, want %v", *order, want2)
+		}
+	}
+}
+
+func TestCoreRetentionStatePublicationFailureRollsBack(t *testing.T) {
+	fss := &failingStateStore{inner: state.NewStore(), failures: 1}
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true}
+	c := newRetentionCore(t, fss, retained)
+
+	err := c.Start(context.Background())
+	if err == nil || err.Error() != "state set failed" {
+		t.Fatalf("expected state set failure, got %v", err)
+	}
+	if c.Ready() {
+		t.Fatal("core must not be ready")
+	}
+	// Full rollback: retained component is stopped even though retained.
+	want := []string{"start:retained", "stop:retained"}
+	if len(*order) != len(want) {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	for i := range want {
+		if (*order)[i] != want[i] {
+			t.Fatalf("order = %v, want %v", *order, want)
+		}
+	}
+	// started is empty; repeated stop is a no-op.
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("stop: %v", err)
+	}
+	if len(*order) != len(want) {
+		t.Fatalf("repeated stop changed order: %v", *order)
+	}
+}
+
+func TestCoreRetentionNonRetainedRolledBack(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	ok := &fakeComp{name: "ok", order: order}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "boom")}
+	c := newRetentionCore(t, st, ok, bad)
+
+	err := c.Start(context.Background())
+	if err == nil {
+		t.Fatal("expected startup error")
+	}
+	want := []string{"start:ok", "stop:ok"}
+	if len(*order) != len(want) {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	for i := range want {
+		if (*order)[i] != want[i] {
+			t.Fatalf("order = %v, want %v", *order, want)
+		}
+	}
+}
+
+func TestCoreRetentionNormalShutdownStopsRetained(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true}
+	c := newRetentionCore(t, st, retained)
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"start:retained", "stop:retained"}
+	if len(*order) != len(want) {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	for i := range want {
+		if (*order)[i] != want[i] {
+			t.Fatalf("order = %v, want %v", *order, want)
+		}
+	}
+}
+
+func TestCoreRetentionShutdownAfterFailedStartupCleansRetained(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "boom")}
+	c := newRetentionCore(t, st, retained, bad)
+
+	if err := c.Start(context.Background()); err == nil {
+		t.Fatal("expected startup error")
+	}
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"start:retained", "stop:retained"}
+	if len(*order) != len(want) {
+		t.Fatalf("order = %v, want %v", *order, want)
+	}
+	for i := range want {
+		if (*order)[i] != want[i] {
+			t.Fatalf("order = %v, want %v", *order, want)
+		}
+	}
+}
+
+func TestCoreRetentionCleanupErrorPropagated(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true, stopErr: errors.New("stop boom")}
+	c := newRetentionCore(t, st, retained)
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	err := c.Stop(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("expected stop error, got %v", err)
+	}
+}
+
+func TestCoreRetentionRepeatedStopNoDuplicate(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	retained := &retainedComp{name: "retained", order: order, retained: true}
+	c := newRetentionCore(t, st, retained)
+
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	n := len(*order)
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("repeated stop: %v", err)
+	}
+	if len(*order) != n {
+		t.Fatalf("repeated stop added calls: %v", *order)
+	}
+}
+
+func TestCoreRetentionCancellationNoUnowned(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	cancelled := &fakeComp{name: "cancelled", order: order, startErr: context.Canceled}
+	c := newRetentionCore(t, st, cancelled)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := c.Start(ctx)
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	// No started components remain.
+	c.mu.Lock()
+	n := len(c.started)
+	c.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("started not empty: %d", n)
+	}
+}

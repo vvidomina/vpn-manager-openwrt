@@ -662,3 +662,49 @@ The historical description is №19 (not a normative document). Places where the
 | ~~Blocklists Manager~~ | **superseded U9** — excluded | — | — |
 | Audit | settings audit, Undo | overflow, record loss | W-07 |
 | LuCI | — | daemon unavailable | T-05, №27 |
+
+## 16. Phase 6 startup orchestration — composite `vpn` component and Core retention (Task 207-R)
+
+### 16.1 Composite `vpn` component
+
+`cmd/vpnmand` registers one composite component named `vpn` instead of
+separate `xray` and `policy` components. The composite owns neither Xray nor
+kernel policy resources; it coordinates their owners in the approved order:
+
+1. Resolve persisted intent.
+2. When intent is disabled, run the Xray ownership probes and publish the
+   approved "not started" diagnostic. No policy is applied.
+3. When intent is enabled:
+   - apply and verify the protective fallback first (`policy.Coordinator.Start`);
+   - start Xray only after fallback verification (`xray.Component.Start`);
+   - replace the fallback with Capture only after fresh TPROXY readiness
+     (`policy.Coordinator.Apply`).
+4. On Capture apply failure, preserve the verified fallback, stop the owned
+   Xray process through `ProcessManager`, and return the error. The original
+   apply error and the Xray stop error are joined.
+5. On normal shutdown, remove owned policy first, then stop Xray.
+
+Fallback semantics are unchanged: `direct_on_failure=true` produces explicit
+DIRECT fallback; `direct_on_failure=false` produces explicit BLOCK fallback.
+
+### 16.2 Core retained-component semantics
+
+`core.Component` implementations may optionally implement `RetainedComponent`
+with `RetainOnFailure() bool`. Retention is decided by the component's own
+state, not by the fact that `Start` was entered.
+
+- Component-start rollback (`retainRetained=true`): retained components are
+  skipped during rollback and remain in `started` for a later normal shutdown.
+  A retained component that failed before applying its protected resources is
+  not retained.
+- Final state-publication rollback (`retainRetained=false`): every started
+  component, including retained ones, is stopped. A retained component may have
+  progressed beyond its protective fallback (for example to Capture) by the time
+  all components reported success, so preserving it would leave an active,
+  undocumented policy state.
+- Normal `Core.Stop()` stops all tracked components, including retained ones.
+- Repeated `Stop()` is idempotent.
+- Cancellation during startup is treated as a component failure and rolled back.
+
+A failed Core startup never reports success and never leaves an unowned
+network policy or Xray process.

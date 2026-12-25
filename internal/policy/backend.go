@@ -655,6 +655,12 @@ func (b *Backend) Stage(ctx context.Context, d Desired) (Plan, error) {
 		return Plan{}, vmerrors.Wrap(vmerrors.CodeInternal, "policy.stage", err)
 	}
 	b.rememberPlan(ep)
+	// Test seam: a fake runner may register the staged plan so its apply
+	// path can validate it without manual pre-registration. Production
+	// runners do not implement this method.
+	if reg, ok := b.runner.(interface{ registerExecutionPlan(*executionPlan) }); ok {
+		reg.registerExecutionPlan(ep)
+	}
 	b.staged = ep
 	if ep.generation > b.lastGeneration {
 		b.lastGeneration = ep.generation

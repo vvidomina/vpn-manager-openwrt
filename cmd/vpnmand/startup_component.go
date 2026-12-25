@@ -2,11 +2,27 @@ package main
 
 import (
 	"context"
+	"errors"
+	"sync"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
 )
+
+// xrayComponent is the narrow Xray lifecycle surface used by vpnComponent.
+type xrayComponent interface {
+	Start(ctx context.Context) error
+	Stop(ctx context.Context) error
+}
+
+// policyCoordinator is the narrow Policy Manager lifecycle surface used by
+// vpnComponent.
+type policyCoordinator interface {
+	Start(ctx context.Context) error
+	Apply(ctx context.Context) (policy.Applied, error)
+	Remove(ctx context.Context) error
+}
 
 // vpnComponent is the single startup orchestrator for the Xray process and the
 // Policy Manager. It applies the approved protective fallback before Xray
@@ -14,9 +30,13 @@ import (
 // fallback with Capture only after fresh TPROXY listener readiness. It owns
 // neither Xray nor kernel policy resources; it coordinates their owners.
 type vpnComponent struct {
-	xrayComp    *xray.Component
-	policyCoord *policy.Coordinator
+	xrayComp    xrayComponent
+	policyCoord policyCoordinator
 	xrayIntent  func() (bool, error)
+
+	mu              sync.Mutex
+	fallbackApplied bool
+	captureApplied  bool
 }
 
 func newVPNComponent(xrayMgr *xray.ProcessManager, intent func() (bool, error), coord *policy.Coordinator) *vpnComponent {
@@ -30,11 +50,32 @@ func newVPNComponent(xrayMgr *xray.ProcessManager, intent func() (bool, error), 
 // Name implements core.Component.
 func (c *vpnComponent) Name() string { return "vpn" }
 
-// RetainOnFailure implements core.RetainedComponent.
-func (c *vpnComponent) RetainOnFailure() bool { return true }
+// RetainOnFailure implements core.RetainedComponent. Retention is granted only
+// while the protective fallback is active and Capture has not yet replaced it.
+// A component that reached Capture is rolled back instead of being preserved,
+// so a failed startup cannot leave an undocumented active interception state.
+func (c *vpnComponent) RetainOnFailure() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.fallbackApplied && !c.captureApplied
+}
+
+func (c *vpnComponent) setFallback(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.fallbackApplied = v
+}
+
+func (c *vpnComponent) setCapture(v bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.captureApplied = v
+}
 
 // Start implements core.Component.
 func (c *vpnComponent) Start(ctx context.Context) error {
+	c.setFallback(false)
+	c.setCapture(false)
 	enabled := true
 	if c.xrayIntent != nil {
 		v, err := c.xrayIntent()
@@ -56,18 +97,25 @@ func (c *vpnComponent) Start(ctx context.Context) error {
 	if err := c.policyCoord.Start(ctx); err != nil {
 		return err
 	}
+	c.setFallback(true)
 
 	// 2. Start Xray only after fallback verification.
 	if err := c.xrayComp.Start(ctx); err != nil {
+		// Fallback remains active; Xray was not started.
 		return err
 	}
 
 	// 3. Replace fallback with Capture only after fresh readiness.
 	if _, err := c.policyCoord.Apply(ctx); err != nil {
-		// Stop the owned Xray through its ProcessManager; keep fallback.
-		_ = c.xrayComp.Stop(ctx)
+		// Preserve the original failure and the Xray stop failure. The
+		// previously verified fallback stays active.
+		stopErr := c.xrayComp.Stop(ctx)
+		if stopErr != nil {
+			return errors.Join(err, stopErr)
+		}
 		return err
 	}
+	c.setCapture(true)
 	return nil
 }
 
@@ -75,14 +123,21 @@ func (c *vpnComponent) Start(ctx context.Context) error {
 func (c *vpnComponent) Stop(ctx context.Context) error {
 	var firstErr error
 	if c.policyCoord != nil {
-		if err := c.policyCoord.Remove(ctx); err != nil && firstErr == nil {
+		if err := c.policyCoord.Remove(ctx); err != nil {
 			firstErr = err
 		}
 	}
 	if c.xrayComp != nil {
-		if err := c.xrayComp.Stop(ctx); err != nil && firstErr == nil {
-			firstErr = err
+		if err := c.xrayComp.Stop(ctx); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			} else {
+				return errors.Join(firstErr, err)
+			}
 		}
 	}
-	return firstErr
+	if firstErr != nil {
+		return firstErr
+	}
+	return nil
 }

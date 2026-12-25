@@ -22,6 +22,14 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
+// StateStore is the minimal state publication surface used by the Core. It is
+// an interface so focused tests can substitute a deterministic failing store
+// without changing production callers, which pass *state.Store.
+type StateStore interface {
+	Set(state.Snapshot) error
+	Snapshot() state.Snapshot
+}
+
 // Component — внутренний компонент демона.
 type Component interface {
 	Name() string
@@ -62,7 +70,7 @@ type OperationStatus struct {
 type Core struct {
 	cfg        config.Config
 	log        logging.Logger
-	state      *state.Store
+	state      StateStore
 	now        func() time.Time
 	stopT      time.Duration
 	cfgState   state.ConfigState
@@ -105,7 +113,7 @@ func WithRuntimeError(reason string) Option {
 }
 
 // New создаёт ядро.
-func New(cfg config.Config, log logging.Logger, st *state.Store, opts ...Option) *Core {
+func New(cfg config.Config, log logging.Logger, st StateStore, opts ...Option) *Core {
 	c := &Core{
 		cfg:      cfg,
 		log:      log,
@@ -191,6 +199,9 @@ func (c *Core) Start(ctx context.Context) error {
 			// A retained component keeps its applied resources (for example the
 			// startup protective fallback) while the daemon stays available for
 			// diagnostics; it is tracked for cleanup on a later normal shutdown.
+			// Retention is based on the component's own reported state, not on
+			// the fact that Start was entered: a retained component that failed
+			// before applying its protected resources is not retained.
 			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
 				c.mu.Lock()
 				c.started = append(c.started, comp)
@@ -217,7 +228,13 @@ func (c *Core) Start(ctx context.Context) error {
 	}
 
 	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
-		c.closeStarted(ctx, true)
+		// Final state publication failed after all components reported
+		// success. Roll back every started component, including retained
+		// ones: by this point a retained component may have progressed
+		// beyond its protective fallback (for example to Capture), so
+		// preserving it would leave an active, undocumented policy state.
+		// Retention applies only to component-start rollback, not here.
+		c.closeStarted(ctx, false)
 		c.mu.Lock()
 		c.ready = false
 		c.mu.Unlock()
