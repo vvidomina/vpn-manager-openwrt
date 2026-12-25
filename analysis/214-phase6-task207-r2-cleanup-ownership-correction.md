@@ -89,8 +89,12 @@ not available. A main-agent audit was performed and documented.
 
 ## 10. Commit references
 
-- Implementation commit: `4ae72a10ee0568f54c8011bea0c386c2fd9e88b5`.
-- Report commit: recorded in the final response.
+- Implementation commit: `58554e9d4189e400b839af7143f2c240e39aedb9`
+  ("Task207-R2: preserve component ownership after failed cleanup").
+- Formatting-only commit: `4ae72a10ee0568f54c8011bea0c386c2fd9e88b5`
+  ("Task207-R2: gofmt cleanup").
+- Report commit: `00f964992ffddb319b3a68872b37edfeb06b5392`
+  ("Task207-R2: add cleanup ownership correction report").
 
 ## 11. Explicit statements
 
