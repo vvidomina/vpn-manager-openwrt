@@ -8,10 +8,10 @@ create an overlapping lifecycle.
 
 ## Verified root cause
 
-`Core.Stop()` sets `running=false` while retaining components whose `Stop()`
-failed. The previous `Core.Start()` only rejected a start when `running` was
-true, so it could proceed while `started` was non-empty, reset `started=nil`,
-and lose references to components that were still running.
+`Core.Stop()` sets `running=false` while retaining components whose
+`Stop()` failed. The previous `Core.Start()` only rejected a start when
+`running` was true, so it could proceed while `started` was non-empty, reset
+`started=nil`, and lose references to components that were still running.
 
 ## Behavior before and after
 
@@ -19,9 +19,9 @@ Before: failed Stop -> running false, retained started non-empty -> Start allowe
 and cleared started.
 
 After: failed Stop -> running false, retained started non-empty -> Start returns
-`VM_ERR_INVALID_STATE` ("cleanup of previous lifecycle is incomplete...") and
-does not mutate ownership or start components. Retry Stop clears ownership only
-after all retained components stop. Then Start succeeds.
+`VM_ERR_INVALID_STATE` ("cleanup of previous lifecycle is incomplete...")
+and does not mutate ownership or start components. Retry Stop clears ownership
+only after all retained components stop. Then Start succeeds.
 
 ## Implementation details
 
@@ -66,7 +66,7 @@ ARM64:
   GOARCH=arm64 and pinned Xray v26.11.9.
 - Result: SUCCESS.
 - Binary: `/tmp/vpn-verify-repo/build/test/root/usr/sbin/vpnmand`.
-- SHA-256: `c76bee160f3a7480044cba8cd847f3cfc5f43c8bb2f2a95c48c1a42109f2f8ab`.
+- SHA-256: `c76bee160f3a748004c4ba8cd847f3cfc5f43c8bb2f2a95c48c1a42109f2f8ab`.
 
 ## Findings
 
@@ -133,7 +133,7 @@ lifecycle fix and regression test from R1 remain in place.
 
 ### Final Git state
 
-- Final commit SHA: to be recorded after push.
+- Final commit SHA: `ee247121e55302f41af6ea763013288cc30ae4a9`.
 - `origin/work` points to the final commit after push.
 - `main` remains unchanged at `4ce3471c5468049f7b92ef388629e0520783b4af`.
 - No router or household network operations were performed.
