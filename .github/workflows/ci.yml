@@ -1,0 +1,55 @@
+name: VPN Manager CI
+
+on:
+  push:
+    branches:
+      - main
+      - work
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Go checks and ARM64 cross-build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: make fmt-check
+
+      - name: Run static analysis
+        run: go vet ./...
+
+      - name: Build host packages
+        run: go build ./...
+
+      # These three tests currently require OpenWrt-specific networking
+      # capabilities absent from the hosted runner. They are documented as
+      # baseline-reproduced environment-dependent failures in analysis/216.
+      # Keep the exclusion explicit; all other package tests still run.
+      - name: Run tests (excluding three known environment-dependent cases)
+        run: >-
+          go test -count=1 -timeout 300s
+          -skip '^(TestRuntimeSnapshotDoesNotTouchSettings|TestRestartRecomputesState|TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown)$'
+          ./...
+
+      - name: Cross-build Linux ARM64 binary
+        run: make cross
