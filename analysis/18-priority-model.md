@@ -439,3 +439,9 @@ Before saving the mode the UI shows: the device does not use VPN; before Phase 7
 **Temporary DIRECT UI — removed.** D-21 removes Temporary DIRECT completely: no duration control, temporary indicator, remaining time, expiry, Cancel or clear-on-mode-change UI exists. The Devices page offers only the permanent `follow`/`always_direct` mode selector, rename and offline-only admin deletion, and explains Always DIRECT bypass, phase-dependent DNS behavior and non-blocking behaviour.
 
 **Discovery edge cases shown to the user.** The page explains that MAC randomisation can create multiple device records and that a device that has never appeared on the network cannot be discovered. It also shows a short warning when discovery is degraded or coverage is limited, and a clear “Status unknown” label for records that cannot be classified; it never silently shows degraded discovery as a verified empty list.
+
+---
+
+## 13. Router-local management traffic (Task 203, D-55)
+
+Router-local destination traffic is distinct from forwarded VPN-intended client traffic and from router-originated traffic. It is never classified as VPN-intended and never enters client TPROXY: Policy Manager's prerouting chain returns on `fib daddr type local` before Always DIRECT, DNS/53, UDP allowlist and TPROXY rules. This covers SSH, LuCI and all other router-local IPv4 TCP/UDP services on any local address. It does not create a wide bypass for forwarded traffic. Always DIRECT, DNS/53 exclusions, UDP default/allowlist, router-originated DIRECT and `direct_on_failure` semantics are unchanged.
