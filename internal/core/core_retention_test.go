@@ -263,3 +263,118 @@ func TestCoreRetentionCancellationNoUnowned(t *testing.T) {
 		t.Fatalf("started not empty: %d", n)
 	}
 }
+
+func TestCoreOwnershipRollbackCleanupFailureRetries(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	ok := &retainedComp{name: "ok", order: order, retained: false, stopErr: errors.New("stop boom")}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "start boom")}
+	c := newRetentionCore(t, st, ok, bad)
+
+	err := c.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "start boom") || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("expected startup and cleanup errors, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "ok" {
+		t.Fatalf("failed cleanup must remain owned: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	if err := c.Stop(context.Background()); err == nil || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("first retry must fail: %v", err)
+	}
+	ok.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("second retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipStatePublicationCleanupFailureRetries(t *testing.T) {
+	fss := &failingStateStore{inner: state.NewStore(), failures: 1}
+	order := &[]string{}
+	ok := &retainedComp{name: "ok", order: order, retained: true, stopErr: errors.New("stop boom")}
+	c := newRetentionCore(t, fss, ok)
+
+	err := c.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "state set failed") || !strings.Contains(err.Error(), "stop boom") {
+		t.Fatalf("expected publication and cleanup errors, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 || c.started[0].Name() != "ok" {
+		t.Fatalf("failed cleanup must remain owned: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	ok.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipMultipleCleanupFailures(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	a := &retainedComp{name: "a", order: order, retained: false, stopErr: errors.New("a stop boom")}
+	b := &retainedComp{name: "b", order: order, retained: false, stopErr: errors.New("b stop boom")}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "start boom")}
+	c := newRetentionCore(t, st, a, b, bad)
+
+	err := c.Start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "a stop boom") || !strings.Contains(err.Error(), "b stop boom") {
+		t.Fatalf("expected all cleanup errors, got %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 2 || c.started[0].Name() != "a" || c.started[1].Name() != "b" {
+		t.Fatalf("failed components must remain owned in order: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	a.stopErr = nil
+	b.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry must succeed: %v", err)
+	}
+	c.mu.Lock()
+	if len(c.started) != 0 {
+		t.Fatalf("ownership must be released after success: %v", c.started)
+	}
+	c.mu.Unlock()
+}
+
+func TestCoreOwnershipCancellationRetry(t *testing.T) {
+	st := state.NewStore()
+	order := &[]string{}
+	ok := &retainedComp{name: "ok", order: order, retained: false, stopErr: context.Canceled}
+	bad := &fakeComp{name: "bad", order: order, startErr: vmerrors.New(vmerrors.CodeStorage, "test", "start boom")}
+	c := newRetentionCore(t, st, ok, bad)
+
+	if err := c.Start(context.Background()); err == nil {
+		t.Fatal("expected startup error")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := c.Stop(ctx); err == nil {
+		t.Fatal("canceled stop must fail")
+	}
+	c.mu.Lock()
+	if len(c.started) != 1 {
+		t.Fatalf("ownership must remain after canceled stop: %v", c.started)
+	}
+	c.mu.Unlock()
+
+	ok.stopErr = nil
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("retry with fresh context must succeed: %v", err)
+	}
+}

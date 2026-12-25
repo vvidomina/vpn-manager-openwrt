@@ -563,3 +563,11 @@ Transitions and retry/timeout parameters are to be specified during Phase 7 usin
 11. Geodata native updater target resource behavior (overlay/temp/backup space, peak RAM/CPU, low-memory, live traffic impact, hard-kill recovery) and exact RoscomVPN category contents are technical checks/host or AX3000T evidence; limitations are documented, target values NOT TESTED.
 
 **Decision status:** D-47/P6-02 is **CLOSED** by owner-approved Option B (Task 192): manual override is set and cleared by explicit user action, with the documented limitation that an unavailable forced override can bypass `fallbackTag` until cleared; automatic backup/return and unavailable-override cleanup are not provided in v1 (post-v1 TODO). D-53/P6-04 is **CLOSED** by owner-approved Option A (Task 192): Phase 6 implements no router-global DNS policy, DNS interception or DNS redirection for router-originated traffic; router-originated traffic remains DIRECT; Phase 6 provides the effective client routing-class contract; DNS Manager in Phase 7 owns DNS policy/runtime; the Phase 6 → Phase 7 DNS integration contract is closed. D-48/P6-03 is **CLOSED for bundling** (not approved; package-shipped seed eliminated); only the initial GeoIP/GeoSite provisioning method remains an owner decision (manual placement or separately approved bootstrap) and blocks the LuCI-confirmed installation workflow. These decisions do not block independent Phase 6 state-machine work. **Open model questions from P6-01:** OQ-14 and OQ-15 are closed; D-22…D-53 resolve or explicitly mark blocked the Phase 6 failure/selection/priority/interface/routing/geodata/DNS-contract questions. P6-01 is closed by D-34/D-38. Technical checks [Т] and target gates remain not PASS until executed on AX3000T.
+
+## 12. Core cleanup ownership (Task 207-R2)
+
+Core does not treat a component as stopped merely because `Stop()` was called.
+Ownership remains until `Stop()` succeeds, and a later `Core.Stop()` may retry
+failed cleanup. Startup rollback retains protected fallback components as
+before; final state-publication rollback stops all components, including retained
+ones, and retains only those whose cleanup failed.

@@ -156,3 +156,11 @@ verification, installation authorization or merge permission. Phase 6 is not
 complete.
 EOF
 echo done
+## Task 207-R2 addendum
+
+Task 207-R2 corrected Core cleanup ownership. Core now retains a component
+until its `Stop()` succeeds, including after startup rollback and final
+state-publication rollback. Failed cleanup is joined with the original error
+and remains retryable through `Core.Stop()`. `internal/vmerrors.CodeOf` now
+traverses joined errors. The stale `main.go` registration comment was
+corrected. M-04 and M-05 remain unresolved.

@@ -338,11 +338,12 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		return loaded.Intent == config.IntentEnabled, nil
 	}
 	// Policy Manager integration: the real IPv4 backend validates fresh Xray
-	// listener readiness before Apply. vpnmand coordinates the components and
-	// owns neither the listener nor kernel policy state. The policy component
-	// is registered after xray so planned shutdown removes interception before
-	// the listener is stopped, and startup applies policy only after the
-	// already-running Xray process has fresh readiness evidence.
+	// listener readiness before Apply. vpnmand registers one composite vpn
+	// component. That component applies and verifies the protective fallback
+	// before Xray starts, starts Xray only afterwards, and replaces the
+	// fallback with Capture only after fresh TPROXY readiness. Shutdown removes
+	// policy before stopping Xray. vpnmand owns neither the Xray process nor
+	// kernel policy state.
 	listener := xrayTProxyListener{mgr: xrayMgr}
 	policyBackend := policy.NewPlatformBackend(listener)
 	coordOpts := policy.CoordinatorOptions{

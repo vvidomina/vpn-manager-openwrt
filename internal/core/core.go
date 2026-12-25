@@ -12,6 +12,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -217,9 +218,9 @@ func (c *Core) Start(ctx context.Context) error {
 			c.ready = false
 			c.mu.Unlock()
 			if code := vmerrors.CodeOf(err); code != "" {
-				return err
+				return errors.Join(err, stopErr)
 			}
-			return vmerrors.Wrap(vmerrors.CodeInternal, "core.start."+comp.Name(), err)
+			return errors.Join(vmerrors.Wrap(vmerrors.CodeInternal, "core.start."+comp.Name(), err), stopErr)
 		}
 		c.mu.Lock()
 		c.started = append(c.started, comp)
@@ -234,11 +235,11 @@ func (c *Core) Start(ctx context.Context) error {
 		// beyond its protective fallback (for example to Capture), so
 		// preserving it would leave an active, undocumented policy state.
 		// Retention applies only to component-start rollback, not here.
-		c.closeStarted(ctx, false)
+		stopErr := c.closeStarted(ctx, false)
 		c.mu.Lock()
 		c.ready = false
 		c.mu.Unlock()
-		return err
+		return errors.Join(err, stopErr)
 	}
 
 	c.mu.Lock()
@@ -385,36 +386,27 @@ func (c *Core) publishDegraded(reason string, intentEnabled bool) {
 	}
 }
 
-// closeStarted закрывает запущенные компоненты в обратном порядке,
-// ограничивая каждую остановку таймаутом. Паника одного компонента не
-// прерывает остановку остальных.
-//
-// When retainRetained is true (startup rollback), components implementing
-// RetainedComponent and returning true are skipped, so their applied resources
-// stay owned while the daemon remains in diagnostic mode. They are still
-// stopped during a later normal shutdown (retainRetained false).
+// closeStarted stops started components in reverse registration order. Ownership
+// is removed only after a component's Stop succeeds; a failed Stop leaves the
+// component in c.started so a later Core.Stop can retry it. Retained components
+// are skipped only when retainRetained is true.
 func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
 	c.mu.Lock()
 	started := append([]Component(nil), c.started...)
-	var toStop []Component
-	if retainRetained {
-		toStop = make([]Component, 0, len(started))
-		retained := make([]Component, 0)
-		for _, comp := range started {
-			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
-				retained = append(retained, comp)
-				continue
-			}
-			toStop = append(toStop, comp)
-		}
-		c.started = retained
-	} else {
-		toStop = started
-		c.started = nil
-	}
 	c.mu.Unlock()
 
-	var firstErr error
+	toStop := make([]Component, 0, len(started))
+	for _, comp := range started {
+		if retainRetained {
+			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
+				continue
+			}
+		}
+		toStop = append(toStop, comp)
+	}
+
+	failed := make(map[Component]struct{})
+	var errs []error
 	for i := len(toStop) - 1; i >= 0; i-- {
 		comp := toStop[i]
 		stopCtx, cancel := context.WithTimeout(ctx, c.stopT)
@@ -422,14 +414,42 @@ func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
 		cancel()
 		if err != nil {
 			c.log.Error("компонент не остановлен", "component", comp.Name(), "error", err)
-			if firstErr == nil && vmerrors.CodeOf(err) != "" {
-				firstErr = err
-			} else if firstErr == nil {
-				firstErr = vmerrors.Wrap(vmerrors.CodeInternal, "core.stop."+comp.Name(), err)
-			}
+			failed[comp] = struct{}{}
+			errs = append(errs, err)
 		}
 	}
-	return firstErr
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	retained := make([]Component, 0)
+	for _, comp := range c.started {
+		if retainRetained {
+			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
+				retained = append(retained, comp)
+				continue
+			}
+		}
+		if _, ok := failed[comp]; ok {
+			retained = append(retained, comp)
+		}
+	}
+	// Remove successfully stopped components while preserving the original
+	// order of the components that remain owned.
+	newStarted := make([]Component, 0, len(retained))
+	for _, comp := range c.started {
+		keep := false
+		for _, r := range retained {
+			if r == comp {
+				keep = true
+				break
+			}
+		}
+		if keep {
+			newStarted = append(newStarted, comp)
+		}
+	}
+	c.started = newStarted
+	return errors.Join(errs...)
 }
 
 // Status возвращает копию текущего снимка состояния.

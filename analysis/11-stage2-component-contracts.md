@@ -708,3 +708,14 @@ state, not by the fact that `Start` was entered.
 
 A failed Core startup never reports success and never leaves an unowned
 network policy or Xray process.
+
+## 17. Core cleanup ownership after failed Stop (Task 207-R2)
+
+Core owns a started component until that component's `Stop()` succeeds.
+
+- A successful `Stop()` removes the component from Core's owned set.
+- A failed `Stop()` keeps the component owned and retryable.
+- Startup rollback and final state-publication rollback both follow this rule.
+- Protected fallback retention is unchanged.
+- Partial `vpnComponent` cleanup is safe: `Remove()` and `Xray Stop()` are retried
+  independently on the next `Stop()` call.

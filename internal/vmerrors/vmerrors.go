@@ -3,7 +3,10 @@
 // state is computed separately (internal/state).
 package vmerrors
 
-import "fmt"
+import (
+	"fmt"
+)
+
 
 // Code is a stable error identifier.
 type Code string
@@ -75,17 +78,25 @@ func Wrap(code Code, op string, err error) *Error {
 
 // CodeOf returns the error code or an empty string when no code is set.
 func CodeOf(err error) Code {
-	for err != nil {
-		if e, ok := err.(*Error); ok {
-			return e.Code
-		}
-		u, ok := err.(interface{ Unwrap() error })
-		if !ok {
-			return ""
-		}
-		err = u.Unwrap()
+	if err == nil {
+		return ""
 	}
-	return ""
+	if e, ok := err.(*Error); ok {
+		return e.Code
+	}
+	if u, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, wrapped := range u.Unwrap() {
+			if code := CodeOf(wrapped); code != "" {
+				return code
+			}
+		}
+		return ""
+	}
+	u, ok := err.(interface{ Unwrap() error })
+	if !ok {
+		return ""
+	}
+	return CodeOf(u.Unwrap())
 }
 
 // Is reports whether the error code matches the expected code.
