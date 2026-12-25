@@ -285,9 +285,9 @@ func TestRuntimeSnapshotDoesNotTouchSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var buf syncBuffer
-	if code := runWith(l.args(), &buf, closedChannel(), env); code != 0 {
-		t.Fatalf("exit code = %d: %s", code, buf.String())
+	code, out := runDaemonWithFakeUbus(t, l, env)
+	if code != 0 {
+		t.Fatalf("exit code = %d: %s", code, out)
 	}
 
 	after, err := os.ReadFile(l.configPath)
@@ -324,18 +324,16 @@ func TestRestartRecomputesState(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var first syncBuffer
-	if code := runWith(l.args(), &first, closedChannel(), env); code != 0 {
-		t.Fatalf("first run exit code = %d: %s", code, first.String())
+	if code, first := runDaemonWithFakeUbus(t, l, env); code != 0 {
+		t.Fatalf("first run exit code = %d: %s", code, first)
 	}
 	// Simulate a reboot: the runtime directory is volatile and disappears.
 	if err := os.RemoveAll(l.runtimeDir); err != nil {
 		t.Fatal(err)
 	}
 
-	var second syncBuffer
-	if code := runWith(l.args(), &second, closedChannel(), env); code != 0 {
-		t.Fatalf("second run exit code = %d: %s", code, second.String())
+	if code, second := runDaemonWithFakeUbus(t, l, env); code != 0 {
+		t.Fatalf("second run exit code = %d: %s", code, second)
 	}
 	runtimeBody, err := os.ReadFile(filepath.Join(l.runtimeDir, "runtime.json"))
 	if err != nil {

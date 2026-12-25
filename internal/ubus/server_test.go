@@ -32,14 +32,26 @@ type mockUbusd struct {
 	nextID   uint32
 	lastPeer uint32
 
-	adds    chan addSeen
-	removes chan uint32
-	replies chan *Message
+	adds     chan addSeen
+	attempts chan string
+	rejects  chan string
+	removes  chan uint32
+	replies  chan *Message
+	closed   chan struct{}
+
+	addHook func(path string, index int) addAction
+	addSeq  int
 
 	// invokeFn позволяет тестам E3 подменить ответ rpcd; nil — access:true.
 	invokeFn    func(mockInvoke) ([]*msgTable, int32)
 	invokeAsync bool
 	calls       chan mockInvoke
+}
+
+// addAction controls one ADD_OBJECT reply for failure-path tests.
+type addAction struct {
+	status int32
+	silent bool
 }
 
 // mockInvoke — разобранный исходящий INVOKE демона.
@@ -64,15 +76,18 @@ func newMockUbusd(t *testing.T) *mockUbusd {
 		t.Skipf("unix sockets are unavailable: %v", err)
 	}
 	m := &mockUbusd{
-		t:       t,
-		ln:      ln,
-		path:    path,
-		objIDs:  make(map[string]uint32),
-		nextID:  100,
-		adds:    make(chan addSeen, 128),
-		removes: make(chan uint32, 128),
-		replies: make(chan *Message, 256),
-		calls:   make(chan mockInvoke, 512),
+		t:        t,
+		ln:       ln,
+		path:     path,
+		objIDs:   make(map[string]uint32),
+		nextID:   100,
+		adds:     make(chan addSeen, 128),
+		attempts: make(chan string, 256),
+		rejects:  make(chan string, 128),
+		removes:  make(chan uint32, 128),
+		replies:  make(chan *Message, 256),
+		calls:    make(chan mockInvoke, 512),
+		closed:   make(chan struct{}, 64),
 	}
 	t.Cleanup(func() { _ = ln.Close() })
 	go m.acceptLoop()
@@ -95,7 +110,13 @@ func (m *mockUbusd) acceptLoop() {
 }
 
 func (m *mockUbusd) serveClient(c net.Conn, peer uint32) {
-	defer func() { _ = c.Close() }()
+	defer func() {
+		_ = c.Close()
+		select {
+		case m.closed <- struct{}{}:
+		default:
+		}
+	}()
 
 	m.write(c, MsgHello, 0, peer)
 
@@ -108,6 +129,32 @@ func (m *mockUbusd) serveClient(c net.Conn, peer uint32) {
 		case MsgAddObject:
 			path, _ := messageAttrString(msg, AttrObjPath)
 			sig, _ := msg.attr(AttrSignature)
+			select {
+			case m.attempts <- path:
+			default:
+			}
+			m.mu.Lock()
+			m.addSeq++
+			index := m.addSeq
+			hook := m.addHook
+			m.mu.Unlock()
+			action := addAction{}
+			if hook != nil {
+				action = hook(path, index)
+			}
+			if action.silent {
+				continue
+			}
+			if action.status != StatusOK {
+				m.write(c, MsgStatus, msg.Seq, msg.Peer,
+					encodeBlobAttr(AttrObjID, encodeUint32(0)),
+					encodeBlobAttr(AttrStatus, encodeUint32(uint32(action.status))))
+				select {
+				case m.rejects <- path:
+				default:
+				}
+				continue
+			}
 			id := m.register(path)
 			m.write(c, MsgData, msg.Seq, msg.Peer,
 				encodeBlobAttr(AttrObjID, encodeUint32(id)),
@@ -201,6 +248,12 @@ func (m *mockUbusd) setInvoke(fn func(mockInvoke) ([]*msgTable, int32), async bo
 	m.mu.Lock()
 	m.invokeFn = fn
 	m.invokeAsync = async
+	m.mu.Unlock()
+}
+
+func (m *mockUbusd) setAddHook(fn func(path string, index int) addAction) {
+	m.mu.Lock()
+	m.addHook = fn
 	m.mu.Unlock()
 }
 

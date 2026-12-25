@@ -41,6 +41,24 @@ import (
 // Version is the daemon version.
 const Version = "0.2.0-r3"
 
+// defaultUbusReadyTimeout bounds the wait for complete ubus registration
+// before startup refuses to activate any component.
+const defaultUbusReadyTimeout = 5 * time.Second
+
+// ubusShutdownTimeout bounds the wait for the ubus transport to release its
+// connection and goroutine during startup refusal and shutdown.
+const ubusShutdownTimeout = 5 * time.Second
+
+// startupOptions carries the narrow startup seams used by tests. Zero values
+// select the production implementation and the approved registration deadline.
+type startupOptions struct {
+	readyTimeout    time.Duration
+	newUbusServer   func(ubus.Config) (*ubus.Server, error)
+	startCore       func(*core.Core, context.Context) error
+	xrayComponent   func(*xray.ProcessManager, func() (bool, error)) core.Component
+	policyComponent func(*policy.Coordinator) core.Component
+}
+
 // Approved package paths (document 52 section 9.3).
 const (
 	defaultConfigPath   = "/etc/vpnmanager/settings.json"
@@ -82,6 +100,29 @@ func run(args []string, stderr io.Writer) int {
 // it ends the wait instead of SIGINT/SIGTERM. The daemon stays in the
 // foreground.
 func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environment) int {
+	return runWithOptions(args, stderr, done, env, startupOptions{})
+}
+
+// runWithOptions is runWith with explicit startup seams for failure-path tests.
+func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env environment, startup startupOptions) int {
+	if startup.readyTimeout <= 0 {
+		startup.readyTimeout = defaultUbusReadyTimeout
+	}
+	if startup.newUbusServer == nil {
+		startup.newUbusServer = ubus.NewServer
+	}
+	if startup.startCore == nil {
+		startup.startCore = func(c *core.Core, ctx context.Context) error { return c.Start(ctx) }
+	}
+	if startup.xrayComponent == nil {
+		startup.xrayComponent = func(m *xray.ProcessManager, intent func() (bool, error)) core.Component {
+			return xray.NewComponentWithIntent(m, intent)
+		}
+	}
+	if startup.policyComponent == nil {
+		startup.policyComponent = func(c *policy.Coordinator) core.Component { return c }
+	}
+
 	fs := flag.NewFlagSet("vpnmand", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	cfgPath := fs.String("config", defaultConfigPath, "path to the settings file")
@@ -90,7 +131,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	lockDir := fs.String("lock-dir", env.lockDir, "directory for the lock and PID files")
 	logDir := fs.String("log-dir", env.logDir, "directory for the logs")
 	logLevel := fs.String("log-level", "info", "log level: debug|info|warn|error")
-	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "ubusd socket path; an empty value disables object registration")
+	ubusSocket := fs.String("ubus-socket", ubus.DefaultSocketPath, "ubusd socket path; an empty value disables the management API and refuses startup when intent is enabled")
 	xrayBinary := fs.String("xray-binary", xray.DefaultBinaryPath, "path to the Xray binary owned by the daemon")
 	autoupdate := fs.Bool("autoupdate", false, "run one scheduled subscription update and exit")
 	showVersion := fs.Bool("version", false, "print the version and exit")
@@ -398,7 +439,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
-	components = append(components, txn.NewStub(), xray.NewComponentWithIntent(xrayMgr, xrayIntent), policyCoord)
+	components = append(components, txn.NewStub(), startup.xrayComponent(xrayMgr, xrayIntent), startup.policyComponent(policyCoord))
 	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)
@@ -460,14 +501,24 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 
 	// The ubus transport registers the 13 registry objects. Authorization is
 	// performed through rpcd session.access; business handlers are out of
-	// scope for R3.
+	// scope for R3. No component capable of starting Xray or applying
+	// interception may start before complete registration, and an explicitly
+	// disabled transport is not a successful registration.
 	ubusCtx, stopUbus := context.WithCancel(ctx)
 	defer stopUbus()
 	ubusDone := make(chan struct{})
+	waitTransportStop := func() {
+		select {
+		case <-ubusDone:
+		case <-time.After(ubusShutdownTimeout):
+			log.Warn("ubus transport did not stop within 5 s")
+		}
+	}
+	intentEnabled := cfgState != state.ConfigInvalid && cfg.Intent == config.IntentEnabled
 	if *ubusSocket != "" {
-		srv, sErr := ubus.NewServer(ubus.Config{SocketPath: *ubusSocket, Logger: log})
+		srv, sErr := startup.newUbusServer(ubus.Config{SocketPath: *ubusSocket, Logger: log})
 		if sErr != nil {
-			log.Error("ubus server not created", "error", sErr)
+			log.Error("ubus server not created; components are not started", "error", sErr)
 			return 1
 		}
 		ubusSrv = srv
@@ -486,25 +537,39 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 				log.Error("ubus transport stopped with an error", "error", runErr)
 			}
 		}()
+		readyTimer := time.NewTimer(startup.readyTimeout)
 		select {
 		case <-srv.Ready():
+			readyTimer.Stop()
+			if err := ctx.Err(); err != nil {
+				stopUbus()
+				waitTransportStop()
+				log.Error("ubus registration cancelled; components are not started")
+				return 1
+			}
 			log.Info("ubus transport ready", "socket", *ubusSocket)
 		case <-ctx.Done():
-			log.Error("ubus registration cancelled; components are not started")
+			readyTimer.Stop()
 			stopUbus()
+			waitTransportStop()
+			log.Error("ubus registration cancelled; components are not started")
 			return 1
-		case <-time.After(5 * time.Second):
+		case <-readyTimer.C:
+			stopUbus()
+			waitTransportStop()
 			log.Error("ubus registration did not become ready; components are not started",
 				"socket", *ubusSocket)
-			stopUbus()
 			return 1
 		}
+	} else if intentEnabled {
+		log.Error("ubus transport is disabled by -ubus-socket but intent is enabled; components are not started")
+		return 1
 	} else {
 		log.Info("ubus transport disabled by -ubus-socket")
 		close(ubusDone)
 	}
 
-	if err := c.Start(ctx); err != nil {
+	if err := startup.startCore(c, ctx); err != nil {
 		// Diagnostic mode: the process keeps running, DEGRADED is already
 		// published and the API stays available.
 		log.Error("core is not ready: diagnostic mode",
@@ -537,11 +602,7 @@ func runWith(args []string, stderr io.Writer, done <-chan struct{}, env environm
 	// Objects are removed by the ubus transport; the wait is bounded so an
 	// unavailable ubusd cannot delay shutdown.
 	stopUbus()
-	select {
-	case <-ubusDone:
-	case <-time.After(5 * time.Second):
-		log.Warn("ubus transport did not stop within 5 s")
-	}
+	waitTransportStop()
 	log.Info("daemon stopped")
 	return 0
 }
