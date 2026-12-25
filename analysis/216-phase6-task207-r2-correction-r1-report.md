@@ -52,7 +52,21 @@ Windows:
 - `git diff --check` — OK.
 - `go build ./...` — exit 0.
 
-WSL2 and ARM64 verification to be recorded in the final response after push.
+WSL2:
+- `go test -count=1 -timeout 300s ./internal/core/` — PASS.
+- `go test -count=1 -timeout 300s ./internal/vmerrors/ ./internal/policy/ ./internal/xray/` — PASS.
+- `go test -count=1 -timeout 300s ./cmd/vpnmand/` — 3 environment-dependent failures only:
+  TestRuntimeSnapshotDoesNotTouchSettings, TestRestartRecomputesState,
+  TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown.
+- `go test -race -count=1 -timeout 300s ./internal/core/` — PASS.
+- `go vet ./...`, `gofmt -l .`, `git diff --check`, `go build ./...` — PASS.
+
+ARM64:
+- Command: `tools/build-test.sh /tmp/vpn-verify-repo/build/test` with GOOS=linux
+  GOARCH=arm64 and pinned Xray v26.11.9.
+- Result: SUCCESS.
+- Binary: `/tmp/vpn-verify-repo/build/test/root/usr/sbin/vpnmand`.
+- SHA-256: `c76bee160f3a7480044cba8cd847f3cfc5f43c8bb2f2a95c48c1a42109f2f8ab`.
 
 ## Findings
 
