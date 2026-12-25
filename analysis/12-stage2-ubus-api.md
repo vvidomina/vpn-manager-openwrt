@@ -264,7 +264,7 @@ No methods are registered until Phase 7. DNS Manager is approved for v1 as Phase
 |---|---|---|
 | `status` | `{}` | `{applied, table, mark, mismatch}` |
 | `set_udp` | `{allowlist: [ {port \| from, to} ]}` | `{op_id}` |
-| `remove` | `{}` | `{ok}` — explicit recovery: removes only positively owned project resources and never silently removes protective policy |
+| `remove` | `{}` | `{ok}` — explicit administrative recovery: removes only positively owned project resources. AccessAdmin only. Refused before backend side effects when the intent resolver is missing or errors, VPN intent is enabled, or an active policy is present. Never silently removes protective policy |
 
 The only UDP parameter is `allowlist`. There are no `proxy`/`block`/`direct` modes: UDP outside the allowlist goes DIRECT and is not blocked; Always DIRECT outranks the allowlist. An empty list means all UDP goes DIRECT.
 

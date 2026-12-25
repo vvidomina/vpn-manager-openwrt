@@ -78,7 +78,8 @@
 		"write": {
 			"ubus": {
 				"vpnmanager.backup": ["create", "restore"],
-				"vpnmanager.devices": ["delete"]
+				"vpnmanager.devices": ["delete"],
+				"vpnmanager.policy": ["remove"]
 			}
 		}
 	}

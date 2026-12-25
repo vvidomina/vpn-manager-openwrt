@@ -383,8 +383,29 @@ func (c *Coordinator) recoverResidual(ctx context.Context) error {
 	if c.backend == nil {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "policy backend is not configured")
 	}
+	// Recovery is an administrative operation. It must never remove an active
+	// policy from this coordinator instance.
+	if c.Applied() {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "active policy is present; recovery is refused")
+	}
+	// Persisted VPN intent is authoritative. A missing or unreadable resolver,
+	// or enabled intent, means the request may remove a legitimate active
+	// policy, so backend removal is refused before any side effect.
+	if c.intentEnabled == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "persisted VPN intent resolver is not configured")
+	}
+	enabled, err := c.intentEnabled(ctx)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeCapability, "policy.recover", err)
+	}
+	if enabled {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "VPN intent is enabled; recovery is refused")
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.applied {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "active policy is present; recovery is refused")
+	}
 	if err := c.backend.Remove(ctx); err != nil {
 		return err
 	}

@@ -63,9 +63,9 @@ func TestRegistryAccessSplit(t *testing.T) {
 			}
 		}
 	}
-	// Matrix 12 section 6: 21 read, 28 control, 3 admin (delete, create, restore).
-	if read != 21 || control != 28 || admin != 3 {
-		t.Fatalf("access split = %d/%d/%d, want 21/27/3", read, control, admin)
+	// Matrix 12 section 6: 21 read, 27 control, 4 admin (delete, create, restore, policy.remove).
+	if read != 21 || control != 27 || admin != 4 {
+		t.Fatalf("access split = %d/%d/%d, want 21/27/4", read, control, admin)
 	}
 }
 
@@ -74,6 +74,7 @@ func TestRegistryAdminOnlyMethods(t *testing.T) {
 		"vpnmanager.devices.delete": true,
 		"vpnmanager.backup.create":  true,
 		"vpnmanager.backup.restore": true,
+		"vpnmanager.policy.remove":  true,
 	}
 	got := make(map[string]bool)
 	for _, obj := range Registry() {
