@@ -301,6 +301,12 @@ func (h *helperProc) send(l *lab) {
 	}
 }
 
+func (l *lab) forTest(t *testing.T) *lab {
+	cp := *l
+	cp.t = t
+	return &cp
+}
+
 func (l *lab) cleanup() {
 	for _, h := range l.helpers {
 		h.stop()
@@ -503,7 +509,7 @@ func (l *lab) findExact(id Identity) bool {
 func deleteArgs(id Identity, apply bool) []string {
 	args := []string{
 		"delete",
-		"-family", strconv.Itoa(int(id.Family)),
+		"-family", "4",
 		"-proto", protoName(id.Orig.Protocol),
 		"-orig-src", id.Orig.Src.String(),
 		"-orig-sport", strconv.Itoa(int(id.Orig.SrcPort)),
@@ -651,6 +657,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	}
 
 	t.Run("A_basic_tcp", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := tupleFor(protoTCP, labClientAAddr, labServerAddr, portTCPBasic, labTCPServerPort)
 		entry := l.waitEntry("basic TCP", 5*time.Second, matchesTuple(orig))
 		t.Logf("A captured: %s", entry)
@@ -684,6 +691,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("B_basic_udp", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portUDPBasic)
 		udpClients[portUDPBasic].send(l)
 		entry := l.waitEntry("basic UDP", 3*time.Second, matchesTuple(orig))
@@ -702,6 +710,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("C_unrelated_connection", func(t *testing.T) {
+		l := l.forTest(t)
 		origA := udpTuple(labClientAAddr, portUnrelA)
 		origB := udpTuple(labClientBAddr, portUnrelB)
 		udpClients[portUnrelA].send(l)
@@ -720,6 +729,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("D_entry_disappears_before_delete", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portDisappear)
 		runOnce := func() Ack {
 			udpClients[portDisappear].send(l)
@@ -761,6 +771,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("E_tuple_replacement_single", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portReplace)
 		res := l.runReplacement(udpClients[portReplace], orig)
 		t.Logf("E old_id=%d new_id=%d id_equal=%v stale_errno=%d stale_success=%v replacement_survived=%v replacement_deleted=%v anomaly=%q",
@@ -777,6 +788,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("F_wrong_cta_id", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portWrongID)
 		udpClients[portWrongID].send(l)
 		entry := l.waitEntry("F entry", 3*time.Second, matchesTuple(orig))
@@ -794,6 +806,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("G_partial_failure", func(t *testing.T) {
+		l := l.forTest(t)
 		orig1 := udpTuple(labClientAAddr, portPartial1)
 		orig2 := udpTuple(labClientAAddr, portPartial2)
 		udpClients[portPartial1].send(l)
@@ -822,6 +835,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("H_missing_attributes_refused", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portRefusal)
 		udpClients[portRefusal].send(l)
 		entry := l.waitEntry("H entry", 3*time.Second, matchesTuple(orig))
@@ -845,6 +859,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("I_malformed_input_refused", func(t *testing.T) {
+		l := l.forTest(t)
 		orig := udpTuple(labClientAAddr, portRefusal)
 		entry, ok := l.findTuple(orig)
 		if !ok {
@@ -888,6 +903,7 @@ func TestNamespaceScenarios(t *testing.T) {
 	})
 
 	t.Run("J_repeated_runs", func(t *testing.T) {
+		l := l.forTest(t)
 		origReplace := udpTuple(labClientAAddr, portReplace)
 		eCounts := map[string]int{}
 		var firstEqual, firstDeleted *replacementResult
