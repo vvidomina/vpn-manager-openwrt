@@ -473,6 +473,21 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	if strings.Contains(out, "upstream") || strings.Contains(out, "proxy-tcp") || strings.HasPrefix(out, "OK ") {
 		t.Fatalf("BLOCK TCP was not dropped: %s", out)
 	}
+
+	// Invalid conntrack traffic (raw UDP with a bad checksum) is dropped in
+	// Capture mode before the allowlist/proxy path, even though its port is
+	// allowlisted. It must not reach upstream directly or the proxy listener.
+	f.applyPlan(t, desiredMode(ModeCapture, 6, nil, []string{nsClientMAC}, []PortRange{{From: 8888, To: 8888}}))
+	f.assertHealthy(t, 6)
+	drainChannel(f.udpEvents)
+	drainChannel(f.upstream.events)
+	out = f.sendInvalidUDP(nsClientIP, nsUpstreamIP, 8888)
+	if !strings.Contains(out, "SENT invalid-udp") {
+		t.Fatalf("invalid UDP helper failed: %s", out)
+	}
+	time.Sleep(250 * time.Millisecond)
+	assertNoEvents(t, f.udpEvents, "invalid-udp")
+	assertNoEvents(t, f.upstream.events, "invalid-udp")
 }
 
 func TestNamespaceAffinityRelatedFTPFlow(t *testing.T) {

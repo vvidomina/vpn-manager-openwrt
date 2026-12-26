@@ -55,6 +55,8 @@ func TestNamespaceHelper(t *testing.T) {
 		helperClientHoldUDP()
 	case "ftp-ctrl":
 		helperClientFTPCtrl()
+	case "send-invalid-udp":
+		helperSendInvalidUDP()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode:", mode)
 		os.Exit(2)
@@ -224,6 +226,60 @@ func helperClientHoldTCP() {
 		}
 		fmt.Printf("RESP %s %s\n", payload, strings.TrimSpace(resp))
 	}
+}
+
+func helperSendInvalidUDP() {
+	src := net.ParseIP(os.Getenv("POLICY_HELPER_SRC_IP")).To4()
+	dst := net.ParseIP(os.Getenv("POLICY_HELPER_DST_IP")).To4()
+	port, _ := strconv.Atoi(os.Getenv("POLICY_HELPER_DST_PORT"))
+	payload := []byte("invalid-udp")
+	if src == nil || dst == nil || port < 1 || port > 65535 {
+		fmt.Println("ERR bad arguments")
+		return
+	}
+	udp := make([]byte, 8+len(payload))
+	binary.BigEndian.PutUint16(udp[0:2], 40001)
+	binary.BigEndian.PutUint16(udp[2:4], uint16(port))
+	binary.BigEndian.PutUint16(udp[4:6], uint16(len(udp)))
+	binary.BigEndian.PutUint16(udp[6:8], 0x1234) // deliberately invalid UDP checksum
+	copy(udp[8:], payload)
+	ip := make([]byte, 20+len(udp))
+	ip[0] = 0x45
+	binary.BigEndian.PutUint16(ip[2:4], uint16(len(ip)))
+	binary.BigEndian.PutUint16(ip[4:6], 0x4d05)
+	ip[8] = 64
+	ip[9] = 17
+	copy(ip[12:16], src)
+	copy(ip[16:20], dst)
+	var sum uint32
+	for i := 0; i < 20; i += 2 {
+		sum += uint32(binary.BigEndian.Uint16(ip[i : i+2]))
+	}
+	for sum > 0xffff {
+		sum = (sum & 0xffff) + (sum >> 16)
+	}
+	binary.BigEndian.PutUint16(ip[10:12], ^uint16(sum))
+	copy(ip[20:], udp)
+	fd, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_RAW, syscall.IPPROTO_RAW)
+	if err != nil {
+		fmt.Println("ERR socket", err)
+		return
+	}
+	defer syscall.Close(fd)
+	if err := syscall.SetsockoptInt(fd, syscall.IPPROTO_IP, syscall.IP_HDRINCL, 1); err != nil {
+		fmt.Println("ERR hdrincl", err)
+		return
+	}
+	sa := &syscall.SockaddrInet4{Port: port}
+	copy(sa.Addr[:], dst)
+	for i := 0; i < 3; i++ {
+		if err := syscall.Sendto(fd, ip, 0, sa); err != nil {
+			fmt.Println("ERR sendto", err)
+			return
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	fmt.Println("SENT invalid-udp")
 }
 
 func helperClientFTPCtrl() {
@@ -784,6 +840,12 @@ func (f *nsFixture) clientUDPNS(pid int, dst string, port int, timeoutMs int, pa
 		"POLICY_HELPER_TIMEOUT_MS="+strconv.Itoa(timeoutMs),
 		"POLICY_HELPER_PAYLOAD="+payload,
 	)
+}
+
+func (f *nsFixture) sendInvalidUDP(src, dst string, port int) string {
+	return f.runClientHelperNS(f.clientPID, "send-invalid-udp",
+		"POLICY_HELPER_SRC_IP="+src, "POLICY_HELPER_DST_IP="+dst,
+		"POLICY_HELPER_DST_PORT="+strconv.Itoa(port))
 }
 
 func (f *nsFixture) startFTPCtrl() (*nsHoldProc, error) {
