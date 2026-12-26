@@ -500,19 +500,25 @@ func TestNamespaceAffinityRepeatedChangesNoStaleInheritance(t *testing.T) {
 		t.Fatalf("generation 4 BLOCK did not block new TCP: %s", out)
 	}
 	mustSend(t, g2, "g2c", "upstream-hold:g2c")
+	if ev, ok := waitChannel(f.upstream.events, "g2c", 2*time.Second); !ok {
+		t.Fatalf("established DIRECT flow lost class in BLOCK: %q", ev)
+	}
 	mustSend(t, g3, "g3b", "proxy-tcp:g3b")
-	assertNoEvents(t, f.upstream.events, "g3b", "g3", "g2c")
+	assertNoEvents(t, f.upstream.events, "g3b", "g3")
 
 	// Generation 5 DIRECT again: new hold is DIRECT; old classes unchanged;
 	// a new tuple does not inherit any stale class from an earlier blocked flow.
 	f.applyPlan(t, desiredMode(ModeDirect, 5, nil, []string{nsClientMAC}, []PortRange{{From: 9999, To: 9999}}))
+	drainChannel(f.upstream.events)
 	g5 := mustHold(t, f, f.clientPID, "tcp", nsUpstreamIP, 8081)
 	mustSend(t, g5, "g5", "upstream-hold:g5")
 	mustSend(t, g2, "g2d", "upstream-hold:g2d")
 	mustSend(t, g3, "g3c", "proxy-tcp:g3c")
-	drainChannel(f.upstream.events)
-	if ev, ok := waitChannel(f.upstream.events, "holdtcp 8081", 2*time.Second); !ok || !strings.Contains(ev, "g5") {
-		t.Fatalf("generation 5 new DIRECT connection missing: %q ok=%v", ev, ok)
+	if ev, ok := waitChannel(f.upstream.events, "g5", 2*time.Second); !ok {
+		t.Fatalf("generation 5 new DIRECT connection missing: %q", ev)
+	}
+	if ev, ok := waitChannel(f.upstream.events, "g2d", 2*time.Second); !ok {
+		t.Fatalf("established DIRECT flow missing after generation 5: %q", ev)
 	}
 	assertNoEvents(t, f.upstream.events, "g3c")
 }

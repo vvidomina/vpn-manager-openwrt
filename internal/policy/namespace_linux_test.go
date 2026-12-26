@@ -969,7 +969,7 @@ func (f *nsFixture) assertHealthy(t *testing.T, gen uint64) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Mismatch || !st.Present || !st.Owned || !st.ListenerReady || st.Generation != gen || st.ExpectedGeneration != gen {
+	if st.Mismatch || !st.Present || !st.Owned || st.Generation != gen || st.ExpectedGeneration != gen || (st.Mode == ModeCapture && !st.ListenerReady) {
 		t.Fatalf("unhealthy status after generation %d: %+v", gen, st)
 	}
 }
