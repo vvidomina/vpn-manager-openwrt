@@ -266,16 +266,18 @@ func TestNamespaceAffinityBlockTransitions(t *testing.T) {
 	assertNoEvents(t, f.upstream.events, "stuck1")
 	assertNoEvents(t, f.udpEvents, "stuck1")
 
-	// Leave BLOCK: existing BLOCK flow remains blocked (no implicit DIRECT/proxy),
-	// while a new flow from another source port uses the new PROXY policy.
+	// BLOCK drops occur in prerouting before conntrack confirmation, so a
+	// blocked flow has no confirmed saved entry. After leaving BLOCK the same
+	// socket is a new classification under PROXY (never DIRECT).
 	f.applyPlan(t, desiredMode(ModeCapture, 3, nil, []string{nsClientMAC}, []PortRange{{From: 6000, To: 6000}}))
 	f.assertHealthy(t, 3)
 	if err := blockedUDP.fire("stuck2"); err != nil {
 		t.Fatalf("blocked UDP fire after leaving BLOCK: %v", err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	if ev, ok := waitChannel(f.udpEvents, "stuck2", 2*time.Second); !ok || !strings.Contains(ev, nsUpstreamIP+":6000") {
+		t.Fatalf("same-tuple packet after BLOCK->PROXY was not proxied (or fell to DIRECT): %q ok=%v", ev, ok)
+	}
 	assertNoEvents(t, f.upstream.events, "stuck2")
-	assertNoEvents(t, f.udpEvents, "stuck2")
 	// New UDP flow uses PROXY.
 	out = f.clientUDP(nsUpstreamIP, 6000, 400, "newproxy")
 	if ev, ok := waitChannel(f.udpEvents, "newproxy", 2*time.Second); !ok || !strings.Contains(ev, nsUpstreamIP+":6000") {
@@ -353,8 +355,8 @@ func TestNamespaceAffinityTransactionFailureAndRollback(t *testing.T) {
 	f.assertHealthy(t, 2)
 	drainChannel(f.upstream.events)
 	mustSend(t, directTCP, "t4", "upstream-hold:t4")
-	if _, ok := waitChannel(f.upstream.events, "holdtcp 8081 t4", 2*time.Second); !ok {
-		t.Fatal("existing DIRECT flow lost after successful retry")
+	if ev, ok := waitChannel(f.upstream.events, "holdtcp 8081", 2*time.Second); !ok || !strings.Contains(ev, "t4") {
+		t.Fatalf("existing DIRECT flow lost after successful retry: %q ok=%v", ev, ok)
 	}
 	drainChannel(f.tcpEvents)
 	out = f.clientTCP(nsUpstreamIP, 8081, 1500)
@@ -424,10 +426,10 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	// Switch back to DIRECT: existing NAT DIRECT stays DIRECT; existing PROXY stays PROXY.
 	f.applyPlan(t, desiredMode(ModeDirect, 3, nil, []string{nsClientMAC}, []PortRange{{From: 9999, To: 9999}}))
 	f.assertHealthy(t, 3)
+	drainChannel(f.upstream.events)
 	mustSend(t, natTCP, "n3", "upstream-hold:n3")
 	mustSend(t, natUDP, "nu3", "upstream:9999")
 	mustSend(t, proxyTCP, "np2", "proxy-tcp:np2")
-	drainChannel(f.upstream.events)
 	if ev, ok := waitChannel(f.upstream.events, "holdtcp 8081", 2*time.Second); !ok || !strings.Contains(ev, "n3") {
 		t.Fatalf("NAT DIRECT TCP did not retain class: %q ok=%v", ev, ok)
 	}
