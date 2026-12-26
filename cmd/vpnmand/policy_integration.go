@@ -271,8 +271,14 @@ func (p *policyDeviceFeatures) SetMode(ctx context.Context, rawMAC, mode string,
 	if err != nil {
 		return devices.Item{}, err
 	}
-	oldMode := ""
-	if p.resolver != nil {
+	active := p.coord != nil
+	if active {
+		if reporter, ok := p.coord.(interface{ Applied() bool }); ok && !reporter.Applied() {
+			active = false
+		}
+	}
+	oldMode := string(devices.ModeFollow)
+	if active && p.resolver != nil {
 		assignments, rerr := p.resolver.Resolve(ctx)
 		if rerr != nil {
 			return devices.Item{}, vmerrors.Wrap(vmerrors.CodeCapability, "vpnmanager.devices.set_mode",
@@ -289,7 +295,7 @@ func (p *policyDeviceFeatures) SetMode(ctx context.Context, rawMAC, mode string,
 	if err != nil {
 		return item, err
 	}
-	if oldMode == "" || oldMode == string(item.Mode) || p.coord == nil {
+	if !active || oldMode == string(item.Mode) {
 		return item, nil
 	}
 	if _, rerr := p.coord.Reapply(ctx); rerr != nil {

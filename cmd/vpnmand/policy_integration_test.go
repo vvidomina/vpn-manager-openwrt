@@ -52,8 +52,11 @@ type fakePolicyLifecycle struct {
 	reapplyCalls int
 	removeCalls  int
 	disableCalls int
+	inactive     bool
 	order        *[]string
 }
+
+func (f *fakePolicyLifecycle) Applied() bool { return !f.inactive }
 
 func (f *fakePolicyLifecycle) Reapply(context.Context) (policy.Applied, error) {
 	f.reapplyCalls++
@@ -253,6 +256,18 @@ func TestPolicyDeviceFeaturesReappliesAndRollsBackOnFailure(t *testing.T) {
 	}
 	if coord2.reapplyCalls != 1 {
 		t.Fatalf("failed reapply calls = %d, want 1", coord2.reapplyCalls)
+	}
+
+	// Inactive policy does not require device-state resolution or reconciliation.
+	feat3 := &fakeDeviceFeatures{mode: devices.ModeFollow}
+	resolver3 := &fakeDeviceResolver{err: errors.New("device state unavailable")}
+	coord3 := &fakePolicyLifecycle{inactive: true}
+	p3 := &policyDeviceFeatures{DeviceFeatures: feat3, resolver: resolver3, setter: feat3, coord: coord3}
+	if _, err := p3.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{}); err != nil {
+		t.Fatalf("inactive policy SetMode: %v", err)
+	}
+	if coord3.reapplyCalls != 0 || feat3.mode != devices.ModeAlwaysDirect {
+		t.Fatalf("inactive policy SetMode reapply=%d mode=%q", coord3.reapplyCalls, feat3.mode)
 	}
 }
 
