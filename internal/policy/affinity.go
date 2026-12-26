@@ -65,6 +65,9 @@ func exprMatch(payloadProtocol, payloadField, right string) string {
 }
 
 func exprMatchNot(payloadProtocol, payloadField, right string) string {
+	if payloadProtocol == "meta" {
+		return fmt.Sprintf(`{"match":{"op":"!=","left":{"meta":{"key":%q}},"right":%s}}`, payloadField, nftMatchRight(right))
+	}
 	return fmt.Sprintf(`{"match":{"op":"!=","left":{"payload":{"protocol":%q,"field":%q}},"right":%q}}`, payloadProtocol, payloadField, right)
 }
 
