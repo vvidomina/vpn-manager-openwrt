@@ -457,7 +457,7 @@ ACTIVE (vpnmand + xray) → unexpected xray exit → ACTIVE(vpnmand) + DEGRADED/
 6. The reason and exit code are available within the contractually provided scope.
 7. A new Xray is not started automatically (no retry, timer, watcher, recovery-triggered Start).
 8. The approved DIRECT/blocking policy for engine failure is applied by Policy Manager (D-22): `direct_on_failure=false` preserves fail-closed interception/terminal drop; `true` applies explicit observable DIRECT fallback for VPN-intended traffic. A failed fallback application leaves the previous fail-closed policy and reports failure.
-9. Policy Manager failure is a separate failure and never uses `direct_on_failure` (D-23).
+9. Policy Manager failure is a separate failure and never uses `direct_on_failure` (D-23). Policy transitions including engine-down fallback apply the D-56 connection-affinity model: existing connections retain their saved class until termination/expiry; only new connections use the fallback policy; no flush, per-flow deletion, Xray restart or reboot occurs.
 10. `intent` does not change to `disabled`.
 11. A new Xray is started only after an explicit administrative action.
 12. A second Xray is not created (singleton/lock).
@@ -530,6 +530,8 @@ Status-refresh intervals remain **[Т]**: 2–5 s with an open operation window,
 | `STOPPING` | timeout | `DEGRADED` | `RESIDUAL` |
 | any | insufficient signs | `UNKNOWN` | not equated to failure |
 
+**D-56 connection-affinity note for transitions.** Every policy transition in this table (enable/capture, disable, direct/fail-closed fallback, recovery, device mode or rule change) commits a new generation for new connections while existing connections retain their previous `DIRECT`/`PROXY`/`BLOCK` class until natural termination or conntrack expiry. No transition terminates existing connections, flushes conntrack, restarts Xray for policy application or reboots the router; the status/UI does not claim all traffic switched immediately. A failed apply preserves the previous generation/marks; failed rollback remains `DEGRADED/POLICY_EMERGENCY`. Xray profile/routing-rule changes remain PendingReconnect (explicit reconnect), not a live policy transition.
+
 ---
 
 ## 10a. DNS Manager states (Phase 7, approved scope; distinct from Xray and routing states)
@@ -558,7 +560,7 @@ Transitions and retry/timeout parameters are to be specified during Phase 7 usin
 6. Observability of `FALLBACK_*` and server availability — OQ-14, variant B: source gRPC `ObservatoryService` on loopback; the API does not report the selected outbound or triggering of `fallbackTag` (§3.1).
 7. Completeness of interception, target gates and the route of the router's own connections — [Т], `analysis/21`; No. 23 §9 new scenarios.
 8. Server-selection mechanism: automatic selection is exact native Xray Balancer/strategy behavior (D-46); D-34 approves the built-in `RoutingService` boundary and D-38 closes P6-01 as an owner-decision blocker. Manual override automatic backup/return/unavailable-cleanup is not provided in v1 (D-47 Option B, Task 192); GeoIP/GeoSite initial bootstrap bundling is not approved (D-48, Task 192); Xray internal routing DNS lookups are router-originated and their router-global policy is resolved to Option A (D-53, Task 192) and not implemented in Phase 6. Task 196 implements only the initial IPv4 Policy Manager backend slice (`internal/policy`); full Phase 6 implementation remains incomplete and the production Xray listener/readiness contract is still absent (`analysis/202`).
-9. Target-only states for `br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY table/mark/hook validation and exact affected-flow termination (`TV-01`–`TV-05`); safe refusal is defined, target values NOT TESTED. WSL2 network-namespace evidence (bridge netfilter disabled in the isolated namespace) is host-integration evidence only, not target verification.
+9. Target-only states for `br_netfilter`, Flow Offload, fw4 INPUT/lifecycle, TPROXY table/mark/hook validation and connection-class conntrack-mark packet behavior (`TV-01`–`TV-04`, `TV-06`); `TV-05` exact affected-flow termination is retired by D-56. Safe refusal is defined, target values NOT TESTED. WSL2 network-namespace evidence (bridge netfilter disabled in the isolated namespace) is host-integration evidence only, not target verification.
 10. Early-boot period before `vpnmand` policy initialization is an accepted leak risk (D-25); no protection is claimed and no extra init/watchdog is introduced.
 11. Geodata native updater target resource behavior (overlay/temp/backup space, peak RAM/CPU, low-memory, live traffic impact, hard-kill recovery) and exact RoscomVPN category contents are technical checks/host or AX3000T evidence; limitations are documented, target values NOT TESTED.
 

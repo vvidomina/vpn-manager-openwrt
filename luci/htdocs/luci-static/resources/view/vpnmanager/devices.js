@@ -34,6 +34,9 @@ var callDelete = rpc.declare({
 	params: [ 'mac', 'confirm' ]
 });
 
+// D-56: warn before any policy-changing operation is confirmed.
+var connectionAffinityWarning = _('Изменения политики вступают в силу немедленно для новых соединений. Существующие соединения могут продолжать использовать предыдущую политику, пока они не завершатся или не истечёт срок их состояния соединения. При переключении с DIRECT на PROXY существующие соединения могут временно продолжать передавать трафик напрямую, без использования VPN.');
+
 function errorText(err) {
 	if (!err)
 		return _('Неизвестная ошибка');
@@ -142,10 +145,19 @@ return view.extend({
 		}
 
 		function changeMode(device, select) {
+			if (select.value === device.mode)
+				return;
+			if (!window.confirm(connectionAffinityWarning)) {
+				select.value = device.mode;
+				return;
+			}
 			checked(callSetMode(device.mac, select.value)).then(function() {
 				ui.addNotification(null, E('p', {}, _('Режим устройства сохранён.')), 'info');
 				reload();
-			}).catch(notifyError);
+			}).catch(function(err) {
+				select.value = device.mode;
+				notifyError(err);
+			});
 		}
 
 		function remove(device) {

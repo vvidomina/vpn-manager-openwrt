@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -54,6 +55,7 @@ func (ExecRunner) Run(ctx context.Context, spec Command) ([]byte, []byte, error)
 type HostProbe interface {
 	InterfaceInfo(name string) (exists bool, isBridge bool, err error)
 	TProxyModule() (loaded bool, available bool, err error)
+	ConntrackMark() (supported bool, err error)
 	BridgeNetfilter() (present bool, enabled bool, err error)
 	FlowOffloadConfig() (software bool, hardware bool, err error)
 }
@@ -66,6 +68,7 @@ type OSProbe struct {
 	sysModuleDir        string
 	osReleasePath       string
 	modulesRoot         string
+	conntrackMarkPath   string
 	bridgeNetfilterPath string
 	firewallConfigPath  string
 	statFn              func(string) (os.FileInfo, error)
@@ -213,6 +216,28 @@ func (p OSProbe) TProxyModule() (bool, bool, error) {
 		return false, true, nil
 	}
 	return false, false, nil
+}
+
+// ConntrackMark verifies that the running kernel exposes conntrack core
+// state. Missing nf_conntrack max sysctl means the kernel conntrack support
+// is unavailable; unreadable or malformed state is an error and never treated
+// as supported. The exact `ct mark` expression support is additionally
+// validated by `nft -c` during Stage before any kernel change.
+func (p OSProbe) ConntrackMark() (bool, error) {
+	path := p.pathOr(p.conntrackMarkPath, "/proc/sys/net/netfilter/nf_conntrack_max")
+	data, err := p.readFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("read %s: %w", path, err)
+	}
+	value := strings.TrimSpace(string(data))
+	n, err := strconv.Atoi(value)
+	if err != nil || n < 0 {
+		return false, fmt.Errorf("malformed conntrack sysctl %s value %q", path, value)
+	}
+	return true, nil
 }
 
 func (p OSProbe) moduleFileExists(dir, base string) (bool, error) {

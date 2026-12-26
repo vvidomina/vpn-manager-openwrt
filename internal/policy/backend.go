@@ -359,6 +359,10 @@ func checkNftPreflight(st *nftState, insp *nftInspection) error {
 		if isFw4InputAdmission(r, st) {
 			continue
 		}
+		if ruleUsesCtMark(r) {
+			return vmerrors.New(vmerrors.CodeMarkBusy, "policy.preflight",
+				fmt.Sprintf("conntrack mark is already used by foreign nftables rule in %s %s chain %q", r.Family, r.Table, r.Chain))
+		}
 		if ruleUsesMark(r, FwMark) {
 			return vmerrors.New(vmerrors.CodeMarkBusy, "policy.preflight",
 				fmt.Sprintf("fwmark 0x%x is already used by foreign nftables rule in %s %s chain %q", FwMark, r.Family, r.Table, r.Chain))
@@ -415,6 +419,12 @@ func (b *Backend) capabilityIssues(ctx context.Context) []string {
 		issues = append(issues, fmt.Sprintf("TPROXY kernel support probe failed: %v", err))
 	} else if !loaded && !available {
 		issues = append(issues, "TPROXY kernel support (nft_tproxy/nf_tproxy_ipv4) is unavailable")
+	}
+	conntrackSupported, err := b.host.ConntrackMark()
+	if err != nil {
+		issues = append(issues, fmt.Sprintf("conntrack mark support probe failed: %v", err))
+	} else if !conntrackSupported {
+		issues = append(issues, "conntrack mark support (CONFIG_NF_CONNTRACK_MARK) is unavailable")
 	}
 	present, enabled, err := b.host.BridgeNetfilter()
 	if err != nil {
@@ -526,24 +536,16 @@ func (b *Backend) verifyPlanStatus(ctx context.Context, ep *executionPlan, requi
 	if ip.tableConflict != "" {
 		return vmerrors.New(vmerrors.CodeTableBusy, "policy.verify", ip.tableConflict)
 	}
-	if ep.plan.Desired.Mode == ModeBlock {
-		if ip.ownRuleCount != 0 {
-			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-				fmt.Sprintf("project ip rule count is %d, want 0 for block mode", ip.ownRuleCount))
-		}
-		if ip.ownRouteCount != 0 {
-			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-				fmt.Sprintf("project local route count in table %d is %d, want 0 for block mode", RoutingTable, ip.ownRouteCount))
-		}
-	} else {
-		if ip.ownRuleCount != 1 {
-			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-				fmt.Sprintf("project ip rule count is %d, want 1", ip.ownRuleCount))
-		}
-		if ip.ownRouteCount != 1 {
-			return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
-				fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
-		}
+	// D-56 keeps the TPROXY rule/route in every mode, including BLOCK and
+	// DIRECT, so established PROXY connections retain their class or fail
+	// closed instead of falling through to DIRECT.
+	if ip.ownRuleCount != 1 {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+			fmt.Sprintf("project ip rule count is %d, want 1", ip.ownRuleCount))
+	}
+	if ip.ownRouteCount != 1 {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify",
+			fmt.Sprintf("project local route count in table %d is %d, want 1", RoutingTable, ip.ownRouteCount))
 	}
 	if issues := b.capabilityIssues(ctx); len(issues) > 0 {
 		return vmerrors.New(vmerrors.CodeCapability, "policy.verify", strings.Join(issues, "; "))
@@ -890,9 +892,7 @@ func (b *Backend) Apply(ctx context.Context, plan Plan) (Applied, error) {
 	prevTablePresent := prev != nil && snap.insp.ownOwned
 	createdRoute, createdRule := false, false
 	var routeErr error
-	if ep.plan.Desired.Mode != ModeBlock {
-		createdRoute, createdRule, routeErr = b.ensureRouting(ctx, snap)
-	}
+	createdRoute, createdRule, routeErr = b.ensureRouting(ctx, snap)
 	if routeErr != nil {
 		if err := b.cleanupCreatedRouting(ctx, createdRoute, createdRule); err != nil {
 			b.setEmergency(err.Error(), b.residualState(ctx))
@@ -1302,6 +1302,9 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		if ownTableOwned && r.Family == TableFamily && r.Table == TableName {
 			continue
 		}
+		if ruleUsesCtMark(r) {
+			addDetail("unexpected foreign nftables rule using conntrack mark in %s %s chain %q", r.Family, r.Table, r.Chain)
+		}
 		if ruleUsesMark(r, FwMark) {
 			addDetail("unexpected foreign nftables rule using fwmark 0x%x in %s %s chain %q", FwMark, r.Family, r.Table, r.Chain)
 		}
@@ -1324,20 +1327,11 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		addDetail("%s", ip.tableConflict)
 	}
 	if b.applied != nil {
-		if b.applied.plan.desired.Mode == ModeBlock {
-			if ip.ownRuleCount != 0 {
-				addDetail("project ip rule count is %d, expected 0 for block mode", ip.ownRuleCount)
-			}
-			if ip.ownRouteCount != 0 {
-				addDetail("project local route count in table %d is %d, expected 0 for block mode", RoutingTable, ip.ownRouteCount)
-			}
-		} else {
-			if ip.ownRuleCount != 1 {
-				addDetail("project ip rule count is %d, expected 1", ip.ownRuleCount)
-			}
-			if ip.ownRouteCount != 1 {
-				addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
-			}
+		if ip.ownRuleCount != 1 {
+			addDetail("project ip rule count is %d, expected 1", ip.ownRuleCount)
+		}
+		if ip.ownRouteCount != 1 {
+			addDetail("project local route count in table %d is %d, expected 1", RoutingTable, ip.ownRouteCount)
 		}
 		if b.applied.plan.desired.Mode == ModeCapture {
 			if _, err := b.listenerReadiness(ctx, b.applied.plan); err != nil {

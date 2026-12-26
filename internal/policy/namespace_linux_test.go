@@ -25,6 +25,8 @@ import (
 const (
 	nsClientMAC   = "02:00:00:00:00:02"
 	nsClientIP    = "10.10.0.2"
+	nsClient2MAC  = "02:00:00:00:00:03"
+	nsClient2IP   = "10.10.0.3"
 	nsRouterLANIP = "10.10.0.1"
 	nsRouterWANIP = "10.20.0.1"
 	nsUpstreamIP  = "10.20.0.2"
@@ -47,6 +49,10 @@ func TestNamespaceHelper(t *testing.T) {
 		helperClientTCP()
 	case "client-udp":
 		helperClientUDP()
+	case "hold-tcp":
+		helperClientHoldTCP()
+	case "hold-udp":
+		helperClientHoldUDP()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode:", mode)
 		os.Exit(2)
@@ -95,8 +101,123 @@ func helperUpstreamMulti() {
 			}
 		}(port, conn)
 	}
+	// Persistent TCP echo endpoint for connection-affinity tests.
+	const holdPort = 8081
+	holdLn, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(holdPort)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "upstream hold tcp bind:", err)
+		os.Exit(2)
+	}
+	go func() {
+		for {
+			conn, err := holdLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					payload := strings.TrimSpace(line)
+					fmt.Printf("EVENT holdtcp %d %s %s\n", holdPort, c.RemoteAddr().String(), payload)
+					_ = c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					_, _ = io.WriteString(c, "upstream-hold:"+payload+"\n")
+				}
+			}(conn)
+		}
+	}()
 	fmt.Println("READY")
 	select {}
+}
+
+func helperClientHoldTCP() {
+	dst := net.JoinHostPort(os.Getenv("POLICY_HELPER_DST_IP"), os.Getenv("POLICY_HELPER_DST_PORT"))
+	timeout := helperTimeout()
+	conn, err := net.DialTimeout("tcp4", dst, 3*time.Second)
+	if err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	defer conn.Close()
+	fmt.Printf("READY local=%s remote=%s\n", conn.LocalAddr(), conn.RemoteAddr())
+	r := bufio.NewReader(conn)
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "CLOSE" {
+			fmt.Println("CLOSED")
+			return
+		}
+		if payload, ok := strings.CutPrefix(line, "FIRE "); ok {
+			_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+			_, _ = io.WriteString(conn, payload+"\n")
+			fmt.Printf("SENT %s\n", payload)
+			continue
+		}
+		payload, ok := strings.CutPrefix(line, "SEND ")
+		if !ok {
+			continue
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+		if _, err := io.WriteString(conn, payload+"\n"); err != nil {
+			fmt.Printf("RESP %s ERR %v\n", payload, err)
+			continue
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(timeout))
+		resp, err := r.ReadString('\n')
+		if err != nil {
+			fmt.Printf("RESP %s ERR %v\n", payload, err)
+			continue
+		}
+		fmt.Printf("RESP %s %s\n", payload, strings.TrimSpace(resp))
+	}
+}
+
+func helperClientHoldUDP() {
+	dst := net.JoinHostPort(os.Getenv("POLICY_HELPER_DST_IP"), os.Getenv("POLICY_HELPER_DST_PORT"))
+	timeout := helperTimeout()
+	conn, err := net.DialTimeout("udp4", dst, 3*time.Second)
+	if err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	defer conn.Close()
+	fmt.Printf("READY local=%s remote=%s\n", conn.LocalAddr(), conn.RemoteAddr())
+	scanner := bufio.NewScanner(os.Stdin)
+	buf := make([]byte, 1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "CLOSE" {
+			fmt.Println("CLOSED")
+			return
+		}
+		if payload, ok := strings.CutPrefix(line, "FIRE "); ok {
+			_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+			_, _ = conn.Write([]byte(payload))
+			fmt.Printf("SENT %s\n", payload)
+			continue
+		}
+		payload, ok := strings.CutPrefix(line, "SEND ")
+		if !ok {
+			continue
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+		if _, err := conn.Write([]byte(payload)); err != nil {
+			fmt.Printf("RESP %s ERR %v\n", payload, err)
+			continue
+		}
+		_ = conn.SetReadDeadline(time.Now().Add(timeout))
+		n, err := conn.Read(buf)
+		if err != nil {
+			fmt.Printf("RESP %s ERR %v\n", payload, err)
+			continue
+		}
+		fmt.Printf("RESP %s %s\n", payload, strings.TrimSpace(string(buf[:n])))
+	}
 }
 
 func helperClientTCP() {
@@ -109,12 +230,14 @@ func helperClientTCP() {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
-	resp, err := io.ReadAll(io.LimitReader(conn, 256))
+	_, _ = io.WriteString(conn, "hello\n")
+	r := bufio.NewReader(conn)
+	resp, err := r.ReadString('\n')
 	if err != nil {
 		fmt.Println("ERR", err)
 		return
 	}
-	fmt.Printf("OK local=%s remote=%s resp=%s\n", conn.LocalAddr(), conn.RemoteAddr(), strings.TrimSpace(string(resp)))
+	fmt.Printf("OK local=%s remote=%s resp=%s\n", conn.LocalAddr(), conn.RemoteAddr(), strings.TrimSpace(resp))
 }
 
 func helperClientUDP() {
@@ -183,12 +306,62 @@ func (c *fixtureListenerChecker) set(port int, ready bool) {
 	c.ready = ready
 }
 
+type nsHoldProc struct {
+	cmd    *exec.Cmd
+	in     io.WriteCloser
+	events chan string
+}
+
+func (h *nsHoldProc) send(payload string, timeout time.Duration) (string, error) {
+	if h.in == nil {
+		return "", errors.New("hold helper stdin closed")
+	}
+	if _, err := fmt.Fprintf(h.in, "SEND %s\n", payload); err != nil {
+		return "", err
+	}
+	line, ok := waitChannel(h.events, "RESP "+payload, timeout)
+	if !ok {
+		return "", fmt.Errorf("no response for payload %q", payload)
+	}
+	if strings.Contains(line, " ERR ") {
+		return "", errors.New(line)
+	}
+	return line, nil
+}
+
+func (h *nsHoldProc) fire(payload string) error {
+	if h.in == nil {
+		return errors.New("hold helper stdin closed")
+	}
+	if _, err := fmt.Fprintf(h.in, "FIRE %s\n", payload); err != nil {
+		return err
+	}
+	line, ok := waitChannel(h.events, "SENT "+payload, time.Second)
+	if !ok {
+		return fmt.Errorf("no send confirmation for payload %q", payload)
+	}
+	if strings.Contains(line, " ERR ") {
+		return errors.New(line)
+	}
+	return nil
+}
+
+func (h *nsHoldProc) close() {
+	if h.in != nil {
+		_, _ = io.WriteString(h.in, "CLOSE\n")
+		_ = h.in.Close()
+		h.in = nil
+	}
+}
+
 type nsFixture struct {
 	t             *testing.T
 	exe           string
 	clientPID     int
+	client2PID    int
 	upstreamPID   int
 	helperProcs   []*exec.Cmd
+	holds         []*nsHoldProc
 	upstream      *nsHelperProc
 	checker       *fixtureListenerChecker
 	backend       *Backend
@@ -277,19 +450,27 @@ func (f *nsFixture) setup() error {
 	if err != nil {
 		return fmt.Errorf("start client namespace: %w", err)
 	}
+	client2PID, err := f.startSleepNamespace()
+	if err != nil {
+		return fmt.Errorf("start second client namespace: %w", err)
+	}
 	upstreamPID, err := f.startSleepNamespace()
 	if err != nil {
 		return fmt.Errorf("start upstream namespace: %w", err)
 	}
-	f.clientPID, f.upstreamPID = clientPID, upstreamPID
+	f.clientPID, f.client2PID, f.upstreamPID = clientPID, client2PID, upstreamPID
 
 	steps := [][]string{
 		{"ip", "link", "add", "veth-cli", "type", "veth", "peer", "name", "cli0"},
 		{"ip", "link", "set", "cli0", "netns", strconv.Itoa(clientPID)},
+		{"ip", "link", "add", "veth-cli2", "type", "veth", "peer", "name", "cli20"},
+		{"ip", "link", "set", "cli20", "netns", strconv.Itoa(client2PID)},
 		{"ip", "link", "add", "r-wan", "type", "veth", "peer", "name", "up0"},
 		{"ip", "link", "set", "up0", "netns", strconv.Itoa(upstreamPID)},
 		{"ip", "link", "add", "br-lan", "type", "bridge"},
 		{"ip", "link", "set", "veth-cli", "master", "br-lan"},
+		{"ip", "link", "set", "veth-cli2", "master", "br-lan"},
+		{"ip", "link", "set", "veth-cli2", "up"},
 		{"ip", "addr", "add", nsRouterLANIP + "/24", "dev", "br-lan"},
 		{"ip", "link", "set", "br-lan", "up"},
 		{"ip", "link", "set", "veth-cli", "up"},
@@ -311,6 +492,18 @@ func (f *nsFixture) setup() error {
 	for _, step := range clientSteps {
 		if out, err := f.runNS(clientPID, step...); err != nil {
 			return fmt.Errorf("client %s: %w: %s", strings.Join(step, " "), err, out)
+		}
+	}
+	client2Steps := [][]string{
+		{"ip", "link", "set", "lo", "up"},
+		{"ip", "link", "set", "cli20", "address", nsClient2MAC},
+		{"ip", "addr", "add", nsClient2IP + "/24", "dev", "cli20"},
+		{"ip", "link", "set", "cli20", "up"},
+		{"ip", "route", "add", "default", "via", nsRouterLANIP},
+	}
+	for _, step := range client2Steps {
+		if out, err := f.runNS(client2PID, step...); err != nil {
+			return fmt.Errorf("client2 %s: %w: %s", strings.Join(step, " "), err, out)
 		}
 	}
 	upstreamSteps := [][]string{
@@ -394,12 +587,34 @@ func (f *nsFixture) setup() error {
 	if _, ok := waitChannel(events, "tcp 8080", 2*time.Second); !ok {
 		return fmt.Errorf("baseline upstream TCP event missing")
 	}
+	// Warm client2 ARP/bridge/upstream forwarding as well.
+	out = f.clientUDPNS(client2PID, nsUpstreamIP, 9999, 2000, "warmup2")
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "upstream:9999") {
+		return fmt.Errorf("baseline client2 UDP direct warmup failed: %s", out)
+	}
+	if _, ok := waitChannel(events, "udp 9999", 2*time.Second); !ok {
+		return fmt.Errorf("baseline upstream UDP event for client2 missing")
+	}
+	out = f.clientTCPNS(client2PID, nsUpstreamIP, 8080, 2000)
+	if !strings.HasPrefix(out, "OK ") || !strings.Contains(out, "upstream:8080") {
+		return fmt.Errorf("baseline client2 TCP direct warmup failed: %s", out)
+	}
+	if _, ok := waitChannel(events, "tcp 8080", 2*time.Second); !ok {
+		return fmt.Errorf("baseline upstream TCP event for client2 missing")
+	}
 	drainChannel(events)
 	return nil
 }
 
 func (f *nsFixture) cleanup() string {
 	var out []string
+	for _, h := range f.holds {
+		h.close()
+		if h.cmd != nil && h.cmd.Process != nil {
+			_ = h.cmd.Process.Kill()
+			_, _ = h.cmd.Process.Wait()
+		}
+	}
 	f.closeListeners()
 	if f.upstream != nil && f.upstream.cmd != nil && f.upstream.cmd.Process != nil {
 		_ = f.upstream.cmd.Process.Kill()
@@ -416,6 +631,7 @@ func (f *nsFixture) cleanup() string {
 			out = append(out, fmt.Sprintf("nft delete %s: %v %s", table, err, o))
 		}
 	}
+	_, _ = f.run("nft", "delete", "table", "ip", "ns_nat")
 	for _, table := range f.foreignTables {
 		if o, err := f.run("nft", "delete", "table", "inet", table); err != nil {
 			out = append(out, fmt.Sprintf("nft delete %s: %v %s", table, err, o))
@@ -428,6 +644,7 @@ func (f *nsFixture) cleanup() string {
 		{"ip", "-4", "route", "del", "blackhole", "192.0.2.0/24", "table", "200"},
 		{"ip", "link", "del", "br-lan"},
 		{"ip", "link", "del", "r-wan"},
+		{"ip", "link", "del", "veth-cli2"},
 		{"ip", "link", "del", "veth-cli"},
 	} {
 		_, _ = f.run(args...)
@@ -436,9 +653,13 @@ func (f *nsFixture) cleanup() string {
 }
 
 func (f *nsFixture) runClientHelper(mode string, env ...string) string {
+	return f.runClientHelperNS(f.clientPID, mode, env...)
+}
+
+func (f *nsFixture) runClientHelperNS(pid int, mode string, env ...string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "nsenter", "-t", strconv.Itoa(f.clientPID), "-n", "--", f.exe, "-test.run=^TestNamespaceHelper$")
+	cmd := exec.CommandContext(ctx, "nsenter", "-t", strconv.Itoa(pid), "-n", "--", f.exe, "-test.run=^TestNamespaceHelper$")
 	cmd.Env = append(os.Environ(), "POLICY_NS_HELPER=1", "POLICY_HELPER_MODE="+mode)
 	cmd.Env = append(cmd.Env, env...)
 	out, _ := cmd.CombinedOutput()
@@ -460,6 +681,61 @@ func (f *nsFixture) clientUDP(dst string, port int, timeoutMs int, payload strin
 		"POLICY_HELPER_TIMEOUT_MS="+strconv.Itoa(timeoutMs),
 		"POLICY_HELPER_PAYLOAD="+payload,
 	)
+}
+
+func (f *nsFixture) clientTCPNS(pid int, dst string, port int, timeoutMs int) string {
+	return f.runClientHelperNS(pid, "client-tcp",
+		"POLICY_HELPER_DST_IP="+dst,
+		"POLICY_HELPER_DST_PORT="+strconv.Itoa(port),
+		"POLICY_HELPER_TIMEOUT_MS="+strconv.Itoa(timeoutMs),
+	)
+}
+
+func (f *nsFixture) clientUDPNS(pid int, dst string, port int, timeoutMs int, payload string) string {
+	return f.runClientHelperNS(pid, "client-udp",
+		"POLICY_HELPER_DST_IP="+dst,
+		"POLICY_HELPER_DST_PORT="+strconv.Itoa(port),
+		"POLICY_HELPER_TIMEOUT_MS="+strconv.Itoa(timeoutMs),
+		"POLICY_HELPER_PAYLOAD="+payload,
+	)
+}
+
+func (f *nsFixture) startHold(pid int, proto, dst string, port int) (*nsHoldProc, error) {
+	mode := "hold-" + proto
+	cmd := exec.Command("nsenter", "-t", strconv.Itoa(pid), "-n", "--", f.exe, "-test.run=^TestNamespaceHelper$")
+	cmd.Env = append(os.Environ(), "POLICY_NS_HELPER=1", "POLICY_HELPER_MODE="+mode,
+		"POLICY_HELPER_DST_IP="+dst, "POLICY_HELPER_DST_PORT="+strconv.Itoa(port), "POLICY_HELPER_TIMEOUT_MS=3000")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	events := make(chan string, 64)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line != "" {
+				events <- line
+			}
+		}
+	}()
+	h := &nsHoldProc{cmd: cmd, in: stdin, events: events}
+	line, ok := waitChannel(events, "READY", 3*time.Second)
+	if !ok || strings.Contains(line, "READY ERR") {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		return nil, fmt.Errorf("hold helper %s not ready: %q", proto, line)
+	}
+	f.holds = append(f.holds, h)
+	return h, nil
 }
 
 func (f *nsFixture) startListeners(port int) {
@@ -514,9 +790,23 @@ func (f *nsFixture) startListeners(port int) {
 				return
 			}
 			events <- fmt.Sprintf("tcp %s %s", conn.RemoteAddr().String(), conn.LocalAddr().String())
-			_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
-			_, _ = conn.Write([]byte("proxy-tcp\n"))
-			_ = conn.Close()
+			go func(c net.Conn) {
+				defer c.Close()
+				r := bufio.NewReader(c)
+				for {
+					line, err := r.ReadString('\n')
+					if err != nil {
+						return
+					}
+					payload := strings.TrimSpace(line)
+					if payload == "" {
+						continue
+					}
+					events <- "PROXYDATA " + payload
+					_ = c.SetWriteDeadline(time.Now().Add(time.Second))
+					_, _ = io.WriteString(c, "proxy-tcp:"+payload+"\n")
+				}
+			}(conn)
 		}
 	}(ln, f.tcpEvents)
 	go func(conn *net.UDPConn, events chan string) {
@@ -1308,8 +1598,8 @@ func TestNamespaceTask202DirectFallbackAndRecovery(t *testing.T) {
 	if err != nil || st.Mismatch || !st.Owned || st.Generation != 2 || st.Mode != ModeDirect || st.ListenerReady {
 		t.Fatalf("DIRECT generation status = %+v err=%v", st, err)
 	}
-	if got := f.mustRun("nft", "list", "table", "inet", "vpnmanager"); !strings.Contains(got, "accept") || strings.Contains(got, "tproxy") {
-		t.Fatalf("DIRECT generation kernel table is not explicit direct classification:\n%s", got)
+	if got := f.mustRun("nft", "list", "table", "inet", "vpnmanager"); !strings.Contains(got, ownerComment(2)) || !strings.Contains(got, "ct mark set ct mark & 0xcfffffff | 0x10000000") || !strings.Contains(got, "ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp") {
+		t.Fatalf("DIRECT generation kernel table lacks D-56 direct marks or saved PROXY dispatch:\n%s", got)
 	}
 
 	drainChannel(f.upstream.events)

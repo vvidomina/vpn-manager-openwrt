@@ -457,7 +457,12 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	svc.SetFlowOffload(policyBackend)
 	svc.SetPolicy(policyCoord)
 	if deviceMgr != nil {
-		svc.SetDevices(deviceMgr)
+		svc.SetDevices(&policyDeviceFeatures{
+			DeviceFeatures: deviceMgr,
+			resolver:       deviceMgr,
+			setter:         deviceMgr,
+			coord:          policyCoord,
+		})
 	}
 	if profileMgr != nil {
 		svc.SetProfiles(api.NewProfileFeatures(profileMgr))

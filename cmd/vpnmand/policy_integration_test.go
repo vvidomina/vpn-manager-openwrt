@@ -8,6 +8,7 @@ import (
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/devices"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
@@ -44,12 +45,25 @@ func (f *fakeEngineRuntime) Disable(_ context.Context) error {
 
 type fakePolicyLifecycle struct {
 	applyErr     error
+	reapplyErr   error
 	removeErr    error
 	disableErr   error
 	applyCalls   int
+	reapplyCalls int
 	removeCalls  int
 	disableCalls int
 	order        *[]string
+}
+
+func (f *fakePolicyLifecycle) Reapply(context.Context) (policy.Applied, error) {
+	f.reapplyCalls++
+	if f.order != nil {
+		*f.order = append(*f.order, "policy.reapply")
+	}
+	if f.reapplyErr != nil {
+		return policy.Applied{}, f.reapplyErr
+	}
+	return policy.Applied{Generation: 2}, nil
 }
 
 func (f *fakePolicyLifecycle) Apply(context.Context) (policy.Applied, error) {
@@ -159,6 +173,129 @@ func TestPolicyRuntimeExposesConfigAPI(t *testing.T) {
 		"expected_revision": 7,
 	}); err != nil {
 		t.Fatalf("config.set through policyRuntime: %v", err)
+	}
+}
+
+type fakeDeviceResolver struct {
+	mode devices.Mode
+	err  error
+}
+
+func (f *fakeDeviceResolver) Resolve(context.Context) ([]devices.Assignment, error) {
+	if f.err != nil {
+		return nil, f.err
+	}
+	return []devices.Assignment{{MAC: "aa:bb:cc:dd:ee:ff", Mode: f.mode}}, nil
+}
+
+type fakeDeviceFeatures struct {
+	mode     devices.Mode
+	setCalls []string
+	setErr   error
+}
+
+func (f *fakeDeviceFeatures) List(context.Context) (devices.ListResult, error) {
+	return devices.ListResult{}, nil
+}
+
+func (f *fakeDeviceFeatures) Rename(context.Context, string, string, devices.Meta) (devices.Item, error) {
+	return devices.Item{}, nil
+}
+
+func (f *fakeDeviceFeatures) Delete(context.Context, string, devices.Meta) error { return nil }
+
+func (f *fakeDeviceFeatures) SetMode(_ context.Context, mac, mode string, _ devices.Meta) (devices.Item, error) {
+	f.setCalls = append(f.setCalls, mode)
+	if f.setErr != nil {
+		return devices.Item{}, f.setErr
+	}
+	f.mode = devices.Mode(mode)
+	return devices.Item{MAC: mac, Mode: devices.Mode(mode)}, nil
+}
+
+func TestPolicyDeviceFeaturesReappliesAndRollsBackOnFailure(t *testing.T) {
+	ctx := context.Background()
+	feat := &fakeDeviceFeatures{mode: devices.ModeFollow}
+	resolver := &fakeDeviceResolver{mode: devices.ModeFollow}
+	coord := &fakePolicyLifecycle{}
+	p := &policyDeviceFeatures{DeviceFeatures: feat, resolver: resolver, setter: feat, coord: coord}
+	item, err := p.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{})
+	if err != nil || item.Mode != devices.ModeAlwaysDirect {
+		t.Fatalf("SetMode = %+v err=%v", item, err)
+	}
+	if coord.reapplyCalls != 1 {
+		t.Fatalf("reapply calls = %d, want 1", coord.reapplyCalls)
+	}
+	// Idempotent mode change skips policy reconciliation.
+	resolver.mode = devices.ModeAlwaysDirect
+	prevCalls := coord.reapplyCalls
+	if _, err := p.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{}); err != nil {
+		t.Fatalf("idempotent SetMode: %v", err)
+	}
+	if coord.reapplyCalls != prevCalls {
+		t.Fatal("idempotent SetMode triggered policy reconciliation")
+	}
+
+	// Reconciliation failure restores the previous device mode and returns policy error.
+	feat2 := &fakeDeviceFeatures{mode: devices.ModeFollow}
+	resolver2 := &fakeDeviceResolver{mode: devices.ModeFollow}
+	reapplyErr := errors.New("policy reconcile failed")
+	coord2 := &fakePolicyLifecycle{reapplyErr: reapplyErr}
+	p2 := &policyDeviceFeatures{DeviceFeatures: feat2, resolver: resolver2, setter: feat2, coord: coord2}
+	if _, err := p2.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{}); !errors.Is(err, reapplyErr) {
+		t.Fatalf("SetMode policy error = %v, want %v", err, reapplyErr)
+	}
+	if len(feat2.setCalls) != 2 || feat2.setCalls[0] != string(devices.ModeAlwaysDirect) || feat2.setCalls[1] != string(devices.ModeFollow) {
+		t.Fatalf("mode rollback calls = %v, want new mode then previous mode", feat2.setCalls)
+	}
+	if feat2.mode != devices.ModeFollow {
+		t.Fatalf("mode after rollback = %q, want follow", feat2.mode)
+	}
+	if coord2.reapplyCalls != 1 {
+		t.Fatalf("failed reapply calls = %d, want 1", coord2.reapplyCalls)
+	}
+}
+
+func TestPolicyRuntimeSaveConfigReappliesUDPAllowlistAndRollsBack(t *testing.T) {
+	ctx := context.Background()
+	view := engine.ConfigView{Revision: 5, Settings: config.Default(), ConfigState: "Saved"}
+	eng := &fakeConfigEngineRuntime{view: view}
+	coord := &fakePolicyLifecycle{}
+	r := &policyRuntime{Runtime: eng, coord: coord}
+	cfg := view.Settings
+	cfg.UDP.Allowlist = []config.PortRange{{From: 443, To: 443}}
+	if _, err := r.SaveConfig(ctx, cfg, 5); err != nil {
+		t.Fatalf("SaveConfig UDP change: %v", err)
+	}
+	if coord.reapplyCalls != 1 {
+		t.Fatalf("reapply calls = %d, want 1", coord.reapplyCalls)
+	}
+
+	// Unchanged UDP allowlist does not reapply.
+	prev := coord.reapplyCalls
+	if _, err := r.SaveConfig(ctx, eng.view.Settings, eng.view.Revision); err != nil {
+		t.Fatalf("SaveConfig unchanged UDP: %v", err)
+	}
+	if coord.reapplyCalls != prev {
+		t.Fatal("unchanged UDP allowlist triggered reapply")
+	}
+
+	// Failed reapply restores previous settings/revision and returns policy error.
+	view2 := engine.ConfigView{Revision: 7, Settings: config.Default(), ConfigState: "Saved"}
+	eng2 := &fakeConfigEngineRuntime{view: view2}
+	reapplyErr := errors.New("udp reapply failed")
+	coord2 := &fakePolicyLifecycle{reapplyErr: reapplyErr}
+	r2 := &policyRuntime{Runtime: eng2, coord: coord2}
+	cfg2 := view2.Settings
+	cfg2.UDP.Allowlist = []config.PortRange{{From: 6000, To: 6000}}
+	if _, err := r2.SaveConfig(ctx, cfg2, 7); !errors.Is(err, reapplyErr) {
+		t.Fatalf("SaveConfig policy error = %v, want %v", err, reapplyErr)
+	}
+	if eng2.view.Revision != 9 {
+		t.Fatalf("revision after rollback = %d, want 9 (rollback save after saved revision 8)", eng2.view.Revision)
+	}
+	if len(eng2.view.Settings.UDP.Allowlist) != 0 {
+		t.Fatalf("UDP allowlist not restored after failed reapply: %+v", eng2.view.Settings.UDP.Allowlist)
 	}
 }
 

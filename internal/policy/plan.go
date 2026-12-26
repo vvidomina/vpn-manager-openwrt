@@ -249,188 +249,12 @@ func planIDFor(d Desired) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func renderScript(d Desired) (script string, rulesByChain map[string]int, ruleExprs map[string][]string) {
-	var b strings.Builder
-	gen := d.Generation
-	rulesByChain = make(map[string]int)
-	rule := func(chain, text string) {
-		b.WriteString("\t\t")
-		b.WriteString(text)
-		b.WriteByte('\n')
-		rulesByChain[chain]++
-	}
-
-	fmt.Fprintf(&b, "table %s %s {\n", TableFamily, TableName)
-	fmt.Fprintf(&b, "\tcomment %q\n", ownerComment(gen))
-	writeSet := func(name, typ string, elements string, comment string) {
-		fmt.Fprintf(&b, "\tset %s {\n", name)
-		fmt.Fprintf(&b, "\t\ttype %s\n", typ)
-		b.WriteString("\t\tflags interval\n")
-		fmt.Fprintf(&b, "\t\tcomment %q\n", comment)
-		if elements != "" {
-			fmt.Fprintf(&b, "\t\telements = { %s }\n", elements)
-		}
-		b.WriteString("\t}\n")
-	}
-	writeSet(setAlwaysDirect, "ether_addr", strings.Join(d.AlwaysDirect, ", "), setComment(setAlwaysDirect, gen))
-	writeSet(setProxyClients, "ether_addr", strings.Join(d.ProxyMACs, ", "), setComment(setProxyClients, gen))
-	writeSet(setUDPAllow, "inet_service", formatPortRanges(d.UDPPorts), setComment(setUDPAllow, gen))
-
-	if d.Mode == ModeDirect {
-		fmt.Fprintf(&b, "\tchain %s {\n", chainPreRouting)
-		fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
-		fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainPreRouting, gen))
-		directRules := make([]string, 0, 10)
-		add := func(text, expr string) {
-			rule(chainPreRouting, text)
-			directRules = append(directRules, expr)
-		}
-		add("meta nfproto != ipv4 return",
-			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
-		add(fmt.Sprintf("iifname != %q return", d.Ingress),
-			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
-		// Traffic addressed to a local router address must never enter the
-		// client interception path. fib daddr type local matches every local
-		// IPv4 destination; forwarded client traffic is untouched.
-		add("fib daddr type local return",
-			`[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
-		add("ether saddr @always_direct return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
-		add("udp dport 53 return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":53}},{"return":null}]`)
-		add("tcp dport 53 return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":53}},{"return":null}]`)
-		if len(d.ProxyMACs) > 0 {
-			add("ether saddr != @proxy_clients return",
-				`[{"match":{"op":"!=","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@proxy_clients"}},{"return":null}]`)
-		}
-		add("udp dport @udp_allow accept",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":"@udp_allow"}},{"accept":null}]`)
-		add("meta l4proto udp accept",
-			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"accept":null}]`)
-		add("meta l4proto tcp accept",
-			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"accept":null}]`)
-		add("accept", `[{"accept":null}]`)
-		b.WriteString("\t}\n")
-		b.WriteString("}\n")
-		ruleExprs = map[string][]string{chainPreRouting: directRules}
-		return b.String(), rulesByChain, ruleExprs
-	}
-
-	fmt.Fprintf(&b, "\tchain %s {\n", chainPreRouting)
-	fmt.Fprintf(&b, "\t\ttype filter hook prerouting priority %d; policy accept;\n", HookPriority)
-	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainPreRouting, gen))
-
-	if d.Mode == ModeBlock {
-		blockRules := make([]string, 0, 12)
-		addBlock := func(text, expr string) {
-			rule(chainPreRouting, text)
-			blockRules = append(blockRules, expr)
-		}
-		addBlock("meta nfproto != ipv4 return",
-			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
-		addBlock(fmt.Sprintf("iifname != %q return", d.Ingress),
-			`[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
-		addBlock("fib daddr type local return",
-			`[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
-		addBlock("ether saddr @always_direct return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
-		addBlock("udp dport 53 return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":53}},{"return":null}]`)
-		addBlock("tcp dport 53 return",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":53}},{"return":null}]`)
-		if len(d.ProxyMACs) > 0 {
-			addBlock("ether saddr != @proxy_clients return",
-				`[{"match":{"op":"!=","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@proxy_clients"}},{"return":null}]`)
-		}
-		addBlock("udp dport @udp_allow drop",
-			`[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":"@udp_allow"}},{"drop":null}]`)
-		addBlock("meta l4proto udp return",
-			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"return":null}]`)
-		addBlock("meta l4proto tcp drop",
-			`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"drop":null}]`)
-		addBlock("return", `[{"return":null}]`)
-		b.WriteString("\t}\n")
-		b.WriteString("}\n")
-		ruleExprs = map[string][]string{chainPreRouting: blockRules}
-		return b.String(), rulesByChain, ruleExprs
-	}
-
-	preRules := make([]string, 0, 10)
-	rule(chainPreRouting, "meta nfproto != ipv4 return")
-	preRules = append(preRules, `[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`)
-
-	rule(chainPreRouting, fmt.Sprintf("iifname != %q return", d.Ingress))
-	preRules = append(preRules, `[{"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"`+d.Ingress+`"}},{"return":null}]`)
-
-	// Router-local management traffic (SSH, LuCI and every other local
-	// destination) is excluded before any set lookup or TPROXY rule. The
-	// fib expression uses the kernel local route; it does not excuse
-	// forwarded client traffic to other addresses.
-	rule(chainPreRouting, "fib daddr type local return")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"fib":{"result":"type","flags":["daddr"]}},"right":"local"}},{"return":null}]`)
-
-	rule(chainPreRouting, "ether saddr @always_direct return")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@always_direct"}},{"return":null}]`)
-
-	// DNS is excluded completely from this slice (TCP and UDP port 53).
-	rule(chainPreRouting, "udp dport 53 return")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":53}},{"return":null}]`)
-	rule(chainPreRouting, "tcp dport 53 return")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":53}},{"return":null}]`)
-
-	if len(d.ProxyMACs) > 0 {
-		rule(chainPreRouting, "ether saddr != @proxy_clients return")
-		preRules = append(preRules, `[{"match":{"op":"!=","left":{"payload":{"protocol":"ether","field":"saddr"}},"right":"@proxy_clients"}},{"return":null}]`)
-	}
-
-	rule(chainPreRouting, "udp dport @udp_allow goto tproxy_udp")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"payload":{"protocol":"udp","field":"dport"}},"right":"@udp_allow"}},{"goto":{"target":"tproxy_udp"}}]`)
-	rule(chainPreRouting, "meta l4proto udp return")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"return":null}]`)
-	rule(chainPreRouting, "meta l4proto tcp goto tproxy_tcp")
-	preRules = append(preRules, `[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"goto":{"target":"tproxy_tcp"}}]`)
-	rule(chainPreRouting, "return")
-	preRules = append(preRules, `[{"return":null}]`)
-	b.WriteString("\t}\n")
-
-	fmt.Fprintf(&b, "\tchain %s {\n", chainTProxyTCP)
-	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainTProxyTCP, gen))
-	rule(chainTProxyTCP, "meta nfproto != ipv4 return")
-	rule(chainTProxyTCP, fmt.Sprintf("meta l4proto tcp tproxy ip to %s:%d meta mark set 0x%x accept", TProxyLocalAddr, d.TProxyPort, FwMark))
-	rule(chainTProxyTCP, "drop")
-	b.WriteString("\t}\n")
-
-	fmt.Fprintf(&b, "\tchain %s {\n", chainTProxyUDP)
-	fmt.Fprintf(&b, "\t\tcomment %q\n", chainComment(chainTProxyUDP, gen))
-	rule(chainTProxyUDP, "meta nfproto != ipv4 return")
-	rule(chainTProxyUDP, fmt.Sprintf("meta l4proto udp tproxy ip to %s:%d meta mark set 0x%x accept", TProxyLocalAddr, d.TProxyPort, FwMark))
-	rule(chainTProxyUDP, "drop")
-	b.WriteString("\t}\n")
-	b.WriteString("}\n")
-
-	ruleExprs = map[string][]string{
-		chainPreRouting: preRules,
-		chainTProxyTCP: {
-			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`,
-			fmt.Sprintf(`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"tcp"}},{"tproxy":{"family":"ip","addr":"%s","port":%d}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%d}},{"accept":null}]`, TProxyLocalAddr, d.TProxyPort, FwMark),
-			`[{"drop":null}]`,
-		},
-		chainTProxyUDP: {
-			`[{"match":{"op":"!=","left":{"meta":{"key":"nfproto"}},"right":"ipv4"}},{"return":null}]`,
-			fmt.Sprintf(`[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":"udp"}},{"tproxy":{"family":"ip","addr":"%s","port":%d}},{"mangle":{"key":{"meta":{"key":"mark"}},"value":%d}},{"accept":null}]`, TProxyLocalAddr, d.TProxyPort, FwMark),
-			`[{"drop":null}]`,
-		},
-	}
-	return b.String(), rulesByChain, ruleExprs
-}
-
 func buildExecutionPlan(d Desired) (*executionPlan, error) {
 	normalized, err := normalizeDesired(d)
 	if err != nil {
 		return nil, err
 	}
-	script, counts, exprs := renderScript(normalized)
+	script, counts, exprs := renderConnectionAffinityScript(normalized)
 	total := 0
 	for _, n := range counts {
 		total += n
@@ -814,7 +638,7 @@ func verifyOwnedTable(st *nftState, ep *executionPlan) error {
 
 	wantChains := []string{chainPreRouting, chainTProxyTCP, chainTProxyUDP}
 	if ep.desired.Mode == ModeDirect {
-		wantChains = []string{chainPreRouting}
+		_ = wantChains // D-56 keeps TPROXY chains in DIRECT mode for saved PROXY flows
 	}
 	chains := st.chainsIn(TableFamily, TableName)
 	if len(chains) != len(wantChains) {

@@ -93,8 +93,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	b, fake, _, _ := newTestBackend(t)
 	plan := stageTestPlan(t, b, fake, testDesired(1))
 
-	if plan.Rules != 17 {
-		t.Fatalf("rules with proxy scope = %d, want 17", plan.Rules)
+	if plan.Rules != 23 {
+		t.Fatalf("rules with proxy scope = %d, want 23", plan.Rules)
 	}
 	for _, c := range fake.recorded() {
 		joined := strings.Join(c.Args, " ")
@@ -113,15 +113,23 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	script := plan.exec.script
 	// Required precedence order in the prerouting chain.
 	order := []string{
+		`meta nfproto != ipv4 return`,
 		`iifname != "br-lan" return`,
 		`fib daddr type local return`,
-		`ether saddr @always_direct return`,
 		`udp dport 53 return`,
 		`tcp dport 53 return`,
-		`ether saddr != @proxy_clients return`,
-		`udp dport @udp_allow goto tproxy_udp`,
-		`meta l4proto udp return`,
-		`meta l4proto tcp goto tproxy_tcp`,
+		`ct mark & 0x30000000 == 0x10000000 return`,
+		`ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp`,
+		`ct mark & 0x30000000 == 0x20000000 meta l4proto udp goto tproxy_udp`,
+		`ct mark & 0x30000000 == 0x20000000 drop`,
+		`ct mark & 0x30000000 == 0x30000000 drop`,
+		`ct state established ct mark set ct mark & 0xcfffffff | 0x10000000 return`,
+		`ether saddr @always_direct ct mark set ct mark & 0xcfffffff | 0x10000000 return`,
+		`ether saddr != @proxy_clients ct mark set ct mark & 0xcfffffff | 0x10000000 return`,
+		`udp dport @udp_allow ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_udp`,
+		`meta l4proto udp ct mark set ct mark & 0xcfffffff | 0x10000000 return`,
+		`meta l4proto tcp ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_tcp`,
+		"\n\t\treturn\n",
 	}
 	pos := -1
 	for _, needle := range order {
@@ -156,8 +164,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	d := testDesired(1)
 	d.ProxyMACs = nil
 	p2 := stageTestPlan(t, b2, fake2, d)
-	if p2.Rules != 16 {
-		t.Fatalf("rules without proxy scope = %d, want 16", p2.Rules)
+	if p2.Rules != 22 {
+		t.Fatalf("rules without proxy scope = %d, want 22", p2.Rules)
 	}
 	if strings.Contains(p2.exec.script, "proxy_clients return") {
 		t.Fatal("unscoped plan must not contain proxy_clients guard")
@@ -188,6 +196,8 @@ func TestStagePreflightCapabilityRefusals(t *testing.T) {
 		{"flow offload probe permission denied", func(_ *fakeRunner, h *fakeHostProbe) { h.flowErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 		{"flow offload malformed UCI", func(_ *fakeRunner, h *fakeHostProbe) { h.flowErr = errors.New("malformed UCI boolean value") }, vmerrors.CodeCapability},
 		{"tproxy module probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.tproxyErr = errors.New("permission denied") }, vmerrors.CodeCapability},
+		{"conntrack mark unavailable", func(_ *fakeRunner, h *fakeHostProbe) { h.conntrackMark = false }, vmerrors.CodeCapability},
+		{"conntrack mark probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.conntrackMarkErr = errors.New("malformed conntrack sysctl") }, vmerrors.CodeCapability},
 		{"interface probe error", func(_ *fakeRunner, h *fakeHostProbe) { h.ifaceErr = errors.New("permission denied") }, vmerrors.CodeCapability},
 	}
 	for _, tc := range cases {
@@ -212,6 +222,7 @@ func TestStageResourceConflicts(t *testing.T) {
 		{"foreign inet vpnmanager table", func(f *fakeRunner) { f.setOwnTableForeign() }, vmerrors.CodeTableBusy},
 		{"foreign hook priority -145", func(f *fakeRunner) { f.foreignHook = true }, vmerrors.CodeTableBusy},
 		{"foreign nft mark", func(f *fakeRunner) { f.foreignMark = true }, vmerrors.CodeMarkBusy},
+		{"foreign nft conntrack mark", func(f *fakeRunner) { f.foreignCtMark = true }, vmerrors.CodeMarkBusy},
 		{"foreign ip rule mark", func(f *fakeRunner) { f.setRuleLines("100:\tfrom all fwmark 0x1000 lookup 200") }, vmerrors.CodeMarkBusy},
 		{"foreign ip rule table", func(f *fakeRunner) { f.setRuleLines("100:\tfrom all lookup 1000") }, vmerrors.CodeTableBusy},
 		{"foreign route in table 1000", func(f *fakeRunner) { f.setRouteLines("10.0.0.0/24 via 192.0.2.1 dev eth0") }, vmerrors.CodeTableBusy},
@@ -295,7 +306,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied.Generation != 1 || applied.Rules != 17 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
+	if applied.Generation != 1 || applied.Rules != 23 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
 		t.Fatalf("unexpected Applied: %+v", applied)
 	}
 	// Install order: route add, rule add, then atomic nft batch.
@@ -321,7 +332,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 17 {
+	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 23 {
 		t.Fatalf("unexpected Status after Apply: %+v", st)
 	}
 	if l.callCount() < 2 {
@@ -893,21 +904,26 @@ func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
 	}
 	p := stageTestPlan(t, b, f, d)
 	script := p.exec.script
-	// Always DIRECT returns before every interception path, including UDP allowlist.
-	always := strings.Index(script, "ether saddr @always_direct return")
-	udpAllow := strings.Index(script, "udp dport @udp_allow goto tproxy_udp")
-	tcp := strings.Index(script, "meta l4proto tcp goto tproxy_tcp")
+	// D-56 order: exclusions, saved connection class, legacy DIRECT, then
+	// current classification (Always DIRECT before every interception path).
+	savedDirect := strings.Index(script, "ct mark & 0x30000000 == 0x10000000 return")
+	savedTCP := strings.Index(script, "ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp")
+	savedUDP := strings.Index(script, "ct mark & 0x30000000 == 0x20000000 meta l4proto udp goto tproxy_udp")
+	savedProxyDrop := strings.Index(script, "ct mark & 0x30000000 == 0x20000000 drop")
+	savedBlock := strings.Index(script, "ct mark & 0x30000000 == 0x30000000 drop")
+	legacy := strings.Index(script, "ct state established ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+	always := strings.Index(script, "ether saddr @always_direct ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+	scope := strings.Index(script, "ether saddr != @proxy_clients ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+	udpAllow := strings.Index(script, "udp dport @udp_allow ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_udp")
+	tcp := strings.Index(script, "meta l4proto tcp ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_tcp")
 	dnsUDP := strings.Index(script, "udp dport 53 return")
 	dnsTCP := strings.Index(script, "tcp dport 53 return")
-	udpDefault := strings.Index(script, "meta l4proto udp return")
-	if !(always >= 0 && always < dnsUDP && always < dnsTCP && always < udpAllow && always < udpDefault && always < tcp) {
-		t.Fatalf("Always DIRECT precedence not encoded:\n%s", script)
+	udpDefault := strings.Index(script, "meta l4proto udp ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+	if !(dnsUDP >= 0 && dnsTCP > dnsUDP && savedDirect > dnsTCP && savedTCP > savedDirect && savedUDP > savedTCP && savedProxyDrop > savedUDP && savedBlock > savedProxyDrop && legacy > savedBlock) {
+		t.Fatalf("connection-affinity precedence not encoded:\n%s", script)
 	}
-	if !(dnsUDP < udpAllow && dnsTCP < tcp) {
-		t.Fatalf("DNS exclusion must precede interception:\n%s", script)
-	}
-	if !(udpAllow < udpDefault && udpDefault < tcp) {
-		t.Fatalf("UDP allowlist/default/TCP order not encoded:\n%s", script)
+	if !(always > legacy && always < scope && scope < udpAllow && udpAllow < udpDefault && udpDefault < tcp) {
+		t.Fatalf("Always DIRECT/UDP/TCP precedence not encoded:\n%s", script)
 	}
 	if !strings.Contains(script, "elements = { 443, 6000-6010 }") {
 		t.Fatalf("normalized UDP allowlist missing: %s", script)
@@ -916,8 +932,11 @@ func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
 		!strings.Contains(script, "meta l4proto udp tproxy ip to 127.0.0.1:19090 meta mark set 0x1000 accept") {
 		t.Fatalf("mark/port TPROXY statements missing:\n%s", script)
 	}
-	if strings.Count(script, "\tdrop\n") != 2 {
+	if strings.Count(script, "\t\tdrop\n") != 2 {
 		t.Fatalf("expected exactly two terminal drop rules, got script:\n%s", script)
+	}
+	if strings.Count(script, " drop\n") != 2 {
+		t.Fatalf("expected two saved-class drop statements, got script:\n%s", script)
 	}
 }
 

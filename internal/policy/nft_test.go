@@ -37,13 +37,19 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 		meta nfproto != ipv4 return
 		iifname != "br-lan" return
 		fib daddr type local return
-		ether saddr @always_direct return
 		udp dport 53 return
 		tcp dport 53 return
-		ether saddr != @proxy_clients return
-		udp dport @udp_allow goto tproxy_udp
-		meta l4proto udp return
-		meta l4proto tcp goto tproxy_tcp
+		ct mark & 0x30000000 == 0x10000000 return
+		ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp
+		ct mark & 0x30000000 == 0x20000000 meta l4proto udp goto tproxy_udp
+		ct mark & 0x30000000 == 0x20000000 drop
+		ct mark & 0x30000000 == 0x30000000 drop
+		ct state established ct mark set ct mark & 0xcfffffff | 0x10000000 return
+		ether saddr @always_direct ct mark set ct mark & 0xcfffffff | 0x10000000 return
+		ether saddr != @proxy_clients ct mark set ct mark & 0xcfffffff | 0x10000000 return
+		udp dport @udp_allow ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_udp
+		meta l4proto udp ct mark set ct mark & 0xcfffffff | 0x10000000 return
+		meta l4proto tcp ct mark set ct mark & 0xcfffffff | 0x20000000 goto tproxy_tcp
 		return
 	}
 	chain tproxy_tcp {
@@ -63,8 +69,8 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 	if plan.exec.script != want {
 		t.Fatalf("generated nft script differs:\n--- got ---\n%s\n--- want ---\n%s", plan.exec.script, want)
 	}
-	if plan.Rules != 17 {
-		t.Fatalf("rule count = %d, want 17", plan.Rules)
+	if plan.Rules != 23 {
+		t.Fatalf("rule count = %d, want 23", plan.Rules)
 	}
 }
 

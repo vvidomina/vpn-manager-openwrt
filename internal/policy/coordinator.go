@@ -33,6 +33,7 @@ type Coordinator struct {
 	generation       uint64
 	applied          bool
 	mode             Mode
+	reason           string
 	engineDownDone   bool
 	engineDownErr    error
 	failClosedActive bool
@@ -240,6 +241,7 @@ func (c *Coordinator) applyMode(ctx context.Context, mode Mode, reason string) e
 	}
 	c.applied = true
 	c.mode = mode
+	c.reason = reason
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = mode == ModeBlock
@@ -309,9 +311,80 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 	}
 	c.applied = true
 	c.mode = ModeCapture
+	c.reason = ""
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
+	return applied, nil
+}
+
+// Reapply synchronously refreshes the active policy generation with the
+// current device/rule desired state (D-56). Existing conntrack marks are not
+// modified; only new connections use the new generation. With no active
+// policy it is a no-op. On failure the backend keeps/restores the previous
+// generation and the error is returned; no Xray restart or conntrack deletion
+// is performed.
+func (c *Coordinator) Reapply(ctx context.Context) (Applied, error) {
+	if c.backend == nil {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "policy backend is not configured")
+	}
+	if c.port < 1 || c.port > 65535 {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "transparent listener port is not configured")
+	}
+	if c.alwaysDirect == nil {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "device state resolver is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.applied {
+		return Applied{}, nil
+	}
+	if c.mode == "" {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "active policy mode is unknown")
+	}
+	mode := c.mode
+	reason := c.reason
+	macs, err := c.alwaysDirect(ctx)
+	if err != nil {
+		return Applied{}, vmerrors.New(vmerrors.CodeCapability, "policy.reapply",
+			"device desired state is unavailable; policy update refused: "+err.Error())
+	}
+	var udp []PortRange
+	if c.udpAllowlist != nil {
+		udp, err = c.udpAllowlist(ctx)
+		if err != nil {
+			return Applied{}, vmerrors.New(vmerrors.CodeCapability, "policy.reapply",
+				"UDP allowlist is unavailable; policy update refused: "+err.Error())
+		}
+	}
+	if mode == ModeCapture {
+		if err := c.waitForReadiness(ctx); err != nil {
+			return Applied{}, err
+		}
+	}
+	next := c.generation + 1
+	if next == 0 {
+		next = 1
+	}
+	c.generation = next
+	desired := Desired{
+		Mode:         mode,
+		Generation:   next,
+		Reason:       reason,
+		AlwaysDirect: macs,
+		UDPPorts:     append([]PortRange(nil), udp...),
+		TProxyPort:   c.port,
+		Ingress:      DefaultIngress,
+	}
+	plan, err := c.backend.Stage(ctx, desired)
+	if err != nil {
+		return Applied{}, err
+	}
+	applied, err := c.backend.Apply(ctx, plan)
+	if err != nil {
+		return Applied{}, err
+	}
+	c.failClosedActive = mode == ModeBlock
 	return applied, nil
 }
 
@@ -335,6 +408,7 @@ func (c *Coordinator) Remove(ctx context.Context) error {
 	}
 	c.applied = false
 	c.mode = ""
+	c.reason = ""
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
@@ -411,6 +485,7 @@ func (c *Coordinator) recoverResidual(ctx context.Context) error {
 	}
 	c.applied = false
 	c.mode = ""
+	c.reason = ""
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
@@ -471,6 +546,7 @@ func (c *Coordinator) HandleUnexpectedExit(ctx context.Context, exitedPID int) (
 		if err != nil {
 			return EngineDownOutcome{}, err
 		}
+		c.reason = applied.Plan.Desired.Reason
 		return EngineDownOutcome{Mode: ModeDirect, Generation: applied.Generation, Reason: applied.Plan.Desired.Reason, Verified: true}, nil
 	}
 	if c.engineDownDone {
@@ -552,6 +628,7 @@ func (c *Coordinator) HandleUnexpectedExit(ctx context.Context, exitedPID int) (
 		return fail(err)
 	}
 	c.mode = ModeDirect
+	c.reason = applied.Plan.Desired.Reason
 	return EngineDownOutcome{
 		Mode:       ModeDirect,
 		Generation: applied.Generation,

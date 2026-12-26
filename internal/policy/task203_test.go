@@ -41,14 +41,22 @@ func TestTask203ManagementPlaneBypassInCaptureAndDirect(t *testing.T) {
 			}
 			ingress := strings.Index(script, `iifname != "br-lan" return`)
 			local := strings.Index(script, task203LocalBypass)
-			always := strings.Index(script, "ether saddr @always_direct return")
 			dnsUDP := strings.Index(script, "udp dport 53 return")
 			dnsTCP := strings.Index(script, "tcp dport 53 return")
-			if !(ingress >= 0 && ingress < local && local < always && local < dnsUDP && local < dnsTCP) {
+			savedDirect := strings.Index(script, "ct mark & 0x30000000 == 0x10000000 return")
+			if !(ingress >= 0 && ingress < local && local < dnsUDP && dnsUDP < dnsTCP && dnsTCP < savedDirect) {
 				t.Fatalf("local bypass precedence is wrong:\n%s", script)
 			}
-			if mode == ModeCapture && !(local < strings.Index(script, "goto tproxy_tcp") && local < strings.Index(script, "goto tproxy_udp")) {
-				t.Fatalf("local bypass must precede every TPROXY path:\n%s", script)
+			if mode == ModeCapture {
+				always := strings.Index(script, "ether saddr @always_direct ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+				if !(savedDirect < always && local < always && local < strings.Index(script, "goto tproxy_tcp") && local < strings.Index(script, "goto tproxy_udp")) {
+					t.Fatalf("local bypass must precede every TPROXY path and classification:\n%s", script)
+				}
+			} else {
+				directTCP := strings.Index(script, "meta l4proto tcp ct mark set ct mark & 0xcfffffff | 0x10000000 return")
+				if !(savedDirect < directTCP && local < directTCP) {
+					t.Fatalf("local bypass must precede DIRECT classification:\n%s", script)
+				}
 			}
 			applyTestPlan(t, b, f, p)
 			if st, err := b.Status(context.Background()); err != nil || st.Mismatch {
@@ -139,7 +147,7 @@ func TestTask203RepeatedGenerationsDoNotAccumulateBypassRules(t *testing.T) {
 			if strings.Count(ep.script, task203LocalBypass) != 1 {
 				t.Fatalf("gen %d %s contains %d bypass rules", gen, mode, strings.Count(ep.script, task203LocalBypass))
 			}
-			if ep.totalRules > 17 {
+			if ep.totalRules > 23 {
 				t.Fatalf("gen %d %s has %d rules, rules accumulated", gen, mode, ep.totalRules)
 			}
 		}

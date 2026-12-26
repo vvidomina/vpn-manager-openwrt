@@ -383,6 +383,9 @@ return view.extend({
 		}
 
 		function engineAction(action) {
+			// D-56: confirm after showing the connection-affinity warning.
+			if (!window.confirm(_('Изменения политики вступают в силу немедленно для новых соединений. Существующие соединения могут продолжать использовать предыдущую политику, пока они не завершатся или не истечёт срок их состояния соединения. При переключении с DIRECT на PROXY существующие соединения могут временно продолжать передавать трафик напрямую, без использования VPN.')))
+				return;
 			var call = action === 'enable' ? callEnable() : callDisable();
 			checked(call).then(function(res) {
 				if (!res || !res.op_id) {

@@ -34,6 +34,7 @@ type fakeRunner struct {
 	flowtable        bool
 	foreignHook      bool
 	foreignMark      bool
+	foreignCtMark    bool
 	failListRuleset  bool
 	failNftCheck     bool
 	failNftApply     bool
@@ -217,6 +218,16 @@ func (f *fakeRunner) rulesetJSON() []byte {
 			}}},
 		)
 	}
+	if f.foreignCtMark {
+		items = append(items,
+			map[string]any{"table": map[string]any{"family": "inet", "name": "foreign_ct", "handle": 22}},
+			map[string]any{"chain": map[string]any{"family": "inet", "table": "foreign_ct", "name": "pre", "type": "filter", "hook": "prerouting", "prio": -140, "policy": "accept", "handle": 22}},
+			map[string]any{"rule": map[string]any{"family": "inet", "table": "foreign_ct", "chain": "pre", "handle": 22, "expr": []any{
+				map[string]any{"match": map[string]any{"op": "==", "left": map[string]any{"ct": map[string]any{"key": "mark"}}, "right": float64(ctMarkDirect)}},
+				map[string]any{"return": nil},
+			}}},
+		)
+	}
 	b, _ := json.Marshal(map[string]any{"nftables": items})
 	return b
 }
@@ -322,14 +333,12 @@ func entriesForExecutionPlan(ep *executionPlan) []any {
 	items = append(items,
 		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainPreRouting, "handle": 1, "comment": chainComment(chainPreRouting, gen), "type": "filter", "hook": "prerouting", "prio": HookPriority, "policy": "accept"}},
 	)
-	chains := []string{chainPreRouting}
-	if ep.desired.Mode != ModeDirect {
-		items = append(items,
-			map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyTCP, "handle": 2, "comment": chainComment(chainTProxyTCP, gen)}},
-			map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyUDP, "handle": 3, "comment": chainComment(chainTProxyUDP, gen)}},
-		)
-		chains = append(chains, chainTProxyTCP, chainTProxyUDP)
-	}
+	// D-56 keeps both TPROXY chains in every mode for saved PROXY flows.
+	items = append(items,
+		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyTCP, "handle": 2, "comment": chainComment(chainTProxyTCP, gen)}},
+		map[string]any{"chain": map[string]any{"family": TableFamily, "table": TableName, "name": chainTProxyUDP, "handle": 3, "comment": chainComment(chainTProxyUDP, gen)}},
+	)
+	chains := []string{chainPreRouting, chainTProxyTCP, chainTProxyUDP}
 	handle := 10
 	for _, chain := range chains {
 		for _, lit := range ep.ruleExprs[chain] {
@@ -405,20 +414,22 @@ func (f *fakeRunner) countCalls(name string, argsContains ...string) int {
 }
 
 type fakeHostProbe struct {
-	brlanExists     bool
-	brlanBridge     bool
-	loExists        bool
-	tproxyLoaded    bool
-	tproxyAvailable bool
-	bridgePresent   bool
-	bridgeEnabled   bool
-	flowSW          bool
-	flowHW          bool
-	err             error
-	ifaceErr        error
-	tproxyErr       error
-	bridgeErr       error
-	flowErr         error
+	brlanExists      bool
+	brlanBridge      bool
+	loExists         bool
+	tproxyLoaded     bool
+	tproxyAvailable  bool
+	conntrackMark    bool
+	conntrackMarkErr error
+	bridgePresent    bool
+	bridgeEnabled    bool
+	flowSW           bool
+	flowHW           bool
+	err              error
+	ifaceErr         error
+	tproxyErr        error
+	bridgeErr        error
+	flowErr          error
 }
 
 func newFakeHostProbe() *fakeHostProbe {
@@ -428,6 +439,7 @@ func newFakeHostProbe() *fakeHostProbe {
 		loExists:        true,
 		tproxyLoaded:    false,
 		tproxyAvailable: true,
+		conntrackMark:   true,
 		bridgePresent:   true,
 		bridgeEnabled:   false,
 	}
@@ -458,6 +470,16 @@ func (h *fakeHostProbe) TProxyModule() (bool, bool, error) {
 		return false, false, h.tproxyErr
 	}
 	return h.tproxyLoaded, h.tproxyAvailable, nil
+}
+
+func (h *fakeHostProbe) ConntrackMark() (bool, error) {
+	if h.err != nil {
+		return false, h.err
+	}
+	if h.conntrackMarkErr != nil {
+		return false, h.conntrackMarkErr
+	}
+	return h.conntrackMark, nil
 }
 
 func (h *fakeHostProbe) BridgeNetfilter() (bool, bool, error) {

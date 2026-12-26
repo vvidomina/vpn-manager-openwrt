@@ -509,4 +509,6 @@ Device Manager reads and validates `devices.json` under its mutex for each opera
 
 **Removed fields (superseded):** `monitor`, `recovery`, `udp.mode`, `blocklist_set`, `temp_blocklist_off`, `server_health`, `last_working_server`, `identity_fields`, `credential_fingerprint`, `proxy_fallback`, DNS settings (`dns.*`), `logs.manual_clear_keep_lines`, `logs.rotate_size_mb`, `server_priority`.
 
+**Task M-05 connection class (D-56) — runtime-only:** no persistent schema field, file, migration, timeout or counter is added. The effective per-connection class (`DIRECT`/`PROXY`/`BLOCK`) is stored only in Linux conntrack mark bits `0x30000000` owned by the Policy Manager (`0x10000000`/`0x20000000`/`0x30000000`), with non-project bits preserved; packet fwmark `0x1000` remains a separate policy-routing mark. The class exists only for the lifetime of the kernel conntrack entry; no conntrack metadata is persisted or exposed through the settings/device models, and there is no conntrack monitoring data.
+
 **Checks during migration:** unknown fields of earlier versions are not carried over; a `manual_server_id` reference to a missing server is reset to `auto`; a `strategy` value outside the list is replaced with `random` and recorded in the audit.

@@ -108,16 +108,16 @@ func TestTask202UnexpectedExitDirectFallback(t *testing.T) {
 			script += r.(map[string]any)["chain"].(string) + " "
 		}
 	}
-	if !strings.Contains(script, chainPreRouting) || strings.Contains(script, chainTProxyTCP) || strings.Contains(script, chainTProxyUDP) {
-		t.Fatalf("DIRECT generation rules = %q, want explicit prerouting only", script)
+	if !strings.Contains(script, chainPreRouting) || !strings.Contains(script, chainTProxyTCP) || !strings.Contains(script, chainTProxyUDP) {
+		t.Fatalf("DIRECT generation rules = %q, want prerouting and both TPROXY chains for saved PROXY flows", script)
 	}
-	if plan := fx.backend.applied.plan; !strings.Contains(plan.script, "ether saddr @always_direct return") ||
-		!strings.Contains(plan.script, "udp dport 53 return") ||
+	if plan := fx.backend.applied.plan; !strings.Contains(plan.script, "udp dport 53 return") ||
 		!strings.Contains(plan.script, "tcp dport 53 return") ||
-		!strings.Contains(plan.script, "udp dport @udp_allow accept") ||
-		!strings.Contains(plan.script, "meta l4proto udp accept") ||
-		!strings.Contains(plan.script, "meta l4proto tcp accept") {
-		t.Fatalf("DIRECT script lacks explicit classification/precedence rules:\n%s", plan.script)
+		!strings.Contains(plan.script, "meta l4proto udp ct mark set ct mark & 0xcfffffff | 0x10000000 return") ||
+		!strings.Contains(plan.script, "meta l4proto tcp ct mark set ct mark & 0xcfffffff | 0x10000000 return") ||
+		!strings.Contains(plan.script, "ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp") ||
+		!strings.Contains(plan.script, "ct mark & 0x30000000 == 0x30000000 drop") {
+		t.Fatalf("DIRECT script lacks D-56 classification, saved-class or fail-closed rules:\n%s", plan.script)
 	}
 
 	// Duplicate callback verifies the same generation and does not mutate kernel.

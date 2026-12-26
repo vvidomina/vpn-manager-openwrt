@@ -6,6 +6,7 @@ import (
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/devices"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
@@ -65,6 +66,7 @@ func (l xrayTProxyListener) TProxyReadiness(ctx context.Context, port int) (poli
 // wrapper. The production implementation is *policy.Coordinator.
 type policyLifecycle interface {
 	Apply(context.Context) (policy.Applied, error)
+	Reapply(context.Context) (policy.Applied, error)
 	Disable(context.Context) error
 	Remove(context.Context) error
 }
@@ -207,5 +209,97 @@ func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expec
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
 			"engine is not available")
 	}
-	return cr.SaveConfig(ctx, cfg, expectedRevision)
+	prev, err := cr.GetConfig(ctx)
+	if err != nil {
+		return engine.ConfigView{}, err
+	}
+	saved, err := cr.SaveConfig(ctx, cfg, expectedRevision)
+	if err != nil {
+		return engine.ConfigView{}, err
+	}
+	if r.coord != nil && !sameUDPPorts(prev.Settings.UDP.Allowlist, cfg.UDP.Allowlist) {
+		if _, rerr := r.coord.Reapply(ctx); rerr != nil {
+			// Keep the previous saved document when the new UDP policy cannot
+			// be applied; the applied kernel policy is already restored by the
+			// Policy Manager backend.
+			if _, revertErr := cr.SaveConfig(ctx, prev.Settings, saved.Revision); revertErr != nil {
+				return engine.ConfigView{}, vmerrors.New(vmerrors.CodePolicyEmergency, "vpnmanager.config.set",
+					fmt.Sprintf("policy update failed (%v) and restoring previous settings failed: %v", rerr, revertErr))
+			}
+			return engine.ConfigView{}, rerr
+		}
+	}
+	return saved, nil
+}
+
+func sameUDPPorts(a, b []config.PortRange) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// policyDeviceFeatures wraps the Device Manager API surface so a changed
+// device mode reconciles an active policy synchronously (D-56). If policy
+// reconciliation fails, the previous device mode is restored and the policy
+// error is returned.
+type policyDeviceFeatures struct {
+	api.DeviceFeatures
+	resolver interface {
+		Resolve(context.Context) ([]devices.Assignment, error)
+	}
+	setter interface {
+		SetMode(context.Context, string, string, devices.Meta) (devices.Item, error)
+	}
+	coord policyReapplier
+}
+
+type policyReapplier interface {
+	Reapply(context.Context) (policy.Applied, error)
+}
+
+func (p *policyDeviceFeatures) SetMode(ctx context.Context, rawMAC, mode string, meta devices.Meta) (devices.Item, error) {
+	if p.DeviceFeatures == nil {
+		return devices.Item{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.devices.set_mode", "device storage is not available")
+	}
+	mac, err := devices.ValidateMAC("vpnmanager.devices.set_mode", rawMAC)
+	if err != nil {
+		return devices.Item{}, err
+	}
+	oldMode := ""
+	if p.resolver != nil {
+		assignments, rerr := p.resolver.Resolve(ctx)
+		if rerr != nil {
+			return devices.Item{}, vmerrors.Wrap(vmerrors.CodeCapability, "vpnmanager.devices.set_mode",
+				fmt.Errorf("device desired state unavailable; policy reconciliation refused: %w", rerr))
+		}
+		for _, a := range assignments {
+			if a.MAC == mac {
+				oldMode = string(a.Mode)
+				break
+			}
+		}
+	}
+	item, err := p.DeviceFeatures.SetMode(ctx, rawMAC, mode, meta)
+	if err != nil {
+		return item, err
+	}
+	if oldMode == "" || oldMode == string(item.Mode) || p.coord == nil {
+		return item, nil
+	}
+	if _, rerr := p.coord.Reapply(ctx); rerr != nil {
+		if p.setter != nil {
+			if _, revertErr := p.setter.SetMode(ctx, item.MAC, oldMode, meta); revertErr != nil {
+				return devices.Item{}, vmerrors.Wrap(vmerrors.CodeInternal, "vpnmanager.devices.set_mode",
+					fmt.Errorf("policy update failed (%v) and restoring previous device mode failed: %w", rerr, revertErr))
+			}
+		}
+		return devices.Item{}, rerr
+	}
+	return item, nil
 }
