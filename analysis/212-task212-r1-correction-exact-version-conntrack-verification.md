@@ -1,5 +1,7 @@
 # Task212-R1-Correction — Exact-Version Conntrack Delete Verification
 
+> **Correction notice (2026-12-26, Task212-R2-Correction).** The original research and historical baseline below are preserved unchanged. This report is superseded in part by `analysis/212-task212-r2-correction-d28-xray-tachyon-api.md`. Superseded conclusions/detail: (1) §7.5/§8.2 say the delete callback on `ENOENT` "still prints the entry"; exact conntrack-tools 1.4.8 `mnl_nfct_delete_cb` jumps to `done` before `buf` is formatted, so it prints an uninitialized buffer (undefined output), while still incrementing the printed counter. The ENOENT suppression, exit-status consequence and partial-delete limits remain source-confirmed and are refined in §4 of the correction report. (2) §3.6's `--id` note is clarified: `--id` only filters dumped entries in userspace; the delete request still carries no `CTA_ID`, so it does not protect against same-tuple replacement. (3) The conclusion that native tuple-only deletion is not identity-preserving stands and is not superseded.
+
 ## 1. Scope and repository state
 
 This report is the read-only research deliverable for Task212-R1-Correction. It verifies the exact conntrack delete path for D-28 / REQ-204. It does not implement, test on target hardware, or change repository state.
