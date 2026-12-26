@@ -435,8 +435,10 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	}
 	assertNoEvents(t, f.upstream.events, "np2")
 
-	// Untracked UDP (foreign raw notrack) has no saved state: each packet follows
-	// the current policy. In Capture it reaches TPROXY; in BLOCK it is dropped.
+	// Untracked UDP (foreign raw notrack) has no conntrack state in which a
+	// connection class can be stored. After universal exclusions it is dropped
+	// fail-closed in every policy mode, including Capture and BLOCK, instead of
+	// falling through to DIRECT when ct mark writes are a no-op.
 	f.addForeignNft(t, "ns_notrack", `table inet ns_notrack {
 	chain raw {
 		type filter hook prerouting priority -300; policy accept;
@@ -448,10 +450,11 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	f.assertHealthy(t, 4)
 	drainChannel(f.udpEvents)
 	drainChannel(f.upstream.events)
-	out := f.clientUDP(nsUpstreamIP, 7777, 400, "untracked-capture")
-	if ev, ok := waitChannel(f.udpEvents, "untracked-capture", 2*time.Second); !ok || !strings.Contains(ev, nsUpstreamIP+":7777") {
-		t.Fatalf("untracked UDP in capture was not classified per-packet to PROXY: %q ok=%v out=%s", ev, ok, out)
+	out := f.clientUDP(nsUpstreamIP, 7777, 500, "untracked-capture")
+	if strings.HasPrefix(out, "OK ") || strings.Contains(out, "upstream") {
+		t.Fatalf("untracked UDP in capture was not dropped fail-closed: %s", out)
 	}
+	assertNoEvents(t, f.udpEvents, "untracked-capture")
 	assertNoEvents(t, f.upstream.events, "untracked-capture")
 
 	f.applyPlan(t, desiredMode(ModeBlock, 5, nil, []string{nsClientMAC}, []PortRange{{From: 7777, To: 7777}}))
@@ -462,6 +465,7 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	if strings.Contains(out, "upstream") || strings.HasPrefix(out, "OK ") {
 		t.Fatalf("untracked UDP in BLOCK was not dropped: %s", out)
 	}
+	assertNoEvents(t, f.udpEvents, "untracked-block")
 	assertNoEvents(t, f.upstream.events, "untracked-block")
 	// A BLOCK policy with no implicit DIRECT also drops selected tracked TCP.
 	drainChannel(f.tcpEvents)

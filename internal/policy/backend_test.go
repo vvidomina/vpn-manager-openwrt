@@ -93,8 +93,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	b, fake, _, _ := newTestBackend(t)
 	plan := stageTestPlan(t, b, fake, testDesired(1))
 
-	if plan.Rules != 23 {
-		t.Fatalf("rules with proxy scope = %d, want 23", plan.Rules)
+	if plan.Rules != 25 {
+		t.Fatalf("rules with proxy scope = %d, want 25", plan.Rules)
 	}
 	for _, c := range fake.recorded() {
 		joined := strings.Join(c.Args, " ")
@@ -118,6 +118,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 		`fib daddr type local return`,
 		`udp dport 53 return`,
 		`tcp dport 53 return`,
+		`ct state invalid drop`,
+		`ct state untracked drop`,
 		`ct mark & 0x30000000 == 0x10000000 return`,
 		`ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp`,
 		`ct mark & 0x30000000 == 0x20000000 meta l4proto udp goto tproxy_udp`,
@@ -164,8 +166,8 @@ func TestStageSideEffectFreeAndSyntax(t *testing.T) {
 	d := testDesired(1)
 	d.ProxyMACs = nil
 	p2 := stageTestPlan(t, b2, fake2, d)
-	if p2.Rules != 22 {
-		t.Fatalf("rules without proxy scope = %d, want 22", p2.Rules)
+	if p2.Rules != 24 {
+		t.Fatalf("rules without proxy scope = %d, want 24", p2.Rules)
 	}
 	if strings.Contains(p2.exec.script, "proxy_clients return") {
 		t.Fatal("unscoped plan must not contain proxy_clients guard")
@@ -306,7 +308,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied.Generation != 1 || applied.Rules != 23 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
+	if applied.Generation != 1 || applied.Rules != 25 || applied.Table != TableRef || applied.AppliedAt.IsZero() {
 		t.Fatalf("unexpected Applied: %+v", applied)
 	}
 	// Install order: route add, rule add, then atomic nft batch.
@@ -332,7 +334,7 @@ func TestApplySuccessOrderReadbackAndIdempotency(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Status: %v", err)
 	}
-	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 23 {
+	if st.Mismatch || !st.Present || !st.Owned || st.Generation != 1 || st.ExpectedGeneration != 1 || !st.ListenerReady || st.Rules != 25 {
 		t.Fatalf("unexpected Status after Apply: %+v", st)
 	}
 	if l.callCount() < 2 {
@@ -919,7 +921,9 @@ func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
 	dnsUDP := strings.Index(script, "udp dport 53 return")
 	dnsTCP := strings.Index(script, "tcp dport 53 return")
 	udpDefault := strings.Index(script, "meta l4proto udp ct mark set ct mark & 0xcfffffff | 0x10000000 return")
-	if !(dnsUDP >= 0 && dnsTCP > dnsUDP && savedDirect > dnsTCP && savedTCP > savedDirect && savedUDP > savedTCP && savedProxyDrop > savedUDP && savedBlock > savedProxyDrop && legacy > savedBlock) {
+	invalidState := strings.Index(script, "ct state invalid drop")
+	untrackedState := strings.Index(script, "ct state untracked drop")
+	if !(dnsUDP >= 0 && dnsTCP > dnsUDP && invalidState > dnsTCP && untrackedState > invalidState && savedDirect > untrackedState && savedTCP > savedDirect && savedUDP > savedTCP && savedProxyDrop > savedUDP && savedBlock > savedProxyDrop && legacy > savedBlock) {
 		t.Fatalf("connection-affinity precedence not encoded:\n%s", script)
 	}
 	if !(always > legacy && always < scope && scope < udpAllow && udpAllow < udpDefault && udpDefault < tcp) {
@@ -935,8 +939,8 @@ func TestPlanPrecedenceAndDNSExclusion(t *testing.T) {
 	if strings.Count(script, "\t\tdrop\n") != 2 {
 		t.Fatalf("expected exactly two terminal drop rules, got script:\n%s", script)
 	}
-	if strings.Count(script, " drop\n") != 2 {
-		t.Fatalf("expected two saved-class drop statements, got script:\n%s", script)
+	if strings.Count(script, " drop\n") != 4 {
+		t.Fatalf("expected four named drop statements (invalid, untracked, 2 saved-class), got script:\n%s", script)
 	}
 }
 

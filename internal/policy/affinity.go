@@ -129,6 +129,14 @@ func renderConnectionAffinityScript(d Desired) (script string, rulesByChain map[
 	// DNS is outside Phase 6 policy.
 	add("udp dport 53 return", exprMatch("udp", "dport", "53"), exprReturn)
 	add("tcp dport 53 return", exprMatch("tcp", "dport", "53"), exprReturn)
+	// Invalid/untracked packets have no stable conntrack state in which a
+	// connection class can be stored. After universal exclusions they are
+	// dropped fail-closed instead of falling through to DIRECT or losing the
+	// verdict because a ct mark write is a no-op for them.
+	add("ct state invalid drop",
+		`{"match":{"op":"in","left":{"ct":{"key":"state"}},"right":"invalid"}}`, exprDrop)
+	add("ct state untracked drop",
+		`{"match":{"op":"in","left":{"ct":{"key":"state"}},"right":"untracked"}}`, exprDrop)
 
 	// Saved connection class (D-56): established flows keep their class.
 	add(fmt.Sprintf("ct mark & 0x%x == 0x%x return", ctMarkClassMask, ctMarkDirect),

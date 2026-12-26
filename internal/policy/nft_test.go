@@ -39,6 +39,8 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 		fib daddr type local return
 		udp dport 53 return
 		tcp dport 53 return
+		ct state invalid drop
+		ct state untracked drop
 		ct mark & 0x30000000 == 0x10000000 return
 		ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp
 		ct mark & 0x30000000 == 0x20000000 meta l4proto udp goto tproxy_udp
@@ -69,8 +71,8 @@ func TestNftScriptExactGeneratedSyntax(t *testing.T) {
 	if plan.exec.script != want {
 		t.Fatalf("generated nft script differs:\n--- got ---\n%s\n--- want ---\n%s", plan.exec.script, want)
 	}
-	if plan.Rules != 23 {
-		t.Fatalf("rule count = %d, want 23", plan.Rules)
+	if plan.Rules != 25 {
+		t.Fatalf("rule count = %d, want 25", plan.Rules)
 	}
 }
 
