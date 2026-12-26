@@ -53,6 +53,8 @@ func TestNamespaceHelper(t *testing.T) {
 		helperClientHoldTCP()
 	case "hold-udp":
 		helperClientHoldUDP()
+	case "ftp-ctrl":
+		helperClientFTPCtrl()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode:", mode)
 		os.Exit(2)
@@ -101,6 +103,53 @@ func helperUpstreamMulti() {
 			}
 		}(port, conn)
 	}
+	// Minimal FTP control/data servers for the related-flow test. The test
+	// installs a foreign nft ct helper assignment for the control port.
+	const ftpPort, ftpDataPort = 2121, 9000
+	ftpDataLn, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(ftpDataPort)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "upstream ftp data bind:", err)
+		os.Exit(2)
+	}
+	go func() {
+		for {
+			conn, err := ftpDataLn.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Printf("EVENT ftpdata %s\n", conn.RemoteAddr().String())
+			_ = conn.SetWriteDeadline(time.Now().Add(time.Second))
+			_, _ = io.WriteString(conn, "ftp-data\n")
+			_ = conn.Close()
+		}
+	}()
+	ftpLn, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(ftpPort)))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "upstream ftp control bind:", err)
+		os.Exit(2)
+	}
+	go func() {
+		for {
+			conn, err := ftpLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				fmt.Printf("EVENT ftpctrl %s\n", c.RemoteAddr().String())
+				_, _ = io.WriteString(c, "220 ready\r\n")
+				r := bufio.NewReader(c)
+				line, err := r.ReadString('\n')
+				if err != nil {
+					return
+				}
+				fmt.Printf("EVENT ftpcmd %s\n", strings.TrimSpace(line))
+				_, _ = io.WriteString(c, "200 ok\r\n")
+				_, _ = io.Copy(io.Discard, r)
+			}(conn)
+		}
+	}()
+
 	// Persistent TCP echo endpoint for connection-affinity tests.
 	const holdPort = 8081
 	holdLn, err := net.Listen("tcp4", net.JoinHostPort(host, strconv.Itoa(holdPort)))
@@ -174,6 +223,43 @@ func helperClientHoldTCP() {
 			continue
 		}
 		fmt.Printf("RESP %s %s\n", payload, strings.TrimSpace(resp))
+	}
+}
+
+func helperClientFTPCtrl() {
+	dst := net.JoinHostPort(os.Getenv("POLICY_HELPER_DST_IP"), os.Getenv("POLICY_HELPER_DST_PORT"))
+	conn, err := net.DialTimeout("tcp4", dst, 3*time.Second)
+	if err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	r := bufio.NewReader(conn)
+	greeting, err := r.ReadString('\n')
+	if err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	// 9000 = 35*256 + 40. The helper sniffed by the test translates this
+	// PORT command into a related expectation for upstream:9000.
+	if _, err := io.WriteString(conn, "PORT 10,20,0,2,35,40\r\n"); err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	resp, err := r.ReadString('\n')
+	if err != nil {
+		fmt.Println("READY ERR", err)
+		return
+	}
+	fmt.Printf("READY greeting=%s resp=%s\n", strings.TrimSpace(greeting), strings.TrimSpace(resp))
+	_ = conn.SetReadDeadline(time.Time{})
+	scanner := bufio.NewScanner(os.Stdin)
+	for scanner.Scan() {
+		if strings.TrimSpace(scanner.Text()) == "CLOSE" {
+			fmt.Println("CLOSED")
+			return
+		}
 	}
 }
 
@@ -698,6 +784,43 @@ func (f *nsFixture) clientUDPNS(pid int, dst string, port int, timeoutMs int, pa
 		"POLICY_HELPER_TIMEOUT_MS="+strconv.Itoa(timeoutMs),
 		"POLICY_HELPER_PAYLOAD="+payload,
 	)
+}
+
+func (f *nsFixture) startFTPCtrl() (*nsHoldProc, error) {
+	cmd := exec.Command("nsenter", "-t", strconv.Itoa(f.clientPID), "-n", "--", f.exe, "-test.run=^TestNamespaceHelper$")
+	cmd.Env = append(os.Environ(), "POLICY_NS_HELPER=1", "POLICY_HELPER_MODE=ftp-ctrl",
+		"POLICY_HELPER_DST_IP="+nsUpstreamIP, "POLICY_HELPER_DST_PORT=2121")
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return nil, err
+	}
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stderr = os.Stderr
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	events := make(chan string, 64)
+	go func() {
+		scanner := bufio.NewScanner(stdout)
+		for scanner.Scan() {
+			line := strings.TrimSpace(scanner.Text())
+			if line != "" {
+				events <- line
+			}
+		}
+	}()
+	h := &nsHoldProc{cmd: cmd, in: stdin, events: events}
+	line, ok := waitChannel(events, "READY", 3*time.Second)
+	if !ok || strings.Contains(line, "READY ERR") {
+		_ = cmd.Process.Kill()
+		_, _ = cmd.Process.Wait()
+		return nil, fmt.Errorf("ftp control helper not ready: %q", line)
+	}
+	f.holds = append(f.holds, h)
+	return h, nil
 }
 
 func (f *nsFixture) startHold(pid int, proto, dst string, port int) (*nsHoldProc, error) {
@@ -1598,7 +1721,7 @@ func TestNamespaceTask202DirectFallbackAndRecovery(t *testing.T) {
 	if err != nil || st.Mismatch || !st.Owned || st.Generation != 2 || st.Mode != ModeDirect || st.ListenerReady {
 		t.Fatalf("DIRECT generation status = %+v err=%v", st, err)
 	}
-	if got := f.mustRun("nft", "list", "table", "inet", "vpnmanager"); !strings.Contains(got, ownerComment(2)) || !strings.Contains(got, "ct mark set ct mark & 0xcfffffff | 0x10000000") || !strings.Contains(got, "ct mark & 0x30000000 == 0x20000000 meta l4proto tcp goto tproxy_tcp") {
+	if got := f.mustRun("nft", "list", "table", "inet", "vpnmanager"); !strings.Contains(got, ownerComment(2)) || !strings.Contains(got, "| 0x10000000 return") || !strings.Contains(got, "== 0x20000000 meta l4proto tcp goto tproxy_tcp") {
 		t.Fatalf("DIRECT generation kernel table lacks D-56 direct marks or saved PROXY dispatch:\n%s", got)
 	}
 

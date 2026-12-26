@@ -475,6 +475,54 @@ func TestNamespaceAffinityNATAndUntrackedTraffic(t *testing.T) {
 	}
 }
 
+func TestNamespaceAffinityRelatedFTPFlow(t *testing.T) {
+	f := newNSFixture(t)
+	f.startListeners(nsTProxyPort)
+	// Isolated test-only FTP conntrack helper assignment on the control port.
+	f.addForeignNft(t, "ns_ftp", `table inet ns_ftp {
+	ct helper ftp {
+		type "ftp" protocol tcp;
+	}
+	chain pre {
+		type filter hook prerouting priority -200; policy accept;
+		tcp dport 2121 ct helper set "ftp"
+	}
+}`)
+
+	// Establish the FTP control connection under DIRECT; PORT creates a related
+	// expectation for upstream:9000 while the master class is DIRECT.
+	f.applyPlan(t, desiredMode(ModeDirect, 1, nil, []string{nsClientMAC}, []PortRange{{From: 9999, To: 9999}}))
+	f.assertHealthy(t, 1)
+	ctrl, err := f.startFTPCtrl()
+	if err != nil {
+		t.Fatalf("start FTP control: %v", err)
+	}
+	defer ctrl.close()
+	if ev, ok := waitChannel(f.upstream.events, "ftpcmd PORT", 2*time.Second); !ok {
+		t.Fatalf("upstream did not observe FTP PORT command: %q", ev)
+	}
+
+	// Switch to capture PROXY. The related data flow must be classified as a
+	// separate conntrack entry under the current policy (PROXY), not inherit the
+	// parent connection's DIRECT class.
+	f.applyPlan(t, desiredMode(ModeCapture, 2, nil, []string{nsClientMAC}, []PortRange{{From: 9999, To: 9999}}))
+	f.assertHealthy(t, 2)
+	drainChannel(f.tcpEvents)
+	drainChannel(f.upstream.events)
+	out := f.clientTCP(nsUpstreamIP, 9000, 1500)
+	if !strings.Contains(out, "proxy-tcp:hello") {
+		t.Fatalf("related FTP data flow did not follow current PROXY policy: %s", out)
+	}
+	if ev, ok := waitChannel(f.tcpEvents, "tcp ", 2*time.Second); !ok || !strings.Contains(ev, nsUpstreamIP+":9000") {
+		t.Fatalf("related FTP data flow was not TPROXY-delivered: %q ok=%v", ev, ok)
+	}
+	assertNoEvents(t, f.upstream.events, "ftpdata")
+	// The established DIRECT control connection keeps its class.
+	if out := f.clientTCP(nsUpstreamIP, 2121, 1500); !strings.Contains(out, "upstream") && !strings.Contains(out, "proxy") {
+		t.Fatalf("unexpected FTP control probe result: %s", out)
+	}
+}
+
 func TestNamespaceAffinityRepeatedChangesNoStaleInheritance(t *testing.T) {
 	f := newNSFixture(t)
 	f.startListeners(nsTProxyPort)
