@@ -768,7 +768,7 @@ func (f *nsFixture) cleanup() string {
 			_, _ = p.Process.Wait()
 		}
 	}
-	for _, table := range []string{TableName, "fw4", "foreign_keep", "foreign_hook", "foreign_mark", "foreign_test"} {
+	for _, table := range []string{TableName, "fw4", "foreign_keep", "foreign_hook", "foreign_mark", "foreign_ct", "foreign_test"} {
 		if o, err := f.run("nft", "delete", "table", "inet", table); err != nil {
 			out = append(out, fmt.Sprintf("nft delete %s: %v %s", table, err, o))
 		}
@@ -1715,6 +1715,21 @@ func TestNamespaceTPROXYForeignAndFW4Refusal(t *testing.T) {
 	requireCode(t, err, vmerrors.CodeMarkBusy)
 	f.assertNoProjectResources(t)
 	f.mustRun("nft", "delete", "table", "inet", "foreign_mark")
+
+	// Foreign nftables conntrack-mark writer conflict (whole ct mark namespace).
+	f.addForeignNft(t, "foreign_ct", `table inet foreign_ct {
+	chain pre {
+		type filter hook prerouting priority -110; policy accept;
+		ct mark set 0x10000000
+	}
+}`)
+	_, err = f.backend.Stage(ctx, d)
+	requireCode(t, err, vmerrors.CodeMarkBusy)
+	f.assertNoProjectResources(t)
+	if out := f.mustRun("nft", "list", "table", "inet", "foreign_ct"); !strings.Contains(out, "ct mark set") {
+		t.Fatalf("foreign ct mark table was modified: %s", out)
+	}
+	f.mustRun("nft", "delete", "table", "inet", "foreign_ct")
 
 	// Foreign ip rule using project fwmark and routing table occupied.
 	f.mustRun("ip", "-4", "rule", "add", "fwmark", "0x1000", "lookup", "200")
