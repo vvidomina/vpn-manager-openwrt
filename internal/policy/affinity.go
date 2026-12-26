@@ -44,8 +44,24 @@ func ctMarkMangleJSON(class uint32) string {
 	}
 }
 
+func nftMatchRight(right string) string {
+	if right != "" {
+		numeric := true
+		for _, c := range right {
+			if c < '0' || c > '9' {
+				numeric = false
+				break
+			}
+		}
+		if numeric {
+			return right
+		}
+	}
+	return fmt.Sprintf("%q", right)
+}
+
 func exprMatch(payloadProtocol, payloadField, right string) string {
-	return fmt.Sprintf(`{"match":{"op":"==","left":{"payload":{"protocol":%q,"field":%q}},"right":%q}}`, payloadProtocol, payloadField, right)
+	return fmt.Sprintf(`{"match":{"op":"==","left":{"payload":{"protocol":%q,"field":%q}},"right":%s}}`, payloadProtocol, payloadField, nftMatchRight(right))
 }
 
 func exprMatchNot(payloadProtocol, payloadField, right string) string {
