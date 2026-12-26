@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -456,12 +457,17 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	svc.SetFeatures(subFeatures)
 	svc.SetFlowOffload(policyBackend)
 	svc.SetPolicy(policyCoord)
+	// Policy-dependent API mutations share one narrow serialization lock so
+	// readback, reapply, rollback and verification cannot interleave across
+	// device mode, device deletion and UDP allowlist settings.
+	var policyMutation sync.Mutex
 	if deviceMgr != nil {
 		svc.SetDevices(&policyDeviceFeatures{
 			DeviceFeatures: deviceMgr,
 			resolver:       deviceMgr,
 			setter:         deviceMgr,
 			coord:          policyCoord,
+			mutation:       &policyMutation,
 		})
 	}
 	if profileMgr != nil {
@@ -493,7 +499,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 			log.Error("engine not created", "error", eErr)
 		} else {
 			eng = e
-			svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord})
+			svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: &policyMutation})
 		}
 	}
 	// A long operation runs on the daemon context, not on the request context

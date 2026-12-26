@@ -236,6 +236,50 @@ func (m *Manager) SetMode(ctx context.Context, rawMAC, rawMode string, meta Meta
 	return itemFor(records[idx], an), nil
 }
 
+// SetModeIfCurrent changes the permanent mode only when the current persisted
+// record still has expectedMode. It is used for compare-before-restore during
+// policy reconciliation rollback so an older operation cannot overwrite a
+// newer device-mode mutation. matched is false when the record is absent or
+// its current mode differs from expectedMode.
+func (m *Manager) SetModeIfCurrent(ctx context.Context, rawMAC, expectedMode, newMode string, meta Meta) (item Item, matched bool, err error) {
+	const op = "vpnmanager.devices.set_mode_if_current"
+	mac, err := ValidateMAC(op, rawMAC)
+	if err != nil {
+		return Item{}, false, err
+	}
+	expected, err := ParseMode(expectedMode)
+	if err != nil {
+		return Item{}, false, vmerrors.New(vmerrors.CodeInvalidArgument, op, err.Error())
+	}
+	mode, err := ParseMode(newMode)
+	if err != nil {
+		return Item{}, false, vmerrors.New(vmerrors.CodeInvalidArgument, op, err.Error())
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	records, err := m.loadLocked()
+	if err != nil {
+		return Item{}, false, err
+	}
+	idx := recordIndex(records, mac)
+	if idx < 0 {
+		return Item{}, false, nil
+	}
+	an := m.analyzeLocked(ctx, records)
+	old := records[idx].Mode
+	if old != expected {
+		return itemFor(records[idx], an), false, nil
+	}
+	if old == mode {
+		return itemFor(records[idx], an), true, nil
+	}
+	records[idx].Mode = mode
+	if err := m.saveAuditedLocked(ctx, records, meta, mac, "mode", string(old), string(mode)); err != nil {
+		return Item{}, true, err
+	}
+	return itemFor(records[idx], an), true, nil
+}
+
 // Delete removes a complete device record only when presence is confirmed
 // offline. Online and unknown devices are refused.
 func (m *Manager) Delete(ctx context.Context, rawMAC string, meta Meta) error {

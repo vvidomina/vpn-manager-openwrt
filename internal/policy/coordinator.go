@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -37,6 +38,7 @@ type Coordinator struct {
 	engineDownDone   bool
 	engineDownErr    error
 	failClosedActive bool
+	reconcileErr     string
 }
 
 // CoordinatorOptions configures the lifecycle coordinator.
@@ -245,6 +247,7 @@ func (c *Coordinator) applyMode(ctx context.Context, mode Mode, reason string) e
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = mode == ModeBlock
+	c.reconcileErr = ""
 	_ = applied
 	return nil
 }
@@ -315,6 +318,7 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
+	c.reconcileErr = ""
 	return applied, nil
 }
 
@@ -324,7 +328,7 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 // policy it is a no-op. On failure the backend keeps/restores the previous
 // generation and the error is returned; no Xray restart or conntrack deletion
 // is performed.
-func (c *Coordinator) Reapply(ctx context.Context) (Applied, error) {
+func (c *Coordinator) Reapply(ctx context.Context) (result Applied, resultErr error) {
 	if c.backend == nil {
 		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "policy backend is not configured")
 	}
@@ -339,6 +343,13 @@ func (c *Coordinator) Reapply(ctx context.Context) (Applied, error) {
 	if !c.applied {
 		return Applied{}, nil
 	}
+	defer func() {
+		if resultErr != nil {
+			c.reconcileErr = sanitizePolicyError(resultErr)
+		} else {
+			c.reconcileErr = ""
+		}
+	}()
 	if c.mode == "" {
 		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "active policy mode is unknown")
 	}
@@ -412,16 +423,134 @@ func (c *Coordinator) Remove(ctx context.Context) error {
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
+	c.reconcileErr = ""
 	return nil
 }
 
-// Status delegates to the Policy Manager backend. It is read-only and never
-// repairs or mutates kernel state.
+// Status compares the authoritative persisted desired policy inputs with the
+// applied semantic plan, in addition to the backend kernel comparison. It is
+// read-only and never repairs, applies or removes anything.
 func (c *Coordinator) Status(ctx context.Context) (Status, error) {
 	if c.backend == nil {
 		return Status{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.status", "policy backend is not configured")
 	}
-	return c.backend.Status(ctx)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	st, err := c.backend.Status(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	st.BackendMismatch = st.Mismatch
+	st.SyncState = SyncInactive
+	st.Synchronized = false
+	st.DesiredAppliedMismatch = false
+	st.RecoveryRequired = st.Emergency || st.BackendMismatch
+	st.ReconcileError = c.reconcileErr
+
+	desired, derr := c.desiredProjection(ctx)
+	if derr != nil {
+		st.SyncState = SyncUnknown
+		st.Mismatch = true
+		st.RecoveryRequired = true
+		if st.ReconcileError == "" {
+			st.ReconcileError = sanitizePolicyError(derr)
+		}
+		return st, nil
+	}
+	st.DesiredPolicy = &desired
+	if !c.applied {
+		st.Mismatch = st.BackendMismatch || st.Emergency || st.ReconcileError != ""
+		if st.ReconcileError != "" {
+			st.SyncState = SyncUnknown
+			st.RecoveryRequired = true
+		}
+		return st, nil
+	}
+
+	appliedEquivalent := st.AppliedPolicy != nil && st.AppliedPolicy.Equal(desired)
+	st.DesiredAppliedMismatch = !appliedEquivalent
+	if appliedEquivalent && !st.BackendMismatch && !st.Emergency && st.ReconcileError == "" {
+		st.Synchronized = true
+		st.SyncState = SyncSynchronized
+		st.RecoveryRequired = false
+		return st, nil
+	}
+	st.Synchronized = false
+	st.Mismatch = true
+	st.RecoveryRequired = true
+	if appliedEquivalent && st.BackendMismatch {
+		st.SyncState = SyncMismatch
+		if st.ReconcileError == "" {
+			st.ReconcileError = "applied policy backend mismatch"
+		}
+		return st, nil
+	}
+	if appliedEquivalent && st.Emergency {
+		st.SyncState = SyncMismatch
+		if st.ReconcileError == "" {
+			st.ReconcileError = "POLICY_EMERGENCY: explicit recovery required"
+		}
+		return st, nil
+	}
+	if appliedEquivalent {
+		st.SyncState = SyncUnknown
+		return st, nil
+	}
+	st.SyncState = SyncMismatch
+	if st.ReconcileError == "" {
+		st.ReconcileError = "desired policy differs from applied policy"
+	}
+	return st, nil
+}
+
+func (c *Coordinator) desiredProjection(ctx context.Context) (PolicyProjection, error) {
+	if c.alwaysDirect == nil {
+		return PolicyProjection{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.desired", "device state resolver is not configured")
+	}
+	macs, err := c.alwaysDirect(ctx)
+	if err != nil {
+		return PolicyProjection{}, vmerrors.Wrap(vmerrors.CodeCapability, "policy.desired", err)
+	}
+	var udp []PortRange
+	if c.udpAllowlist != nil {
+		udp, err = c.udpAllowlist(ctx)
+		if err != nil {
+			return PolicyProjection{}, vmerrors.Wrap(vmerrors.CodeCapability, "policy.desired", err)
+		}
+	}
+	return ProjectionFor(macs, udp), nil
+}
+
+func sanitizePolicyError(err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := strings.Join(strings.Fields(err.Error()), " ")
+	if len(msg) > 512 {
+		msg = msg[:512]
+	}
+	return msg
+}
+
+// RecordReconcileError stores the latest unresolved desired/applied
+// reconciliation failure for status diagnostics. It does not change the
+// applied policy or reapply anything.
+func (c *Coordinator) RecordReconcileError(err error) {
+	if err == nil {
+		return
+	}
+	c.mu.Lock()
+	c.reconcileErr = sanitizePolicyError(err)
+	c.mu.Unlock()
+}
+
+// ClearReconcileError clears the process-local reconciliation diagnostic only
+// after a caller has verified desired/applied consistency. It changes no
+// kernel state.
+func (c *Coordinator) ClearReconcileError() {
+	c.mu.Lock()
+	c.reconcileErr = ""
+	c.mu.Unlock()
 }
 
 // Recover performs explicit recovery of Policy Manager state. Unlike Remove,
@@ -489,6 +618,7 @@ func (c *Coordinator) recoverResidual(ctx context.Context) error {
 	c.engineDownDone = false
 	c.engineDownErr = nil
 	c.failClosedActive = false
+	c.reconcileErr = ""
 	return nil
 }
 

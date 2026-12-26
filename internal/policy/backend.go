@@ -1250,6 +1250,8 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		out.ExpectedGeneration = b.applied.plan.generation
 		out.Mode = b.applied.plan.desired.Mode
 		out.Reason = b.applied.plan.desired.Reason
+		projection := ProjectionFor(b.applied.plan.desired.AlwaysDirect, b.applied.plan.desired.UDPPorts)
+		out.AppliedPolicy = &projection
 	}
 	addDetail := func(format string, args ...any) {
 		out.Mismatch = true
@@ -1352,5 +1354,6 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	sort.Strings(out.Details)
+	out.BackendMismatch = out.Mismatch
 	return out, nil
 }

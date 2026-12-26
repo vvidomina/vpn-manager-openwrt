@@ -180,15 +180,20 @@ func TestPolicyRuntimeExposesConfigAPI(t *testing.T) {
 }
 
 type fakeDeviceResolver struct {
-	mode devices.Mode
-	err  error
+	mode     devices.Mode
+	err      error
+	features *fakeDeviceFeatures
 }
 
 func (f *fakeDeviceResolver) Resolve(context.Context) ([]devices.Assignment, error) {
 	if f.err != nil {
 		return nil, f.err
 	}
-	return []devices.Assignment{{MAC: "aa:bb:cc:dd:ee:ff", Mode: f.mode}}, nil
+	mode := f.mode
+	if f.features != nil {
+		mode = f.features.mode
+	}
+	return []devices.Assignment{{MAC: "aa:bb:cc:dd:ee:ff", Mode: mode}}, nil
 }
 
 type fakeDeviceFeatures struct {
@@ -219,7 +224,7 @@ func (f *fakeDeviceFeatures) SetMode(_ context.Context, mac, mode string, _ devi
 func TestPolicyDeviceFeaturesReappliesAndRollsBackOnFailure(t *testing.T) {
 	ctx := context.Background()
 	feat := &fakeDeviceFeatures{mode: devices.ModeFollow}
-	resolver := &fakeDeviceResolver{mode: devices.ModeFollow}
+	resolver := &fakeDeviceResolver{mode: devices.ModeFollow, features: feat}
 	coord := &fakePolicyLifecycle{}
 	p := &policyDeviceFeatures{DeviceFeatures: feat, resolver: resolver, setter: feat, coord: coord}
 	item, err := p.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{})
@@ -241,7 +246,7 @@ func TestPolicyDeviceFeaturesReappliesAndRollsBackOnFailure(t *testing.T) {
 
 	// Reconciliation failure restores the previous device mode and returns policy error.
 	feat2 := &fakeDeviceFeatures{mode: devices.ModeFollow}
-	resolver2 := &fakeDeviceResolver{mode: devices.ModeFollow}
+	resolver2 := &fakeDeviceResolver{mode: devices.ModeFollow, features: feat2}
 	reapplyErr := errors.New("policy reconcile failed")
 	coord2 := &fakePolicyLifecycle{reapplyErr: reapplyErr}
 	p2 := &policyDeviceFeatures{DeviceFeatures: feat2, resolver: resolver2, setter: feat2, coord: coord2}

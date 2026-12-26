@@ -728,17 +728,25 @@ func stringList(args map[string]any, name string) ([]string, error) {
 // primitive values. It is read-only and performs no kernel mutation.
 func policyStatusMap(st policy.Status) map[string]any {
 	out := map[string]any{
-		"present":             st.Present,
-		"table":               st.Table,
-		"rules":               int64(st.Rules),
-		"mismatch":            st.Mismatch,
-		"owned":               st.Owned,
-		"generation":          int64(st.Generation),
-		"expected_generation": int64(st.ExpectedGeneration),
-		"mode":                string(st.Mode),
-		"reason":              st.Reason,
-		"listener_ready":      st.ListenerReady,
-		"emergency":           st.Emergency,
+		"present":                  st.Present,
+		"table":                    st.Table,
+		"rules":                    int64(st.Rules),
+		"mismatch":                 st.Mismatch,
+		"backend_mismatch":         st.BackendMismatch,
+		"desired_applied_mismatch": st.DesiredAppliedMismatch,
+		"owned":                    st.Owned,
+		"generation":               int64(st.Generation),
+		"expected_generation":      int64(st.ExpectedGeneration),
+		"mode":                     string(st.Mode),
+		"reason":                   st.Reason,
+		"listener_ready":           st.ListenerReady,
+		"emergency":                st.Emergency,
+		"synchronized":             st.Synchronized,
+		"sync_state":               string(st.SyncState),
+		"recovery_required":        st.RecoveryRequired,
+		"reconcile_error":          st.ReconcileError,
+		"desired_policy":           policyProjectionMap(st.DesiredPolicy),
+		"applied_policy":           policyProjectionMap(st.AppliedPolicy),
 	}
 	details := make([]any, 0, len(st.Details))
 	for _, d := range st.Details {
@@ -746,6 +754,24 @@ func policyStatusMap(st policy.Status) map[string]any {
 	}
 	out["details"] = details
 	return out
+}
+
+func policyProjectionMap(p *policy.PolicyProjection) any {
+	if p == nil {
+		return nil
+	}
+	macs := make([]any, 0, len(p.AlwaysDirect))
+	for _, mac := range p.AlwaysDirect {
+		macs = append(macs, mac)
+	}
+	ports := make([]any, 0, len(p.UDPAllowlist))
+	for _, r := range p.UDPAllowlist {
+		ports = append(ports, map[string]any{"from": int64(r.From), "to": int64(r.To)})
+	}
+	return map[string]any{
+		"always_direct": macs,
+		"udp_allowlist": ports,
+	}
 }
 
 // policyStatusResult is used by vpnmanager.status and never mutates state.

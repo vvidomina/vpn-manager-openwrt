@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
+	"sync"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
@@ -147,7 +150,8 @@ func handleUnexpectedXrayExit(ctx context.Context, coord engineDownPolicy, info 
 // is positive; interception is removed before the listener is stopped.
 type policyRuntime struct {
 	api.Runtime
-	coord policyLifecycle
+	coord    policyLifecycle
+	mutation *sync.Mutex
 }
 
 // Enable starts Xray, then applies interception. If policy activation fails
@@ -209,45 +213,140 @@ func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expec
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
 			"engine is not available")
 	}
+	unlock := lockPolicyMutation(r.mutation)
+	defer unlock()
 	prev, err := cr.GetConfig(ctx)
 	if err != nil {
 		return engine.ConfigView{}, err
 	}
-	saved, err := cr.SaveConfig(ctx, cfg, expectedRevision)
-	if err != nil {
-		return engine.ConfigView{}, err
+	saved, saveErr := cr.SaveConfig(ctx, cfg, expectedRevision)
+	if !coordinatorApplied(r.coord) {
+		if saveErr != nil {
+			return engine.ConfigView{}, saveErr
+		}
+		return saved, nil
 	}
-	if r.coord != nil && !sameUDPPorts(prev.Settings.UDP.Allowlist, cfg.UDP.Allowlist) {
-		if _, rerr := r.coord.Reapply(ctx); rerr != nil {
-			// Keep the previous saved document when the new UDP policy cannot
-			// be applied; the applied kernel policy is already restored by the
-			// Policy Manager backend.
-			if _, revertErr := cr.SaveConfig(ctx, prev.Settings, saved.Revision); revertErr != nil {
-				return engine.ConfigView{}, vmerrors.New(vmerrors.CodePolicyEmergency, "vpnmanager.config.set",
-					fmt.Sprintf("policy update failed (%v) and restoring previous settings failed: %v", rerr, revertErr))
+	actual, readErr := cr.GetConfig(ctx)
+	if readErr != nil {
+		combined := readbackError(saveErr, readErr, "vpnmanager.config.set", "settings readback failed after save")
+		recordReconcileFailure(r.coord, combined)
+		return engine.ConfigView{}, combined
+	}
+	changed := !sameUDPPorts(prev.Settings.UDP.Allowlist, actual.Settings.UDP.Allowlist)
+	if saveErr != nil {
+		if !changed {
+			if policyNeedsReconcile(ctx, r.coord) {
+				if rerr := reconcileAndVerify(ctx, r.coord); rerr != nil {
+					combined := joinErrors(saveErr, rerr)
+					recordReconcileFailure(r.coord, combined)
+					return engine.ConfigView{}, combined
+				}
 			}
-			return engine.ConfigView{}, rerr
+			return engine.ConfigView{}, saveErr
+		}
+		rerr := reconcileAndVerify(ctx, r.coord)
+		if rerr == nil {
+			return engine.ConfigView{}, saveErr
+		}
+		rbErr := r.rollbackUDP(ctx, cr, prev.Settings.UDP.Allowlist, actual)
+		if rbErr == nil {
+			if verr := ensureRestoredPolicy(ctx, r.coord); verr != nil {
+				combined := joinErrors(joinErrors(saveErr, rerr), verr)
+				recordReconcileFailure(r.coord, combined)
+				return engine.ConfigView{}, combined
+			}
+			clearReconcileFailure(r.coord)
+			return engine.ConfigView{}, saveErr
+		}
+		// Preserve the persistence error and the policy/rollback errors; the
+		// original error remains first for vmerrors.CodeOf compatibility.
+		combined := joinErrors(joinErrors(saveErr, rerr), rbErr)
+		recordReconcileFailure(r.coord, combined)
+		return engine.ConfigView{}, combined
+	}
+	if changed || policyNeedsReconcile(ctx, r.coord) {
+		if rerr := reconcileAndVerify(ctx, r.coord); rerr != nil {
+			if !changed {
+				recordReconcileFailure(r.coord, rerr)
+				return engine.ConfigView{}, rerr
+			}
+			rbErr := r.rollbackUDP(ctx, cr, prev.Settings.UDP.Allowlist, actual)
+			if rbErr == nil {
+				if verr := ensureRestoredPolicy(ctx, r.coord); verr != nil {
+					combined := joinErrors(rerr, verr)
+					recordReconcileFailure(r.coord, combined)
+					return engine.ConfigView{}, combined
+				}
+				clearReconcileFailure(r.coord)
+				return engine.ConfigView{}, rerr
+			}
+			combined := joinErrors(rerr, rbErr)
+			recordReconcileFailure(r.coord, combined)
+			return engine.ConfigView{}, combined
 		}
 	}
-	return saved, nil
+	return actual, nil
+}
+
+// rollbackUDP conditionally restores only the policy-dependent UDP allowlist.
+// It refuses to overwrite a newer UDP mutation, uses the settings revision for
+// compare-before-restore, and verifies the visible persisted result.
+func (r *policyRuntime) rollbackUDP(ctx context.Context, cr api.ConfigRuntime, prevUDP []config.PortRange, failed engine.ConfigView) error {
+	const op = "vpnmanager.config.set"
+	current, err := cr.GetConfig(ctx)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeStorage, op, fmt.Errorf("settings rollback readback failed: %w", err))
+	}
+	if !sameUDPPorts(current.Settings.UDP.Allowlist, failed.Settings.UDP.Allowlist) {
+		return vmerrors.New(vmerrors.CodeConflict, op,
+			"newer settings mutation superseded the failed policy state; stale rollback refused")
+	}
+	target := current.Settings
+	target.UDP.Allowlist = append([]config.PortRange(nil), prevUDP...)
+	if target.UDP.Allowlist == nil {
+		target.UDP.Allowlist = []config.PortRange{}
+	}
+	_, rollbackErr := cr.SaveConfig(ctx, target, current.Revision)
+	final, readErr := cr.GetConfig(ctx)
+	if readErr != nil {
+		combined := joinErrors(rollbackErr, vmerrors.Wrap(vmerrors.CodeStorage, op,
+			fmt.Errorf("settings rollback verification failed: %w", readErr)))
+		return combined
+	}
+	if !sameUDPPorts(final.Settings.UDP.Allowlist, prevUDP) {
+		msg := "settings rollback did not restore the previous UDP allowlist"
+		if rollbackErr != nil {
+			return joinErrors(rollbackErr, vmerrors.New(vmerrors.CodeStorage, op, msg))
+		}
+		return vmerrors.New(vmerrors.CodeStorage, op, msg)
+	}
+	if rollbackErr != nil {
+		// The previous value is visible but durability/audit could not be
+		// confirmed; report the persistence error rather than success.
+		return rollbackErr
+	}
+	return nil
 }
 
 func sameUDPPorts(a, b []config.PortRange) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i] != b[i] {
-			return false
-		}
-	}
-	return true
+	pa := policy.ProjectionFor(nil, policyUDP(a))
+	pb := policy.ProjectionFor(nil, policyUDP(b))
+	return pa.Equal(pb)
 }
 
-// policyDeviceFeatures wraps the Device Manager API surface so a changed
-// device mode reconciles an active policy synchronously (D-56). If policy
-// reconciliation fails, the previous device mode is restored and the policy
-// error is returned.
+func policyUDP(in []config.PortRange) []policy.PortRange {
+	out := make([]policy.PortRange, 0, len(in))
+	for _, r := range in {
+		out = append(out, policy.PortRange{From: r.From, To: r.To})
+	}
+	return out
+}
+
+// policyDeviceFeatures wraps the Device Manager API surface so policy-dependent
+// device mutations (mode change and deletion) reconcile an active policy from
+// the authoritative persisted state (D-56 / C-01). If reconciliation fails for
+// set_mode, a compare-before-restore rollback restores the previous mode only
+// while that mode is still current. Deleted records are never restored.
 type policyDeviceFeatures struct {
 	api.DeviceFeatures
 	resolver interface {
@@ -256,7 +355,8 @@ type policyDeviceFeatures struct {
 	setter interface {
 		SetMode(context.Context, string, string, devices.Meta) (devices.Item, error)
 	}
-	coord policyReapplier
+	coord    policyReapplier
+	mutation *sync.Mutex
 }
 
 type policyReapplier interface {
@@ -264,48 +364,405 @@ type policyReapplier interface {
 }
 
 func (p *policyDeviceFeatures) SetMode(ctx context.Context, rawMAC, mode string, meta devices.Meta) (devices.Item, error) {
+	const op = "vpnmanager.devices.set_mode"
 	if p.DeviceFeatures == nil {
-		return devices.Item{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.devices.set_mode", "device storage is not available")
+		return devices.Item{}, vmerrors.New(vmerrors.CodeUnsupported, op, "device storage is not available")
 	}
-	mac, err := devices.ValidateMAC("vpnmanager.devices.set_mode", rawMAC)
+	mac, err := devices.ValidateMAC(op, rawMAC)
 	if err != nil {
 		return devices.Item{}, err
 	}
-	active := p.coord != nil
-	if active {
-		if reporter, ok := p.coord.(interface{ Applied() bool }); ok && !reporter.Applied() {
-			active = false
-		}
+	unlock := lockPolicyMutation(p.mutation)
+	defer unlock()
+	if !coordinatorApplied(p.coord) {
+		return p.DeviceFeatures.SetMode(ctx, rawMAC, mode, meta)
+	}
+	if p.resolver == nil {
+		return devices.Item{}, vmerrors.New(vmerrors.CodeCapability, op,
+			"device desired state resolver is not configured; policy reconciliation refused")
+	}
+	prevAssignments, err := p.resolver.Resolve(ctx)
+	if err != nil {
+		return devices.Item{}, vmerrors.Wrap(vmerrors.CodeCapability, op,
+			fmt.Errorf("device desired state unavailable; policy reconciliation refused: %w", err))
 	}
 	oldMode := string(devices.ModeFollow)
-	if active && p.resolver != nil {
-		assignments, rerr := p.resolver.Resolve(ctx)
-		if rerr != nil {
-			return devices.Item{}, vmerrors.Wrap(vmerrors.CodeCapability, "vpnmanager.devices.set_mode",
-				fmt.Errorf("device desired state unavailable; policy reconciliation refused: %w", rerr))
-		}
-		for _, a := range assignments {
-			if a.MAC == mac {
-				oldMode = string(a.Mode)
-				break
+	if m, ok := assignmentMode(prevAssignments, mac); ok {
+		oldMode = string(m)
+	}
+	item, saveErr := p.DeviceFeatures.SetMode(ctx, rawMAC, mode, meta)
+	actualAssignments, readErr := p.resolver.Resolve(ctx)
+	if readErr != nil {
+		combined := readbackError(saveErr, readErr, op, "device readback failed after set_mode")
+		recordReconcileFailure(p.coord, combined)
+		return item, combined
+	}
+	changed := !alwaysDirectProjection(prevAssignments).Equal(alwaysDirectProjection(actualAssignments))
+	if saveErr != nil {
+		if !changed {
+			if policyNeedsReconcile(ctx, p.coord) {
+				if rerr := reconcileAndVerify(ctx, p.coord); rerr != nil {
+					combined := joinErrors(saveErr, rerr)
+					recordReconcileFailure(p.coord, combined)
+					return item, combined
+				}
 			}
+			return item, saveErr
 		}
-	}
-	item, err := p.DeviceFeatures.SetMode(ctx, rawMAC, mode, meta)
-	if err != nil {
-		return item, err
-	}
-	if !active || oldMode == string(item.Mode) {
-		return item, nil
-	}
-	if _, rerr := p.coord.Reapply(ctx); rerr != nil {
-		if p.setter != nil {
-			if _, revertErr := p.setter.SetMode(ctx, item.MAC, oldMode, meta); revertErr != nil {
-				return devices.Item{}, vmerrors.Wrap(vmerrors.CodeInternal, "vpnmanager.devices.set_mode",
-					fmt.Errorf("policy update failed (%v) and restoring previous device mode failed: %w", rerr, revertErr))
+		rerr := reconcileAndVerify(ctx, p.coord)
+		if rerr == nil {
+			return item, saveErr
+		}
+		rbErr := p.rollbackMode(ctx, mac, oldMode, actualAssignments, meta)
+		if rbErr == nil {
+			if verr := ensureRestoredPolicy(ctx, p.coord); verr != nil {
+				combined := joinErrors(joinErrors(saveErr, rerr), verr)
+				recordReconcileFailure(p.coord, combined)
+				return devices.Item{}, combined
 			}
+			clearReconcileFailure(p.coord)
+			return devices.Item{}, saveErr
 		}
-		return devices.Item{}, rerr
+		combined := joinErrors(joinErrors(saveErr, rerr), rbErr)
+		recordReconcileFailure(p.coord, combined)
+		return devices.Item{}, combined
+	}
+	if changed || policyNeedsReconcile(ctx, p.coord) {
+		if rerr := reconcileAndVerify(ctx, p.coord); rerr != nil {
+			if !changed {
+				recordReconcileFailure(p.coord, rerr)
+				return devices.Item{}, rerr
+			}
+			rbErr := p.rollbackMode(ctx, mac, oldMode, actualAssignments, meta)
+			if rbErr == nil {
+				if verr := ensureRestoredPolicy(ctx, p.coord); verr != nil {
+					combined := joinErrors(rerr, verr)
+					recordReconcileFailure(p.coord, combined)
+					return devices.Item{}, combined
+				}
+				clearReconcileFailure(p.coord)
+				return devices.Item{}, rerr
+			}
+			combined := joinErrors(rerr, rbErr)
+			recordReconcileFailure(p.coord, combined)
+			return devices.Item{}, combined
+		}
 	}
 	return item, nil
+}
+
+// rollbackMode restores oldMode only when the persisted record still holds the
+// mode that failed reconciliation. A newer mutation makes the rollback refuse
+// and leaves the newer state untouched.
+func (p *policyDeviceFeatures) rollbackMode(ctx context.Context, mac, oldMode string, failedAssignments []devices.Assignment, meta devices.Meta) error {
+	const op = "vpnmanager.devices.set_mode"
+	failedMode, ok := assignmentMode(failedAssignments, mac)
+	if !ok {
+		return vmerrors.New(vmerrors.CodeConflict, op,
+			"device record changed by a newer mutation; stale rollback refused")
+	}
+	current, err := p.resolver.Resolve(ctx)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeStorage, op, fmt.Errorf("device rollback readback failed: %w", err))
+	}
+	currentMode, ok := assignmentMode(current, mac)
+	if !ok || currentMode != failedMode {
+		return vmerrors.New(vmerrors.CodeConflict, op,
+			"newer device mutation superseded the failed policy state; stale rollback refused")
+	}
+	if p.setter == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, op, "device mode setter is not configured")
+	}
+	matched, rollbackErr := p.restoreModeIfCurrent(ctx, mac, string(failedMode), oldMode, meta)
+	if !matched {
+		return vmerrors.New(vmerrors.CodeConflict, op,
+			"newer device mutation superseded the failed policy state; stale rollback refused")
+	}
+	final, readErr := p.resolver.Resolve(ctx)
+	if readErr != nil {
+		return joinErrors(rollbackErr, vmerrors.Wrap(vmerrors.CodeStorage, op,
+			fmt.Errorf("device rollback verification failed: %w", readErr)))
+	}
+	finalMode, ok := assignmentMode(final, mac)
+	if !ok || string(finalMode) != oldMode {
+		msg := "device rollback did not restore the previous device mode"
+		if rollbackErr != nil {
+			return joinErrors(rollbackErr, vmerrors.New(vmerrors.CodeStorage, op, msg))
+		}
+		return vmerrors.New(vmerrors.CodeStorage, op, msg)
+	}
+	if rollbackErr != nil {
+		return rollbackErr
+	}
+	return nil
+}
+
+func (p *policyDeviceFeatures) restoreModeIfCurrent(ctx context.Context, mac, expected, oldMode string, meta devices.Meta) (bool, error) {
+	if cs, ok := p.setter.(interface {
+		SetModeIfCurrent(context.Context, string, string, string, devices.Meta) (devices.Item, bool, error)
+	}); ok {
+		_, matched, err := cs.SetModeIfCurrent(ctx, mac, expected, oldMode, meta)
+		return matched, err
+	}
+	current, err := p.resolver.Resolve(ctx)
+	if err != nil {
+		return false, err
+	}
+	mode, ok := assignmentMode(current, mac)
+	if !ok || string(mode) != expected {
+		return false, nil
+	}
+	_, err = p.setter.SetMode(ctx, mac, oldMode, meta)
+	return true, err
+}
+
+// Delete wraps the admin deletion path so deleting an offline Always DIRECT
+// device reconciles the actual remaining device set. Deleted records are never
+// restored; a failed reconciliation is exposed as recovery-required.
+func (p *policyDeviceFeatures) Delete(ctx context.Context, rawMAC string, meta devices.Meta) error {
+	const op = "vpnmanager.devices.delete"
+	if p.DeviceFeatures == nil {
+		return vmerrors.New(vmerrors.CodeUnsupported, op, "device storage is not available")
+	}
+	unlock := lockPolicyMutation(p.mutation)
+	defer unlock()
+	if !coordinatorApplied(p.coord) {
+		return p.DeviceFeatures.Delete(ctx, rawMAC, meta)
+	}
+	if p.resolver == nil {
+		return vmerrors.New(vmerrors.CodeCapability, op,
+			"device desired state resolver is not configured; policy reconciliation refused")
+	}
+	prevAssignments, err := p.resolver.Resolve(ctx)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeCapability, op,
+			fmt.Errorf("device desired state unavailable; policy reconciliation refused: %w", err))
+	}
+	deleteErr := p.DeviceFeatures.Delete(ctx, rawMAC, meta)
+	actualAssignments, readErr := p.resolver.Resolve(ctx)
+	if readErr != nil {
+		combined := readbackError(deleteErr, readErr, op, "device readback failed after delete")
+		recordReconcileFailure(p.coord, combined)
+		return combined
+	}
+	changed := !alwaysDirectProjection(prevAssignments).Equal(alwaysDirectProjection(actualAssignments))
+	if deleteErr != nil {
+		if !changed {
+			if policyNeedsReconcile(ctx, p.coord) {
+				if rerr := reconcileAndVerify(ctx, p.coord); rerr != nil {
+					combined := joinErrors(deleteErr, rerr)
+					recordReconcileFailure(p.coord, combined)
+					return combined
+				}
+			}
+			return deleteErr
+		}
+		rerr := reconcileAndVerify(ctx, p.coord)
+		if rerr == nil {
+			return deleteErr
+		}
+		combined := joinErrors(deleteErr, rerr)
+		recordReconcileFailure(p.coord, combined)
+		return combined
+	}
+	if changed || policyNeedsReconcile(ctx, p.coord) {
+		if rerr := reconcileAndVerify(ctx, p.coord); rerr != nil {
+			recordReconcileFailure(p.coord, rerr)
+			return rerr
+		}
+	}
+	return nil
+}
+
+// ---- shared policy mutation helpers --------------------------------------
+
+type policyStatusReporter interface {
+	Status(context.Context) (policy.Status, error)
+}
+
+type reconcileDiagnostics interface {
+	RecordReconcileError(error)
+	ClearReconcileError()
+}
+
+func lockPolicyMutation(mu *sync.Mutex) func() {
+	if mu == nil {
+		return func() {}
+	}
+	mu.Lock()
+	return mu.Unlock
+}
+
+func coordinatorApplied(coord any) bool {
+	if coord == nil {
+		return false
+	}
+	if reporter, ok := coord.(interface{ Applied() bool }); ok {
+		return reporter.Applied()
+	}
+	return true
+}
+
+func recordReconcileFailure(coord any, err error) {
+	if d, ok := coord.(reconcileDiagnostics); ok {
+		d.RecordReconcileError(err)
+	}
+}
+
+func clearReconcileFailure(coord any) {
+	if d, ok := coord.(interface{ ClearReconcileError() }); ok {
+		d.ClearReconcileError()
+	}
+}
+
+func policySyncStatus(ctx context.Context, coord any) (policy.Status, bool, error) {
+	reporter, ok := coord.(policyStatusReporter)
+	if !ok {
+		return policy.Status{}, false, nil
+	}
+	st, err := reporter.Status(ctx)
+	if err != nil {
+		return policy.Status{}, true, err
+	}
+	return st, true, nil
+}
+
+func policySynchronized(ctx context.Context, coord any) (bool, error) {
+	st, reported, err := policySyncStatus(ctx, coord)
+	if err != nil {
+		return false, err
+	}
+	if !reported {
+		return true, nil
+	}
+	if st.SyncState == "" {
+		return st.Synchronized && !st.RecoveryRequired && !st.Mismatch, nil
+	}
+	return st.SyncState == policy.SyncSynchronized && st.Synchronized && !st.RecoveryRequired && !st.Mismatch, nil
+}
+
+func policyNeedsReconcile(ctx context.Context, coord any) bool {
+	if coord == nil || !coordinatorApplied(coord) {
+		return false
+	}
+	st, reported, err := policySyncStatus(ctx, coord)
+	if err != nil {
+		return true
+	}
+	if !reported {
+		return false
+	}
+	if st.SyncState == "" {
+		return !st.Synchronized || st.RecoveryRequired || st.Mismatch
+	}
+	return st.SyncState != policy.SyncSynchronized || !st.Synchronized || st.RecoveryRequired || st.Mismatch
+}
+
+func reconcileAndVerify(ctx context.Context, coord any) error {
+	reapplier, ok := coord.(interface {
+		Reapply(context.Context) (policy.Applied, error)
+	})
+	if !ok {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify", "policy coordinator is not configured")
+	}
+	if _, err := reapplier.Reapply(ctx); err != nil {
+		return err
+	}
+	okSync, err := policySynchronized(ctx, coord)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeInternal, "policy.verify",
+			fmt.Errorf("policy synchronization verification failed: %w", err))
+	}
+	if !okSync {
+		msg := "policy reconciliation did not establish desired/applied synchronization"
+		if st, reported, _ := policySyncStatus(ctx, coord); reported && st.ReconcileError != "" {
+			msg = st.ReconcileError
+		}
+		return vmerrors.New(vmerrors.CodePolicyEmergency, "policy.verify", msg)
+	}
+	clearReconcileFailure(coord)
+	return nil
+}
+
+// ensureRestoredPolicy verifies that the applied policy corresponds to the
+// restored persisted state. If the backend no longer reports synchronization,
+// it attempts one reapply of the actual restored state and verifies again.
+func ensureRestoredPolicy(ctx context.Context, coord any) error {
+	matches, err := restoredPolicyMatches(ctx, coord)
+	if err == nil && matches {
+		return nil
+	}
+	reapplier, ok := coord.(interface {
+		Reapply(context.Context) (policy.Applied, error)
+	})
+	if !ok {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.verify", "policy coordinator is not configured")
+	}
+	if _, rerr := reapplier.Reapply(ctx); rerr != nil {
+		return rerr
+	}
+	okSync, err := policySynchronized(ctx, coord)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeInternal, "policy.verify",
+			fmt.Errorf("restored policy verification failed: %w", err))
+	}
+	if !okSync {
+		return vmerrors.New(vmerrors.CodePolicyEmergency, "policy.verify",
+			"restored persisted policy is not synchronized with the applied policy")
+	}
+	return nil
+}
+
+// restoredPolicyMatches checks the applied plan against the actual restored
+// desired inputs without requiring the obsolete reconciliation diagnostic to
+// be cleared first. It never mutates kernel state.
+func restoredPolicyMatches(ctx context.Context, coord any) (bool, error) {
+	st, reported, err := policySyncStatus(ctx, coord)
+	if err != nil {
+		return false, err
+	}
+	if !reported {
+		return true, nil
+	}
+	if st.DesiredPolicy == nil || st.AppliedPolicy == nil {
+		return false, nil
+	}
+	return st.AppliedPolicy.Equal(*st.DesiredPolicy) && !st.BackendMismatch &&
+		!st.DesiredAppliedMismatch && !st.Emergency, nil
+}
+
+func readbackError(saveErr, readErr error, op, msg string) error {
+	if saveErr != nil {
+		return joinErrors(saveErr, readErr)
+	}
+	return vmerrors.Wrap(vmerrors.CodeStorage, op, fmt.Errorf("%s: %w", msg, readErr))
+}
+
+func joinErrors(first, second error) error {
+	if first == nil {
+		return second
+	}
+	if second == nil {
+		return first
+	}
+	return errors.Join(first, second)
+}
+
+func alwaysDirectProjection(assignments []devices.Assignment) policy.PolicyProjection {
+	macs := make([]string, 0, len(assignments))
+	for _, a := range assignments {
+		if a.Mode == devices.ModeAlwaysDirect {
+			macs = append(macs, a.MAC)
+		}
+	}
+	return policy.ProjectionFor(macs, nil)
+}
+
+func assignmentMode(assignments []devices.Assignment, mac string) (devices.Mode, bool) {
+	for _, a := range assignments {
+		if strings.EqualFold(a.MAC, mac) {
+			return a.Mode, true
+		}
+	}
+	return "", false
 }

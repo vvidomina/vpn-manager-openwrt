@@ -7,6 +7,8 @@ package policy
 
 import (
 	"context"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
@@ -23,8 +25,8 @@ const (
 
 // PortRange is one UDP allowlist range (document 18 §5).
 type PortRange struct {
-	From int
-	To   int
+	From int `json:"from"`
+	To   int `json:"to"`
 }
 
 // Desired is the requested policy passed to Stage. User strings are never
@@ -65,20 +67,135 @@ type Applied struct {
 	Generation uint64
 }
 
-// Status is a read-only comparison of expected and actual kernel state.
+// PolicySyncState distinguishes legitimate inactivity from an unknown or
+// mismatched desired/applied policy relationship.
+type PolicySyncState string
+
+const (
+	SyncInactive     PolicySyncState = "inactive"
+	SyncSynchronized PolicySyncState = "synchronized"
+	SyncMismatch     PolicySyncState = "mismatch"
+	SyncUnknown      PolicySyncState = "unknown"
+)
+
+// PolicyProjection is the semantic policy-dependent input set: Always DIRECT
+// device MACs and the UDP allowlist. It contains no credentials or unrelated
+// device/settings data.
+type PolicyProjection struct {
+	AlwaysDirect []string    `json:"always_direct"`
+	UDPAllowlist []PortRange `json:"udp_allowlist"`
+}
+
+// ProjectionFor canonicalizes policy-dependent inputs for deterministic
+// comparison and display. MACs are trimmed, lower-cased, sorted and deduplicated;
+// UDP ranges are sorted and overlapping/adjacent ranges are merged.
+func ProjectionFor(alwaysDirect []string, udp []PortRange) PolicyProjection {
+	return PolicyProjection{
+		AlwaysDirect: CanonicalMACList(alwaysDirect),
+		UDPAllowlist: CanonicalUDPAllowlist(udp),
+	}
+}
+
+// CanonicalMACList returns a sorted, lower-case, deduplicated MAC list.
+func CanonicalMACList(in []string) []string {
+	seen := make(map[string]bool, len(in))
+	out := make([]string, 0, len(in))
+	for _, raw := range in {
+		mac := canonicalMAC(raw)
+		if mac == "" || seen[mac] {
+			continue
+		}
+		seen[mac] = true
+		out = append(out, mac)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func canonicalMAC(raw string) string {
+	return strings.ToLower(strings.TrimSpace(raw))
+}
+
+// CanonicalUDPAllowlist sorts ranges and merges overlapping or adjacent ones.
+// The result is never nil so API serialization always yields an array.
+func CanonicalUDPAllowlist(in []PortRange) []PortRange {
+	if len(in) == 0 {
+		return []PortRange{}
+	}
+	ranges := make([]PortRange, 0, len(in))
+	for _, r := range in {
+		if r.From <= 0 || r.To < r.From {
+			continue
+		}
+		ranges = append(ranges, PortRange{From: r.From, To: r.To})
+	}
+	sort.Slice(ranges, func(i, j int) bool {
+		if ranges[i].From != ranges[j].From {
+			return ranges[i].From < ranges[j].From
+		}
+		return ranges[i].To < ranges[j].To
+	})
+	out := make([]PortRange, 0, len(ranges))
+	for _, r := range ranges {
+		if len(out) == 0 {
+			out = append(out, r)
+			continue
+		}
+		last := &out[len(out)-1]
+		if r.From <= last.To+1 {
+			if r.To > last.To {
+				last.To = r.To
+			}
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// Equal reports whether two projections describe the same policy inputs.
+func (p PolicyProjection) Equal(other PolicyProjection) bool {
+	a := ProjectionFor(p.AlwaysDirect, p.UDPAllowlist)
+	b := ProjectionFor(other.AlwaysDirect, other.UDPAllowlist)
+	if len(a.AlwaysDirect) != len(b.AlwaysDirect) || len(a.UDPAllowlist) != len(b.UDPAllowlist) {
+		return false
+	}
+	for i := range a.AlwaysDirect {
+		if a.AlwaysDirect[i] != b.AlwaysDirect[i] {
+			return false
+		}
+	}
+	for i := range a.UDPAllowlist {
+		if a.UDPAllowlist[i] != b.UDPAllowlist[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// Status is a read-only comparison of expected and actual kernel state plus
+// the semantic desired/applied policy synchronization state.
 type Status struct {
-	Present            bool
-	Table              string
-	Rules              int
-	Mismatch           bool
-	Owned              bool
-	Generation         uint64
-	ExpectedGeneration uint64
-	Mode               Mode
-	Reason             string
-	ListenerReady      bool
-	Emergency          bool
-	Details            []string
+	Present                bool
+	Table                  string
+	Rules                  int
+	Mismatch               bool
+	BackendMismatch        bool
+	DesiredAppliedMismatch bool
+	Owned                  bool
+	Generation             uint64
+	ExpectedGeneration     uint64
+	Mode                   Mode
+	Reason                 string
+	ListenerReady          bool
+	Emergency              bool
+	Details                []string
+	DesiredPolicy          *PolicyProjection
+	AppliedPolicy          *PolicyProjection
+	Synchronized           bool
+	SyncState              PolicySyncState
+	RecoveryRequired       bool
+	ReconcileError         string
 }
 
 // TPROXY listener readiness vocabulary (Task 200). A boolean is never enough:

@@ -184,6 +184,14 @@ func (s *Service) Health(ctx context.Context) (HealthResult, error) {
 		snap.State != state.StateUnknown &&
 		snap.State != state.StateDegraded &&
 		snap.State != state.StateEmergencyDirect
+	if s.policy != nil {
+		st, err := s.policy.Status(ctx)
+		if err != nil {
+			res.OK = false
+		} else if st.Mismatch || st.RecoveryRequired || st.SyncState == policy.SyncUnknown || st.SyncState == policy.SyncMismatch {
+			res.OK = false
+		}
+	}
 	return res, nil
 }
 
