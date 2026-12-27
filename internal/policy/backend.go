@@ -1304,6 +1304,11 @@ func (b *Backend) Status(ctx context.Context) (Status, error) {
 		if ownTableOwned && r.Family == TableFamily && r.Table == TableName {
 			continue
 		}
+		// The single VPN Manager-owned fw4 admission rule is the only
+		// non-project-table rule allowed to reference the project mark.
+		if isFw4InputAdmission(r, st) {
+			continue
+		}
 		if ruleUsesCtMark(r) {
 			addDetail("unexpected foreign nftables rule using conntrack mark in %s %s chain %q", r.Family, r.Table, r.Chain)
 		}

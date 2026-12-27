@@ -787,6 +787,21 @@ func TestStatusReadOnlyMismatchDetection(t *testing.T) {
 			}
 		}
 	})
+	t.Run("owned fw4 admission rule is not a foreign mark conflict", func(t *testing.T) {
+		b, f, _, _ := newTestBackend(t)
+		f.fw4Admission = true
+		p := stageTestPlan(t, b, f, testDesired(1))
+		applyTestPlan(t, b, f, p)
+		st, err := b.Status(ctx)
+		if err != nil || st.Mismatch || !st.Present || !st.Owned || !st.ListenerReady {
+			t.Fatalf("unexpected status with owned fw4 admission rule: %+v err=%v", st, err)
+		}
+		for _, d := range st.Details {
+			if strings.Contains(d, "fwmark 0x1000") {
+				t.Fatalf("owned fw4 admission rule reported as foreign: %q", d)
+			}
+		}
+	})
 	t.Run("external table deletion detected without repair", func(t *testing.T) {
 		b, f, _, _ := newTestBackend(t)
 		p := stageTestPlan(t, b, f, testDesired(1))
