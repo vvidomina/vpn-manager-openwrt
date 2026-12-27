@@ -225,8 +225,27 @@ func TestGeneratedJSONShape(t *testing.T) {
 	if ib.StreamSettings == nil || ib.StreamSettings.Sockopt == nil || ib.StreamSettings.Sockopt.TProxy != "tproxy" {
 		t.Fatalf("transparent inbound missing sockopt.tproxy: %+v", ib.StreamSettings)
 	}
+	if ib.Sniffing == nil || !ib.Sniffing.Enabled || !ib.Sniffing.RouteOnly || !validSniffing(ib.Sniffing) {
+		t.Fatalf("transparent inbound missing D-45 routeOnly sniffing: %+v", ib.Sniffing)
+	}
 	if !strings.Contains(string(body), "\"tproxy\": \"tproxy\"") || !strings.Contains(string(body), "\"followRedirect\": true") {
 		t.Fatalf("marshalled config lacks transparent inbound fields: %s", body)
+	}
+	for _, needle := range []string{`"sniffing"`, `"enabled": true`, `"routeOnly": true`, `"http"`, `"tls"`, `"quic"`} {
+		if !strings.Contains(string(body), needle) {
+			t.Fatalf("marshalled config lacks sniffing field %s: %s", needle, body)
+		}
+	}
+	cfgBad := *cfgOut
+	inbounds := append([]Inbound(nil), cfgOut.Inbounds...)
+	inbounds[0].Sniffing = nil
+	cfgBad.Inbounds = inbounds
+	if err := CheckInvariants(&cfgBad, in); err == nil {
+		t.Fatal("configuration without required sniffing passed invariants")
+	}
+	inbounds[0].Sniffing = &SniffingConfig{Enabled: true, DestOverride: []string{"http", "tls", "quic"}, RouteOnly: false}
+	if err := CheckInvariants(&cfgBad, in); err == nil {
+		t.Fatal("sniffing without routeOnly passed invariants")
 	}
 }
 

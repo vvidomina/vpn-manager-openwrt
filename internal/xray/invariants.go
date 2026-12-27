@@ -25,7 +25,32 @@ func invariantTProxyInbound(cfg *Config) error {
 	if ib.StreamSettings == nil || ib.StreamSettings.Sockopt == nil || ib.StreamSettings.Sockopt.TProxy != "tproxy" {
 		return invariant("transparent inbound must set sockopt.tproxy=tproxy")
 	}
+	if !validSniffing(ib.Sniffing) {
+		return invariant("transparent inbound must enable native sniffing for routing with routeOnly=true and http/tls/quic only")
+	}
 	return nil
+}
+
+// validSniffing requires the explicit D-45 sniffing contract: enabled, the
+// verified HTTP/TLS/QUIC protocols only, and routeOnly so the original
+// destination is never rewritten.
+func validSniffing(s *SniffingConfig) bool {
+	if s == nil || !s.Enabled || !s.RouteOnly || len(s.DestOverride) != 3 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, proto := range s.DestOverride {
+		switch proto {
+		case "http", "tls", "quic":
+			if seen[proto] {
+				return false
+			}
+			seen[proto] = true
+		default:
+			return false
+		}
+	}
+	return len(seen) == 3
 }
 
 // CheckInvariants proves the configuration-level guarantees of document 18

@@ -52,6 +52,16 @@ type Inbound struct {
 	Protocol       string                 `json:"protocol"`
 	Settings       map[string]any         `json:"settings,omitempty"`
 	StreamSettings *InboundStreamSettings `json:"streamSettings,omitempty"`
+	Sniffing       *SniffingConfig        `json:"sniffing,omitempty"`
+}
+
+// SniffingConfig is the native Xray inbound sniffing block (D-45).
+// routeOnly keeps the original destination and uses the sniffed domain for
+// routing decisions only.
+type SniffingConfig struct {
+	Enabled      bool     `json:"enabled"`
+	DestOverride []string `json:"destOverride"`
+	RouteOnly    bool     `json:"routeOnly"`
 }
 
 // InboundStreamSettings is the transport layer of an inbound.

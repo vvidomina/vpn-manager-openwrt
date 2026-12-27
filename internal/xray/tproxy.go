@@ -72,6 +72,11 @@ func TProxyInbound() Inbound {
 		StreamSettings: &InboundStreamSettings{
 			Sockopt: &SockoptConfig{TProxy: "tproxy"},
 		},
+		Sniffing: &SniffingConfig{
+			Enabled:      true,
+			DestOverride: []string{"http", "tls", "quic"},
+			RouteOnly:    true,
+		},
 	}
 }
 
