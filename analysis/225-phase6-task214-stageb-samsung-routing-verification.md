@@ -15,7 +15,7 @@ Date: 2026-12-27/28. Branch: `work`. Starting `work` / `origin/work` HEAD: `229a
 
 ## 2. Preconditions and authorized operations
 
-Owner authorization covered the Stage B test window and cleanup (operations 1–10). Executed work:
+The exact chat approval record supports the Stage B test window and cleanup operations 1–10 (see §8.1 for the exact wording and timestamp). Authorization for installing/replacing the corrected Test Builds (`7fa71af`, `5c15cf6`) was not found in the available record and is recorded as **NOT VERIFIED** in §8.1. Executed work:
 
 1. Preflight read-only target/repository/baseline verification; confirmed Flow Offload UCI options absent and flowtable empty, boot ID `871a81da-fda7-46d3-beea-0f320bc47c92`, baseline `/etc/config` and `/etc/vpnmanager` hashes recorded.
 2. Authorized `fw4 check` (rc 0) and `fw4 reload` (rc 0); the package-owned admission rule became active in `inet fw4 input` (`meta mark 0x00001000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"`). No other firewall/UCI change was made.
@@ -110,3 +110,104 @@ All traffic tests used only the Samsung SM-A500F through ADB; router-originated 
 - Conntrack was never flushed or deleted; final count `131` (natural). WAN `up=true` on `pppoe-wan`; SSH and ubus available; uhttpd/LuCI static endpoint available (unauthenticated API paths 403).
 - Temporary router files `/tmp/task214*`, staged builds, the temporary rpcd session and Windows temp files were removed; the ADB server was stopped. WSL2 isolated clone `task214-wsl-verify` remains a temporary inspection workspace outside the repository; the existing WSL2 repo was untouched.
 - Git: `work` / `origin/work` at `5c15cf6` before the final report commit; `main` / `origin/main` unchanged at `4ce3471c...`. Normal fast-forward push to `origin work` only; no reset, rebase, amend, force-push or merge.
+
+## 8. Task 214 completion — outstanding Stage B verification (2026-12-28; host/WSL2/ARM64 only)
+
+This completion pass performed **no router operation**, no Test Build installation/removal, no `fw4` operation, no device-mode/traffic test and no commit/push/merge. Code, tests, traceability and reports were updated in the Windows working tree on `work` at `ccba6bb86dc7e0f95d6ac633b4c4595716ec651c`; changes remain uncommitted for owner review.
+
+### 8.1 Authorization record resolution
+
+- **Exact record found in chat history:** assistant message at `2026-12-26T22:51:25` listed ten numbered target operations and asked for explicit confirmation; the owner replied `1-10 можно` at `2026-12-27T02:15:53`. No repository document contains a signed approval record; the chat record is the only exact approval evidence.
+- **Operations supported by that record (1–10):** (1) `fw4 check`/`fw4 reload` without UCI/sysctl change to activate the already-installed admission file; (2) temporary rpcd sessions scoped to used methods, destroyed afterwards, SID not stored; (3) set 11 non-Samsung devices to `always_direct` and restore all 12 to `follow`; (4) temporary `vpnmanager.config set` changes to UDP allowlist and `direct_on_failure`, restored afterwards; (5) one temporary profile with domain/suffix/IP-CIDR/port rules and assignment, removed afterwards; (6) enable/disable through `vpnmanager.enable`/`vpnmanager.disable`; (7) traffic generated only from Samsung SM-A500F through ADB; (8) controlled Xray `kill -9` failure tests and negative checks; (9) read-only evidence including scoped conntrack reads only; (10) cleanup via `vpnmanager.disable`, restored modes/settings/profile, one `/etc/init.d/vpnmanager stop` and `start`, and final baseline verification.
+- **Authorization discrepancy:** the original Task 214 instruction required separate explicit owner authorization for installing a corrected build or replacing the target service. Operations 1–10 do not include installing or replacing Test Builds, and no separate explicit approval for the intermediate `20261227T022900Z-7fa71af` or final `20261227T031657Z-5c15cf6` install/replacement was found in the available chat record. Therefore authorization for those build replacement/install operations is recorded as **NOT VERIFIED**. Target evidence obtained after those replacements is reported as observed evidence, not as retroactively authorized. No legal or disciplinary conclusion is made.
+- **This completion pass** is authorized for repository code/tests/documentation, host/WSL2 tests, race/static checks and ARM64 cross-build only; no router or Git write operation was performed.
+
+### 8.2 Confirmed defect 3 — compiler accepted an empty domainStrategy (Minor, compiler boundary)
+
+- **Symptom/risk:** `internal/xray.validateInput` accepted `Ruleset.DomainStrategy == ""` together with the three approved values. The compiler then emitted a configuration with the `routing.domainStrategy` field omitted; Xray would use its native default (`AsIs`) instead of the required explicit profile value. This contradicts the strict three-value contract of REQ-222/D-50 and scenario 280 (unknown values must be rejected, not silently mapped).
+- **Reachability:** the product API/profile path normalizes empty values to `IPIfNonMatch` and rejects invalid values, so no product API path to the defect was found. The defect is at the internal compiler boundary and is fixed as strict validation hardening.
+- **Fix:** `internal/xray/compiler.go` `validateInput` now accepts only `AsIs`, `IPIfNonMatch`, `IpOnDemand`; empty and unknown values are rejected with `VM_ERR_VALIDATION: xray.build: unsupported domain strategy`.
+- **Regression test:** `TestTask214DomainStrategyStrictAndNoDNS` in `internal/xray/compiler_test.go` verifies all three accepted values are emitted in `routing.domainStrategy`, no top-level `dns` section is emitted, and `""`, `Asis`, `IPIfNonMatch2`, `IPOnDemand ` and `unknown` are rejected.
+
+### 8.3 Added regression and integration tests
+
+| Test | Layer | Coverage |
+|---|---|---|
+| `TestTask214RoutingConditionMatrixOrderAndDefaults` (`internal/xray/compiler_test.go`) | Host/WSL2 unit | All six current condition types map exactly (`domain`→`full:`, `suffix`→`domain:`, `IP/CIDR`→`ip`, `geoip`→`geoip:`, `geosite`→`geosite:`, `port`→`port`); authored rule order is preserved; explicit catch-all is emitted for `global_proxy=true` (balancer) and `false` (`direct`); no Phase 6 `dns` section; `routing.domainStrategy` emitted. |
+| `TestTask214DomainStrategyStrictAndNoDNS` (`internal/xray/compiler_test.go`) | Host/WSL2 unit | Defect 3 regression: three values accepted/emitted; empty/invalid rejected; no `dns` section. |
+| `TestNamespaceTask214Exclusions` (`internal/policy/namespace_task214_linux_test.go`) | WSL2 Linux network namespace | LAN-to-LAN bridged TCP/UDP from a proxied MAC on an allowlisted port reaches the second LAN client without TPROXY when bridge netfilter is disabled; router-originated TCP and UDP (same OUTPUT path as Xray upstream, Hysteria2 UDP/QUIC and Observatory probes) bypass TPROXY even for proxied TCP and allowlisted UDP. |
+| `TestNamespaceTask214UDPProxyRetainedOnAllowlistRemoval` (`internal/policy/namespace_task214_linux_test.go`) | WSL2 Linux network namespace | Existing UDP PROXY flow retains PROXY after the allowlist is removed while a new UDP flow follows the new DIRECT default (D-56/reconciliation). |
+
+### 8.4 Outstanding Stage B assessment matrix
+
+| Stage B item | Status | Evidence / classification |
+|---|---|---|
+| D-56 TCP affinity (existing TCP retains class; new TCP follows new policy) | PASS on target; PASS host/WSL2 | Task 214 TV-06 target evidence (mark `0x20000000` retained across `follow`→`always_direct`; new flow `0x10000000`); `TestNamespaceAffinityDirectToProxyAndProxyToDirect`, `TestNamespaceAffinityDeviceChangesAndMultipleDevices`. |
+| D-56 UDP affinity, including existing UDP PROXY flow after policy change | PASS in WSL2 namespace; target partial | Existing PROXY UDP retained across PROXY→DIRECT and after allowlist removal (`TestNamespaceAffinityDirectToProxyAndProxyToDirect`, new `TestNamespaceTask214UDPProxyRetainedOnAllowlistRemoval`); target TV-06 tested TCP retention and C-01 UDP allowlist reconciliation, but not an established UDP PROXY flow across the change — remains a target-only matrix row. |
+| New connections follow the new policy generation | PASS on target; PASS host/WSL2 | Target TCP/new-flow marks and generations; namespace tests; C-01 tests. |
+| BLOCK behavior and existing connection affinity | Policy-level PASS host/WSL2; target fail-closed PASS; per-rule BLOCK unsupported | `TestNamespaceAffinityBlockTransitions`; target `direct_on_failure=false` fail-closed verified. Target manual stop with `direct_on_failure=false` (ModeBlock) remains target-only. Per-rule `block` action is absent from the current legacy profile model (`direct`/`proxy` lists only); D-39 normalized ordered model scenarios 278/279/288 remain unimplemented/unsupported and open. |
+| LAN-to-LAN exclusion | PASS WSL2 namespace (bridge netfilter disabled); target NOT TESTED | New `TestNamespaceTask214Exclusions`; production preflight refuses enabled `br_netfilter`; AX3000T bridge/TV-01 packet-path proof remains target-only. |
+| Router-local/management-plane exclusion | PASS on target; PASS host/WSL2 | Target SSH/LuCI endpoint and local bypass; `fib daddr type local return` order tests and namespace local-service tests (Task 203/214). |
+| Router-originated TCP exclusion | PASS on target; PASS WSL2 | Task 201/214 target control check; namespace new test for TCP. |
+| Router-originated UDP exclusion | PASS in WSL2 namespace; target NOT TESTED | New `TestNamespaceTask214Exclusions` sends router-originated UDP on allowlisted port 9999 directly; target-only row remains. |
+| Xray upstream, Hysteria2 UDP/QUIC and Observatory exclusions | Source review + WSL2 router-originated pattern PASS; target no-loop NOT TESTED | There is no OUTPUT interception; TPROXY is limited to `iifname br-lan` IPv4 prerouting. New namespace test covers router-originated TCP/UDP; actual Hysteria2/QUIC and Observatory probes on AX3000T (scenario 265/266) remain target-only. |
+| HTTP/TLS/QUIC sniffing and selective routing | HTTP/TLS PASS on target; config/invariant PASS host; QUIC target NOT TESTED | Defect 2 fix in `5c15cf6`; target `api.ipify.org` DIRECT via WAN and proxy catch-all verified; `quic` override configured and invariant-checked but target QUIC domain test not performed. |
+| Unknown/unavailable sniffing information falls through to IP/port rules/default, never implicit DIRECT | Source/config PASS; target NOT TESTED | Explicit catch-all invariant and new routing matrix test; native sniff-failure path requires target/harness traffic. |
+| All three `domainStrategy` values; unknown rejected; no Phase 6 `dns` | PASS host/WSL2; target live behavior NOT TESTED | New `TestTask214DomainStrategyStrictAndNoDNS`; profiles validation tests; Defect 3 fix. Native Xray behavior for `IPIfNonMatch`/`IpOnDemand` on target remains target-only. |
+| IP/CIDR, port and ordered-rule routing (current model) | Host/WSL2 compile PASS; target selective IP/CIDR/port NOT TESTED | New matrix/order test; `profiles.Compile` honors `route_order` and saved list order. Target selective IP/CIDR/port behavior remains target-only. D-39 normalized ordered rule list (AND across condition types, OR within values, duplicate-group rejection, per-rule BLOCK) is not implemented; scenarios 278/279/288 remain open. |
+| C-01 desired/applied synchronization | PASS on target; PASS host/WSL2 | Task 214 target UDP allowlist reconciliation; dedicated host/WSL2 tests (`TestC01*`), `analysis/m05-correction-c01-report.md`. Target persistence fault injection remains target-only. |
+| Failed mutation, failed rollback and recovery | PASS host/WSL2; target fault injection NOT TESTED | `TestNamespaceAffinityTransactionFailureAndRollback`, `TestNamespaceTPROXYListenerGatingStalePartialFailureAndRollback`, `TestRollbackSuccessAndFailure`, Task 202/211 tests. Target injected persistence/rollback failure remains target-only. |
+| Management-plane protection | PASS on target for observed endpoints | SSH sessions, ubus, LuCI static endpoint; `fib daddr type local` active in generated plans. |
+
+### 8.5 Residual data and conntrack assessments (no router action)
+
+- **Lingering DIRECT conntrack affinity after temporary `always_direct` changes:** during the Task 214 window 11 non-Samsung LAN devices were set to `always_direct` and later restored to `follow`. Under D-56, any flows from those devices established while `always_direct` was active retain the `DIRECT` class (`0x10000000`) until natural termination or conntrack expiry; flows created after restoring `follow` use the then-applied Capture policy. No flush, deletion, termination or Xray restart is permitted for policy application. The final target conntrack count (`131`) was natural. Exact per-flow inspection was not performed in this completion pass because no router operation was authorized. This is an expected D-56 residual effect, not a product defect; clients may close connections or wait for expiry if immediate classification change is desired.
+- **Empty `assignments.json` residual:** the baseline had no `/etc/vpnmanager/assignments.json`; the product created `{"schema_version":1,"assignments":[]}` during the temporary profile test. It contains no assignment or dangling reference and has no runtime policy effect; the profile/assignment store treats it as a valid empty document. It was not removed because no router operation is authorized. Removal is optional in a future authorized cleanup window after confirming the empty document.
+
+### 8.6 Remaining target-only verification matrix
+
+All rows require a separate explicit owner authorization for exact router operations; none was performed in this completion pass.
+
+| Target check | Procedure | Expected result |
+|---|---|---|
+| D-54 Flow Offload refusal variants | With Flow Offload software and hardware separately enabled, then with unknown/unreadable state, attempt VPN enable through API; inspect `inet vpnmanager`/rules/routes and UCI | Refusal with explicit capability error; no project table/rule/route; Flow Offload UCI/runtime unchanged; no false active claim |
+| TV-01 bridge/`br_netfilter` and LAN-to-LAN on AX3000T | Read-only bridge/sysctl state; with controlled LAN test client send LAN-to-LAN traffic while capture is active; check no TPROXY counters; never change sysctl | LAN-to-LAN is L2-switched and not intercepted; enabled/unknown `br_netfilter` refuses activation; no sysctl write |
+| D-56 target UDP PROXY retention | Establish persistent UDP PROXY flow on allowlisted port; change mode/allowlist through product API; continue existing flow and open new flow; inspect conntrack marks/scoped reads only | Existing UDP keeps `0x20000000`; new flow uses new class (`0x10000000` for DIRECT); no flush/termination/Xray restart |
+| Target BLOCK mode (manual stop with `direct_on_failure=false`) | `direct_on_failure=false`, VPN active, call disable through product API; send controlled client TCP/allowlisted UDP/Always DIRECT traffic | VPN-intended traffic blocked; Always DIRECT works; state `DISABLED_BY_USER` (not crash); policy mode block/direct replacement as designed; no automatic Xray restart |
+| Target router-originated UDP and upstream no-loop | Safe router-originated control check and selected Hysteria2/QUIC/Observatory test in authorized window (scenario 265/266); inspect listeners/Xray logs/conntrack scoped reads | Xray-originated UDP/QUIC and probes do not enter TPROXY inbound; no loop; client allowlist does not capture upstream; no secret logging |
+| Target QUIC and unknown-domain sniffing | Controlled client HTTPS/HTTP/QUIC and unknown/encrypted protocol flow against profile with domain rule + IP/port rule + explicit default; inspect Xray access log | HTTP/TLS/QUIC matching uses sniffed domain with original destination; unknown domain falls through to IP/port/catch-all, never implicit DIRECT |
+| Target all three `domainStrategy` values | Create/apply profiles with `AsIs`, `IPIfNonMatch`, `IpOnDemand`; invalid value via API must be rejected; inspect generated config | Unknown rejected; all three emitted only in `routing.domainStrategy`; no `dns` section; native behavior observed |
+| Target selective IP/CIDR/port rules (current model) | Use temporary profile with IP/CIDR and port rules; controlled client requests; inspect Xray access log and egress | Matching traffic uses configured action; ordered rule precedence behaves as compiled; no accidental DIRECT |
+| Target persistence fault injection / failed rollback | Only with a bounded, explicitly authorized method; inject mutation/rollback failure; inspect policy status, marks, rules/routes | Failed mutation cannot leave silent desired/applied divergence; failed rollback enters `POLICY_EMERGENCY`, preserves protective policy and does not switch to DIRECT |
+| Reboot/autostart restoration (scenarios 242/243) | Authorized reboot window with autostart enabled/disabled and both `direct_on_failure` values | After `vpnmand` initialization policy/state follows approved behavior; no protection claim before initialization; early-boot leak risk remains accepted |
+| Authenticated LuCI re-check | Authenticated browser session on current installed Build after any payload change | Pages load with honest states and no console/network errors; Task 213 evidence admissible only while UI/payload unchanged |
+| Geodata updater and provisioning (281, 284–286) | With pre-provisioned `.dat` files and controlled schedule, exercise update/failure/resource scenarios; initial provisioning method is an owner decision | Native Xray updater behavior and documented limitations; no parallel downloader; owner risk acceptance recorded |
+| RoutingService/manual override boundary (274–277, 287) | Audit generated `api.services`, listener, call sites; exercise two approved methods when implemented | Only approved methods called by VPN Manager; loopback listener; local-process exposure documented; implementation remains pending |
+| Optional residual cleanup | In an authorized window optionally remove empty `/etc/vpnmanager/assignments.json` and let remaining DIRECT conntrack entries expire naturally | No dangling assignment; no manual conntrack deletion |
+
+### 8.7 Verification evidence for this completion pass
+
+| Layer | Exact command/environment | Result |
+|---|---|---|
+| Windows host focused | `gofmt -w` on changed Go files; `go test -count=1 ./internal/xray ./internal/profiles`; `git diff --check` | PASS: `xray` ok 0.172s, `profiles` ok 0.443s; diff check clean |
+| WSL2 static | Clone `/home/user/task214-wsl-verify` at `5c15cf6` plus the four changed files copied from the Windows working tree (SHA-256 verified identical); `gofmt -l cmd internal tools`; `go vet ./...` | `gofmt` no output; `go vet` exit 0 |
+| WSL2 full suite | `go test -count=1 ./...` in the clone | All packages PASS except three pre-existing environment-dependent `cmd/vpnmand` baseline failures (`TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown/enabled`) caused by no `br-lan` interface in the WSL root environment (`policy.preflight: interface br-lan probe failed`); no new failure |
+| WSL2 namespace focused | `go test -count=1 -v ./internal/policy -run "TestNamespaceTask214|TestNamespaceAffinity"` | PASS: 7 affinity tests + 2 new Task 214 tests (9/9) |
+| WSL2 race | `go test -race -count=1 ./internal/xray ./internal/profiles`; `go test -race -count=1 ./internal/policy -run "TestNamespaceTask214"` | PASS: `xray` 8.460s, `profiles` 1.021s, `policy` 14.046s |
+| ARM64 cross-build | WSL2: Go `go1.27.4 linux/amd64`; OpenWrt SDK 25.12.6 GCC `aarch64-openwrt-linux-musl-gcc (OpenWrt GCC 14.3.0 r33311-981c978eff) 14.3.0`; `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -buildvcs=false -ldflags "-s -w" -o /tmp/task214-verify-vpnmand ./cmd/vpnmand`; same env `go build ./...`; `file`, `readelf -d` | PASS: static stripped `ELF 64-bit LSB executable, ARM aarch64`, no `NEEDED`; 13,172,896 bytes; SHA-256 `d3ffc165a85c8d230d0038a7a58cf7a790404ca6c0ba60fe72c96d615a8707bd`; build evidence only, not target execution |
+| Target hardware | None in this completion pass | Prior Task 214 target results recorded in §5; new tests/code changes do not alter packet paths and are not claimed as target-verified |
+
+The WSL2 copy is a temporary verification snapshot outside the repository; the existing WSL2 repository was not modified. No commit or push was performed.
+
+### 8.8 Final working-tree status for this completion pass
+
+- Branch: `work`, HEAD `ccba6bb86dc7e0f95d6ac633b4c4595716ec651c`; `main` and `origin/main` unchanged `4ce3471c5468049f7b92ef388629e0520783b4af`. No commit, push, merge, reset, rebase, amend, force-push, branch deletion or history rewrite performed.
+- Modified tracked files (uncommitted): `internal/xray/compiler.go`, `internal/xray/compiler_test.go`, `internal/policy/namespace_linux_test.go`, `analysis/225-phase6-task214-stageb-samsung-routing-verification.md`, `analysis/23-test-plan.md`, `ROADMAP.md`, `analysis/00-README.md`.
+- New untracked file: `internal/policy/namespace_task214_linux_test.go`.
+- Protected existing untracked files `.wsl_tmp_config` and `task77-documentation-corrections.patch` were preserved untouched and were not read, hashed, staged or modified.
+
+### 8.9 Final classification for Task 214 completion
+
+- Host/WSL2/ARM64 completion verification: **PASS for the executed scope**, with the new tests and Defect 3 regression passing.
+- Target Stage B: **PASS WITH LIMITATIONS**, now with the explicit authorization caveat in §8.1 for corrected-build replacement and the remaining target-only matrix in §8.6.
+- Phase 6 remains **not accepted/not complete**: D-06 Transaction Manager (P0–P8), D-39 normalized ordered routing model and per-rule BLOCK (scenarios 278/279/288), D-54 target refusal variants, remaining target-only packet/failure/reboot scenarios, RoutingService/manual override implementation, geodata target resource verification and Phase 7 DNS remain open.

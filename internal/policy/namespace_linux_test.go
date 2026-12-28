@@ -57,6 +57,8 @@ func TestNamespaceHelper(t *testing.T) {
 		helperClientFTPCtrl()
 	case "send-invalid-udp":
 		helperSendInvalidUDP()
+	case "lan-peer":
+		helperLANPeer()
 	default:
 		fmt.Fprintln(os.Stderr, "unknown helper mode:", mode)
 		os.Exit(2)

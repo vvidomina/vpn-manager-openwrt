@@ -249,6 +249,110 @@ func TestGeneratedJSONShape(t *testing.T) {
 	}
 }
 
+func TestTask214RoutingConditionMatrixOrderAndDefaults(t *testing.T) {
+	in := baseInput()
+	in.Ruleset.GlobalProxy = true
+	in.Ruleset.Rules = []profiles.CompiledRule{
+		{Outbound: "direct", Type: profiles.RuleDomain, Value: "exact.example"},
+		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: ".suffix.example"},
+		{Outbound: "direct", Type: profiles.RuleIP, Value: "203.0.113.0/24"},
+		{Outbound: "proxy", Type: profiles.RuleGeoIP, Value: "ru"},
+		{Outbound: "direct", Type: profiles.RuleGeoSite, Value: "category-ru"},
+		{Outbound: "proxy", Type: profiles.RulePort, Port: 8443},
+	}
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	rules := cfg.Routing.Rules
+	if len(rules) != 7 {
+		t.Fatalf("expected 6 authored rules and one explicit catch-all, got %d", len(rules))
+	}
+	type wantRule struct {
+		domain, ip         []string
+		port               string
+		outbound, balancer string
+	}
+	want := []wantRule{
+		{domain: []string{"full:exact.example"}, outbound: "direct"},
+		{domain: []string{"domain:suffix.example"}, balancer: BalancerTag},
+		{ip: []string{"203.0.113.0/24"}, outbound: "direct"},
+		{ip: []string{"geoip:ru"}, balancer: BalancerTag},
+		{domain: []string{"geosite:category-ru"}, outbound: "direct"},
+		{port: "8443", balancer: BalancerTag},
+		{balancer: BalancerTag},
+	}
+	for i, w := range want {
+		r := rules[i]
+		if strings.Join(r.Domain, ",") != strings.Join(w.domain, ",") ||
+			strings.Join(r.IP, ",") != strings.Join(w.ip, ",") || r.Port != w.port ||
+			r.OutboundTag != w.outbound || r.BalancerTag != w.balancer {
+			t.Fatalf("rule %d = %+v, want %+v", i, r, w)
+		}
+	}
+	body, err := cfg.Marshal()
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("invalid JSON: %v", err)
+	}
+	if _, ok := doc["dns"]; ok {
+		t.Fatal("Phase 6 configuration must not emit a top-level dns section")
+	}
+	routing, ok := doc["routing"].(map[string]any)
+	if !ok || routing["domainStrategy"] != profiles.StrategyIPIfNonMac {
+		t.Fatalf("routing.domainStrategy missing or wrong: %+v", doc["routing"])
+	}
+
+	in.Ruleset.GlobalProxy = false
+	cfg, err = NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig global_proxy=false: %v", err)
+	}
+	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
+	if last.OutboundTag != DirectTag || last.BalancerTag != "" {
+		t.Fatalf("global_proxy=false must emit an explicit DIRECT catch-all, got %+v", last)
+	}
+}
+
+func TestTask214DomainStrategyStrictAndNoDNS(t *testing.T) {
+	for _, strategy := range []string{profiles.StrategyAsIs, profiles.StrategyIPIfNonMac, profiles.StrategyIPOnDemand} {
+		in := baseInput()
+		in.Ruleset.DomainStrategy = strategy
+		cfg, err := NewCompiler().BuildConfig(in)
+		if err != nil {
+			t.Fatalf("domainStrategy %q rejected: %v", strategy, err)
+		}
+		if cfg.Routing.DomainStrategy != strategy {
+			t.Fatalf("domainStrategy = %q, want %q", cfg.Routing.DomainStrategy, strategy)
+		}
+		body, err := cfg.Marshal()
+		if err != nil {
+			t.Fatalf("Marshal: %v", err)
+		}
+		var doc map[string]any
+		if err := json.Unmarshal(body, &doc); err != nil {
+			t.Fatalf("invalid JSON: %v", err)
+		}
+		routing, ok := doc["routing"].(map[string]any)
+		if !ok || routing["domainStrategy"] != strategy {
+			t.Fatalf("routing.domainStrategy for %q = %+v", strategy, doc["routing"])
+		}
+		if _, ok := doc["dns"]; ok {
+			t.Fatalf("domainStrategy %q emitted a top-level dns section", strategy)
+		}
+	}
+	for _, bad := range []string{"", "Asis", "IPIfNonMatch2", "IPOnDemand ", "unknown"} {
+		in := baseInput()
+		in.Ruleset.DomainStrategy = bad
+		if _, err := NewCompiler().BuildConfig(in); err == nil {
+			t.Fatalf("invalid domainStrategy %q accepted", bad)
+		}
+	}
+}
+
 func TestValidateMissingBinaryAndEmptyConfig(t *testing.T) {
 	m := NewProcessManager(ProcessOptions{BinaryPath: filepath.Join(t.TempDir(), "missing-xray")})
 	if err := m.Validate(context.Background(), nil); err == nil {

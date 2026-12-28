@@ -253,7 +253,7 @@ func validateInput(in BuildInput) error {
 		}
 	}
 	switch in.Ruleset.DomainStrategy {
-	case "", profiles.StrategyAsIs, profiles.StrategyIPIfNonMac, profiles.StrategyIPOnDemand:
+	case profiles.StrategyAsIs, profiles.StrategyIPIfNonMac, profiles.StrategyIPOnDemand:
 	default:
 		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "unsupported domain strategy")
 	}
