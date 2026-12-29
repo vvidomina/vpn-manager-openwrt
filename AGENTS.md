@@ -61,6 +61,21 @@ Authorization and scope: architecture approval does not authorize implementation
 
 Before designing/implementing a new mechanism, complete the platform-native capability check from §1. Before editing: read this file, applicable Project Skills and relevant normative docs; inspect repo root, branch, HEAD, `git status`, untracked files.
 
+### Router network-test safety preflight (permanent; Task 224 M-06)
+
+Before **every individual router network-test scenario**, and again before each separate later scenario, the operator or test agent must:
+
+1. Enumerate all known Device Manager device records, including offline, stale or newly discovered records that remain managed.
+2. Identify the designated Samsung SM-A500F test device.
+3. Request `Always DIRECT` through the approved product interface for every other device.
+4. Re-read the authoritative Device Manager state of every non-Samsung device after the change.
+5. Verify that every non-Samsung device is actually `Always DIRECT`.
+6. Record a per-device verification result in the test evidence with redacted identifiers. Never publish real MAC addresses or other household identifiers.
+7. Confirm that Samsung SM-A500F is the only device permitted to generate test VPN traffic.
+8. Start the scenario only after all checks pass.
+
+If any non-Samsung device cannot be set to `Always DIRECT`, is missing from authoritative verification, has unknown or contradictory state, or cannot be verified (including an offline record whose actual mode cannot be established), abort the scenario before generating test traffic. Do not silently skip inconvenient records. A successful preflight does not authorize later scenarios without a fresh preflight. The primary PC and all other household devices must never generate test traffic; only Samsung SM-A500F is permitted. Target tests require separate explicit authorization; this rule does not authorize any router operation.
+
 Status vocabulary — never merge these levels: specified/approved → documented → implemented → build-verified → integration-verified → test-environment-verified → target-verified → release-verified. One status never implies the next. No document, static analysis, whitespace check or agent report raises a status.
 
 Verification and independent audit: agent reports are evidence, not proof. Independently inspect actual changes, security implications, regressions and requirement traceability. Fix mandatory findings before requesting acceptance. Do not claim target verification from host tests or a successful build. Preserve the distinction between specified, implemented, build-verified, integration-verified, test-environment-verified, target-verified and release-verified.

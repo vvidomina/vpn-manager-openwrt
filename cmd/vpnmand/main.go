@@ -623,17 +623,15 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		close(ubusDone)
 	}
 
+	// Core runs final runtime reconciliation as its startup finalizer before
+	// publishing readiness. A finalization failure preserves component
+	// ownership and the diagnostic management plane; no second reconciliation
+	// is attempted here because explicit administrator recover owns retries.
 	if err := startup.startCore(c, ctx); err != nil {
 		// Diagnostic mode: the process keeps running, DEGRADED is already
 		// published and the API stays available.
 		log.Error("core is not ready: diagnostic mode",
 			"error", err, "state", string(c.Status().State))
-	}
-	if txnMgr != nil {
-		if recErr := txnMgr.ReconcileRuntime(ctx); recErr != nil {
-			log.Error("transaction runtime reconciliation failed", "error", recErr,
-				"state", string(c.Status().State))
-		}
 	}
 
 	// The runtime snapshot is a computed view, never a source of truth and

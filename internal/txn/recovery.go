@@ -433,6 +433,13 @@ func (m *Manager) restorePrevious(rec *journalRecord, previousSnap *config.LastG
 	return nil
 }
 
+// FinalizeStartup implements core.StartupFinalizer. Core calls it after every
+// component started and before readiness is published. It reuses the existing
+// runtime reconciliation without starting or stopping any component.
+func (m *Manager) FinalizeStartup(ctx context.Context) error {
+	return m.ReconcileRuntime(ctx)
+}
+
 // ReconcileRuntime runs after normal component startup when a startup recovery
 // restored durable state. It checks that actual Xray and Policy Manager state
 // agrees with the recovered confirmed target. Failure preserves the diagnostic,

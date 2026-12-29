@@ -1,13 +1,12 @@
-// Package core — ядро демона: порядок инициализации, жизненный цикл
-// компонентов, очередь операций изменения и публикация состояния.
-// Ядро не выполняет системных изменений: этим занимаются модули (этап 3).
+// Package core — daemon core: initialization order, component lifecycle,
+// serialization of change operations and state publication. The core makes no
+// system changes itself; those are owned by the stage 3 modules.
 //
-// Границы паники. Паника синхронного lifecycle-вызова компонента
-// перехватывается на границе ядра и превращается в типизированную внутреннюю
-// ошибку, а состояние публикуется как DEGRADED. recover действует только в
-// той goroutine, где произошла паника: паника в собственной goroutine
-// компонента этой границей не перехватывается (это ограничение Go, а не
-// поведение ядра).
+// Panic boundaries. A panic in a synchronous component lifecycle call is
+// caught at the core boundary and converted into a typed internal error, and
+// the state is published as DEGRADED. recover applies only to the goroutine
+// where the panic occurred: a panic in a component's own goroutine is not
+// caught by this boundary (a Go limitation, not a core behavior).
 package core
 
 import (
@@ -32,7 +31,7 @@ type StateStore interface {
 	Snapshot() state.Snapshot
 }
 
-// Component — внутренний компонент демона.
+// Component is an internal daemon component.
 type Component interface {
 	Name() string
 	Start(ctx context.Context) error
@@ -46,6 +45,15 @@ type Component interface {
 // still stopped during a later normal daemon shutdown.
 type RetainedComponent interface {
 	RetainOnFailure() bool
+}
+
+// StartupFinalizer is an optional component interface. Core invokes it after
+// every component has started and before operational readiness is published.
+// A finalizer failure keeps component ownership and the management plane
+// intact, withdraws readiness and requires an explicit RetryStart; RetryStart
+// then retries only the finalizer without starting components again.
+type StartupFinalizer interface {
+	FinalizeStartup(ctx context.Context) error
 }
 
 // Operation states of a long operation (document 12 section 3.13). One
@@ -68,7 +76,7 @@ type OperationStatus struct {
 	Error    string
 }
 
-// Core — координатор жизненного цикла.
+// Core is the lifecycle coordinator.
 type Core struct {
 	cfg           config.Config
 	log           logging.Logger
@@ -80,27 +88,28 @@ type Core struct {
 	runtimeErr    string
 	recoveryBlock string
 
-	mu         sync.RWMutex
-	components []Component
-	started    []Component
-	running    bool
-	ready      bool
-	op         OperationStatus
-	opToken    string
-	opSeq      int
+	mu             sync.RWMutex
+	components     []Component
+	started        []Component
+	running        bool
+	ready          bool
+	startupPending bool
+	op             OperationStatus
+	opToken        string
+	opSeq          int
 }
 
-// Option — настройка ядра.
+// Option configures the core.
 type Option func(*Core)
 
-// WithClock подменяет часы (тесты).
+// WithClock substitutes the clock (tests).
 func WithClock(now func() time.Time) Option { return func(c *Core) { c.now = now } }
 
-// WithStopTimeout задаёт таймаут остановки компонентов.
+// WithStopTimeout sets the component stop timeout.
 func WithStopTimeout(d time.Duration) Option { return func(c *Core) { c.stopT = d } }
 
-// WithConfigState передаёт результат загрузки конфигурации: ConfigInvalid
-// переводит ядро в диагностический режим без готовности и без операций.
+// WithConfigState passes the configuration load result: ConfigInvalid puts the
+// core into diagnostic mode without readiness and without change operations.
 func WithConfigState(cs state.ConfigState, reason string) Option {
 	return func(c *Core) {
 		c.cfgState = cs
@@ -115,7 +124,7 @@ func WithRuntimeError(reason string) Option {
 	return func(c *Core) { c.runtimeErr = reason }
 }
 
-// New создаёт ядро.
+// New creates the core.
 func New(cfg config.Config, log logging.Logger, st StateStore, opts ...Option) *Core {
 	c := &Core{
 		cfg:      cfg,
@@ -131,7 +140,7 @@ func New(cfg config.Config, log logging.Logger, st StateStore, opts ...Option) *
 	return c
 }
 
-// Register добавляет компонент. Регистрация после старта запрещена.
+// Register adds a component. Registration after start is forbidden.
 func (c *Core) Register(comp Component) error {
 	if comp == nil {
 		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.register", "пустой компонент")
@@ -150,23 +159,32 @@ func (c *Core) Register(comp Component) error {
 	return nil
 }
 
-// Start инициализирует компоненты в порядке регистрации и публикует состояние.
+// Start initializes components in registration order and publishes state.
 //
-// Невалидная конфигурация не завершает демон: ядро остаётся запущенным в
-// диагностически доступном состоянии (config=Invalid, DEGRADED/CONFIG_STALE),
-// готовность не публикуется, операции изменения отклоняются. Ошибка старта
-// компонента и паника компонента также оставляют ядро запущенным в DEGRADED;
-// вызывающий не должен завершать процесс из-за этой ошибки.
+// Invalid configuration does not terminate the daemon: the core stays running
+// in a diagnostically reachable state (config=Invalid, DEGRADED/CONFIG_STALE),
+// readiness is not published and change operations are refused. A component
+// start error or panic also leaves the core running in DEGRADED; the caller
+// must not terminate the process because of this error.
+//
+// Operational readiness is published only after every StartupFinalizer
+// succeeds. A finalizer failure preserves the started components and their
+// ownership, withdraws readiness and requires explicit RetryStart recovery.
 func (c *Core) Start(ctx context.Context) error { return c.start(ctx, false) }
 
-// RetryStart resumes component startup after a failed Start left the daemon in
-// diagnostic mode with no owned components. It reuses the same ordered startup
-// and final state publication as Start. It refuses while the daemon is ready or
-// still owns components.
+// RetryStart is the explicit recovery continuation. After a failed component
+// startup with no owned components it resumes the ordered startup. After a
+// failed startup finalization it retries only the finalizers against the
+// already-started component set, without starting any component again. It
+// refuses while the daemon is ready or cleanup ownership is incomplete.
 func (c *Core) RetryStart(ctx context.Context) error { return c.start(ctx, true) }
 
 func (c *Core) start(ctx context.Context, retry bool) error {
 	c.mu.Lock()
+	if retry && c.running && !c.ready && c.startupPending && len(c.started) > 0 {
+		c.mu.Unlock()
+		return c.retryFinalization(ctx)
+	}
 	if c.running {
 		if !retry || c.ready || len(c.started) > 0 {
 			c.mu.Unlock()
@@ -186,6 +204,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	}
 	c.running = true
 	c.started = nil
+	c.startupPending = false
 	comps := append([]Component(nil), c.components...)
 	cfgState, cfgErr := c.cfgState, c.cfgErr
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
@@ -251,6 +270,25 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		c.log.Debug("компонент запущен", "component", comp.Name())
 	}
 
+	// Final runtime reconciliation is part of startup. Readiness stays
+	// unpublished until every finalizer succeeds. On failure the started
+	// components remain owned: stopping them could remove protective policy or
+	// active interception and expose an implicit DIRECT path. Explicit
+	// RetryStart retries only this finalization step.
+	if err := c.runStartupFinalizers(ctx); err != nil {
+		c.mu.Lock()
+		c.startupPending = true
+		c.ready = false
+		c.mu.Unlock()
+		c.log.Error("startup finalization failed: component ownership retained without readiness",
+			"error", err)
+		_ = c.RecoveryFail("startup finalization failed: " + err.Error())
+		if code := vmerrors.CodeOf(err); code != "" {
+			return err
+		}
+		return vmerrors.Wrap(vmerrors.CodeInternal, "core.finalize", err)
+	}
+
 	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
 		// Final state publication failed after all components reported
 		// success. Roll back every started component, including retained
@@ -267,23 +305,99 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 
 	c.mu.Lock()
 	c.ready = true
+	c.startupPending = false
 	c.mu.Unlock()
+	c.logReady(len(comps), intentEnabled, cfgState)
+	return nil
+}
+
+// runStartupFinalizers runs every registered StartupFinalizer in registration
+// order. Panics are converted into typed errors at this boundary.
+func (c *Core) runStartupFinalizers(ctx context.Context) error {
+	c.mu.RLock()
+	comps := append([]Component(nil), c.started...)
+	c.mu.RUnlock()
+	for _, comp := range comps {
+		finalizer, ok := comp.(StartupFinalizer)
+		if !ok {
+			continue
+		}
+		if err := c.safeFinalize(ctx, comp, finalizer); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Core) safeFinalize(ctx context.Context, comp Component, finalizer StartupFinalizer) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			c.log.Error("component startup finalization panicked",
+				"component", comp.Name(), "panic", fmt.Sprint(r))
+			err = panicError("core.finalize."+comp.Name(), comp.Name(), r)
+		}
+	}()
+	return finalizer.FinalizeStartup(ctx)
+}
+
+// retryFinalization retries startup finalization for the existing started
+// component set after explicit recovery. Components are not started again and
+// ownership is not changed. Readiness is published only after success.
+func (c *Core) retryFinalization(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
+	}
+	if err := c.runStartupFinalizers(ctx); err != nil {
+		c.mu.Lock()
+		c.startupPending = true
+		c.ready = false
+		c.mu.Unlock()
+		c.log.Error("startup finalization retry failed: component ownership retained without readiness",
+			"error", err)
+		_ = c.RecoveryFail("startup finalization failed: " + err.Error())
+		if code := vmerrors.CodeOf(err); code != "" {
+			return err
+		}
+		return vmerrors.Wrap(vmerrors.CodeInternal, "core.finalize", err)
+	}
+	c.mu.RLock()
+	cfgState, cfgErr := c.cfgState, c.cfgErr
+	intentEnabled := c.cfg.Intent == config.IntentEnabled
+	c.mu.RUnlock()
+	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
+		c.mu.Lock()
+		c.startupPending = true
+		c.ready = false
+		c.mu.Unlock()
+		_ = c.RecoveryFail("ready state publication failed: " + err.Error())
+		return err
+	}
+	c.mu.Lock()
+	c.startupPending = false
+	c.recoveryBlock = ""
+	c.ready = true
+	count := len(c.started)
+	c.mu.Unlock()
+	c.logReady(count, intentEnabled, cfgState)
+	return nil
+}
+
+func (c *Core) logReady(components int, intentEnabled bool, cfgState state.ConfigState) {
 	intentText := string(config.IntentDisabled)
 	if intentEnabled {
 		intentText = string(config.IntentEnabled)
 	}
-	c.log.Info("ядро готово", "components", len(comps), "intent", intentText, "config", string(cfgState))
-	return nil
+	c.log.Info("ядро готово", "components", components, "intent", intentText, "config", string(cfgState))
 }
 
-// Ready сообщает, завершён ли старт каркаса при валидной конфигурации.
+// Ready reports whether framework startup completed with valid configuration.
 func (c *Core) Ready() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	return c.ready
 }
 
-// ConfigStatus возвращает состояние конфигурации и причину её невалидности.
+// ConfigStatus returns the configuration state and the reason it is invalid.
 func (c *Core) ConfigStatus() (state.ConfigState, string) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -315,7 +429,7 @@ func (c *Core) SetIntent(ctx context.Context, enabled bool) error {
 	return c.state.Set(state.NewSnapshot(cfgState, cfgErr, enabled, c.now()))
 }
 
-// Stop останавливает компоненты в обратном порядке. Идемпотентно.
+// Stop stops components in reverse order. It is idempotent.
 func (c *Core) Stop(ctx context.Context) error {
 	c.mu.Lock()
 	if !c.running && len(c.started) == 0 {
@@ -324,13 +438,14 @@ func (c *Core) Stop(ctx context.Context) error {
 	}
 	c.running = false
 	c.ready = false
+	c.startupPending = false
 	c.mu.Unlock()
 
 	err := c.closeStarted(ctx, false)
 	c.log.Info("ядро остановлено")
 
 	if err != nil {
-		// Ошибка или паника при остановке — деградация, а не «чистое» состояние.
+		// A stop error or panic is a degraded state, not a clean state.
 		c.publishDegraded("DEGRADED: остановка компонентов завершилась с ошибкой: "+err.Error(),
 			c.intentEnabled())
 		return err
@@ -344,8 +459,8 @@ func (c *Core) Stop(ctx context.Context) error {
 	return nil
 }
 
-// safeStart запускает компонент, превращая панику в типизированную ошибку.
-// recover действует только в этой goroutine.
+// safeStart starts a component and converts a panic into a typed error.
+// recover applies only to this goroutine.
 func (c *Core) safeStart(ctx context.Context, comp Component) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -357,7 +472,7 @@ func (c *Core) safeStart(ctx context.Context, comp Component) (err error) {
 	return comp.Start(ctx)
 }
 
-// safeStop останавливает компонент, превращая панику в типизированную ошибку.
+// safeStop stops a component and converts a panic into a typed error.
 func (c *Core) safeStop(ctx context.Context, comp Component) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -369,7 +484,7 @@ func (c *Core) safeStop(ctx context.Context, comp Component) (err error) {
 	return comp.Stop(ctx)
 }
 
-// panicError — типизированная внутренняя ошибка границы паники.
+// panicError is a typed internal error at the panic boundary.
 func panicError(op, name string, recovered any) *vmerrors.Error {
 	return vmerrors.New(vmerrors.CodeInternal, op,
 		fmt.Sprintf("паника компонента %s: %v", name, recovered))
@@ -434,7 +549,7 @@ func (c *Core) intentEnabled() bool {
 	return c.cfg.Intent == config.IntentEnabled
 }
 
-// publishDegraded публикует состояние деградации, сохраняя ось конфигурации.
+// publishDegraded publishes degraded state while keeping the configuration axis.
 func (c *Core) publishDegraded(reason string, intentEnabled bool) {
 	cfgState, cfgErr := c.ConfigStatus()
 	if err := c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())); err != nil {
@@ -498,7 +613,7 @@ func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
 	return errors.Join(errs...)
 }
 
-// Status возвращает копию текущего снимка состояния.
+// Status returns a copy of the current state snapshot.
 func (c *Core) Status() state.Snapshot { return c.state.Snapshot() }
 
 // Submit registers one operation without a client token. A parallel operation

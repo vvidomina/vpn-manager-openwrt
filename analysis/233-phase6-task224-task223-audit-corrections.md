@@ -236,7 +236,7 @@ Use an approved isolated test window; abort immediately on unexpected management
 | Disabled baseline/API | `intent=disabled` startup, ubus/LuCI/SSH/WAN availability, no Xray/policy activation | AX3000T |
 | Startup with `intent=enabled` | Normal startup ordering: ubus/API before components, VPN component starts only after Core readiness, no management lockout | AX3000T |
 | Interrupted transaction/failed recovery gate | Inject/stage an incomplete journal or corrupt recovery input (test-safe method), verify daemon stays diagnostic, ubus/LuCI available, VPN component not started, Core DEGRADED, journal/attempt preserved | AX3000T (authorized, safety-controlled) |
-| Explicit recovery | Remove fault, call admin-only `vpnmanager.config.recover`, verify `Recover` → `RetryStart` → `ReconcileRuntime`, then explicit activation lifecycle | AX3000T |
+| Explicit recovery | Remove fault, call admin-only `vpnmanager.config.recover`; verify `Recover` → `RetryStart` (retries only startup finalization when components are already started) → `ReconcileRuntime`, no duplicate component start, no policy removal, then explicit activation lifecycle. Mandatory per-scenario Always DIRECT preflight (Section 18.6) applies before every traffic scenario | AX3000T |
 | P0–P8 Apply/Commit | LuCI, ubus and CLI entry points use same workflow; stale revision conflict; P2 SKIPPED/PASS behavior; P6 `READY_LOCAL` disclosure; durable Commit and marker/snapshot identity | AX3000T |
 | Disabled Intent Apply | Refuse deterministically before side effects; candidate intact; no Xray/policy/traffic changes; explicit enable restores Apply | AX3000T |
 | Rollback boundaries | Inject failures at P3, P4, P5, P6 and Commit boundaries; verify rollback restores previous policy/files/Intent, failed rollback reports emergency/DEGRADED, no silent DIRECT | AX3000T |
@@ -255,6 +255,10 @@ During Task 214 the owner observed that Internet access on the primary PC disapp
 Abort/restore if any of these occurs: management-plane SSH/LuCI/ubus/WAN unavailable; unexpected DIRECT/unprotected traffic; unconfirmed candidate activation; stale rollback overwriting newer desired state; automatic retry loop; policy emergency/failed restoration without explicit diagnostic; package ownership conflict or missing mandatory Xray/hash mismatch. Restore the previous package/user state using the approved backup plan and report without exposing secrets.
 
 Known limitations/unsupported: target installation/activation and real VPN egress are NOT TESTED; offline tests use fake Xray/policy kernel boundaries except real storage/config/coordinator/API code; IPv6, Phase 7 DNS, D-39 ordered rules and BLOCK changes are out of scope; no new daemon/listener/database; host/WSL2 passing tests do not prove Linux kernel or AX3000T behavior.
+
+### 13.6 Mandatory target-test traffic preflight (M-06 corrective addendum)
+
+Before **every individual router network-test scenario**, and again before each separate later scenario, the operator/test agent must follow the permanent rule in `AGENTS.md` §5: enumerate all known Device Manager device records (including offline/stale/newly discovered managed records); identify Samsung SM-A500F; request `Always DIRECT` through the approved product interface for every other device; re-read authoritative state after each change; verify every non-Samsung device is actually `Always DIRECT`; record a per-device result with redacted identifiers (no real MAC addresses or household identifiers); confirm Samsung SM-A500F is the only device permitted to generate test VPN traffic; start only after all checks pass. Abort the scenario before generating traffic if any non-Samsung device cannot be set to `Always DIRECT`, is missing from authoritative verification, has unknown/contradictory state or cannot be verified. Offline/stale records whose actual mode cannot be established fail verification. The primary PC and all other household devices remain excluded as test-traffic sources. This plan update does not execute target tests.
 
 ## 14. Security/resource/compatibility assessment
 
@@ -289,4 +293,43 @@ Push result: each commit was pushed with normal fast-forward `git push origin wo
 
 No router operation was performed: no SSH to the router, no package installation/removal/upgrade, no service start/stop/restart, no reboot, no UCI/firewall/nftables/routing/DNS/Flow Offload/interception change, no router VPN activation, no Samsung/ADB tests, no home-network test traffic, no conntrack manipulation and no primary-PC/household traffic generation. WSL2 and the SDK were used only for isolated build/test verification.
 
-Final status: `PASS — Task224 implementation and offline pre-deployment checks complete; ready for independent audit.`
+Final status (original completion note, superseded by the corrective addendum in Section 18): `PASS — Task224 implementation and offline pre-deployment checks complete; ready for independent audit.`
+
+## 18. Corrective addendum (2026-12-29) — M-03 post-start recovery and M-06 target-test safety preflight
+
+### 18.1 Original audit findings
+
+Independent audit of Task 224 confirmed M-01, M-02 and M-04 but found two remaining Major issues. **M-03 (post-start lifecycle):** when final `ReconcileRuntime` failed after `Core.Start` had already started registered components (including the VPN component), `Core.RecoveryFail` withdrew readiness but left `Core.running=true` and the started component set owned; `RetryStart` then refused because `running && len(started)>0`, so explicit same-daemon recovery could never complete. **M-06 (target-test safety):** the target-test plan named Samsung SM-A500F as the only permitted test-traffic device but omitted the mandatory owner precondition to move, re-read, verify and record every other device as `Always DIRECT` before every individual scenario and to abort if any device cannot be moved or verified.
+
+### 18.2 Root cause (M-03)
+
+Production call order before this correction: `main.runWithOptions` registered components and ubus, then called `startCore` → `Core.Start` (component starts in registration order, including Transaction Manager `Start` and VPN component `Start` with protective fallback → Xray start → Capture), then published readiness, then `main` called `txnMgr.ReconcileRuntime` as a separate post-Start call. On failure `failRecoveryLocked` wrote `recovery_failed` and `OnRecoveryFailed` called `Core.RecoveryFail`, which set `recoveryBlock`, `ready=false` and published DEGRADED but did not stop components, clear `Core.started` or define a retry path. `configRecover` then called `Recover` → `Core.RetryStart`; `RetryStart` called `start(ctx, true)`, which refused `running` daemons with any `started` components or readiness. Readiness had also already been published before reconciliation, and the separate live call retried reconciliation outside the controlled lifecycle. The VPN component's `Stop` removes policy before stopping Xray, so blindly stopping it after failure would be unsafe (possible loss of protective/Capture policy) and could create an implicit DIRECT interval.
+
+### 18.3 Chosen lifecycle design
+
+Core owns a final startup step through optional `core.StartupFinalizer` (`FinalizeStartup`). Transaction Manager implements it by calling `ReconcileRuntime`; Core invokes finalizers after all registered components start and **before** operational readiness is published. On finalization failure Core retains `running=true` and all started components (no Stop/cleanup), records `startupPending`, withdraws readiness, publishes DEGRADED via `RecoveryFail` and keeps management-plane access. Explicit `Core.RetryStart` detects this post-start pending state and retries only finalization against the existing started component set, never calling component `Start` again; it publishes readiness only after finalization succeeds. Pre-start failures keep existing behavior (`RetryStart` resumes full startup only when no components are owned). `main.go` no longer performs a separate post-Start reconciliation, so no implicit second attempt exists. S-5 remains unchanged: one automatic attempt per daemon start, no loop, explicit admin `Recover` or new daemon start for retry. Explicit recovery with the fault still present fails closed and preserves state; with the fault removed it succeeds in the same daemon process; normal shutdown still stops components in reverse order and releases policy/Xray ownership through existing lifecycle paths.
+
+### 18.4 Implementation summary
+
+- `internal/core/core.go`: added `StartupFinalizer`, core startup finalization before readiness, panic-safe finalizer invocation, `startupPending` post-start retry path in `RetryStart`, finalization-only retry preserving ownership/readiness gating; Russian comments in the touched file converted to English.
+- `internal/txn/recovery.go`: added `FinalizeStartup` delegating to existing `ReconcileRuntime`; recovery logic M-01/M-02 unchanged.
+- `cmd/vpnmand/main.go`: removed standalone post-Start `ReconcileRuntime`; startup finalization now occurs only inside Core lifecycle. Existing `OnRecoveryFailed: c.RecoveryFail` wiring unchanged.
+- `internal/api/config.go`: existing admin-only `config.recover` sequence `Recover` → `RetryStart` (if not ready) → `ReconcileRuntime` retained; post-start `RetryStart` now completes finalization safely and the following `ReconcileRuntime` is an idempotent no-op after success.
+- `AGENTS.md`: added permanent per-scenario router network-test safety preflight in §5.
+- `analysis/11`, `12`, `14`, `52`, `17`, `23`, `ROADMAP.md`: documented lifecycle/finalizer behavior, traceability, test rows and unresolved acceptance status.
+
+### 18.5 Test evidence (host/WSL2; target NOT TESTED)
+
+- `internal/core/core_startup_gate_test.go`: `TestStartupFinalizerFailureRetainsOwnershipAndExplicitRetryResumes` (finalizer failure → DEGRADED/no readiness/journal not applicable here/generic Degrade and SetIntent blocked/submit refused; failed retry no duplicate Start; canceled retry; success retry no duplicate Start and readiness only then; shutdown releases ownership), `TestStartupFinalizerSuccessPrecedesReadiness`, `TestStartupFinalizerPanicAndStopFailureRetainOwnership` (panic boundary and failed Stop ownership retention/retry).
+- `cmd/vpnmand/task224_recovery_lifecycle_test.go`: `TestTask224PostStartReconcileFailureRecoversInSameDaemon` — real Core + real Transaction Manager + production `vpnComponent` lifecycle + real Storage + real `api.Service` `config.recover` path with controlled Xray/kernel policy boundaries. Reproduces crash at `after_P6`, automatic recovery + production VPN startup (fallback → Xray start → Capture) completed, then injected post-start reconciliation failure. Verifies exactly one component startup, journal `recovery_failed` attempt 1, Core not ready/DEGRADED, diagnostic `vpnmanager.status` API available, protective Capture policy retained with no Remove/DIRECT, explicit recovery failure with fault present (attempt 2, no duplicate starts/removes), explicit recovery success after fault removal in same daemon (attempt 3, readiness only after finalization, no duplicate Start/Apply), repeated Recover idempotent without S-5 bypass, health OK after recovery, clean shutdown removing policy and stopping Xray once.
+- Existing M-01/M-02/M-04, pre-start Core gate, daemon ubus diagnostic, API/ACL and policy tests remain passing. Exact commands/results are recorded in Section 18.8.
+
+### 18.6 Updated target-test preflight (M-06)
+
+See Section 13.6 and `AGENTS.md` §5. Mandatory before each individual scenario: enumerate all Device Manager records including offline/stale/newly discovered managed records; identify Samsung SM-A500F; request `Always DIRECT` through approved interface for every other device; re-read authoritative state; verify all non-Samsung devices are `Always DIRECT`; record per-device redacted result; confirm Samsung is the only test VPN traffic source; start only when all pass. Abort before traffic on any failure/missing/unknown/contradictory/unverifiable device. Repeat fresh preflight for every separate scenario. No real MAC/household identifiers in Git or reports. No target test executed by this correction.
+
+### 18.7 Remaining limitations and status
+
+Original Task 224 evidence remains historical (Sections 1–17). This correction is implemented and host/WSL2 verified only; target hardware, real kernel networking, real Xray process and target traffic remain NOT TESTED. WSL2/Windows environment baseline failures remain as documented in Section 9. No Critical or Major defect is known in the corrective scope; independent audit is required and Task 224 remains unaccepted and not merged to `main`.
+
+Corrective status: `READY FOR INDEPENDENT AUDIT` (Task 224 is not accepted by this report; owner acceptance remains separate).
