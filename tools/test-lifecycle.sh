@@ -1192,10 +1192,6 @@ nom_manifest_refuse "no-manifest route failure (UNKNOWN)" "$PBIN" absent absent 
 nom_manifest_refuse "no-manifest route malformed (UNKNOWN)" "$PBIN" absent absent absent malformed
 nom_manifest_refuse "no-manifest route truncated (UNKNOWN)" "$PBIN" absent absent absent truncated
 nom_manifest_refuse "no-manifest route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
-mkdir -p "$(dirname "$INC")"
-printf 'meta mark 0x1000 accept comment "vpnmanager:tproxy-input"\n' > "$INC"
-nom_manifest_refuse "no-manifest owned fw4 include present" "$PBIN" absent absent absent absent
-[ -e "$INC" ] && ok "no-manifest include present: include preserved" || bad "no-manifest include present: include lost"
 set +e
 nom_manifest_dry_out=$(stub_run_remove "$PBIN" absent absent absent absent --all --dry-run 2>&1)
 _dry_rc=$?
@@ -1206,6 +1202,10 @@ case "$nom_manifest_dry_out" in
 	*) ok "no-manifest --all dry-run does not report clean state" ;;
 esac
 grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "no-manifest --all dry-run changed no crontab" || bad "no-manifest --all dry-run changed crontab"
+mkdir -p "$(dirname "$INC")"
+printf 'meta mark 0x1000 accept comment "vpnmanager:tproxy-input"\n' > "$INC"
+nom_manifest_refuse "no-manifest owned fw4 include present" "$PBIN" absent absent absent absent
+[ -e "$INC" ] && ok "no-manifest include present: include preserved" || bad "no-manifest include present: include lost"
 rm -f "$INC"
 expect "no-manifest clean removal with all resources absent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 [ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "no-manifest clean removal removed only owned cron line" || bad "no-manifest clean removal left or duplicated owned cron line"
@@ -1257,7 +1257,7 @@ assert_roots_absent "idempotent diagnostics cleanup"
 
 # 21. Task 228 M-03: strict output validation on normal install/remove paths.
 policy_remove_refusal "nft table truncated output (UNKNOWN)" "$PBIN" truncated absent absent absent
-policy_remove_refusal "fw4 admission unbalanced chain (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+policy_remove_admission_refusal "fw4 admission unbalanced chain (UNKNOWN)" unbalanced
 policy_remove_refusal "ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
 policy_remove_refusal "route truncated line (UNKNOWN)" "$PBIN" absent absent absent truncated
 policy_remove_refusal "route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
