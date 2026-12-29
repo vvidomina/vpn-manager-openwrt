@@ -271,6 +271,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 			Candidate:   candidateStore,
 			Logger:      log,
 			CrontabPath: env.crontabPath,
+			ConfigPath:  *cfgPath,
+			LockDir:     env.lockDir,
+			LogDir:      env.logDir,
 			LockPath:    paths.subscriptionLock,
 		}
 		if profileMgr != nil {

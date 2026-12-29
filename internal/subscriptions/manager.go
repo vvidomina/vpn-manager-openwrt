@@ -53,7 +53,17 @@ type Options struct {
 	HTTPClient  *http.Client
 	CrontabPath string
 	BinaryPath  string
-	LockPath    string
+	// ConfigPath is the exact settings file path of the daemon (-config). The
+	// scheduled one-shot command receives it so crond selects the same
+	// persistent root, candidate document and candidate lock as the daemon.
+	// When empty, the settings file inside the store root is used.
+	ConfigPath string
+	// LockDir and LogDir are the daemon's resolved -lock-dir and -log-dir
+	// overrides. They are propagated to the scheduled command so the one-shot
+	// process shares the same subscription lock and application log.
+	LockDir  string
+	LogDir   string
+	LockPath string
 	// OnServerSetReplaced reconciles server-to-profile assignments after a new
 	// server set is published or a subscription is removed. The hook owns the
 	// assignments file; the subscription manager never writes it. A nil hook
@@ -71,6 +81,9 @@ type Manager struct {
 	client      *http.Client
 	crontabPath string
 	binaryPath  string
+	configPath  string
+	lockDir     string
+	logDir      string
 	lockPath    string
 	onServers   func(ctx context.Context, serverIDs []string) error
 	mu          sync.Mutex
@@ -100,6 +113,32 @@ func New(opts Options) (*Manager, error) {
 	if binaryPath == "" {
 		binaryPath = DefaultBinaryPath
 	}
+	configPath := strings.TrimSpace(opts.ConfigPath)
+	if configPath == "" {
+		configPath = filepath.Join(opts.Store.Root(), SettingsFile)
+	}
+	if !filepath.IsAbs(configPath) {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.new",
+			"config path must be an absolute path")
+	}
+	for _, p := range []struct {
+		flag string
+		path string
+	}{
+		{"binary path", binaryPath},
+		{"config path", configPath},
+		{"-lock-dir", opts.LockDir},
+		{"-log-dir", opts.LogDir},
+	} {
+		if strings.ContainsAny(p.path, "\r\n") {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.new",
+				p.flag+" cannot contain a line break")
+		}
+		if p.path != "" && p.flag != "binary path" && p.flag != "config path" && !filepath.IsAbs(p.path) {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.new",
+				p.flag+" must be an absolute path")
+		}
+	}
 	fs := &fileStore{store: opts.Store}
 	candidateStore := opts.Candidate
 	if candidateStore == nil {
@@ -113,6 +152,9 @@ func New(opts Options) (*Manager, error) {
 		client:      client,
 		crontabPath: crontabPath,
 		binaryPath:  binaryPath,
+		configPath:  configPath,
+		lockDir:     opts.LockDir,
+		logDir:      opts.LogDir,
 		lockPath:    opts.LockPath,
 		onServers:   opts.OnServerSetReplaced,
 		previews:    map[string]stagedPreview{},

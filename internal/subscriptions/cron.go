@@ -19,7 +19,7 @@ import (
 // syncCron keeps exactly one marked auto-update line in the standard OpenWrt
 // crontab. No other line is modified, and no project-owned scheduler exists.
 func (m *Manager) syncCron(policy config.Autoupdate, anchor time.Time) error {
-	return updateCrontab(m.crontabPath, m.binaryPath, policy, anchor)
+	return updateCrontab(m.crontabPath, m.binaryPath, m.configPath, m.lockDir, m.logDir, policy, anchor)
 }
 
 // cronWindow is the range scanned by autoupdateSchedule.next. Two days cover
@@ -94,16 +94,82 @@ func firstRun(now time.Time, intervalHours int) time.Time {
 	return anchorMinute(now).Add(time.Duration(intervalHours) * time.Hour)
 }
 
+// shellCronQuote quotes one argument for the POSIX shell that crond runs.
+// Single quotes protect spaces, quotes, backslashes and shell metacharacters.
+// BusyBox crond (OpenWrt 25.12.6, BusyBox 1.37.0) ends the command at a '#'
+// before the shell runs it and has no '%' expansion, while other crons treat
+// '%' as a newline. Both characters are therefore emitted through a printf
+// command substitution, so the command line never contains a raw '%' or '#'.
+func shellCronQuote(value string) (string, error) {
+	if strings.ContainsAny(value, "\r\n") {
+		return "", vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.cron",
+			"cron argument cannot contain a line break")
+	}
+	var b strings.Builder
+	b.WriteByte('\'')
+	for i := 0; i < len(value); i++ {
+		c := value[i]
+		switch c {
+		case '\'':
+			// Close the quoted string, add an escaped quote, reopen it.
+			b.WriteString(`'\''`)
+		case '%', '#':
+			// Close the quoted string, expand the byte with printf and reopen.
+			b.WriteByte('\'')
+			b.WriteString(`"$(printf '\`)
+			b.WriteString(fmt.Sprintf("%03o", c))
+			b.WriteString(`')"`)
+			b.WriteByte('\'')
+		default:
+			b.WriteByte(c)
+		}
+	}
+	b.WriteByte('\'')
+	return b.String(), nil
+}
+
+// cronCommand builds the quoted one-shot command. The configured settings path
+// and the lock and log directory overrides are passed explicitly so the
+// scheduled process uses the same persistent root, candidate lock,
+// subscription lock and log directory as the daemon.
+func cronCommand(binaryPath, configPath, lockDir, logDir string) (string, error) {
+	args := []string{"-autoupdate", "-config", configPath}
+	if lockDir != "" {
+		args = append(args, "-lock-dir", lockDir)
+	}
+	if logDir != "" {
+		args = append(args, "-log-dir", logDir)
+	}
+	parts := make([]string, 0, len(args)+1)
+	quoted, err := shellCronQuote(binaryPath)
+	if err != nil {
+		return "", err
+	}
+	parts = append(parts, quoted)
+	for _, arg := range args {
+		quoted, err := shellCronQuote(arg)
+		if err != nil {
+			return "", err
+		}
+		parts = append(parts, quoted)
+	}
+	return strings.Join(parts, " "), nil
+}
+
 // cronLine builds the single managed line. The command runs the same download
 // code in one-shot mode; it does not use the ubus API and needs no session.
-func cronLine(binaryPath string, policy config.Autoupdate, anchor time.Time) string {
-	return fmt.Sprintf("%s %s -autoupdate >/dev/null 2>&1 %s",
-		scheduleFor(anchor, policy.IntervalHours).String(), binaryPath, cronMarker)
+func cronLine(binaryPath, configPath, lockDir, logDir string, policy config.Autoupdate, anchor time.Time) (string, error) {
+	command, err := cronCommand(binaryPath, configPath, lockDir, logDir)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%s %s >/dev/null 2>&1 %s",
+		scheduleFor(anchor, policy.IntervalHours).String(), command, cronMarker), nil
 }
 
 // updateCrontab rewrites the crontab file with the managed line added or
 // removed. The write is atomic inside the crontab directory.
-func updateCrontab(path, binaryPath string, policy config.Autoupdate, anchor time.Time) error {
+func updateCrontab(path, binaryPath, configPath, lockDir, logDir string, policy config.Autoupdate, anchor time.Time) error {
 	if strings.TrimSpace(path) == "" {
 		return vmerrors.New(vmerrors.CodeInvalidArgument, "subscriptions.cron", "empty crontab path")
 	}
@@ -133,7 +199,11 @@ func updateCrontab(path, binaryPath string, policy config.Autoupdate, anchor tim
 	}
 
 	if policy.Enabled {
-		lines = append(lines, cronLine(binaryPath, policy, anchor))
+		line, lineErr := cronLine(binaryPath, configPath, lockDir, logDir, policy, anchor)
+		if lineErr != nil {
+			return lineErr
+		}
+		lines = append(lines, line)
 	}
 
 	body := ""
