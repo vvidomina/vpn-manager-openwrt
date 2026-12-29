@@ -65,6 +65,11 @@ const (
 	OpFailed    = "failed"
 )
 
+// errLifecycleStale is returned when shutdown or a newer lifecycle operation
+// invalidated the publication or result of an obsolete operation.
+var errLifecycleStale = vmerrors.New(vmerrors.CodeInvalidState, "core.lifecycle",
+	"lifecycle operation was superseded by shutdown")
+
 // OperationStatus is the published view of one long operation. Progress is a
 // percentage; Error is a secret-free message.
 type OperationStatus struct {
@@ -98,18 +103,22 @@ type Core struct {
 	runtimeErr    string
 	recoveryBlock string
 
-	mu             sync.RWMutex
-	components     []Component
-	started        []Component
-	running        bool
-	ready          bool
-	startupPending bool
-	op             OperationStatus
-	opToken        string
-	opSeq          int
-	lifecycleGen   uint64
-	currentLife    *lifeHandle
-	shuttingDown   bool
+	mu                 sync.RWMutex
+	components         []Component
+	started            []Component
+	running            bool
+	ready              bool
+	startupPending     bool
+	op                 OperationStatus
+	opToken            string
+	opSeq              int
+	lifecycleGen       uint64
+	currentLife        *lifeHandle
+	stopLife           *lifeHandle
+	shuttingDown       bool
+	shutdownIncomplete bool
+	pendingState       *state.Snapshot
+	pubToken           chan struct{}
 }
 
 // Option configures the core.
@@ -146,7 +155,9 @@ func New(cfg config.Config, log logging.Logger, st StateStore, opts ...Option) *
 		now:      time.Now,
 		stopT:    5 * time.Second,
 		cfgState: state.ConfigSaved,
+		pubToken: make(chan struct{}, 1),
 	}
+	c.pubToken <- struct{}{}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -193,16 +204,17 @@ func (c *Core) Start(ctx context.Context) error { return c.start(ctx, false) }
 func (c *Core) RetryStart(ctx context.Context) error { return c.start(ctx, true) }
 
 func (c *Core) start(ctx context.Context, retry bool) error {
-	h, opCtx, prev, err := c.beginLife(ctx, "start")
+	h, opCtx, err := c.beginStartLife(ctx)
 	if err != nil {
 		return err
 	}
 	defer c.endLife(h)
-	if prev != nil && !c.waitForLife(prev, opCtx) {
-		return vmerrors.New(vmerrors.CodeBusy, "core.start", "lifecycle operation is still running")
-	}
 	ctx = opCtx
 	c.mu.Lock()
+	if !c.lifeCurrentLocked(h) {
+		c.mu.Unlock()
+		return errLifecycleStale
+	}
 	if retry && c.running && !c.ready && c.startupPending && len(c.started) > 0 {
 		c.mu.Unlock()
 		return c.retryFinalization(ctx, h)
@@ -231,9 +243,11 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	cfgState, cfgErr := c.cfgState, c.cfgErr
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
 	c.mu.Unlock()
+	guard := func() bool { return c.lifeCurrentLocked(h) }
 
 	if cfgState == state.ConfigInvalid {
-		if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
+		snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
+		if err := c.publishGuarded(ctx, snap, guard); err != nil {
 			return err
 		}
 		c.log.Error("конфигурация невалидна: демон остаётся в диагностическом режиме",
@@ -248,11 +262,14 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// diagnostics but is not operational and does not fall back to
 		// another directory.
 		reason := "RUNTIME_UNAVAILABLE: " + runtimeErr
-		if err := c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())); err != nil {
+		snap := state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())
+		if err := c.publishGuarded(ctx, snap, guard); err != nil {
 			return err
 		}
 		c.mu.Lock()
-		c.ready = false
+		if guard() {
+			c.ready = false
+		}
 		c.mu.Unlock()
 		c.log.Error("runtime storage is unavailable: daemon is not ready", "error", runtimeErr)
 		return vmerrors.New(vmerrors.CodeStorage, "core.start", runtimeErr)
@@ -277,9 +294,14 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 			if stopErr != nil {
 				reason += "; остановка запущенных компонентов: " + stopErr.Error()
 			}
-			c.publishDegraded(reason, intentEnabled)
+			snap := state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())
+			if pubErr := c.publishGuarded(ctx, snap, guard); pubErr != nil && pubErr != errLifecycleStale {
+				c.log.Error("состояние деградации не опубликовано", "error", pubErr)
+			}
 			c.mu.Lock()
-			c.ready = false
+			if guard() {
+				c.ready = false
+			}
 			c.mu.Unlock()
 			if code := vmerrors.CodeOf(err); code != "" {
 				return errors.Join(err, stopErr)
@@ -287,6 +309,8 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 			return errors.Join(vmerrors.Wrap(vmerrors.CodeInternal, "core.start."+comp.Name(), err), stopErr)
 		}
 		c.mu.Lock()
+		// Ownership is recorded even when shutdown already superseded this
+		// start: Stop must not lose a component that actually started.
 		c.started = append(c.started, comp)
 		c.mu.Unlock()
 		c.log.Debug("компонент запущен", "component", comp.Name())
@@ -299,16 +323,17 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	// RetryStart retries only this finalization step.
 	if err := c.runStartupFinalizers(ctx, h); err != nil {
 		c.mu.Lock()
-		if c.shuttingDown || c.currentLife != h {
+		if !c.lifeCurrentLocked(h) {
 			c.mu.Unlock()
 			return err
 		}
 		c.startupPending = true
 		c.ready = false
+		preserveReason := ctx.Err() != nil && c.recoveryBlock != ""
 		c.mu.Unlock()
 		c.log.Error("startup finalization failed: component ownership retained without readiness",
 			"error", err)
-		if !c.shuttingDown {
+		if !preserveReason {
 			_ = c.RecoveryFail("startup finalization failed: " + err.Error())
 		}
 		if code := vmerrors.CodeOf(err); code != "" {
@@ -317,8 +342,12 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		return vmerrors.Wrap(vmerrors.CodeInternal, "core.finalize", err)
 	}
 
-	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
-		if c.shuttingDown {
+	snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
+	if err := c.publishGuarded(ctx, snap, guard); err != nil {
+		c.mu.Lock()
+		stale := !c.lifeCurrentLocked(h)
+		c.mu.Unlock()
+		if stale {
 			return err
 		}
 		// Final state publication failed after all components reported
@@ -329,23 +358,23 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// Retention applies only to component-start rollback, not here.
 		stopErr := c.closeStarted(ctx, false)
 		c.mu.Lock()
-		c.ready = false
+		if guard() {
+			c.ready = false
+		}
 		c.mu.Unlock()
 		return errors.Join(err, stopErr)
 	}
 
 	c.mu.Lock()
-	if c.shuttingDown || c.currentLife != h {
+	if !c.lifeCurrentLocked(h) {
 		c.mu.Unlock()
-		if err := ctx.Err(); err != nil {
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
-		}
-		return vmerrors.New(vmerrors.CodeInvalidState, "core.finalize", "daemon is shutting down")
+		return errLifecycleStale
 	}
 	c.ready = true
 	c.startupPending = false
+	c.recoveryBlock = ""
 	c.mu.Unlock()
-	if !c.shuttingDown {
+	if !c.isShuttingDown() {
 		c.logReady(len(comps), intentEnabled, cfgState)
 	}
 	return nil
@@ -355,25 +384,31 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 // order. Panics are converted into typed errors at this boundary.
 func (c *Core) runStartupFinalizers(ctx context.Context, h *lifeHandle) error {
 	c.mu.RLock()
-	if c.shuttingDown || c.currentLife != h {
+	if !c.lifeCurrentLocked(h) {
 		c.mu.RUnlock()
-		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", context.Canceled)
+		return errLifecycleStale
 	}
 	comps := append([]Component(nil), c.started...)
 	c.mu.RUnlock()
 	for _, comp := range comps {
 		c.mu.RLock()
-		if c.shuttingDown || c.currentLife != h {
+		if !c.lifeCurrentLocked(h) {
 			c.mu.RUnlock()
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", context.Canceled)
+			return errLifecycleStale
 		}
 		c.mu.RUnlock()
+		if err := ctx.Err(); err != nil {
+			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
+		}
 		finalizer, ok := comp.(StartupFinalizer)
 		if !ok {
 			continue
 		}
 		if err := c.safeFinalize(ctx, comp, finalizer); err != nil {
 			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
 		}
 	}
 	return nil
@@ -398,23 +433,24 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
 	}
 	c.mu.RLock()
-	if c.shuttingDown || c.currentLife != h {
+	if !c.lifeCurrentLocked(h) {
 		c.mu.RUnlock()
-		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", context.Canceled)
+		return errLifecycleStale
 	}
 	c.mu.RUnlock()
 	if err := c.runStartupFinalizers(ctx, h); err != nil {
 		c.mu.Lock()
-		if c.shuttingDown || c.currentLife != h {
+		if !c.lifeCurrentLocked(h) {
 			c.mu.Unlock()
 			return err
 		}
 		c.startupPending = true
 		c.ready = false
+		preserveReason := ctx.Err() != nil && c.recoveryBlock != ""
 		c.mu.Unlock()
 		c.log.Error("startup finalization retry failed: component ownership retained without readiness",
 			"error", err)
-		if !c.shuttingDown {
+		if !preserveReason {
 			_ = c.RecoveryFail("startup finalization failed: " + err.Error())
 		}
 		if code := vmerrors.CodeOf(err); code != "" {
@@ -423,38 +459,38 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 		return vmerrors.Wrap(vmerrors.CodeInternal, "core.finalize", err)
 	}
 	c.mu.RLock()
-	if c.shuttingDown || c.currentLife != h {
+	if !c.lifeCurrentLocked(h) {
 		c.mu.RUnlock()
-		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", context.Canceled)
+		return errLifecycleStale
 	}
 	cfgState, cfgErr := c.cfgState, c.cfgErr
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
 	c.mu.RUnlock()
-	if err := c.state.Set(state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())); err != nil {
+	guard := func() bool { return c.lifeCurrentLocked(h) }
+	snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
+	if err := c.publishGuarded(ctx, snap, guard); err != nil {
 		c.mu.Lock()
-		if c.shuttingDown || c.currentLife != h {
+		if !c.lifeCurrentLocked(h) {
 			c.mu.Unlock()
 			return err
 		}
 		c.startupPending = true
 		c.ready = false
 		c.mu.Unlock()
-		if !c.shuttingDown {
-			_ = c.RecoveryFail("ready state publication failed: " + err.Error())
-		}
+		_ = c.RecoveryFail("ready state publication failed: " + err.Error())
 		return err
 	}
 	c.mu.Lock()
-	if c.shuttingDown || c.currentLife != h {
+	if !c.lifeCurrentLocked(h) {
 		c.mu.Unlock()
-		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", context.Canceled)
+		return errLifecycleStale
 	}
 	c.startupPending = false
 	c.recoveryBlock = ""
 	c.ready = true
 	count := len(c.started)
 	c.mu.Unlock()
-	if !c.shuttingDown {
+	if !c.isShuttingDown() {
 		c.logReady(count, intentEnabled, cfgState)
 	}
 	return nil
@@ -506,86 +542,139 @@ func (c *Core) SetIntent(ctx context.Context, enabled bool) error {
 	} else {
 		c.cfg.Intent = config.IntentDisabled
 	}
-	cfgState, cfgErr := c.cfgState, c.cfgErr
+	snap := state.NewSnapshot(c.cfgState, c.cfgErr, enabled, c.now())
 	c.mu.Unlock()
-	return c.state.Set(state.NewSnapshot(cfgState, cfgErr, enabled, c.now()))
+	return c.publishGuarded(ctx, snap, func() bool {
+		return !c.shuttingDown && c.recoveryBlock == ""
+	})
 }
 
-// Stop stops components in reverse order. It is idempotent.
+// Stop stops components in reverse order. It is idempotent after a successful
+// cleanup and retryable after a failed or timed-out shutdown. Stop owns the
+// shutdown gate from admission until cleanup completes successfully, so a new
+// Start or RetryStart cannot supersede or cancel cleanup. Concurrent Stop calls
+// wait for the active Stop instead of starting a second cleanup.
 func (c *Core) Stop(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	c.mu.Lock()
-	c.shuttingDown = true
-	prev := c.currentLife
-	c.mu.Unlock()
-	if prev != nil {
-		prev.cancel()
-		select {
-		case <-prev.done:
-		case <-ctx.Done():
-			c.mu.Lock()
-			c.running = false
-			c.ready = false
-			c.mu.Unlock()
-			c.publishDegraded("DEGRADED: shutdown timed out before lifecycle operation completed", c.intentEnabled())
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.stop", ctx.Err())
-		case <-time.After(c.stopT):
-			c.mu.Lock()
-			c.running = false
-			c.ready = false
-			c.mu.Unlock()
-			c.publishDegraded("DEGRADED: shutdown timed out before lifecycle operation completed", c.intentEnabled())
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.stop", context.DeadlineExceeded)
-		}
-	}
-
-	h, opCtx, prev2, err := c.beginLife(ctx, "stop")
-	if err != nil {
-		return err
-	}
-	defer c.endLife(h)
-	if prev2 != nil && !c.waitForLife(prev2, opCtx) {
+	for {
 		c.mu.Lock()
-		c.running = false
-		c.ready = false
-		c.mu.Unlock()
-		c.publishDegraded("DEGRADED: shutdown timed out before lifecycle operation completed", c.intentEnabled())
-		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.stop", context.DeadlineExceeded)
-	}
+		if active := c.stopLife; active != nil {
+			c.mu.Unlock()
+			if !c.waitDone(active.done, ctx, c.stopT) {
+				cause := context.DeadlineExceeded
+				if err := ctx.Err(); err != nil {
+					cause = err
+				}
+				return vmerrors.Wrap(vmerrors.CodeTimeout, "core.stop", cause)
+			}
+			continue
+		}
+		if !c.shuttingDown && !c.running && len(c.started) == 0 && c.currentLife == nil {
+			c.mu.Unlock()
+			_ = c.setPendingShutdownState(state.Snapshot{
+				State:  state.StateUnknown,
+				Reason: "демон остановлен",
+			})
+			c.log.Info("ядро остановлено")
+			return nil
+		}
 
-	c.mu.Lock()
-	if !c.running && len(c.started) == 0 {
+		// Admit shutdown atomically: the shutdown gate and the stop handle are
+		// installed under one critical section, so no concurrent Start or
+		// RetryStart can pass admission or replace shutdown ownership.
+		c.shuttingDown = true
+		c.shutdownIncomplete = true
+		c.lifecycleGen++
+		gen := c.lifecycleGen
+		stopCtx, cancel := context.WithCancel(ctx)
+		h := &lifeHandle{gen: gen, kind: "stop", cancel: cancel, done: make(chan struct{})}
+		c.stopLife = h
+		work := c.currentLife
+		c.mu.Unlock()
+
+		if work != nil {
+			work.cancel()
+			if !c.waitDone(work.done, ctx, c.stopT) {
+				cause := context.DeadlineExceeded
+				if err := ctx.Err(); err != nil {
+					cause = err
+				}
+				// Record the authoritative timeout state before releasing the
+				// stop handle, so a concurrent Stop cannot complete and publish a
+				// new terminal state before this timeout result is recorded.
+				c.recordShutdownTimeout("DEGRADED: shutdown timed out before lifecycle operation completed")
+				c.finishStop(h)
+				return vmerrors.Wrap(vmerrors.CodeTimeout, "core.stop", cause)
+			}
+		}
+
+		c.mu.Lock()
+		if !c.running && len(c.started) == 0 {
+			c.running = false
+			c.ready = false
+			c.startupPending = false
+			c.mu.Unlock()
+			stopped := state.Snapshot{State: state.StateUnknown, Reason: "демон остановлен"}
+			if setErr := c.publishTerminal(ctx, stopped); setErr != nil {
+				c.finishStop(h)
+				return setErr
+			}
+			c.clearShutdown()
+			c.finishStop(h)
+			c.log.Info("ядро остановлено")
+			return nil
+		}
 		c.running = false
 		c.ready = false
 		c.startupPending = false
-		c.shuttingDown = false
 		c.mu.Unlock()
-		_ = c.state.Set(state.Snapshot{State: state.StateUnknown, Reason: "демон остановлен"})
+
+		stopErr := c.closeStarted(stopCtx, false)
+		if stopErr != nil {
+			reason := "DEGRADED: остановка компонентов завершилась с ошибкой: " + stopErr.Error()
+			c.mu.Lock()
+			snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
+			c.mu.Unlock()
+			if pubErr := c.setPendingShutdownState(snap); pubErr != nil {
+				c.log.Error("состояние деградации не опубликовано", "error", pubErr)
+			}
+			c.finishStop(h)
+			return stopErr
+		}
+
+		stopped := state.Snapshot{State: state.StateUnknown, Reason: "демон остановлен"}
+		if setErr := c.publishTerminal(ctx, stopped); setErr != nil {
+			c.finishStop(h)
+			return setErr
+		}
+		c.clearShutdown()
+		c.finishStop(h)
 		c.log.Info("ядро остановлено")
 		return nil
 	}
+}
+
+func (c *Core) recordShutdownTimeout(reason string) {
+	c.mu.Lock()
 	c.running = false
 	c.ready = false
-	c.startupPending = false
-	c.shuttingDown = false
+	c.shutdownIncomplete = true
+	snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
 	c.mu.Unlock()
+	if err := c.setPendingShutdownState(snap); err != nil {
+		c.log.Error("состояние таймаута остановки не опубликовано", "error", err)
+	}
+}
 
-	stopErr := c.closeStarted(opCtx, false)
-	if stopErr != nil {
-		c.publishDegraded("DEGRADED: остановка компонентов завершилась с ошибкой: "+stopErr.Error(),
-			c.intentEnabled())
-		return stopErr
-	}
-	if setErr := c.state.Set(state.Snapshot{
-		State:  state.StateUnknown,
-		Reason: "демон остановлен",
-	}); setErr != nil {
-		return setErr
-	}
-	c.log.Info("ядро остановлено")
-	return nil
+func (c *Core) clearShutdown() {
+	c.mu.Lock()
+	c.shuttingDown = false
+	c.shutdownIncomplete = false
+	c.recoveryBlock = ""
+	c.pendingState = nil
+	c.mu.Unlock()
 }
 
 // safeStart starts a component and converts a panic into a typed error.
@@ -629,23 +718,20 @@ func (c *Core) Degrade(reason string) error {
 	if reason == "" {
 		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.degrade", "empty reason")
 	}
-	c.mu.RLock()
-	if c.shuttingDown {
-		c.mu.RUnlock()
+	c.mu.Lock()
+	if c.shuttingDown || c.recoveryBlock != "" || c.cfgState == state.ConfigInvalid {
+		c.mu.Unlock()
 		return nil
 	}
-	blocked := c.recoveryBlock
-	c.mu.RUnlock()
-	if blocked != "" {
-		// An unresolved transaction recovery failure is the stronger state and
-		// must not be overwritten by a later generic degradation reason.
+	snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
+	c.mu.Unlock()
+	err := c.publishGuarded(context.Background(), snap, func() bool {
+		return !c.shuttingDown && c.recoveryBlock == "" && c.cfgState != state.ConfigInvalid
+	})
+	if err == errLifecycleStale {
 		return nil
 	}
-	cfgState, cfgErr, intentEnabled := c.configSnapshot()
-	if cfgState == state.ConfigInvalid {
-		return nil
-	}
-	return c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now()))
+	return err
 }
 
 // RecoveryFail publishes an explicit, unresolved transaction recovery failure.
@@ -663,35 +749,34 @@ func (c *Core) RecoveryFail(reason string) error {
 	}
 	c.recoveryBlock = reason
 	c.ready = false
-	cfgState, cfgErr := c.cfgState, c.cfgErr
-	intentEnabled := c.cfg.Intent == config.IntentEnabled
+	cfgState := c.cfgState
+	snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
 	c.mu.Unlock()
 	if cfgState == state.ConfigInvalid {
 		return nil
 	}
-	return c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now()))
+	return c.publishGuarded(context.Background(), snap, func() bool {
+		return !c.shuttingDown
+	})
 }
 
-// configSnapshot reads the shared configuration fields under one lock so a
-// concurrent SetIntent cannot race with status publication.
-func (c *Core) configSnapshot() (state.ConfigState, string, bool) {
+func (c *Core) degradedSnapshotLocked(reason string, intentEnabled bool) state.Snapshot {
+	return state.Degraded(c.cfgState, c.cfgErr, reason, intentEnabled, c.now())
+}
+
+func (c *Core) shutdownSnapshotLocked() state.Snapshot {
+	return c.degradedSnapshotLocked("DEGRADED: daemon is shutting down",
+		c.cfg.Intent == config.IntentEnabled)
+}
+
+func (c *Core) lifeCurrentLocked(h *lifeHandle) bool {
+	return !c.shuttingDown && c.currentLife == h
+}
+
+func (c *Core) isShuttingDown() bool {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	return c.cfgState, c.cfgErr, c.cfg.Intent == config.IntentEnabled
-}
-
-func (c *Core) intentEnabled() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.cfg.Intent == config.IntentEnabled
-}
-
-// publishDegraded publishes degraded state while keeping the configuration axis.
-func (c *Core) publishDegraded(reason string, intentEnabled bool) {
-	cfgState, cfgErr := c.ConfigStatus()
-	if err := c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())); err != nil {
-		c.log.Error("состояние деградации не опубликовано", "error", err)
-	}
+	return c.shuttingDown
 }
 
 // closeStarted stops started components in reverse registration order. Ownership
@@ -868,29 +953,35 @@ func (c *Core) Operation(opID string) (OperationStatus, error) {
 	return c.op, nil
 }
 
-func (c *Core) beginLife(ctx context.Context, kind string) (*lifeHandle, context.Context, *lifeHandle, error) {
+// beginStartLife atomically admits Start or RetryStart and installs the
+// lifecycle handle. Admission is refused while shutdown owns the lifecycle or
+// another lifecycle operation is active; a new start never supersedes an
+// active operation. The returned context is canceled by Stop.
+func (c *Core) beginStartLife(ctx context.Context) (*lifeHandle, context.Context, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	c.mu.Lock()
-	if c.shuttingDown && kind != "stop" {
+	if c.shuttingDown || c.stopLife != nil {
+		msg := "daemon is shutting down"
+		if c.shutdownIncomplete || len(c.started) > 0 {
+			msg = "daemon is shutting down: cleanup is incomplete"
+		}
 		c.mu.Unlock()
-		return nil, nil, nil, vmerrors.New(vmerrors.CodeInvalidState, "core.lifecycle", "daemon is shutting down")
+		return nil, nil, vmerrors.New(vmerrors.CodeInvalidState, "core.start", msg)
+	}
+	if c.currentLife != nil {
+		c.mu.Unlock()
+		return nil, nil, vmerrors.New(vmerrors.CodeBusy, "core.start",
+			"lifecycle operation is still running")
 	}
 	c.lifecycleGen++
-	gen := c.lifecycleGen
-	c.mu.Unlock()
-	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	h := &lifeHandle{gen: gen, kind: kind, cancel: cancel, done: done}
-	c.mu.Lock()
-	prev := c.currentLife
+	h := &lifeHandle{gen: c.lifecycleGen, kind: "start", done: make(chan struct{})}
+	opCtx, cancel := context.WithCancel(ctx)
+	h.cancel = cancel
 	c.currentLife = h
 	c.mu.Unlock()
-	if prev != nil {
-		prev.cancel()
-	}
-	return h, ctx, prev, nil
+	return h, opCtx, nil
 }
 
 func (c *Core) endLife(h *lifeHandle) {
@@ -902,21 +993,185 @@ func (c *Core) endLife(h *lifeHandle) {
 		c.currentLife = nil
 	}
 	c.mu.Unlock()
+	h.cancel()
 	close(h.done)
 }
 
-func (c *Core) waitForLife(prev *lifeHandle, ctx context.Context) bool {
-	if prev == nil {
-		return true
+func (c *Core) finishStop(h *lifeHandle) {
+	if h == nil {
+		return
+	}
+	c.mu.Lock()
+	if c.stopLife == h {
+		c.stopLife = nil
+	}
+	c.mu.Unlock()
+	h.cancel()
+	close(h.done)
+}
+
+func (c *Core) waitDone(done <-chan struct{}, ctx context.Context, timeout time.Duration) bool {
+	if ctx == nil {
+		ctx = context.Background()
 	}
 	select {
-	case <-prev.done:
+	case <-done:
+		return true
+	default:
+	}
+	if timeout <= 0 {
+		timeout = c.stopT
+	}
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-done:
 		return true
 	case <-ctx.Done():
 		return false
-	case <-time.After(c.stopT):
+	case <-timer.C:
 		return false
 	}
+}
+
+// acquirePub waits for the single publication token. The token serializes all
+// Core StateStore writes so shutdown can establish an ordering guarantee
+// between lifecycle publication and terminal shutdown publication.
+func (c *Core) acquirePub(ctx context.Context) bool {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return false
+	}
+	select {
+	case <-c.pubToken:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// releasePubLocked returns the publication token. The caller must hold c.mu.
+func (c *Core) releasePubLocked() {
+	c.pubToken <- struct{}{}
+}
+
+// publishGuarded publishes snap only while guard remains true. The guard runs
+// with c.mu held and must not lock c.mu. All writes are serialized by pubToken.
+// If shutdown begins while state.Set is blocked, the stale write is immediately
+// repaired with the authoritative pending or shutdown-in-progress snapshot
+// before the token is released.
+func (c *Core) publishGuarded(ctx context.Context, snap state.Snapshot, guard func() bool) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !c.acquirePub(ctx) {
+		return ctx.Err()
+	}
+	written := false
+	flushed := false
+	wroteStale := false
+	var setErr error
+	for {
+		c.mu.Lock()
+		if c.pendingState != nil {
+			p := *c.pendingState
+			c.pendingState = nil
+			c.mu.Unlock()
+			setErr = c.state.Set(p)
+			flushed = true
+			continue
+		}
+		if guard != nil && !guard() {
+			if !flushed && !wroteStale {
+				p := c.shutdownSnapshotLocked()
+				c.mu.Unlock()
+				_ = c.state.Set(p)
+				wroteStale = true
+				continue
+			}
+			c.releasePubLocked()
+			c.mu.Unlock()
+			return errLifecycleStale
+		}
+		if !written && !flushed && !wroteStale {
+			c.mu.Unlock()
+			setErr = c.state.Set(snap)
+			written = true
+			continue
+		}
+		c.releasePubLocked()
+		c.mu.Unlock()
+		if flushed {
+			return errLifecycleStale
+		}
+		return setErr
+	}
+}
+
+// flushPendingAndRelease publishes the newest authoritative pending snapshot
+// and returns the token. The caller must hold the token.
+func (c *Core) flushPendingAndRelease() error {
+	var setErr error
+	for {
+		c.mu.Lock()
+		if c.pendingState != nil {
+			p := *c.pendingState
+			c.pendingState = nil
+			c.mu.Unlock()
+			setErr = c.state.Set(p)
+			continue
+		}
+		c.releasePubLocked()
+		c.mu.Unlock()
+		return setErr
+	}
+}
+
+// setPendingShutdownState records an authoritative shutdown snapshot and
+// publishes it immediately when the token is free. If another publisher holds
+// the token, that publisher must observe pendingState before releasing the
+// token and publishes the authoritative snapshot itself. This keeps Stop
+// bounded while preserving publication ordering.
+func (c *Core) setPendingShutdownState(snap state.Snapshot) error {
+	c.mu.Lock()
+	c.pendingState = &snap
+	c.mu.Unlock()
+	select {
+	case <-c.pubToken:
+		return c.flushPendingAndRelease()
+	default:
+		return nil
+	}
+}
+
+// publishTerminal publishes an authoritative Stop result. It waits for the
+// publication token within ctx so a concurrent blocked stale publication cannot
+// race with the terminal shutdown state.
+func (c *Core) publishTerminal(ctx context.Context, snap state.Snapshot) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !c.acquirePub(ctx) {
+		c.mu.Lock()
+		c.pendingState = &snap
+		c.mu.Unlock()
+		select {
+		case <-c.pubToken:
+			return c.flushPendingAndRelease()
+		default:
+		}
+		return ctx.Err()
+	}
+	c.mu.Lock()
+	c.pendingState = nil
+	c.mu.Unlock()
+	setErr := c.state.Set(snap)
+	c.mu.Lock()
+	c.releasePubLocked()
+	c.mu.Unlock()
+	return setErr
 }
 
 func itoa(n int) string {
