@@ -844,6 +844,7 @@ install_ok "install creates a missing crontab directory"
 [ -f "$R/etc/crontabs/root" ] && ok "cron: missing crontab directory created" || bad "cron: missing crontab directory not created"
 expect "cleanup before symlink crontab" 0 run_remove --all --confirm-delete-data
 mkdir -p "$R/etc/crontabs" "$T/cron-outside"
+rm -f "$R/etc/crontabs/root"
 printf 'outside\n' > "$T/cron-outside/control"
 if ln -s "$T/cron-outside/control" "$R/etc/crontabs/root" 2>/dev/null && [ -L "$R/etc/crontabs/root" ]; then
 	expect "install refuses a symlinked crontab" 4 run_install
