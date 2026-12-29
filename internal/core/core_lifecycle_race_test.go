@@ -864,6 +864,32 @@ func TestCoreLifecycleRepeatedStopAfterSuccessfulCleanup(t *testing.T) {
 	}
 }
 
+// TestCoreLifecycleStartWithAlreadyCanceledContextStillPublishes covers the
+// established daemon immediate-stop contract: Start with an already canceled
+// caller context still publishes diagnostic startup state, while Stop remains
+// the authoritative lifecycle transition. Explicit RetryStart cancellation is
+// covered separately above.
+func TestCoreLifecycleStartWithAlreadyCanceledContextStillPublishes(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	c, g := newRaceCore(t, 2*time.Second)
+	if err := c.Start(ctx); err != nil {
+		t.Fatalf("Start with canceled caller context: %v", err)
+	}
+	if starts, _, finalizes := g.counts(); starts != 1 || finalizes != 1 {
+		t.Fatalf("counts starts=%d finalizes=%d, want 1/1", starts, finalizes)
+	}
+	if !c.Ready() || c.Status().State != state.StateStarting {
+		t.Fatalf("state after canceled-context Start: ready=%t status=%+v", c.Ready(), c.Status())
+	}
+	if err := c.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if _, stops, _ := g.counts(); stops != 1 {
+		t.Fatalf("component stops = %d, want 1", stops)
+	}
+}
+
 // TestCoreLifecycleExplicitRecoveryWithoutShutdown covers ordinary post-start
 // recovery success when shutdown has not superseded it.
 func TestCoreLifecycleExplicitRecoveryWithoutShutdown(t *testing.T) {

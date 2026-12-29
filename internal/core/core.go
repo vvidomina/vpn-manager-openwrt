@@ -1074,7 +1074,11 @@ func (c *Core) publishGuarded(ctx context.Context, snap state.Snapshot, guard fu
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if !c.acquirePub(ctx) {
+	// Publication waits for ordering, not for caller cancellation: an already
+	// canceled daemon context must still allow diagnostic startup publication,
+	// while lifecycle guards and explicit retry checks decide whether the
+	// snapshot remains valid. Stop publishes its terminal state separately.
+	if !c.acquirePub(context.WithoutCancel(ctx)) {
 		return ctx.Err()
 	}
 	written := false
