@@ -332,6 +332,31 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	procOpts.Log = log
 	xrayMgr := xray.NewProcessManager(procOpts)
 
+	// The Phase 4 engine compiles, validates and publishes the configuration
+	// and owns no process of its own: it drives the existing ProcessManager.
+	var eng *engine.Engine
+	if persistent != nil && profileMgr != nil && subMgr != nil {
+		e, eErr := engine.New(engine.Options{
+			Store:         persistent.Store,
+			Candidates:    candidateStore,
+			Profiles:      profileMgr,
+			Servers:       subMgr,
+			Process:       xrayMgr,
+			Observatory:   xray.NewObservatory(xray.DefaultAPIListen),
+			Log:           log,
+			APIListen:     xray.DefaultAPIListen,
+			ProbeURL:      xray.DefaultProbeURL,
+			ProbeInterval: xray.DefaultProbeInterval,
+			AccessLog:     paths.accessLog,
+			ErrorLog:      paths.errorLog,
+		})
+		if eErr != nil {
+			log.Error("engine not created", "error", eErr)
+		} else {
+			eng = e
+		}
+	}
+
 	// Persistent intent is authoritative for starting Xray at daemon startup.
 	// The intent reader also refuses to report enabled when the Profile
 	// Manager or persistent storage is not initialized, so Xray can never be
@@ -441,6 +466,27 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 			"pid", info.PID, "exit_code", info.Code, "state", string(c.Status().State))
 	}
 
+	// Production D-06 Transaction Manager. It coordinates P0–P8 using the
+	// existing Engine, Xray Manager and Policy Manager owners; no A second
+	// operation lock or competing owner is introduced.
+	var txnMgr *txn.Manager
+	if persistent != nil && candidateStore != nil && eng != nil {
+		mgr, tErr := txn.NewManager(txn.Options{
+			Store:      persistent.Store,
+			Candidates: candidateStore,
+			Engine:     txnEngineAdapter{eng: eng, xray: xrayMgr},
+			Xray:       xrayMgr,
+			Policy:     policyCoord,
+			Log:        log,
+			OnDegraded: func(reason string) { _ = c.Degrade(reason) },
+		})
+		if tErr != nil {
+			log.Error("transaction manager not created", "error", tErr)
+		} else {
+			txnMgr = mgr
+		}
+	}
+
 	components := make([]core.Component, 0, 6)
 	if deviceMgr != nil {
 		components = append(components, deviceMgr)
@@ -449,7 +495,10 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
-	components = append(components, txn.NewStub(), startup.vpnComponent(xrayMgr, xrayIntent, policyCoord))
+	if txnMgr != nil {
+		components = append(components, txnMgr)
+	}
+	components = append(components, startup.vpnComponent(xrayMgr, xrayIntent, policyCoord))
 	for _, comp := range components {
 		if err := c.Register(comp); err != nil {
 			log.Error("component not registered", "error", err)
@@ -468,6 +517,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	svc.SetFeatures(subFeatures)
 	svc.SetFlowOffload(policyBackend)
 	svc.SetPolicy(policyCoord)
+	if txnMgr != nil {
+		svc.SetTransactions(txnMgr)
+	}
 	// Policy-dependent API mutations share one narrow serialization lock so
 	// readback, reapply, rollback and verification cannot interleave across
 	// device mode, device deletion and UDP allowlist settings.
@@ -489,30 +541,8 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	} else {
 		svc.SetLogs(logSvc)
 	}
-	// The Phase 4 engine compiles, validates and publishes the configuration
-	// and owns no process of its own: it drives the existing ProcessManager.
-	var eng *engine.Engine
-	if persistent != nil && profileMgr != nil && subMgr != nil {
-		e, eErr := engine.New(engine.Options{
-			Store:         persistent.Store,
-			Candidates:    candidateStore,
-			Profiles:      profileMgr,
-			Servers:       subMgr,
-			Process:       xrayMgr,
-			Observatory:   xray.NewObservatory(xray.DefaultAPIListen),
-			Log:           log,
-			APIListen:     xray.DefaultAPIListen,
-			ProbeURL:      xray.DefaultProbeURL,
-			ProbeInterval: xray.DefaultProbeInterval,
-			AccessLog:     paths.accessLog,
-			ErrorLog:      paths.errorLog,
-		})
-		if eErr != nil {
-			log.Error("engine not created", "error", eErr)
-		} else {
-			eng = e
-			svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: &policyMutation})
-		}
+	if eng != nil {
+		svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: &policyMutation})
 	}
 	// A long operation runs on the daemon context, not on the request context
 	// of the ubus call that started it.
@@ -599,6 +629,12 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		// published and the API stays available.
 		log.Error("core is not ready: diagnostic mode",
 			"error", err, "state", string(c.Status().State))
+	}
+	if txnMgr != nil {
+		if recErr := txnMgr.ReconcileRuntime(ctx); recErr != nil {
+			log.Error("transaction runtime reconciliation failed", "error", recErr,
+				"state", string(c.Status().State))
+		}
 	}
 
 	// The runtime snapshot is a computed view, never a source of truth and

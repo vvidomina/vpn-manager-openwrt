@@ -73,6 +73,12 @@ var callConfigDiscard = rpc.declare({
 	params: [ 'expected_revision' ]
 });
 
+var callConfigApply = rpc.declare({
+	object: 'vpnmanager.config',
+	method: 'apply',
+	params: [ 'expected_revision', 'client_token' ]
+});
+
 var callOpStatus = rpc.declare({
 	object: 'vpnmanager.operation',
 	method: 'status',
@@ -119,8 +125,7 @@ function notifyError(err) {
  * reply, so every consumer must inspect the envelope itself.
  */
 function rpcFailure(value) {
-	if (value && typeof value.code === 'string' &&
-		(value.code.indexOf('VM_ERR_') === 0 || value.code === 'P6_BROWSER_CANARY_REQUIRED')) {
+	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
 		var err = new Error(value.message || value.code);
 		err.code = value.code;
 		return err;
@@ -161,16 +166,16 @@ function pollOperation(opId, done) {
 			}
 			if (st && st.state === 'running') {
 				if (++tries > 120) {
-					done(new Error(_('Превышено время ожидания операции.')));
+					done(new Error(_('Превышено время ожидания операции.')), st);
 					return;
 				}
 				window.setTimeout(step, 500);
 				return;
 			}
 			if (st && st.state === 'failed')
-				done(new Error(st.error || _('Операция не выполнена.')));
+				done(new Error(st.error || _('Операция не выполнена.')), st);
 			else
-				done(null);
+				done(null, st);
 		}).catch(done);
 	}
 
@@ -251,6 +256,8 @@ return view.extend({
 		// The status selection block and the config.get runtime block come from
 		// the same engine observation; when the status is loaded it is the
 		// runtime authority for the page. config.get remains the fallback.
+		var transaction = (status.transaction && typeof status.transaction === 'object') ? status.transaction : null;
+		var transactionActive = !!transaction && ['preparing', 'validating', 'preflight', 'staging', 'starting', 'applying', 'trial', 'committing', 'rolling_back'].indexOf(transaction.state) >= 0;
 		var statusSelection = status.selection || null;
 		var runtimeApplication = statusSelection && typeof statusSelection.application_state === 'string'
 			? statusSelection.application_state
@@ -428,7 +435,39 @@ return view.extend({
 				return;
 			}
 			checked(callConfigSet({ direct_on_failure: !!directOnFailureCheckbox.checked }, candidateRevision)).then(function(res) {
-				ui.addNotification(null, E('p', {}, _('Кандидат сохранён. Подтверждённая конфигурация, запущенный Xray, политика и намерение включения VPN не изменялись; применение кандидата пока не поддерживается.')), 'info');
+				ui.addNotification(null, E('p', {}, _('Кандидат сохранён. Подтверждённая конфигурация, запущенный Xray, политика и намерение включения VPN не изменялись; для активации используйте «Применить конфигурацию».')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		function applyCandidate() {
+			if (!configKnown || candidateRevision == null) {
+				notifyError(new Error(_('Настройки недоступны.')));
+				return;
+			}
+			if (!window.confirm(_('Применить кандидат и подтвердить конфигурацию? Транзакция проверит локальную готовность Xray, TPROXY и политики (P6 READY_LOCAL). Это не проверяет внешнее VPN-подключение, доступность сервера или выход трафика.')))
+				return;
+			var token = 'apply-' + Date.now() + '-' + Math.random().toString(36).slice(2);
+			checked(callConfigApply(candidateRevision, token)).then(function(res) {
+				if (!res || !res.op_id) {
+					notifyError(new Error(_('Операция Apply не создана.')));
+					return;
+				}
+				return new Promise(function(resolve, reject) {
+					pollOperation(res.op_id, function(err, st) {
+						if (err) {
+							reject(err);
+							return;
+						}
+						if (st && st.transaction && st.transaction.state !== 'committed') {
+							reject(new Error(_('Применение не подтверждено: транзакция завершилась в состоянии %s.').format(String(st.transaction.state))));
+							return;
+						}
+						resolve(st);
+					});
+				});
+			}).then(function() {
+				ui.addNotification(null, E('p', {}, _('Кандидат применён и подтверждён. Локальная готовность READY_LOCAL подтверждена; внешнее VPN-подключение и выход трафика этой проверкой не подтверждаются.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
 		}
@@ -492,6 +531,59 @@ return view.extend({
 			}).catch(notifyError);
 		}
 
+		var transactionRows = [];
+		if (transaction) {
+			var txStateText;
+			switch (transaction.state) {
+			case 'committed':
+				txStateText = _('подтверждена (Commit завершён)');
+				break;
+			case 'rolled_back':
+				txStateText = _('отменена откатом P8');
+				break;
+			case 'rollback_failed':
+				txStateText = _('критическое состояние: откат P8 не подтверждён');
+				break;
+			case 'recovery_failed':
+				txStateText = _('ошибка восстановления после сбоя');
+				break;
+			default:
+				txStateText = transactionActive
+					? _('выполняется: %s').format(String(transaction.phase || transaction.state))
+					: String(transaction.state || '—');
+				break;
+			}
+			transactionRows.push(row(_('Транзакция Apply (D-06)'), txStateText));
+			if (transaction.p2) {
+				var p2Text = String(transaction.p2.status || '—') + (transaction.p2.reason ? ': ' + transaction.p2.reason : '');
+				transactionRows.push(row(_('P2 (проверка выхода)'), p2Text));
+			}
+			if (transaction.p6) {
+				var p6Text = String(transaction.p6.status || '—');
+				if (transaction.p6.status === 'READY_LOCAL') {
+					p6Text = _('READY_LOCAL: подтверждена только локальная готовность Xray, TCP/UDP TPROXY, IP_TRANSPARENT и применённой политики. Внешнее VPN-подключение, доступность сервера и выход трафика не проверяются.');
+				} else if (transaction.p6.reason) {
+					p6Text += ': ' + transaction.p6.reason;
+				}
+				transactionRows.push(row(_('P6 (локальная готовность)'), p6Text));
+			}
+			if (transaction.rollback) {
+				var rbText = transaction.rollback.succeeded ? _('выполнен') : _('не подтверждён');
+				if (transaction.rollback.error)
+					rbText += ': ' + transaction.rollback.error;
+				transactionRows.push(row(_('Откат P8'), rbText));
+			}
+			if (transaction.recovery) {
+				var recText = transaction.recovery.succeeded ? _('успешно') : _('ошибка');
+				if (transaction.recovery.reason)
+					recText += ': ' + transaction.recovery.reason;
+				transactionRows.push(row(_('Восстановление после сбоя'), recText));
+			}
+			if (transaction.error) {
+				transactionRows.push(row(_('Ошибка транзакции'), String(transaction.error)));
+			}
+		}
+
 		return E('div', { 'class': 'cbi-map' }, [
 			E('h2', {}, _('VPN Manager: состояние')),
 			E('table', { 'class': 'table' }, [
@@ -513,7 +605,7 @@ return view.extend({
 				row(_('Flow Offload (программный)'), offloadStateText(flowSoftware)),
 				row(_('Flow Offload (аппаратный)'), offloadStateText(flowHardware)),
 				row(_('Наблюдение за состоянием'), datetime.format(status.observed_at, zone))
-			]),
+			].concat(transactionRows)),
 			flowWarningNote,
 			candidateMismatchNote,
 			confirmedUnknownNote,
@@ -533,8 +625,8 @@ return view.extend({
 					: null,
 				E('p', { 'class': 'cbi-section-descr' },
 					_('Изменения сохраняются только в кандидате. Они не меняют подтверждённую конфигурацию, запущенный Xray, политику и намерение включения VPN. Применение кандидата выполняется только подтверждённой транзакцией D-06.')),
-				E('p', { 'class': 'alert-message warning' },
-					_('Применение конфигурации пока не поддерживается: для P6 требуется проверка трафика через браузер (P6_BROWSER_CANARY_REQUIRED). Прямой вызов Apply через ubus/CLI отклоняется.')),
+				E('p', { 'class': 'cbi-section-descr' },
+					_('«Применить конфигурацию» запускает единый pipeline P0–P8 для LuCI, ubus и CLI: проверка кандидата, staging политики, запуск Xray, применение политики, локальная готовность P6 READY_LOCAL и Commit с полным last-good снимком. READY_LOCAL не подтверждает внешнее VPN-подключение или выход трафика.')),
 				E('div', { 'class': 'cbi-page-actions' }, [
 					E('button', {
 						'class': 'btn cbi-button cbi-button-reset',
@@ -544,7 +636,8 @@ return view.extend({
 					' ',
 					E('button', {
 						'class': 'btn cbi-button cbi-button-apply',
-						'disabled': 'disabled'
+						'disabled': (configKnown && candidateRevision != null && !transactionActive) ? null : 'disabled',
+						'click': applyCandidate
 					}, _('Применить конфигурацию'))
 				])
 			].filter(isPresent)),

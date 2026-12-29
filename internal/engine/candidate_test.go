@@ -2,12 +2,14 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
@@ -24,7 +26,18 @@ func seedConfirmedBaseline(t *testing.T, h *harness) int64 {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := config.MarshalConfirmedMarker(rev)
+	snapshotID := fmt.Sprintf("lg-test-%d", rev)
+	snapshotBytes, snap, err := config.MarshalLastGoodSnapshot(snapshotID, "seed-confirmed", confirmed,
+		[]byte(`{"inbounds":[],"outbounds":[]}`),
+		config.SnapshotPolicy{Generation: 1, Mode: "capture", AlwaysDirect: []string{}, UDPAllowlist: []config.PortRange{}},
+		"", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.WriteAtomicOutcome(config.SnapshotFileName(snapshotID), snapshotBytes, storage.FileMode); err != nil {
+		t.Fatalf("write confirmed snapshot: %v", err)
+	}
+	body, _, err := config.MarshalConfirmedSnapshotMarker(snapshotBytes, snap, time.Now(), "seed-confirmed")
 	if err != nil {
 		t.Fatal(err)
 	}

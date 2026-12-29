@@ -6,6 +6,7 @@ import (
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -24,7 +25,7 @@ type ConfigRuntime interface {
 
 func (s *Service) configCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
 	if method == "apply" {
-		return nil, s.configApplyRejected(ctx, args)
+		return s.configApply(ctx, args)
 	}
 	cr, ok := s.runtime.(ConfigRuntime)
 	if !ok || s.runtime == nil {
@@ -100,27 +101,85 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 		"method is not implemented in this phase")
 }
 
-// configApplyRejected keeps the approved S-2 boundary: direct ubus/CLI Apply
-// validates the current candidate revision and is rejected with
-// P6_BROWSER_CANARY_REQUIRED. It never promotes the candidate and never changes
-// the candidate or confirmed configuration.
-func (s *Service) configApplyRejected(ctx context.Context, args map[string]any) error {
+// configApply is the single Apply entry point for LuCI, ubus and CLI. Every
+// caller invokes the same complete P0–P8 Transaction Manager pipeline; there
+// is no browser-only or direct bypass. Expected-revision validation happens
+// before any side effect, and the Core operation slot serializes execution.
+func (s *Service) configApply(ctx context.Context, args map[string]any) (map[string]any, error) {
 	expected, err := requiredRevision(args, "vpnmanager.config.apply")
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if s.transactions == nil || s.core == nil {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.config.apply",
+			"transaction manager is not available")
 	}
 	if cr, ok := s.runtime.(ConfigRuntime); ok && s.runtime != nil {
 		view, err := cr.GetConfig(ctx)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if view.CandidateRevision != expected {
-			return vmerrors.New(vmerrors.CodeConflict, "vpnmanager.config.apply",
+			return nil, vmerrors.New(vmerrors.CodeConflict, "vpnmanager.config.apply",
 				"expected_revision does not match the current candidate revision")
 		}
 	}
-	return vmerrors.New(vmerrors.CodeBrowserCanaryRequired, "vpnmanager.config.apply",
-		"direct Apply is not available: the LuCI browser-originated P6 canary is required")
+	token := strArg(args, "client_token")
+	opID, started, err := s.core.SubmitOperation("vpnmanager.config.apply", token)
+	if err != nil {
+		return nil, err
+	}
+	if !started {
+		return map[string]any{"op_id": opID}, nil
+	}
+	base := s.baseCtx
+	if base == nil {
+		base = context.Background()
+	}
+	_ = s.core.SetOperationProgress(opID, string(txn.PhasePrepare), 5)
+	go func() {
+		req := txn.Request{
+			OpID:             opID,
+			Reason:           "config.apply",
+			ExpectedRevision: expected,
+			RevisionSet:      true,
+			ClientToken:      token,
+			OnPhase: func(p txn.Phase) {
+				_ = s.core.SetOperationProgress(opID, string(p), phaseProgress(p))
+			},
+		}
+		op, applyErr := s.transactions.Begin(base, req)
+		if applyErr == nil && op.State == txn.StateCommitted {
+			_ = s.core.SetIntent(base, true)
+		}
+		_ = s.core.FinishOperation(opID, applyErr)
+	}()
+	return map[string]any{"op_id": opID}, nil
+}
+
+func phaseProgress(p txn.Phase) int {
+	switch p {
+	case txn.PhasePrepare:
+		return 5
+	case txn.PhaseValidate:
+		return 15
+	case txn.PhasePreflightOutbound:
+		return 25
+	case txn.PhaseStagePolicy:
+		return 35
+	case txn.PhaseStartEngine:
+		return 55
+	case txn.PhaseApplyPolicy:
+		return 70
+	case txn.PhaseTrial:
+		return 85
+	case txn.PhaseCommit:
+		return 95
+	case txn.PhaseRollback:
+		return 100
+	default:
+		return 0
+	}
 }
 
 // configViewMap converts a ConfigView to the ubus response. Only safe

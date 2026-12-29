@@ -7,6 +7,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -113,7 +114,7 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 			if s.core == nil {
 				return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.operation.status", "core is not available")
 			}
-			return s.operationResult(args)
+			return s.operationResult(ctx, args)
 		}
 	case "vpnmanager.subscriptions":
 		return s.subscriptionCall(ctx, method, args)
@@ -136,6 +137,11 @@ func (s *Service) statusResult(ctx context.Context) map[string]any {
 		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
 		"flow_offload": s.flowOffloadResult(ctx),
 		"policy":       s.policyStatusResult(ctx),
+	}
+	if s.transactions != nil {
+		if op, err := s.transactions.Latest(ctx); err == nil {
+			res["transaction"] = transactionMap(op)
+		}
 	}
 	if s.runtime == nil {
 		return res
@@ -243,7 +249,7 @@ func observationMap(rec engine.Observation) map[string]any {
 	}
 }
 
-func (s *Service) operationResult(args map[string]any) (map[string]any, error) {
+func (s *Service) operationResult(ctx context.Context, args map[string]any) (map[string]any, error) {
 	id := strArg(args, "op_id")
 	if id == "" {
 		id = s.core.ActiveOperation()
@@ -262,7 +268,127 @@ func (s *Service) operationResult(args map[string]any) (map[string]any, error) {
 	if st.Error != "" {
 		out["error"] = st.Error
 	}
+	if s.transactions != nil && id != "" {
+		if op, terr := s.transactions.Status(ctx, id); terr == nil {
+			tm := transactionMap(op)
+			for k, v := range tm {
+				out[k] = v
+			}
+			out["transaction"] = tm
+		}
+	}
 	return out, nil
+}
+
+// transactionMap converts the complete transaction status to ubus-safe
+// primitives. READY_LOCAL is explicitly scoped as local runtime readiness and
+// is never described as proof of VPN connectivity or external traffic.
+func transactionMap(op txn.Operation) map[string]any {
+	out := map[string]any{
+		"operation_id": op.ID,
+		"state":        string(op.State),
+		"phase":        string(op.Phase),
+		"result":       op.Result,
+	}
+	if op.Reason != "" {
+		out["reason"] = op.Reason
+	}
+	if op.Error != "" {
+		out["error"] = op.Error
+	}
+	if op.Revision != 0 {
+		out["expected_revision"] = op.Revision
+	}
+	if op.SnapshotID != "" {
+		out["snapshot_id"] = op.SnapshotID
+	}
+	if !op.StartedAt.IsZero() {
+		out["started_at"] = op.StartedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if !op.FinishedAt.IsZero() {
+		out["finished_at"] = op.FinishedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if op.P2 != nil {
+		p2 := map[string]any{"status": op.P2.Status}
+		if op.P2.Reason != "" {
+			p2["reason"] = op.P2.Reason
+		}
+		out["p2"] = p2
+	}
+	if op.P6 != nil {
+		p6 := map[string]any{
+			"status": op.P6.Status,
+			"scope":  "local_runtime_readiness_only",
+			"note":   "READY_LOCAL confirms local runtime readiness only; it does not verify external VPN connectivity, server reachability or egress",
+		}
+		if op.P6.OperationID != "" {
+			p6["operation_id"] = op.P6.OperationID
+		}
+		if op.P6.CandidateRevision != 0 {
+			p6["candidate_revision"] = op.P6.CandidateRevision
+		}
+		if op.P6.ConfigSHA256 != "" {
+			p6["config_sha256"] = op.P6.ConfigSHA256
+		}
+		if op.P6.PolicyGeneration != 0 {
+			p6["policy_generation"] = op.P6.PolicyGeneration
+		}
+		if !op.P6.VerifiedAt.IsZero() {
+			p6["verified_at"] = op.P6.VerifiedAt.UTC().Format(time.RFC3339Nano)
+		}
+		if op.P6.Reason != "" {
+			p6["reason"] = op.P6.Reason
+		}
+		out["p6"] = p6
+	}
+	if op.Rollback != nil {
+		rb := map[string]any{
+			"attempted": op.Rollback.Attempted,
+			"succeeded": op.Rollback.Succeeded,
+			"degraded":  op.Rollback.Degraded,
+		}
+		if op.Rollback.Reason != "" {
+			rb["reason"] = op.Rollback.Reason
+		}
+		if op.Rollback.Error != "" {
+			rb["error"] = op.Rollback.Error
+		}
+		out["rollback"] = rb
+	}
+	if op.Commit != nil {
+		cm := map[string]any{"snapshot_id": op.Commit.SnapshotID}
+		if op.Commit.SnapshotSHA256 != "" {
+			cm["snapshot_sha256"] = op.Commit.SnapshotSHA256
+		}
+		if op.Commit.ConfigSHA256 != "" {
+			cm["config_sha256"] = op.Commit.ConfigSHA256
+		}
+		if op.Commit.PolicyGeneration != 0 {
+			cm["policy_generation"] = op.Commit.PolicyGeneration
+		}
+		if !op.Commit.CommittedAt.IsZero() {
+			cm["committed_at"] = op.Commit.CommittedAt.UTC().Format(time.RFC3339Nano)
+		}
+		out["commit"] = cm
+	}
+	if op.Recovery != nil {
+		rc := map[string]any{
+			"attempted": op.Recovery.Attempted,
+			"succeeded": op.Recovery.Succeeded,
+			"attempt":   int64(op.Recovery.Attempt),
+		}
+		if op.Recovery.Outcome != "" {
+			rc["outcome"] = op.Recovery.Outcome
+		}
+		if op.Recovery.Reason != "" {
+			rc["reason"] = op.Recovery.Reason
+		}
+		if !op.Recovery.FinishedAt.IsZero() {
+			rc["finished_at"] = op.Recovery.FinishedAt.UTC().Format(time.RFC3339Nano)
+		}
+		out["recovery"] = rc
+	}
+	return out
 }
 
 // startUpdate runs one subscription update as the Core's single long

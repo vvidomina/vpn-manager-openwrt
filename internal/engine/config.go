@@ -120,20 +120,25 @@ func (e *Engine) configViewLocked(ctx context.Context) (ConfigView, error) {
 	}, nil
 }
 
-// confirmedBaseline reports whether settings.json is backed by a valid
-// confirmed marker at the same revision. A missing, corrupt, unsupported or
-// mismatched marker is reported as unknown, never as confirmed.
+// confirmedBaseline reports whether settings.json is backed by a complete v2
+// confirmed marker and a valid, matching last-good snapshot at the same
+// revision and configuration hash. A v1 revision-only marker, a missing or
+// corrupt snapshot, or any mismatch is reported as unknown, never as confirmed.
 func (e *Engine) confirmedBaseline(confirmed config.Config) (string, *int64) {
 	body, err := e.store.Read(config.ConfirmedMarkerFileName)
 	if err != nil {
 		return ConfirmedStateUnknown, nil
 	}
-	markerRev, err := config.ParseConfirmedMarker(body)
+	snap, _, _, err := config.ReadConfirmedSnapshot(e.store, body)
 	if err != nil {
 		return ConfirmedStateUnknown, nil
 	}
 	rev, err := ConfigRevision(confirmed)
-	if err != nil || rev != markerRev {
+	if err != nil || rev != snap.EditableRevision {
+		return ConfirmedStateUnknown, nil
+	}
+	configSHA, err := config.ConfirmedConfigSHA256(confirmed)
+	if err != nil || configSHA != snap.ConfigSHA256 {
 		return ConfirmedStateUnknown, nil
 	}
 	return ConfirmedStateConfirmed, &rev

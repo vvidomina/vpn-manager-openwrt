@@ -39,6 +39,13 @@ type Coordinator struct {
 	engineDownErr    error
 	failClosedActive bool
 	reconcileErr     string
+
+	// Transaction Manager guard. While active, only the transaction methods
+	// may change policy; other lifecycle mutations are refused.
+	txnActive  bool
+	txnApplied bool
+	txnPlanID  string
+	txnPlanGen uint64
 }
 
 // CoordinatorOptions configures the lifecycle coordinator.
@@ -205,6 +212,9 @@ func (c *Coordinator) applyMode(ctx context.Context, mode Mode, reason string) e
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.apply_mode", "policy transaction is active")
+	}
 
 	macs, err := c.alwaysDirect(ctx)
 	if err != nil {
@@ -274,6 +284,9 @@ func (c *Coordinator) Apply(ctx context.Context) (Applied, error) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.apply", "policy transaction is active")
+	}
 
 	macs, err := c.alwaysDirect(ctx)
 	if err != nil {
@@ -340,6 +353,9 @@ func (c *Coordinator) Reapply(ctx context.Context) (result Applied, resultErr er
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return Applied{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.reapply", "policy transaction is active")
+	}
 	if !c.applied {
 		return Applied{}, nil
 	}
@@ -411,6 +427,9 @@ func (c *Coordinator) Remove(ctx context.Context) error {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.remove", "policy transaction is active")
+	}
 	if !c.applied {
 		return nil
 	}
@@ -653,6 +672,9 @@ func (c *Coordinator) HandleUnexpectedExit(ctx context.Context, exitedPID int) (
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return EngineDownOutcome{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.engine_down", "policy transaction is active; automatic fallback is refused")
+	}
 
 	if !c.applied {
 		// No active policy exists; this is not an active VPN transition and

@@ -11,7 +11,8 @@
  *   - runtime mismatch (pending_reconnect): runtime row and pending warning stay separate;
  *   - config.get failure: explicit candidate error, editing and discard disabled;
  *   - malformed config.get response: remains renderable without null/undefined text;
- *   - Apply is shown as unavailable and never reports success (P6 browser canary).
+ *   - Apply invokes the unified Transaction Manager; READY_LOCAL is described
+ *     as local readiness only and no false VPN connectivity claim is rendered.
  *
  * It does not run a browser, uhttpd, rpcd or router.
  */
@@ -63,10 +64,52 @@ async function main() {
 	assert.ok(discard, 'discard button must render');
 	assert.ok(!discard.attrs.disabled, 'discard must be enabled when a confirmed baseline exists');
 	const apply = button(modified.tree, 'Применить конфигурацию');
-	assert.ok(apply && apply.attrs.disabled === 'disabled',
-		'Apply must stay disabled while P6 is not implemented');
-	assert.ok(modified.text.indexOf('P6_BROWSER_CANARY_REQUIRED') >= 0,
-		'the approved direct-Apply rejection contract must be explained');
+	assert.ok(apply && !apply.attrs.disabled,
+		'Apply must be enabled when the candidate and revision are known');
+	assert.ok(modified.text.indexOf('P6_BROWSER_CANARY_REQUIRED') < 0,
+		'obsolete browser-canary refusal must be removed');
+	assert.ok(modified.text.indexOf('READY_LOCAL') >= 0,
+		'the Apply description must explain the local-readiness P6 contract');
+
+	// 1b. Terminal transaction diagnostics show P2 SKIPPED, P6 READY_LOCAL and
+	// explicitly distinguish local readiness from external VPN connectivity.
+	const withTransaction = await renderView('overview', buildHandlers(() => ({
+		revision: 8, candidate_revision: 8,
+		settings: { direct_on_failure: false },
+		candidate_state: 'modified', confirmed_state: 'confirmed', confirmed_revision: 5,
+		config_state: 'Applied',
+		runtime: { process_running: true, application_state: 'applied', applied_revision: 5 }
+	}), {
+		state: 'ACTIVE',
+		process: { running: true, pid: 4211 },
+		transaction: {
+			operation_id: 'op-7', state: 'committed', phase: 'P7_COMMIT', result: 'committed',
+			p2: { status: 'SKIPPED', reason: 'NO_RUNNING_MANAGED_XRAY' },
+			p6: { status: 'READY_LOCAL' }
+		}
+	}));
+	assert.ok(withTransaction.text.indexOf('SKIPPED: NO_RUNNING_MANAGED_XRAY') >= 0,
+		'P2 SKIPPED reason must be shown');
+	assert.ok(withTransaction.text.indexOf('READY_LOCAL') >= 0,
+		'P6 READY_LOCAL must be shown');
+	assert.ok(withTransaction.text.indexOf('Внешнее VPN-подключение') >= 0,
+		'local readiness must be distinguished from external VPN connectivity');
+	assert.ok(withTransaction.text.indexOf('VPN работает') < 0 && withTransaction.text.indexOf('VPN подключение подтверждено') < 0,
+		'P6 must not claim verified VPN connectivity');
+	const activeTransaction = await renderView('overview', buildHandlers(() => ({
+		revision: 8, candidate_revision: 8,
+		settings: { direct_on_failure: false },
+		candidate_state: 'modified', confirmed_state: 'confirmed', confirmed_revision: 5,
+		config_state: 'Applied',
+		runtime: { process_running: true, application_state: 'applied', applied_revision: 5 }
+	}), {
+		state: 'ACTIVE',
+		process: { running: true, pid: 4211 },
+		transaction: { operation_id: 'op-8', state: 'applying', phase: 'P5_APPLY_POLICY' }
+	}));
+	const activeApply = button(activeTransaction.tree, 'Применить конфигурацию');
+	assert.ok(activeApply && activeApply.attrs.disabled === 'disabled',
+		'Apply must be disabled while a transaction is active');
 
 	// 2. Candidate unchanged.
 	const unchanged = await renderView('overview', buildHandlers(() => ({

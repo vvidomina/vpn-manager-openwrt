@@ -6,6 +6,7 @@ import (
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -198,14 +199,34 @@ func TestConfigDiscardSemanticsAndErrors(t *testing.T) {
 	}
 }
 
-func TestConfigApplyRejectedWithBrowserCanaryRequired(t *testing.T) {
+type applyTxnStub struct{}
+
+func (applyTxnStub) Begin(context.Context, txn.Request) (txn.Operation, error) {
+	return txn.Operation{State: txn.StateCommitted, Result: "committed"}, nil
+}
+func (applyTxnStub) Status(context.Context, string) (txn.Operation, error) {
+	return txn.Operation{}, nil
+}
+func (applyTxnStub) Latest(context.Context) (txn.Operation, error) {
+	return txn.Operation{State: "idle"}, nil
+}
+func (applyTxnStub) Rollback(context.Context, string, string) error { return nil }
+func (applyTxnStub) Recover(context.Context) (txn.RecoveryReport, error) {
+	return txn.RecoveryReport{}, nil
+}
+
+func TestConfigApplyUsesTransactionManagerAndValidatesRevision(t *testing.T) {
 	rt := &candidateRuntime{view: candidateView()}
-	svc := New(nil)
+	svc := New(&fakeCore{ready: true})
 	svc.SetRuntime(rt)
+	svc.SetTransactions(applyTxnStub{})
 	before := rt.view
-	_, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 56})
-	if vmerrors.CodeOf(err) != vmerrors.CodeBrowserCanaryRequired {
-		t.Fatalf("apply error = %v, code = %q, want P6_BROWSER_CANARY_REQUIRED", err, vmerrors.CodeOf(err))
+	_, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 55})
+	if vmerrors.CodeOf(err) != vmerrors.CodeConflict {
+		t.Fatalf("stale apply expected_revision error = %v, want VM_ERR_CONFLICT", err)
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidArgument {
+		t.Fatalf("apply without expected_revision error = %v", err)
 	}
 	if rt.saveCandidateCall != 0 || rt.saveConfigCall != 0 || rt.discardCall != 0 {
 		t.Fatalf("rejected apply called a write path: %+v", rt)
@@ -213,16 +234,19 @@ func TestConfigApplyRejectedWithBrowserCanaryRequired(t *testing.T) {
 	if rt.view.Revision != before.Revision || rt.view.Settings.DirectOnFail != before.Settings.DirectOnFail {
 		t.Fatal("rejected apply changed the candidate or confirmed view")
 	}
-	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 55}); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
-		t.Fatalf("stale apply expected_revision error = %v, want VM_ERR_CONFLICT", err)
+	// Without the production Transaction Manager Apply is unavailable; there
+	// is no browser-canary-only refusal or bypass path.
+	bare := New(&fakeCore{ready: true})
+	bare.SetRuntime(rt)
+	if _, err := bare.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 56}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("apply without transaction manager error = %v", err)
 	}
-	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidArgument {
-		t.Fatalf("apply without expected_revision error = %v", err)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 56, "client_token": "tok-1"})
+	if err != nil {
+		t.Fatalf("apply via transaction manager: %v", err)
 	}
-	// Direct Apply is rejected even when no runtime is available.
-	bare := New(nil)
-	if _, err := bare.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 1}); vmerrors.CodeOf(err) != vmerrors.CodeBrowserCanaryRequired {
-		t.Fatalf("apply without runtime error = %v", err)
+	if res["op_id"] != "op-1" {
+		t.Fatalf("apply response = %+v", res)
 	}
 }
 

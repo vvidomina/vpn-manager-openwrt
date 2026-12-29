@@ -455,6 +455,39 @@ func (s *Store) writeAtomic(name string, data []byte, perm os.FileMode, exclusiv
 	return WritePublished, exclusive, nil
 }
 
+// Remove deletes one regular file inside the root and synchronizes its
+// directory so the removal is durable. A missing file is treated as already
+// removed. Symbolic links and directories are refused; the store never removes
+// anything outside its root.
+func (s *Store) Remove(name string) error {
+	path, err := s.Path(name)
+	if err != nil {
+		return err
+	}
+	info, err := s.ops.lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return mapError("storage.remove.stat", err)
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "storage.remove", "symbolic link is not allowed: "+name)
+	}
+	if info.IsDir() {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "storage.remove", "target is a directory: "+name)
+	}
+	if err := s.ops.remove(path); err != nil && !os.IsNotExist(err) {
+		return mapError("storage.remove", err)
+	}
+	if err := s.ops.syncDir(filepath.Dir(path)); err != nil {
+		// The file is already unlinked, but durability of the removal is not
+		// confirmed. Report it instead of claiming a durable removal.
+		return mapError("storage.remove.sync_dir", err)
+	}
+	return nil
+}
+
 // String implements fmt.Stringer for diagnostics.
 func (s *Store) String() string { return fmt.Sprintf("storage{root=%s}", s.root) }
 

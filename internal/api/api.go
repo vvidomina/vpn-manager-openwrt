@@ -12,6 +12,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -101,17 +102,18 @@ type FlowOffloadProvider interface {
 }
 
 type Service struct {
-	core        Core
-	features    Features
-	profiles    ProfileFeatures
-	logs        LogsFeatures
-	devices     DeviceFeatures
-	deviceActor func(ctx context.Context, sid string) string
-	deviceAllow func(ctx context.Context, sid, method string) bool
-	runtime     Runtime
-	flowOffload FlowOffloadProvider
-	policy      PolicyStatusProvider
-	baseCtx     context.Context
+	core         Core
+	features     Features
+	profiles     ProfileFeatures
+	logs         LogsFeatures
+	devices      DeviceFeatures
+	deviceActor  func(ctx context.Context, sid string) string
+	deviceAllow  func(ctx context.Context, sid, method string) bool
+	runtime      Runtime
+	transactions txn.Transactions
+	flowOffload  FlowOffloadProvider
+	policy       PolicyStatusProvider
+	baseCtx      context.Context
 }
 
 // PolicyStatusProvider is the read-only Policy Manager status and explicit
@@ -127,6 +129,10 @@ func (s *Service) SetFlowOffload(p FlowOffloadProvider) { s.flowOffload = p }
 
 // SetPolicy registers the Policy Manager status and recovery surface.
 func (s *Service) SetPolicy(p PolicyStatusProvider) { s.policy = p }
+
+// SetTransactions registers the single production Transaction Manager used by
+// every Apply entry point (LuCI, ubus and CLI).
+func (s *Service) SetTransactions(t txn.Transactions) { s.transactions = t }
 
 // SetBaseContext sets the daemon-scoped context of background work. A long
 // operation must not inherit the request context, which ends with the reply.
