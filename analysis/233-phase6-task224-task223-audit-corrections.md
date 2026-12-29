@@ -332,4 +332,32 @@ See Section 13.6 and `AGENTS.md` §5. Mandatory before each individual scenario:
 
 Original Task 224 evidence remains historical (Sections 1–17). This correction is implemented and host/WSL2 verified only; target hardware, real kernel networking, real Xray process and target traffic remain NOT TESTED. WSL2/Windows environment baseline failures remain as documented in Section 9. No Critical or Major defect is known in the corrective scope; independent audit is required and Task 224 remains unaccepted and not merged to `main`.
 
+### 18.8 Exact corrective verification commands and results
+
+All commands ran on branch `work`; source commit built: `99e64aa84f3e971200f7737da137e027fdc528e0`.
+
+| Check | Exact command / environment | Result |
+|---|---|---|
+| Formatting/build/vet | Windows Git Bash: `gofmt -l internal/core internal/txn cmd/vpnmand`; `go build ./...`; `go vet ./...` | PASS; no gofmt files; build/vet clean |
+| Focused internal suites | Windows: `go test ./internal/...` | PASS for all internal packages |
+| Focused Core/daemon tests | Windows: `go test ./cmd/vpnmand -run 'TestStartupFinalizer|TestTask224PostStartReconcileFailureRecoversInSameDaemon|TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable|TestPolicyMutationBoundaryRefusesBeforeAnyPersistenceOrRuntimeChange|TestVPNComponent' -count=1` | PASS |
+| Full Windows suite | Windows: `go test ./...` | Internal packages PASS; `cmd/vpnmand` has 4 known Windows flock/environment baseline failures: `TestFirstStartPublishesSettings`, `TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204EmptyUbusWithDisabledIntentPreservesDiagnosticStartup`; not product regressions |
+| Full WSL2 suite | WSL2 Ubuntu 24.04, `/home/user/t224-verify` at `99e64aa`: `go vet ./...`; `go test ./...` | PASS for all internal packages; `cmd/vpnmand` has 3 documented environment baseline failures: `TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown`; all Task 224 tests PASS |
+| WSL2 race targeted | WSL2: `go test -race ./internal/core ./internal/txn ./internal/api ./internal/policy ./cmd/vpnmand -run "TestStartupFinalizer|TestTask224PostStartReconcileFailureRecoversInSameDaemon|TestCoreRecoveryGate|TestPolicyMutationBoundary|TestPolicyMutationBoundaryRefusesBeforeAnyPersistenceOrRuntimeChange|TestC01SharedMutationLockSerializesDeviceModeAndUDP|TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable|TestConfigRecover|TestRecovery" -count=1` | PASS all listed packages (`internal/policy` no matching tests in filter) |
+| WSL2 full affected-package race | WSL2: `go test -race ./internal/core ./internal/txn ./internal/api ./internal/policy -count=1` | PASS |
+| ARM64 binary | WSL2: `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -ldflags="-s -w" -o /tmp/task224c-vpnmand-arm64 ./cmd/vpnmand` | PASS; ELF64 ARM aarch64 static stripped, 13,435,040 bytes, SHA-256 `2200adf20b8542398285c24052a238a01c82b8a454ef796ecda94f456507451b` |
+| Test Build payload | WSL2: `OUT=/tmp/vpm-testbuild/vpm224c XRAY_BIN=<pinned SDK Xray> sh tools/build-test.sh` | PASS; 17-file payload; `usr/sbin/vpnmand` 13,435,040 bytes SHA-256 `bce8aa48f72de363f944ba04f3b5b7989ac9f4ede2501d9493491e7867e7c336`; Xray pinned SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` unchanged; log `/tmp/t224c-build-test.log` |
+| SDK APK | WSL2 SDK `/home/user/toolchains/openwrt-25.12.6/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64`: payload root backed up `/tmp/t224c-sdk-root-old`, new payload copied to `package/vpnmanager/root`, `make package/vpnmanager/clean package/vpnmanager/compile -j1 V=s` | PASS; `bin/packages/aarch64_cortex-a53/base/vpnmanager-0.2.0-r3.apk`, 16,017,342 bytes, SHA-256 `ebacce97692335e0bf2820d507ed667af561eb7fc18e8240e3e7d1e09d5e2202`; log `/tmp/t224c-sdk.log`; `apk adbdump`: name `vpnmanager`, version `0.2.0-r3`, arch `aarch64_cortex-a53`, installed-size `43,566,860`, package-owned `usr/sbin/vpnmand` (no `vpmtestctl`) |
+| Payload scan | WSL2: `grep -rEn` IPv4/credential/protocol patterns over Test Build root (excluding binaries) plus binary/payload review | PASS; only existing placeholder protocol scheme text in `subscriptions.js`; no VPS IP, credential, private key or real household identifier found |
+| Diff/secret scan | Windows: `git diff --check`; staged diff and new files scanned for IPv4/VPS/credential/protocol patterns | PASS; clean |
+
+Note: the `TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable` test had a scheduler-dependent immediate log check exposed under `-race`; commit `99e64aa` replaced it with a bounded wait for the same assertion. No product behavior changed in that commit.
+
+### 18.9 Corrective commits and Git state
+
+- `14f2585c7edf2ada22a52a9b0e43521b59ba9a0e` — Correct Task 224 post-start recovery lifecycle and test preflight (implementation, tests, `AGENTS.md`, normative docs, report addendum).
+- `99e64aa84f3e971200f7737da137e027fdc528e0` — Wait for diagnostic startup log under race test scheduling (test-only correction; exact code commit built and WSL2 verified).
+- Branch `work`; pushed with normal fast-forward `git push origin work`; `origin/work` equals final local `work` tip at verification. `main` and `origin/main` remain `4ce3471c5468049f7b92ef388629e0520783b4af`; no merge to `main`, no force-push/reset/rebase/amend/history rewrite.
+- No router operation or target test was performed in this corrective continuation.
+
 Corrective status: `READY FOR INDEPENDENT AUDIT` (Task 224 is not accepted by this report; owner acceptance remains separate).
