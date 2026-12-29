@@ -870,6 +870,7 @@ if [ "$SYMLINK_OK" -eq 1 ]; then
 
 	install_ok "autostart test install"
 	assert_absent /etc/rc.d "clean install creates no rc.d directory or link"
+	mkdir -p "$R/etc/rc.d"
 	ln -s ../init.d/vpnmanager "$R/etc/rc.d/S95vpnmanager"
 	expect "remove refuses unowned matching rc.d link" 4 run_remove --all --confirm-delete-data
 	[ -L "$R/etc/rc.d/S95vpnmanager" ] && ok "remove refusal keeps unowned rc.d link" || bad "remove refusal deleted unowned rc.d link"
