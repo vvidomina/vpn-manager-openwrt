@@ -361,3 +361,71 @@ Note: the `TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable` test ha
 - No router operation or target test was performed in this corrective continuation.
 
 Corrective status: `READY FOR INDEPENDENT AUDIT` (Task 224 is not accepted by this report; owner acceptance remains separate).
+
+## 19. Corrective addendum (2026-12-29) — M-07 Core lifecycle synchronization
+
+### 19.1 Original audit finding
+
+Independent audit of Task 224 commit `410625e0210abea8b96b3ee928ac53770da0175f` found Major finding M-07: `Core.Start`, `Core.RetryStart`, startup finalization and `Core.Stop` could concurrently manipulate component ownership and publish contradictory lifecycle states. In the reviewed code, `retryFinalization` published readiness and cleared recovery diagnostics without a lifecycle-wide synchronization primitive, so a finalizer running after shutdown started could overwrite the stopped state. `main` also stopped Core before draining the ubus transport, so active recovery handlers were not guaranteed to finish before component cleanup.
+
+### 19.2 Root cause and interleaving
+
+Shared state involved: `running`, `ready`, `startupPending`, `recoveryBlock`, `started`, `currentLife`, `shuttingDown`, daemon context cancellation, state-store publication and component ownership. `start()` acquired `c.mu` only for short flag transitions, then ran component starts and finalizers without holding it. `Stop()` set `running=false`, `ready=false`, `startupPending=false`, then called `closeStarted` without excluding an in-flight finalizer. Therefore:
+
+1. daemon cancellation/startup finalization in progress;
+2. administrator `config.recover` invokes `RetryStart` → `retryFinalization`;
+3. finalizer reconciles runtime;
+4. daemon shutdown starts and `Stop` publishes stopped state;
+5. finalizer returns and publishes success or DEGRADED after Stop.
+
+No single primitive serialized these paths. A generation token alone could not stop component cleanup during finalization; a plain mutex alone could not bound shutdown when a finalizer ignored cancellation.
+
+### 19.3 Chosen lifecycle synchronization design
+
+Core now owns an explicit lifecycle operation handle (`lifeHandle`) with a per-operation generation, cancellation function and completion channel. `beginLife` installs the handle as `currentLife`, cancels any previous handle, and returns it. `endLife` clears it and closes completion. `waitForLife` bounds waiting on a previous handle.
+
+- `Start` and `RetryStart` enter through `beginLife("start")`, wait for any previous operation, then run. They refuse while shutdown has superseded the lifecycle.
+- `Stop` sets `shuttingDown`, cancels the active handle, waits bounded for its completion, then enters `beginLife("stop")` and performs cleanup. On timeout it preserves ownership and publishes degraded cleanup-incomplete state instead of a false clean state.
+- `runStartupFinalizers` and `retryFinalization` check `shuttingDown` and `currentLife != h` before and after finalization and before every state publication. A stale finalizer cannot publish readiness, clear recovery diagnostics or overwrite stopped state.
+- Context cancellation is checked at finalizer boundaries and immediately before publication; it supplements, but does not replace, the lifecycle handle.
+- `c.mu` is never held across component calls, Transaction Manager calls, state-store I/O or callbacks. The lifecycle handle serializes lifecycle ownership; `c.mu` protects only fields.
+- Repeated Stop after successful cleanup is idempotent. Repeated Stop after failed or incomplete cleanup retries cleanup and preserves ownership.
+- `main` now drains the ubus transport before `Core.Stop`, so active recovery handlers complete or cancel before component cleanup. ubus shutdown draining remains bounded by `ubusShutdownTimeout`.
+
+### 19.4 Requirements traceability (M-07)
+
+- M-07: Core RetryStart/Stop lifecycle race eliminated by handle cancellation/completion plus stale publication guards.
+- M-03: post-start reconciliation failure remains DEGRADED, retains component ownership and permits explicit same-daemon recovery when shutdown has not superseded it.
+- S-5: no automatic retry loop; explicit recovery or new daemon start remains the retry boundary.
+- Management-plane availability: diagnostics and administrative recovery remain available while recovery is unresolved, until shutdown supersedes them.
+- Startup readiness: readiness published only after all startup finalizers succeed for the current lifecycle.
+- Shutdown safety: no component is stopped concurrently with a finalizer that still owns or inspects it.
+- State consistency: stopped lifecycle cannot be overwritten by an obsolete recovery result.
+- M-06: per-scenario Always DIRECT preflight remains documented and unchanged.
+
+### 19.5 Tests added
+
+`internal/core/core_lifecycle_race_test.go` (deterministic, channel/barrier based, no sleeps as primary synchronization):
+
+- `TestCoreLifecycleStopSupersedesBlockedRetryFinalization` — RetryStart enters finalizer and blocks; Stop begins before finalizer returns; finalizer succeeds after shutdown requested; success is discarded; no readiness; component stopped once.
+- `TestCoreLifecycleStopSupersedesBlockedRetryFinalizationWithError` — error finalizer result after shutdown does not overwrite stopped state.
+- `TestCoreLifecycleStopTimeoutWhileFinalizerUnresponsive` — Stop reaches configured timeout while finalizer unresponsive; no component Stop; ownership retained.
+- `TestCoreLifecycleStartRacingStop` — initial Start racing Stop.
+- `TestCoreLifecycleCanceledContextDuringFinalization` — context canceled while finalizer boundary is reached.
+- `TestCoreLifecycleRepeatedStopAfterSuccessfulCleanup` — idempotent repeated Stop.
+- `TestCoreLifecycleRepeatedStopAfterFailedCleanup` — retry after failed/incomplete cleanup.
+- `TestCoreLifecycleExplicitRecoveryWithoutShutdown` — ordinary post-start recovery succeeds when shutdown has not superseded it.
+- `TestCoreLifecycleNoDuplicateStartDuringRecovery` — no duplicate component Start during recovery.
+
+Existing `core_startup_gate_test.go` and production-composition `task224_recovery_lifecycle_test.go` remain passing.
+
+### 19.6 Verification (host/WSL2; target NOT TESTED)
+
+- Windows: `gofmt`, `go build ./...`, `go vet ./...` PASS; `go test ./internal/core/` PASS; `go test ./cmd/vpnmand/ -run TestTask224` PASS.
+- WSL2: `go test ./...` internal packages PASS; `cmd/vpnmand` has the same three documented environment baseline failures (`TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown`); Task 224 tests PASS.
+- WSL2 race: `go test -race ./internal/core/ ./internal/txn/ ./internal/api/ ./internal/ubus/ ./cmd/vpnmand/` PASS.
+- No router operation or target test was performed.
+
+### 19.7 Git
+
+This corrective continuation is committed on existing `work` and pushed with normal fast-forward. `main` and `origin/main` remain unchanged. Task 224 remains unaccepted pending independent audit; owner acceptance is separate.

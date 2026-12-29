@@ -650,17 +650,18 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	waitForSignals(ctx, log, hupChannel(done))
 	log.Info("termination signal received")
 
+	// Drain the management transport before stopping Core so active handlers
+	// (including administrative recovery) complete or cancel before component
+	// cleanup begins.
+	stopUbus()
+	waitTransportStop()
+
 	stopCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	if err := c.Stop(stopCtx); err != nil {
 		log.Error("shutdown failed", "error", err)
 		return 1
 	}
-
-	// Objects are removed by the ubus transport; the wait is bounded so an
-	// unavailable ubusd cannot delay shutdown.
-	stopUbus()
-	waitTransportStop()
 	log.Info("daemon stopped")
 	return 0
 }
