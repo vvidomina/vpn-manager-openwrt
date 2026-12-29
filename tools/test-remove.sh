@@ -53,6 +53,16 @@ if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
 		[ -L "$(p "$root")" ] && fail 4 "корневой путь является symlink: $root"
 	done
 	if [ "$ALL" -eq 1 ] && all_roots_absent; then
+		# Absence of the manifest and selected directories is not proof that
+		# owned kernel/firewall resources are absent. Inspect all of them
+		# before any crontab change or clean-state report.
+		require_no_apk_package
+		require_no_rc_autostart
+		require_clean_no_manifest_removal_state
+		if [ "$DRY" -eq 1 ]; then
+			note "dry-run: изменения не выполнялись"
+			exit 0
+		fi
 		# A stale owned cron entry can outlive a lost manifest. --all removes
 		# only that exact entry and preserves every unrelated line.
 		remove_logrotate_cron

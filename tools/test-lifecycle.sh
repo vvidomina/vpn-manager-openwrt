@@ -933,6 +933,8 @@ case "$*" in
 			empty) exit 0 ;;
 			fail) printf 'nft: unable to inspect tables\n' >&2; exit 1 ;;
 			malformed) printf 'table inet fw4\nnot an nft table line\n'; exit 0 ;;
+			truncated) printf 'table inet\n'; exit 0 ;;
+			overflow) printf 'table inet fw4\ntable inet vpnmanager extra\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -946,8 +948,14 @@ case "$*" in
 				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n'
 				exit 0
 				;;
+			foreignset)
+				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tmeta l4proto { tcp, udp } accept comment "foreign:set"\n\t}\n}\n'
+				exit 0
+				;;
 			fail) printf 'nft: unable to inspect fw4 input\n' >&2; exit 1 ;;
 			malformed) printf 'garbage fw4 chain output\n'; exit 0 ;;
+			truncated) printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n'; exit 0 ;;
+			unbalanced) printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n}\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -961,17 +969,22 @@ case "$*" in
 		case "${STUB_IP_RULE:-absent}" in
 			present) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup 1000\n32766:\tfrom all lookup main\n'; exit 0 ;;
 			absent) printf '0:\tfrom all lookup local\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			foreign) printf '0:\tfrom all lookup local\n32764:\tfrom all to 10.0.0.0/24 tos 0x04 iif lo uidrange 0-0 ipproto tcp sport 80 dport 443 lookup 200 suppress_prefixlength 0\n32766:\tfrom all lookup main\n'; exit 0 ;;
 			fail) printf 'ip: unable to inspect rules\n' >&2; exit 1 ;;
 			malformed) printf 'not an ip rule listing\n'; exit 0 ;;
+			truncated) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup\n'; exit 0 ;;
+			badline) printf '0:\tfrom all lookup local\n123:\tgarbage line here\n32766:\tfrom all lookup main\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
-	"-4 route show table 1000")
+	"-4 route show table all")
 		case "${STUB_IP_ROUTE:-absent}" in
-			present) printf '10.0.0.0/24 dev br-lan scope link\n'; exit 0 ;;
-			absent) exit 0 ;;
-			fail) printf 'ip: unable to inspect route table\n' >&2; exit 1 ;;
+			present) printf 'default via 10.0.0.1 dev eth0\nlocal default dev lo table 1000 scope host\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
+			absent) printf 'default via 10.0.0.1 dev eth0\n10.2.0.0/24 dev br-lan table 200 scope link\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
+			fail) printf 'ip: unable to inspect route tables\n' >&2; exit 1 ;;
 			malformed) printf 'malformed route data\n'; exit 0 ;;
+			truncated) printf '10.0.0.0/24 dev\n'; exit 0 ;;
+			badfield) printf '10.0.0.0/24 garbage\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -1015,7 +1028,7 @@ run_fail_no_success() {
 		printf '%s\n' "$_case_out" | sed 's/^/  /' >&2
 	fi
 	case "$_case_out" in
-		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*)
+		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*|*"уже установлена"*)
 			bad "$_case_name: false success report" ;;
 		*)
 			ok "$_case_name: no false success report" ;;
@@ -1137,6 +1150,125 @@ expect "install proceeds with foreign resources present" 0 stub_run_install "$PB
 assert_present /usr/sbin/vpnmand "foreign resources: payload installed"
 expect "remove proceeds when only foreign resources remain" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "foreign resources: removal"
+
+# 19. Task 228 M-01: removal without a manifest must inspect every owned
+# dynamic/firewall resource before any crontab change or clean-state report.
+OWNED_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
+nom_manifest_seed_cron() {
+	mkdir -p "$R/etc/crontabs"
+	printf '# unrelated\n0 1 * * * /bin/true # keep\n%s\n' "$OWNED_CRON_LINE" > "$R/etc/crontabs/root"
+}
+nom_manifest_refuse() {
+	_name=$1; shift
+	run_fail_no_success "$_name" stub_run_remove "$@" --all --confirm-delete-data
+	[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_nom_cron" ] && ok "$_name: crontab unchanged" || bad "$_name: crontab changed"
+	grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "$_name: unrelated cron preserved" || bad "$_name: unrelated cron lost"
+	grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "$_name: owned cron not removed before diagnostics" || bad "$_name: owned cron removed before diagnostics"
+}
+for root in $ROOTS; do rm -rf "$R$root"; done
+INC="$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
+rm -f "$INC"
+nom_manifest_seed_cron
+_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+nom_manifest_refuse "no-manifest nft table present" "$PBIN" present absent absent absent
+nom_manifest_refuse "no-manifest nft table failure (UNKNOWN)" "$PBIN" fail absent absent absent
+nom_manifest_refuse "no-manifest nft table malformed (UNKNOWN)" "$PBIN" malformed absent absent absent
+nom_manifest_refuse "no-manifest nft table truncated (UNKNOWN)" "$PBIN" truncated absent absent absent
+nom_manifest_refuse "no-manifest nft table overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
+nom_manifest_refuse "no-manifest nft missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+nom_manifest_refuse "no-manifest fw4 admission present" "$PBIN" absent present absent absent
+nom_manifest_refuse "no-manifest fw4 admission failure (UNKNOWN)" "$PBIN" absent fail absent absent
+nom_manifest_refuse "no-manifest fw4 admission malformed (UNKNOWN)" "$PBIN" absent malformed absent absent
+nom_manifest_refuse "no-manifest fw4 admission truncated (UNKNOWN)" "$PBIN" absent truncated absent absent
+nom_manifest_refuse "no-manifest fw4 admission unbalanced (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+nom_manifest_refuse "no-manifest ip rule present" "$PBIN" absent absent present absent
+nom_manifest_refuse "no-manifest ip rule failure (UNKNOWN)" "$PBIN" absent absent fail absent
+nom_manifest_refuse "no-manifest ip rule malformed (UNKNOWN)" "$PBIN" absent absent malformed absent
+nom_manifest_refuse "no-manifest ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
+nom_manifest_refuse "no-manifest ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
+nom_manifest_refuse "no-manifest ip missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+nom_manifest_refuse "no-manifest route table present" "$PBIN" absent absent absent present
+nom_manifest_refuse "no-manifest route failure (UNKNOWN)" "$PBIN" absent absent absent fail
+nom_manifest_refuse "no-manifest route malformed (UNKNOWN)" "$PBIN" absent absent absent malformed
+nom_manifest_refuse "no-manifest route truncated (UNKNOWN)" "$PBIN" absent absent absent truncated
+nom_manifest_refuse "no-manifest route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+mkdir -p "$(dirname "$INC")"
+printf 'meta mark 0x1000 accept comment "vpnmanager:tproxy-input"\n' > "$INC"
+nom_manifest_refuse "no-manifest owned fw4 include present" "$PBIN" absent absent absent absent
+[ -e "$INC" ] && ok "no-manifest include present: include preserved" || bad "no-manifest include present: include lost"
+set +e
+nom_manifest_dry_out=$(stub_run_remove "$PBIN" absent absent absent absent --all --dry-run 2>&1)
+_dry_rc=$?
+set -e
+[ "$_dry_rc" -eq 0 ] && ok "no-manifest --all dry-run succeeds after diagnostics" || bad "no-manifest --all dry-run failed ($_dry_rc)"
+case "$nom_manifest_dry_out" in
+	*"чистое состояние"*) bad "no-manifest --all dry-run reported clean state" ;;
+	*) ok "no-manifest --all dry-run does not report clean state" ;;
+esac
+grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "no-manifest --all dry-run changed no crontab" || bad "no-manifest --all dry-run changed crontab"
+rm -f "$INC"
+expect "no-manifest clean removal with all resources absent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "no-manifest clean removal removed only owned cron line" || bad "no-manifest clean removal left or duplicated owned cron line"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "no-manifest clean removal preserved unrelated cron" || bad "no-manifest clean removal lost unrelated cron"
+assert_roots_absent "no-manifest clean removal"
+
+# 20. Task 228 M-02: already-installed/same-build path must run the same
+# fail-closed diagnostics before crontab repair or success reporting.
+install_ok "idempotent diagnostics baseline"
+grep -v '# vpnmanager-logrotate' "$R/etc/crontabs/root" > "$R/etc/crontabs/root.tmp" && mv "$R/etc/crontabs/root.tmp" "$R/etc/crontabs/root"
+_idem_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+_idem_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+_idem_payload=$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')
+idem_refuse() {
+	_name=$1; shift
+	run_fail_no_success "$_name" stub_run_install "$@"
+	[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_idem_cron" ] && ok "$_name: crontab unchanged" || bad "$_name: crontab changed"
+	[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$_idem_manifest" ] && ok "$_name: manifest unchanged" || bad "$_name: manifest changed"
+	[ "$(sha256sum "$R/usr/sbin/vpnmand" | awk '{print $1}')" = "$_idem_payload" ] && ok "$_name: payload unchanged" || bad "$_name: payload changed"
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "$_name: manifest status installed" || bad "$_name: manifest status changed"
+}
+idem_refuse "idempotent install nft present" "$PBIN" present absent absent absent
+idem_refuse "idempotent install nft failure (UNKNOWN)" "$PBIN" fail absent absent absent
+idem_refuse "idempotent install nft malformed (UNKNOWN)" "$PBIN" malformed absent absent absent
+idem_refuse "idempotent install nft truncated (UNKNOWN)" "$PBIN" truncated absent absent absent
+idem_refuse "idempotent install nft overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
+idem_refuse "idempotent install nft missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+idem_refuse "idempotent install fw4 present" "$PBIN" absent present absent absent
+idem_refuse "idempotent install fw4 failure (UNKNOWN)" "$PBIN" absent fail absent absent
+idem_refuse "idempotent install fw4 malformed (UNKNOWN)" "$PBIN" absent malformed absent absent
+idem_refuse "idempotent install fw4 truncated (UNKNOWN)" "$PBIN" absent truncated absent absent
+idem_refuse "idempotent install fw4 unbalanced (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+idem_refuse "idempotent install ip rule present" "$PBIN" absent absent present absent
+idem_refuse "idempotent install ip rule failure (UNKNOWN)" "$PBIN" absent absent fail absent
+idem_refuse "idempotent install ip rule malformed (UNKNOWN)" "$PBIN" absent absent malformed absent
+idem_refuse "idempotent install ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
+idem_refuse "idempotent install ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
+idem_refuse "idempotent install ip missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+idem_refuse "idempotent install route present" "$PBIN" absent absent absent present
+idem_refuse "idempotent install route failure (UNKNOWN)" "$PBIN" absent absent absent fail
+idem_refuse "idempotent install route malformed (UNKNOWN)" "$PBIN" absent absent absent malformed
+idem_refuse "idempotent install route truncated (UNKNOWN)" "$PBIN" absent absent absent truncated
+idem_refuse "idempotent install route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+expect "idempotent install after diagnostics restored" 0 stub_run_install "$PBIN" absent absent absent absent
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 1 ] && ok "idempotent retry repairs rotation entry" || bad "idempotent retry did not repair rotation entry"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "idempotent retry preserves unrelated cron" || bad "idempotent retry lost unrelated cron"
+expect "idempotent diagnostics cleanup" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "idempotent diagnostics cleanup"
+
+# 21. Task 228 M-03: strict output validation on normal install/remove paths.
+policy_remove_refusal "nft table truncated output (UNKNOWN)" "$PBIN" truncated absent absent absent
+policy_remove_refusal "fw4 admission unbalanced chain (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+policy_remove_refusal "ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
+policy_remove_refusal "route truncated line (UNKNOWN)" "$PBIN" absent absent absent truncated
+policy_remove_refusal "route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+policy_install_refusal "install refuses nft overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
+policy_install_refusal "install refuses fw4 truncated chain (UNKNOWN)" "$PBIN" absent truncated absent absent
+policy_install_refusal "install refuses ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
+policy_install_refusal "install refuses route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+expect "install accepts valid complex foreign resources" 0 stub_run_install "$PBIN" absent foreignset foreign absent
+assert_present /usr/sbin/vpnmand "valid foreign resources: payload installed"
+expect "remove accepts valid complex foreign resources" 0 stub_run_remove "$PBIN" absent foreignset foreign absent --all --confirm-delete-data
+assert_roots_absent "valid foreign resources: removal"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

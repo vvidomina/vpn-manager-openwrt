@@ -175,6 +175,10 @@ if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
 				fi
 			done < "$WORK/files.txt"
 			[ "$changed" -eq 0 ] || fail 4 "та же сборка установлена, но файлы изменены; требуется test-remove.sh"
+			# A matching manifest and payload do not prove the runtime firewall
+			# and routing resources are clean. Run the same fail-closed checks
+			# before any crontab change or success report.
+			require_no_policy_resources_for_install
 			# A repeated install repairs a missing or duplicated rotation entry
 			# without touching any unrelated crontab line.
 			ensure_logrotate_cron
@@ -227,16 +231,7 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 done < "$WORK/files.txt"
 process_state_check
 crontab_preflight_check
-verify_no_policy_residuals
-policy_state=$?
-[ "$policy_state" -eq 0 ] || fail 8 "pre-existing Policy Manager resources remain or cannot be inspected; install refuses without adopting or deleting them"
-fw4_admission_loaded
-admission_state=$?
-case "$admission_state" in
-	0) fail 8 "pre-existing owned fw4 admission rule is loaded; install refuses without adopting or deleting it" ;;
-	1) ;;
-	*) fail 8 "cannot inspect the owned fw4 admission rule; install refuses (state unknown)" ;;
-esac
+require_no_policy_resources_for_install
 
 # Созданные установщиком каталоги (только отсутствующие до операции).
 while IFS='|' read -r path mode uid gid sha rel state; do

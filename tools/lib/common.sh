@@ -288,7 +288,10 @@ policy_cmd_run() {
 # inet vpnmanager table: list all tables and classify the exact owned name.
 # `nft list table` returns a generic error both when the table is missing and
 # when inspection fails, so it cannot distinguish ABSENT from UNKNOWN.
+# Supported output (nftables 1.1.6 `do_list_tables`, OpenWrt 25.12.6): zero or
+# more exact lines `table <family> <name>`. Any other non-empty line is UNKNOWN.
 nft_table_state() {
+	local out rc state
 	if is_test_root; then
 		policy_injected_state nft-table-inet-vpnmanager
 		rc=$?
@@ -299,24 +302,28 @@ nft_table_state() {
 	out=$(policy_cmd_run nft list tables 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	found=0
-	bad=0
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		case "$line" in
-			'table inet vpnmanager') found=1 ;;
-		esac
-		printf '%s\n' "$line" | grep -Eq '^table [a-z0-9]+ [A-Za-z0-9_.-]+$' || bad=1
-	done <<EOF
-$out
-EOF
-	[ "$bad" -eq 0 ] || return 2
-	[ "$found" -eq 1 ] && return 0
-	return 1
+	state=$(printf '%s\n' "$out" | awk '
+		BEGIN { found = 0; bad = 0 }
+		/^[[:space:]]*$/ { next }
+		{
+			if ($0 == "table inet vpnmanager") found = 1
+			if ($0 !~ /^table (ip|ip6|inet|arp|bridge|netdev) [A-Za-z0-9_.-]+$/) bad = 1
+		}
+		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
+	case "$state" in
+		present) return 0 ;;
+		absent) return 1 ;;
+		*) return 2 ;;
+	esac
 }
 
 # Owned IPv4 policy rule: the rule whose lookup is routing table 1000.
+# Supported output (iproute2 6.18.0 `print_rule`, OpenWrt 25.12.6): every
+# non-empty line must be a complete rule in the emitted field order. A line is
+# only classified after the whole output has been validated; malformed or
+# truncated lines outside table 1000 still make the result UNKNOWN.
 ip_rule_table_state() {
+	local out rc state
 	if is_test_root; then
 		policy_injected_state ip-rule-table-1000
 		rc=$?
@@ -327,22 +334,170 @@ ip_rule_table_state() {
 	out=$(policy_cmd_run ip -4 rule show 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	found=0
-	bad=0
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		printf '%s\n' "$line" | grep -Eq '^[0-9]+:[[:space:]]' || bad=1
-		printf '%s\n' "$line" | grep -Eq '(^|[[:space:]])lookup[[:space:]]+1000([[:space:]]|$)' && found=1
-	done <<EOF
-$out
-EOF
-	[ "$bad" -eq 0 ] || return 2
-	[ "$found" -eq 1 ] && return 0
-	return 1
+	state=$(printf '%s\n' "$out" | awk '
+		function valid_value(s) { return s ~ /^[A-Za-z0-9_.:\/@%+-]+$/ }
+		function valid_cidr(s, allow_all,    parts, n, octets, j) {
+			if (allow_all && s == "all") return 1
+			if (s == "0") return 1
+			n = split(s, parts, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (parts[2] !~ /^[0-9]+$/) return 0
+				if ((parts[2] + 0) > 32) return 0
+			}
+			if (parts[1] == "0") return 1
+			if (parts[1] !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+			split(parts[1], octets, ".")
+			for (j = 1; j <= 4; j++) if ((octets[j] + 0) > 255) return 0
+			return 1
+		}
+		function valid_ports(s) { return s ~ /^[0-9a-fA-Fx]+([-\/][0-9a-fA-Fx]+)?$/ }
+		function valid_mark(s) { return s ~ /^(0x[0-9a-fA-F]+|0)(\/0x[0-9a-fA-F]+)?$/ }
+		{
+			line = $0
+			if (line ~ /\r/) { bad = 1; next }
+			if (line ~ /^[ \t]*$/) next
+			if (line !~ /^[0-9]+:[ \t]+/) { bad = 1; next }
+			sub(/^[0-9]+:[ \t]+/, "", line)
+			sub(/[ \t]+$/, "", line)
+			if (line == "") { bad = 1; next }
+			n = split(line, t, /[ \t]+/)
+			i = 1
+			if (t[i] == "not") i++
+			if (t[i] != "from") { bad = 1; next }
+			i++
+			if (i > n || !valid_cidr(t[i], 1)) { bad = 1; next }
+			i++
+			found_action = 0; found_1000 = 0
+			if (i <= n && t[i] == "to") {
+				i++
+				if (i > n || !valid_cidr(t[i], 0)) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "tos") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "fwmark") {
+				i++
+				if (i > n || !valid_mark(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "iif") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+				if (i <= n && t[i] == "[detached]") i++
+			}
+			if (i <= n && t[i] == "oif") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+				if (i <= n && t[i] == "[detached]") i++
+			}
+			if (i + 1 <= n && t[i] == "lookup" && t[i + 1] == "[l3mdev-table]") {
+				found_action = 1
+				i += 2
+			}
+			if (i <= n && t[i] == "uidrange") {
+				i++
+				if (i > n || t[i] !~ /^[0-9]+-[0-9]+$/) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "ipproto") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "sport") {
+				i++
+				if (i > n || !valid_ports(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "dport") {
+				i++
+				if (i > n || !valid_ports(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "tun_id") {
+				i++
+				if (i > n || t[i] !~ /^[0-9]+$/) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "lookup") {
+				i++
+				if (i > n || (t[i] != "[l3mdev-table]" && !valid_value(t[i]))) { bad = 1; next }
+				if (t[i] == "1000") found_1000 = 1
+				found_action = 1
+				i++
+				if (i <= n && t[i] == "suppress_prefixlength") {
+					i++
+					if (i > n || t[i] !~ /^-?[0-9]+$/) { bad = 1; next }
+					i++
+				}
+				if (i <= n && t[i] == "suppress_ifgroup") {
+					i++
+					if (i > n || !valid_value(t[i])) { bad = 1; next }
+					i++
+				}
+			}
+			if (i <= n && t[i] == "realms") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n) {
+				if (t[i] == "map-to") {
+					i++
+					if (i > n || !valid_value(t[i])) { bad = 1; next }
+					found_action = 1
+					i++
+				} else if (t[i] == "masquerade" || t[i] == "nop" || t[i] == "blackhole" || t[i] == "unreachable" || t[i] == "prohibit") {
+					found_action = 1
+					i++
+				} else if (t[i] == "goto") {
+					i++
+					if (i > n || t[i] !~ /^(none|[0-9]+)$/) { bad = 1; next }
+					found_action = 1
+					i++
+					if (i <= n && t[i] == "[unresolved]") i++
+				}
+			}
+			if (i <= n && t[i] == "proto") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "dscp") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (i <= n && t[i] == "flowlabel") {
+				i++
+				if (i > n || !valid_value(t[i])) { bad = 1; next }
+				i++
+			}
+			if (!found_action || i <= n) bad = 1
+			else if (found_1000) found = 1
+		}
+		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
+	case "$state" in
+		present) return 0 ;;
+		absent) return 1 ;;
+		*) return 2 ;;
+	esac
 }
 
-# Owned routing table 1000 contents.
+# Owned routing table 1000 contents. `ip -4 route show table 1000` cannot prove
+# absence on the supported iproute2 6.18.0: a missing FIB table is reported as
+# an error (and a non-zero exit) by the kernel dump, which would be UNKNOWN
+# forever. `ip -4 route show table all` exits successfully and prints the full
+# route dump; every line is validated and only an explicit `table 1000` entry
+# is classified as PRESENT.
 ip_route_table_state() {
+	local out rc state
 	if is_test_root; then
 		policy_injected_state route-table-1000
 		rc=$?
@@ -350,24 +505,86 @@ ip_route_table_state() {
 		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
 	fi
 	policy_cmd_available ip || return 2
-	out=$(policy_cmd_run ip -4 route show table 1000 2>&1)
+	out=$(policy_cmd_run ip -4 route show table all 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	found=0
-	bad=0
-	while IFS= read -r line; do
-		[ -n "$line" ] || continue
-		if printf '%s\n' "$line" | grep -Eq '^(unicast|local|broadcast|anycast|multicast|blackhole|unreachable|prohibit|throw|nat|default|nexthop|[0-9a-fA-F:.]+(/[0-9]{1,3})?)([[:space:]]|$)'; then
-			found=1
-		else
-			bad=1
-		fi
-	done <<EOF
-$out
-EOF
-	[ "$bad" -eq 0 ] || return 2
-	[ "$found" -eq 1 ] && return 0
-	return 1
+	state=$(printf '%s\n' "$out" | awk '
+		function valid_token(s) { return s ~ /^[A-Za-z0-9_.:\/@%+-]+$/ }
+		function valid_dst(s, allow_default,    parts, n, octets, j) {
+			if (allow_default && s == "default") return 1
+			n = split(s, parts, "/")
+			if (n > 2) return 0
+			if (n == 2) {
+				if (parts[2] !~ /^[0-9]+$/) return 0
+				if ((parts[2] + 0) > 32) return 0
+			}
+			if (parts[1] !~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) return 0
+			split(parts[1], octets, ".")
+			for (j = 1; j <= 4; j++) if ((octets[j] + 0) > 255) return 0
+			return 1
+		}
+		function is_type(s) {
+			return s == "unicast" || s == "local" || s == "broadcast" || s == "anycast" || s == "multicast" || s == "blackhole" || s == "unreachable" || s == "prohibit" || s == "throw" || s == "nat"
+		}
+		function is_field(s) {
+			return s == "via" || s == "dev" || s == "table" || s == "proto" || s == "scope" || s == "metric" || s == "src" || s == "pref" || s == "realm" || s == "mtu" || s == "advmss" || s == "hoplimit" || s == "initcwnd" || s == "initrwnd" || s == "cwnd" || s == "rto_min" || s == "quickack" || s == "congctl" || s == "features" || s == "weight" || s == "expires" || s == "type" || s == "rtt" || s == "rttvar" || s == "window" || s == "ssthresh" || s == "mark" || s == "tos" || s == "dsfield" || s == "encap" || s == "nhid" || s == "from" || s == "groups"
+		}
+		function is_flag(s) {
+			return s == "onlink" || s == "linkdown" || s == "offload" || s == "trap" || s == "pervasive" || s == "dead" || s == "notify"
+		}
+		{
+			line = $0
+			if (line ~ /\r/) { bad = 1; next }
+			if (line ~ /^[ \t]*$/) next
+			leading = (line ~ /^[ \t]/) ? 1 : 0
+			sub(/^[ \t]+/, "", line)
+			sub(/[ \t]+$/, "", line)
+			if (line == "") { bad = 1; next }
+			n = split(line, t, /[ \t]+/)
+			found_1000 = 0; saw_field = 0; no_field_ok = 0
+			i = 1
+			if (t[i] == "nexthop") {
+				if (!leading) { bad = 1; next }
+				i++
+				if (i > n) { bad = 1; next }
+			} else {
+				if (leading) { bad = 1; next }
+				if (is_type(t[i])) {
+					if (t[i] == "blackhole" || t[i] == "unreachable" || t[i] == "prohibit" || t[i] == "throw") no_field_ok = 1
+					i++
+					if (i > n || !valid_dst(t[i], 1)) { bad = 1; next }
+					i++
+				} else {
+					if (!valid_dst(t[i], 1)) { bad = 1; next }
+					i++
+				}
+			}
+			while (i <= n) {
+				if (!valid_token(t[i])) { bad = 1; break }
+				if (is_field(t[i])) {
+					saw_field = 1
+					if (t[i] == "table" && i + 1 <= n && t[i + 1] == "1000") found_1000 = 1
+					i++
+					if (i > n || !valid_token(t[i])) { bad = 1; break }
+					i++
+				} else if (t[i] == "nexthop") {
+					if (i == n) { bad = 1; break }
+					i++
+				} else if (is_flag(t[i])) {
+					i++
+				} else {
+					bad = 1; break
+				}
+			}
+			if (!bad && !saw_field && !no_field_ok) bad = 1
+			if (!bad && found_1000) found = 1
+		}
+		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
+	case "$state" in
+		present) return 0 ;;
+		absent) return 1 ;;
+		*) return 2 ;;
+	esac
 }
 
 # Compound check over all dynamic Policy Manager resources. UNKNOWN from any
@@ -375,6 +592,7 @@ EOF
 # reported even when another sub-check is UNKNOWN. ABSENT only when every
 # required query succeeded and established absence.
 verify_no_policy_residuals() {
+	local present unknown rc
 	present=""
 	unknown=""
 	nft_table_state
@@ -416,9 +634,13 @@ verify_no_policy_residuals() {
 }
 
 # Firewall4 admission rule from the owned include: 0 PRESENT, 1 ABSENT,
-# 2 UNKNOWN. The chain listing must have the expected structure before a
-# missing rule can be treated as conclusive absence.
+# 2 UNKNOWN. Supported output (nftables 1.1.6 `do_list_chain`, OpenWrt
+# 25.12.6): one complete `table inet fw4 { ... }` block with one complete
+# `chain input { ... }` block. The full output is validated (balanced braces
+# outside quoted strings, correct nesting, no trailing data) before a missing
+# admission rule can be treated as conclusive absence.
 fw4_admission_loaded() {
+	local out rc valid
 	if is_test_root; then
 		policy_injected_state fw4-admission-rule
 		rc=$?
@@ -433,22 +655,105 @@ fw4_admission_loaded() {
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
 	valid=$(printf '%s\n' "$out" | awk '
-		BEGIN { lines = 0; firstok = 0; chain = 0; last = "" }
-		/^[[:space:]]*$/ { next }
+		BEGIN { depth = 0; table = 0; chain = 0; chain_closed = 0; table_closed = 0; bad = 0 }
 		{
-			lines++
-			if (lines == 1 && $0 == "table inet fw4 {") firstok = 1
-			if ($0 ~ /^[[:space:]]*chain input \{/) chain = 1
-			last = $0
+			line = $0
+			if (line ~ /\r/) { bad = 1; next }
+			trim = line
+			sub(/^[ \t]+/, "", trim)
+			sub(/[ \t]+$/, "", trim)
+			if (trim == "") next
+			if (bad) next
+			if (!table) {
+				if (trim != "table inet fw4 {") { bad = 1; next }
+				table = 1
+			} else if (depth == 1) {
+				if (!chain) {
+					if (trim == "chain input {") chain = 1
+					else if (trim ~ /^comment ".*"$/) { }
+					else if (trim == "}") table_closed = 1
+					else { bad = 1; next }
+				} else if (!chain_closed) { bad = 1; next }
+				else if (trim == "}") table_closed = 1
+				else { bad = 1; next }
+			} else if (depth == 2) {
+				if (!chain || chain_closed) { bad = 1; next }
+				if (trim == "}") chain_closed = 1
+			} else if (depth > 2) {
+				if (!chain || chain_closed) { bad = 1; next }
+			} else {
+				bad = 1
+				next
+			}
+			q = 0
+			len = length(line)
+			for (i = 1; i <= len; i++) {
+				c = substr(line, i, 1)
+				if (q) {
+					if (c == "\\") { i++; continue }
+					if (c == "\"") q = 0
+				} else if (c == "\"") q = 1
+				else if (c == "{") depth++
+				else if (c == "}") { depth--; if (depth < 0) bad = 1 }
+			}
+			if (q) bad = 1
+			if (trim == "table inet fw4 {" && depth != 1) bad = 1
+			if (trim == "chain input {" && depth != 2) bad = 1
+			if (!table && depth != 0) bad = 1
+			if (table && !chain && depth != 1) bad = 1
+			if (chain && !chain_closed && depth < 2) bad = 1
+			if (chain_closed && !table_closed && depth != 1) bad = 1
+			if (table_closed && depth != 0) bad = 1
 		}
 		END {
-			if (lines > 0 && firstok && chain && last == "}") print "ok"
+			if (!bad && table && chain && chain_closed && table_closed && depth == 0) print "ok"
 		}')
 	[ "$valid" = "ok" ] || return 2
 	case "$out" in
 		*'comment "vpnmanager:tproxy-input"'*) return 0 ;;
 	esac
 	return 1
+}
+
+# Installer preflight contract for owned dynamic resources and fw4 admission.
+# Calls fail 8 unless every required query succeeded and conclusively proved
+# absence. Both the normal install path and the already-installed path must use
+# this check before any crontab, manifest, payload or service change.
+require_no_policy_resources_for_install() {
+	local policy_state admission_state
+	verify_no_policy_residuals
+	policy_state=$?
+	[ "$policy_state" -eq 0 ] || fail 8 "pre-existing Policy Manager resources remain or cannot be inspected; install refuses without adopting or deleting them"
+	fw4_admission_loaded
+	admission_state=$?
+	case "$admission_state" in
+		0) fail 8 "pre-existing owned fw4 admission rule is loaded; install refuses without adopting or deleting it" ;;
+		1) ;;
+		*) fail 8 "cannot inspect the owned fw4 admission rule; install refuses (state unknown)" ;;
+	esac
+}
+
+# Remover preflight contract when the manifest is absent and all managed roots
+# are already absent. A clean state may only be reported after every owned
+# dynamic resource, the fw4 admission rule and the owned firewall include are
+# conclusively proved absent. Behavior is read-only; callers decide whether
+# crontab cleanup or dry-run reporting follows.
+require_clean_no_manifest_removal_state() {
+	local policy_state admission_state include
+	verify_no_policy_residuals
+	policy_state=$?
+	[ "$policy_state" -eq 0 ] || fail 8 "owned Policy Manager resources remain or cannot be inspected without a manifest; removal refuses without broad cleanup"
+	fw4_admission_loaded
+	admission_state=$?
+	case "$admission_state" in
+		0) fail 8 "owned fw4 admission rule is loaded without a manifest; removal refuses without adopting or deleting it" ;;
+		1) ;;
+		*) fail 8 "cannot inspect the owned fw4 admission rule without a manifest; removal refuses (state unknown)" ;;
+	esac
+	include=$(p /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft)
+	if [ -e "$include" ] || [ -L "$include" ]; then
+		fail 8 "owned fw4 admission include remains without a manifest; removal refuses without adopting or deleting it"
+	fi
 }
 
 # Reload the native OpenWrt firewall after removing the owned include. In the
