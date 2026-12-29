@@ -36,7 +36,7 @@ Error codes:
 | `VM_ERR_BUSY` | another operation in progress (`retry_after`) | 423 |
 | `VM_ERR_VALIDATION` | configuration invalid | 422 |
 | `VM_ERR_UNSUPPORTED` | application error of an existing method: the requested capability is not supported in v1 | 501 |
-| `P6_BROWSER_CANARY_REQUIRED` | approved S-2/Task 218 boundary: direct ubus/CLI `vpnmanager.config.apply` is rejected until trusted browser-to-device identity and authoritative expected-egress validation are approved and implemented; no configuration, runtime or policy state changes | 501 (method error code, not `VM_ERR_*`) |
+| ~~`P6_BROWSER_CANARY_REQUIRED`~~ | **Removed by Task 223/224 (historical):** browser-only Apply refusal is superseded by revised S-2 `READY_LOCAL` and the unified P0–P8 Apply contract; never returned | — |
 | `VM_ERR_TIMEOUT` | phase deadline exceeded | 504 |
 | `VM_ERR_STORAGE` | read/write error | 500 |
 | `VM_ERR_NO_SPACE` | no space | 507 |
@@ -52,7 +52,7 @@ Error codes:
 | Object | Purpose | Mutates |
 |---|---|---|
 | `vpnmanager` | state, enable/disable | yes |
-| `vpnmanager.config` | settings, saving, apply | yes |
+| `vpnmanager.config` | settings, saving, apply, explicit transaction recovery | yes |
 | `vpnmanager.servers` | servers, strategy, manual override | yes |
 | `vpnmanager.subscriptions` | subscriptions and auto-update | yes |
 | `vpnmanager.profiles` | profiles and assignments | yes |
@@ -95,12 +95,15 @@ Error codes:
 | `validate` | `{settings?}` | `{valid, errors[]}` — validates without writing |
 | `apply` | `{expected_revision, client_token?}` | compares `expected_revision` with the current candidate revision (`VM_ERR_CONFLICT` on mismatch), then runs the same Core-serialized P0–P8 `txn.Manager` transaction for LuCI/ubus/CLI; returns operation identity and terminal result (including P2 PASS/FAIL/SKIPPED, P6 `READY_LOCAL` local-only readiness, rollback/recovery state). Success is reported only after a durable Commit; failure preserves the candidate and never publishes a marker |
 | `discard` | `{expected_revision}` | `{revision, candidate_revision, config_state, candidate_state, confirmed_state, confirmed_revision}` — restores the candidate from the confirmed baseline only when that baseline exists; no baseline returns `VM_ERR_CONFLICT` |
+| `recover` | `{}` | admin-only explicit transaction recovery: `{recovered, state, outcome?, reason?, attempt?}` after S-5 recovery, Core resume when startup was gated, and post-start runtime reconciliation; errors preserve journal/diagnostics |
 
 **Field semantics.** `revision` and `candidate_revision` are the candidate editable-settings revision (FNV hash of the canonical editable-settings projection, all settings fields except runtime-only `Intent`; the same function as the confirmed-baseline revision). `settings` is the safe candidate settings view (no secrets; the same allowlist fields as before); its `intent` is the current confirmed runtime intent, and a legacy or stale `Intent` in the candidate file is never returned as authoritative. `Enable`/`Disable` change runtime intent in `settings.json` without changing `revision`, `candidate_revision`, a valid confirmed marker or `candidate_state`. `config_state` equals `candidate_state` for compatibility with the earlier field name. `candidate_state` is `modified` or `unchanged` only when `confirmed_state` is `confirmed`; otherwise it is `unknown`. `confirmed_state` is `confirmed` only when a valid `settings.confirmed.json` marker exists whose revision equals the current `settings.json` revision; corrupt, unsupported, missing or mismatched markers yield `unknown`, never `confirmed`. `confirmed_revision` is the marker revision when confirmed, otherwise `null`. `runtime` reports observed runtime state only: `process_running`, `application_state` (`applied`, `pending_reconnect`, `unknown`, etc.) and `applied_revision` when known, otherwise `null`. A missing candidate file is read as the effective candidate equal to the confirmed settings without writing; bootstrap creates the candidate file from existing settings without ever creating a confirmed marker.
 
 **Mutation rules.** `config.set` validates the patch, requires `expected_revision` equal to the current candidate revision (stale or concurrent conflicts return `VM_ERR_CONFLICT`; serialization is under the shared per-root candidate owner), writes only the candidate atomically through Storage (bounded to 1 MiB; deterministic JSON), and never changes confirmed settings, runtime Xray, applied policy, last-good, rollback state or enable/disable intent. The candidate owner holds a blocking exclusive OS `flock(2)` on the dedicated stable-inode `<persistent-root>/settings.candidate.lock` for the complete read-modify-write, shared by the daemon, the one-shot `-autoupdate` process and bootstrap; the critical section contains only bounded local file work and never a subscription download or other network work. Lock acquisition failures return an explicit `VM_ERR_STORAGE` or `VM_ERR_FORBIDDEN` and never skip a mutation. Other user-editable writers (`SetStrategy`, `SetOverride`, subscription manual-selection reconciliation on update/remove, `SetAutoUpdate`) use the same candidate owner and never write `settings.json`; candidate writes and discard cannot change runtime intent, and approved runtime-only `Enable`/`Disable` intent writes remain separate and do not apply the candidate. `config.discard` requires `expected_revision` equal to the current candidate revision; when a valid confirmed baseline exists it restores the candidate to that baseline (if already equal, it is a no-op), preserving the current confirmed runtime intent; when no confirmed baseline exists it fails explicitly with `VM_ERR_CONFLICT` and leaves the candidate unchanged; never changes runtime Xray, policy, last-good, rollback state or intent. A failed discard preserves the candidate; a post-publication durability failure is reported as `VM_ERR_STORAGE` with the visible candidate state as the documented Storage outcome.
 
-**Apply and Commit boundary.** `config.apply` validates `expected_revision`, compares it with the current candidate revision when the runtime is available (`VM_ERR_CONFLICT` on mismatch), and then returns the approved S-2/Task 218 result `P6_BROWSER_CANARY_REQUIRED`: direct ubus/CLI Apply must not promote the candidate, change the confirmed baseline or claim success without the approved browser-originated P6 canary and Commit path. The Apply rejection preserves the candidate after any rejected or unavailable attempt. `apply` with malformed or missing `expected_revision` returns `VM_ERR_INVALID_ARGUMENT` before the P6 rejection and makes no change. Full D-06 staged apply/trial/commit/rollback and the Transaction Manager remain **Phase 6 and NOT IMPLEMENTED**; the Task 218 P6 contract gate (trusted browser-to-device identity and authoritative expected egress) remains **BLOCKED**. The earlier Task 165 D-06 boundary is superseded only for the S-3 candidate read/write/discard surface; direct Apply stays unavailable and Stop/Start (`vpnmanager.disable`/`vpnmanager.enable`) is not an approved substitute for D-06. A confirmed marker (`settings.confirmed.json`) is not created by migration, bootstrap or candidate writes in Task 219; it belongs to the future Commit path.
+**Apply and Commit boundary (Task 223 unified Apply; Task 224 audit corrections).** LuCI, ubus and CLI `config.apply` all enter the same Core-serialized `SubmitOperation("vpnmanager.config.apply")` → Transaction Manager P0–P8 workflow; no entry point bypasses validation, P6, Commit or rollback. The obsolete browser-only Apply restriction and `P6_BROWSER_CANARY_REQUIRED` are removed. `apply` validates `expected_revision` against the current candidate revision (`VM_ERR_CONFLICT` on mismatch) and returns `{op_id}`; the operation reports terminal Commit or rollback with transaction diagnostics, P2 PASS/FAIL/SKIPPED, P6 `READY_LOCAL` local-only readiness and S-5 recovery state. Success is reported only after a durable Commit; failure preserves the candidate and never publishes a marker. Runtime Intent is never forced to enabled: P0 resolves the authoritative confirmed Intent, preserves it through Commit/rollback/recovery, and refuses Apply deterministically with `VM_ERR_INVALID_STATE` before journal/Xray/policy side effects when confirmed runtime Intent is disabled; the candidate remains intact. `apply` with malformed or missing `expected_revision` returns `VM_ERR_INVALID_ARGUMENT` and makes no change. P6 is local readiness only and never proves VPN egress.
+
+**Explicit transaction recovery (`config.recover`, Task 224).** `vpnmanager.config.recover` is admin-only (not granted to read or control groups). It retries S-5 recovery (`Recover`), resumes Core startup with `RetryStart` when an unresolved recovery failure left the daemon in diagnostic mode, and then validates actual runtime state with `ReconcileRuntime`. Management-plane API/ubus access remains available while recovery is unresolved. A failed recovery returns an error and preserves the journal, attempt count, degraded Core state and diagnostics; no automatic retry loop is added.
 
 **Ambiguous persistence and policy reconciliation (Task M-05-Correction, C-01; superseded for candidate writes).** The earlier rule that a UDP-allowlist `config.set` is policy-dependent and reconciled immediately applies only to the retained confirmed-configuration write seam (`SaveConfig`, used by C-01 tests and the future Commit/confirmed-write path). Under S-3, `config.set` edits the persistent candidate only and performs **no Policy Manager call**, no reapply and no policy rollback; the C-01 synchronization fields in `vpnmanager.policy.status`/`vpnmanager.status.policy` are unchanged for confirmed-write, device-mode and device-delete mutations. `devices.set_mode` and `devices.delete` keep the C-01 reconciliation rules unchanged. D-56 connection-affinity semantics remain unchanged.
 
@@ -513,7 +516,7 @@ Requirements: monotonic `seq`; events contain no secrets; on buffer overflow a l
 
 **This is the only source of truth for the API, ACL, contracts and UI.** A method absent from the table does not exist; the ACL cannot reference a method outside the table.
 
-ACL groups: **read** — viewing and diagnostics; **control** — managing the VPN and data; **admin** — backup/restore and record deletion.
+ACL groups: **read** — viewing and diagnostics; **control** — managing the VPN and data; **admin** — backup/restore, record deletion and explicit transaction recovery.
 
 | Object | Method | read | control | admin |
 |---|---|---|---|---|
@@ -521,6 +524,7 @@ ACL groups: **read** — viewing and diagnostics; **control** — managing the V
 | `vpnmanager` | `enable`, `disable`, `reload` | — | yes | — |
 | `vpnmanager.config` | `get` | yes | yes | yes |
 | `vpnmanager.config` | `set`, `apply`, `discard`, `validate` | — | yes | — |
+| `vpnmanager.config` | `recover` | — | — | yes |
 | `vpnmanager.servers` | `list`, `get`, `get_strategy` | yes | yes | yes |
 | `vpnmanager.servers` | `set_strategy`, `set_override` | — | yes | — |
 | `vpnmanager.subscriptions` | `list`, `report`, `get_autoupdate` | yes | yes | yes |
@@ -630,6 +634,7 @@ The example below matches the §6 matrix: the read group contains all read metho
     "write": {
       "ubus": {
         "vpnmanager.backup": ["create", "restore"],
+        "vpnmanager.config": ["recover"],
         "vpnmanager.devices": ["delete"]
       }
     }

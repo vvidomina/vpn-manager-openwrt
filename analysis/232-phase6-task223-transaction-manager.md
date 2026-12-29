@@ -1,5 +1,7 @@
 # Task 223 — Production D-06 Transaction Manager and Local-Readiness P6
 
+> **Correction notice (Task 224, 2026-12-29):** an independent Task 223 audit identified four Major findings (M-01 runtime Intent forced enabled; M-02 recovery used stale snapshot runtime inputs; M-03 failed recovery did not gate VPN startup; M-04 policy snapshot and transaction guard were not atomic). Task 224 corrects all four, adds regression/concurrency/composition tests, corrects normative documentation and records build/target-readiness evidence in `analysis/233-phase6-task224-task223-audit-corrections.md`. This Task 223 report remains the historical execution record; its earlier test claims are not rewritten as Task 224 results.
+
 Date: 2026-12-29. Branch: `work`. Source baseline before Task 223: `6405c009984499b7a6d9d2caf406a65f554a05f5` (`work`/`origin/work`); `main`/`origin/main` was `4ce3471c5468049f7b92ef388629e0520783b4af`. No physical router operations, router service changes, Samsung/ADB tests, household traffic or external VPN egress tests were performed.
 
 ## Implementation

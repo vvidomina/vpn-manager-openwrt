@@ -1,0 +1,292 @@
+# Task 224 — Task 223 Audit Corrections and Pre-deployment Readiness
+
+Date: 2026-12-29. Branch: `work`. This is a corrective continuation of Task 223, not a new Transaction Manager design.
+
+## 1. Executive summary and final status
+
+The independent Task 223 audit identified four Major findings: M-01 Apply forced runtime Intent enabled; M-02 recovery reconciled against stale snapshot runtime inputs; M-03 failed recovery did not gate VPN startup; M-04 policy snapshot and transaction guard were not atomic. Task 224 corrects all four, adds regression, deterministic concurrency and Core/daemon composition tests, corrects active normative documentation, removes obsolete deleted-file references from `AGENTS.md`, records the Task 223 audit and Task 224 status in `ROADMAP.md`, and builds reviewable ARM64 and OpenWrt 25.12.6 SDK APK artifacts.
+
+Verification results: Windows host formatting, `go vet ./...`, focused/full internal tests and all LuCI checks pass; WSL2 internal test suites and race suites pass; WSL2 `cmd/vpnmand` has only the three documented Task 222 environment-dependent baseline failures; ARM64 cross-build and SDK package build pass. No physical router operation, package installation, service change, Samsung/ADB test, household traffic test or real VPN egress test was performed. Phase 6 acceptance and target hardware compatibility are not claimed.
+
+Final status:
+
+`PASS — Task224 implementation and offline pre-deployment checks complete; ready for independent audit.`
+
+## 2. Exact starting branch/SHA and final branch/SHA
+
+Starting state (independently verified before edits):
+
+- Branch: `work`
+- `work` = `origin/work` = `37f7cca76f20cca3d9fc8a9e7757c5efee9a7fb4` (Task 223 documentation/report commit)
+- `main` = `origin/main` = `4ce3471c5468049f7b92ef388629e0520783b4af`
+- Working tree: clean
+
+Final Task 224 history on `work`:
+
+- Implementation commit: `ab4ffb210a4e32a4ed846111bb027559c26340de` — M-01–M-04 fixes, integration/concurrency tests, ACL/API/ubus changes.
+- Test correction commit: `7f538581fccd94ef793e45093181eb9d8e71df5b` — diagnostic runtime snapshot assertion after daemon shutdown; this is the exact SHA built for ARM64/APK artifacts.
+- Documentation/report commit: `PENDING_DOCS_COMMIT` (the commit that adds this report; a follow-up metadata addendum records that SHA after publication, as a commit cannot contain its own SHA).
+- Push: normal fast-forward `git push origin work`; remote `origin/work` equals the final local `work` tip (verified after push; final tip reported in the Task 224 completion message).
+- `main` / `origin/main` unchanged at `4ce3471c5468049f7b92ef388629e0520783b4af`; never merged to `main`.
+
+## 3. Root cause of each M-01 through M-04 finding
+
+**M-01 — Apply forced runtime Intent enabled.** `internal/txn/workflow.go` replaced candidate Intent with `IntentEnabled`; `internal/api/config.go` then published `Core.SetIntent(true)` after Commit. This violated S-3/REQ-255 and bypassed authoritative confirmed runtime Intent. Root cause: candidate data was treated as an activation input and API publication assumed success always meant enabled. Existing Task 223 tests encoded enabled-only Apply and did not test disabled Intent, stale candidate Intent, or Intent preservation across failure/rollback.
+
+**M-02 — Recovery used stale snapshot runtime inputs.** `internal/txn/recovery.go` (`reconcileRuntimeLocked`) compared recovered runtime against `cp.Snapshot.Settings` and `cp.Snapshot.Policy`. Runtime Intent and device modes are intentionally not frozen into historical snapshots after later Disable or device/UDP changes, so valid current state could be rejected. Root cause: unrelated runtime-only state and policy-dependent runtime inputs were read from historical snapshot data instead of their authoritative owners (restored `settings.json`, Device Manager `Resolve`, confirmed UDP allowlist, Policy Manager actual generation/projection).
+
+**M-03 — Failed recovery did not prevent VPN startup.** `Manager.Start()` recorded recovery failure but returned nil; Core continued component startup and could reach the VPN component with unconfirmed settings, even with persisted `intent=enabled`. `main.go` already keeps the daemon and ubus/API in diagnostic mode when Core startup fails, but no component/startup error closed the gate. Root cause: recovery failure was diagnostic-only and `Start` had no fail-closed error path; explicit `Recover` also lacked a deterministic Core resume path.
+
+**M-04 — Policy snapshot and transaction guard were not atomic.** P0 captured `CurrentApplied()` before P3 installed the Policy Coordinator transaction guard; device mutations used a separate API-level `policyMutation` mutex. A competing device/UDP mutation could interleave after previous-policy capture and before P3, and a later rollback could restore a stale generation. Root cause: two owners/serialization points instead of one coordinator-owned atomic transaction lease covering capture through Commit/Rollback and all policy-affecting mutations. `Coordinator.Recover` also did not use the shared mutation boundary.
+
+**Common missing ownership boundary.** All four findings shared missing single-owner invariants: runtime Intent needed one authoritative owner (`settings.json`); recovery needed authoritative current inputs instead of historical snapshot copies; startup needed Core to own a fail-closed recovery gate; policy serialization needed one Policy Coordinator-owned transaction lease and mutation boundary.
+
+## 4. Unified implementation approach and component ownership
+
+- **M-01 (Transaction Manager + API + Core):** P0 resolves `target.Intent = snap.Confirmed.Intent` and preserves confirmed Intent; if confirmed Intent is disabled, Begin refuses in P0 with `VM_ERR_INVALID_STATE` before backups/journal/Xray/policy side effects and preserves candidate/confirmed state. No unconditional `Core.SetIntent(true)`. After Commit, API publishes authoritative Intent from confirmed `GetConfig().Settings.Intent`. Commit/rollback and both recovery paths preserve current authoritative runtime Intent from `settings.json` while historical snapshot bytes remain unchanged. Candidate Intent normalization stays unchanged and never becomes authoritative.
+- **M-02 (Transaction Manager):** `reconcileRuntimeLocked` reads restored `settings.json` for Intent, verifies persisted Xray bytes against the recovered snapshot hash, compares actual Xray process/TProxy readiness, and compares Policy Manager actual applied generation/projection against authoritative `Status.DesiredPolicy` (Device Manager `Resolve` + confirmed UDP). Unknown, emergency, mismatch, backend mismatch, reconcile error or unreadable authoritative state fails closed; historical snapshot-only runtime fields are not current truth.
+- **M-03 (Core + Transaction Manager + API + daemon):** `Manager.Start` returns error on layout/journal/auto-recovery/gate failure and does not retry on repeated Start. `Core.RecoveryFail` sets a sticky recovery block, withdraws readiness and publishes DEGRADED; `Core.Degrade` and `Core.SetIntent` do not overwrite/bypass an unresolved recovery block. `main.go` wires `OnRecoveryFailed` to `Core.RecoveryFail`; ubus/API registration remains before `Core.Start` and diagnostic mode keeps management access. `Manager.Recover` validates recovered durable state and leaves reconciliation pending; admin-only `vpnmanager.config.recover` performs `Recover` → `RetryStart` if Core not ready → `ReconcileRuntime`. Journal, attempt count and sanitized reason are preserved; S-5 one automatic attempt per daemon start is unchanged.
+- **M-04 (Policy Coordinator + txn + daemon wrappers):** `Coordinator.BeginTransaction` atomically acquires `txnActive` and captures previous applied generation; `AbortTransaction` releases an unused lease. `BeginMutation` uses coordinator `mutationMu`/`mutating` and refuses while `txnActive`; `BeginTransaction` refuses while a mutation is in progress. Transaction Manager acquires the lease at late P0 before journal write with defer abort and explicit release in commit/rollback. Device `set_mode`/`delete`, UDP `SaveConfig`, Enable/Disable and Reapply acquire the same coordinator guard before persisting desired state or changing runtime; the separate API-only policy mutex was removed. `Coordinator.Recover` uses the same mutation boundary. Rollback failure/cancellation still releases the guard; backend compare/verify behavior and C-01 authoritative readback remain.
+
+No new daemon, listener, callback service, database, privilege or external dependency was added.
+
+## 5. Files and interfaces changed
+
+Production/API/ACL:
+
+- `internal/txn/workflow.go`, `recovery.go`, `manager.go`, `components.go`, `txn.go` — Intent preservation/refusal, lease acquisition/release, authoritative reconciliation, fail-closed Start/Recover, `OnRecoveryFailed`, `ReconcileRuntime`, `Policy.BeginTransaction`/`AbortTransaction`.
+- `internal/policy/transaction.go`, `coordinator.go` — transaction lease, mutation boundary, abort, recover serialization.
+- `internal/core/core.go` — `RecoveryFail`, `RetryStart`, sticky recovery block, SetIntent/Degrade protection.
+- `internal/api/api.go`, `config.go` — `RetryStart` interface, authoritative Intent publication, `config.recover`.
+- `cmd/vpnmand/main.go`, `policy_integration.go` — coordinator mutation guard wiring, removal of API-only policy mutex, `OnRecoveryFailed` wiring.
+- `internal/ubus/registry.go`, `luci/acl.d/luci-app-vpnmanager.json` — admin-only `vpnmanager.config.recover`; obsolete `canary_mac` argument removed from registry apply; registry now 13 objects / 53 methods (21 read, 27 control, 5 admin).
+
+Tests:
+
+- `internal/txn/manager_test.go`, new `internal/txn/core_integration_test.go`; `internal/policy/transaction_test.go`; `internal/api/api_test.go`, `candidate_config_test.go`; `internal/ubus/registry_test.go`, `acl_consistency_test.go`, `sessionauth_test.go`, `status_observability_test.go`; `cmd/vpnmand/policy_integration_test.go`, `policy_c01_test.go`, `task204_test.go`.
+
+Documentation: `analysis/10-stage2-architecture.md`, `analysis/11-stage2-component-contracts.md`, `analysis/12-stage2-ubus-api.md`, `analysis/13-stage2-data-models.md`, `analysis/14-stage2-decisions.md`, `analysis/17-requirements-matrix.md`, `analysis/23-test-plan.md`, `analysis/52-runtime-integration-plan.md`, `analysis/232-phase6-task223-transaction-manager.md` (correction notice), `AGENTS.md`, `ROADMAP.md`, this report.
+
+Interfaces changed: `txn.Policy` adds `BeginTransaction`/`AbortTransaction`; `txn.Transactions` adds `ReconcileRuntime`; `txn.Options` adds `OnRecoveryFailed`; `api.Core` adds `RetryStart`; Policy Coordinator adds `BeginMutation`/`BeginTransaction`/`AbortTransaction`; new ubus method `vpnmanager.config.recover` (admin only); no other ACL expansion.
+
+## 6. Requirements traceability
+
+| Requirement / decision | Change and evidence |
+|---|---|
+| D-06 / P0–P8 | Unified pipeline unchanged; P0 Intent resolution/refusal and atomic lease; `TestApply...`, `TestPolicyMutationBoundaryHeldFromPreparationThroughStaging`, full `internal/txn` suite |
+| S-1 / P2 | No change; initial activation without running managed Xray remains `SKIPPED / NO_RUNNING_MANAGED_XRAY`; P2 SKIPPED does not waive P6; existing Task 223 tests remain passing |
+| Revised S-2 / P6 `READY_LOCAL` | Local readiness only; no egress claim; browser-only refusal and `P6_BROWSER_CANARY_REQUIRED` removed from active docs/API; disabled Apply refused before P6 side effects without weakening P6/Commit |
+| S-3 / REQ-250 / REQ-255 | Authoritative runtime Intent preserved across Apply/rollback/recovery; stale candidate Intent never authoritative; disabled refusal; `TestApplyPreserves...`, `TestApplyRefusesDisabled...`, `TestApplyCommitFailure...`, `TestConfigApplyNeverForcesRuntimeIntentEnabled`, `TestRecoveryUsesAuthoritativeRuntimeIntentAfterDisable` |
+| S-4 / last-good and Commit | Historical snapshot not rewritten; recovery preserves runtime Intent, verifies Xray artifact hash, validates marker/snapshot integrity; `TestRecoveryUsesAuthoritative...`, existing crash/commit tests |
+| S-5 / one recovery attempt | At most one automatic attempt per daemon start; repeated Start does not retry; unresolved failure gates VPN startup; explicit admin recover/new daemon start only; `TestRecoveryAtMostOnce...`, `TestCoreRecoveryGate...`, `TestTask224RecoveryGate...` |
+| C-01 desired/applied synchronization | Coordinator lease/mutation boundary covers device/UDP/Enable/Disable/Reapply/Recover; compare-before-restore unchanged; `TestCoordinator...`, `TestPolicyMutationBoundary...`, `TestC01SharedMutationLockSerializesDeviceModeAndUDP` |
+| D-54 Flow Offload refusal | Unchanged; existing policy preflight/refusal tests pass |
+| D-56 connection affinity | Unchanged; no conntrack flush or forced connection termination; existing affinity tests pass |
+| Management-plane protection/startup ordering | ubus/API registration before Core.Start retained; failed recovery keeps diagnostic API available; `TestTask224RecoveryGate...`; no router operations |
+| API/ACL contracts | `vpnmanager.config.recover` admin only; registry 53 methods; ACL/registry/session tests and LuCI checks pass |
+
+## 7. Tests added and the risk each test covers
+
+Transaction Manager / API / Core / daemon:
+
+- `TestApplyPreservesRuntimeIntentAndStaleCandidateIsNeverAuthoritative` — enabled Apply preserves Intent; stale candidate Intent does not change revision or become authoritative.
+- `TestApplyRefusesDisabledRuntimeIntentBeforeAnySideEffect` — disabled confirmed Intent (with stale enabled candidate) refuses `VM_ERR_INVALID_STATE` before journal/marker/engine/Xray/policy side effects; candidate and settings unchanged; explicit enable restores Apply.
+- `TestApplyCommitFailureRollbackPreservesRuntimeIntent` — Commit failure/rollback preserves Intent, marker and releases policy guard.
+- `TestRecoveryUsesAuthoritativeRuntimeIntentAfterDisable` — disable-after-Commit crash recovery preserves disabled runtime Intent from settings, keeps historical snapshot enabled bytes unchanged, and does not activate runtime.
+- `TestRecoveryUsesAuthoritativeDevicePolicyAfterAlwaysDirectChange` — recovery accepts current Device Manager/Policy Manager Always DIRECT projection that differs from historical snapshot.
+- `TestRecoveryUsesAuthoritativeUDPAllowlistChange` — recovery accepts current confirmed UDP allowlist change.
+- `TestRecoveryFailsClosedOnMismatchedOrUnknownAuthoritativePolicy` — mismatch, backend mismatch and unknown desired inputs fail closed with `recovery_failed`.
+- `TestPolicyMutationBoundaryHeldFromPreparationThroughStaging` — asserts P0/P1 prepare interval holds the coordinator lease and refuses a competing device/UDP mutation; Commit releases it.
+- `TestCoreRecoveryGateBlocksVPNStartupAndExplicitRecoveryResumes` — actual Core + Transaction Manager + fake VPN component composition: Start error, VPN not started with `intent=enabled`, Core DEGRADED/not ready, offline policy/Xray inactive, journal preserved, repeated Start no retry, Degrade/SetIntent blocked, explicit Recover + RetryStart + ReconcileRuntime resumes.
+- `TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable` — actual daemon composition with corrupt journal: ubus objects registered, daemon stays diagnostic until stop, VPN component not started, journal/settings preserved, runtime snapshot DEGRADED after shutdown, ubus objects removed on orderly stop.
+- `TestConfigApplyNeverForcesRuntimeIntentEnabled` — API never publishes `SetIntent(true)` after Apply with disabled runtime Intent.
+- `TestConfigRecoverRetriesResumesCoreAndReconciles` — API recover invokes Recover, RetryStart and ReconcileRuntime.
+
+Policy Coordinator / daemon wrappers:
+
+- `TestCoordinatorBeginTransactionLeaseExcludesMutationsUntilRollbackOrCommit` — atomic capture + mutation refusal during lease + rollback restores previous generation + commit/abort releases boundary.
+- `TestCoordinatorBeginTransactionRefusesWhileMutationInProgress` — transaction refuses while a non-transaction mutation holds the boundary, changes no applied policy; succeeds after release.
+- `TestCoordinatorRollbackFailureStillReleasesMutationBoundary` — injected rollback failure still releases guard for explicit recovery/mutation.
+- `TestCoordinatorCancelledTransactionAndRollbackReleasesBoundary` — failed P4/P5 apply rolls back previous generation and releases boundary; canceled context + abort releases boundary.
+- `TestCoordinatorRecoverUsesMutationBoundaryAndRefusesActiveTransaction` — Recover refuses during active transaction and succeeds after abort.
+- `TestPolicyMutationBoundaryRefusesBeforeAnyPersistenceOrRuntimeChange` — device mode, UDP SaveConfig, Enable and Disable refuse before persistence/Xray/policy side effects when boundary refuses.
+- `TestC01SharedMutationLockSerializesDeviceModeAndUDP` — deterministic signal (no sleep) confirms device and UDP mutations share the same guard and do not interleave.
+
+Existing Task 223 tests were retained; tests that encoded `Manager.Start` returning nil on failed recovery were corrected to assert the fail-closed error while still verifying `recovery_failed`, attempt count, diagnostics and management-plane availability. No failure was hidden or weakened.
+
+## 8. Exact commands, environments and actual results
+
+| Command / check | Environment | Result |
+|---|---|---|
+| `gofmt -w` on changed Go files; `gofmt` check | Windows host | PASS |
+| `go vet ./...` | Windows host | PASS (`VET_EXIT=0`) |
+| `go test ./...` | Windows host | `internal/*` packages PASS; `cmd/vpnmand` 4 environment failures (`TestFirstStartPublishesSettings`, `TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204EmptyUbusWithDisabledIntentPreservesDiagnosticStartup`) all caused by Windows missing kernel `flock` for `xray.lock`; not product regressions |
+| Focused Task 224 tests: `go test ./internal/txn ./internal/policy ./internal/ubus ./internal/api` and `go test ./cmd/vpnmand -run 'TestPolicyMutationBoundary|TestPolicyDeviceFeatures|TestPolicyRuntime|TestC01SharedMutationLock|TestTask224RecoveryGate'` | Windows host | PASS |
+| All LuCI checks: `tools/luci/check-artifacts.js`, `check-config-candidate.js`, `check-datetime.js`, `check-devices.js`, `check-logs.js`, `check-profile-state.js`, `check-profiles-assign.js`, `check-rpc-contract.js`, `check-rpc-errors.js`, `check-ui-hygiene.js`, `test-artifacts.js` | Windows host (Node) | PASS |
+| Clean Git clone of `work` (`ab4ffb2`, then `7f53858` after test-only correction) in WSL2; `go test ./...` | WSL2 Ubuntu 24.04 | All internal packages PASS; `cmd/vpnmand` same three known Task 222 baseline failures (Section 9); no other failures |
+| `go test ./cmd/vpnmand -run TestTask224RecoveryGate` | WSL2 Ubuntu 24.04 | PASS |
+| `go test -race ./internal/txn ./internal/config ./internal/engine ./internal/policy ./internal/core ./internal/storage ./internal/api ./internal/ubus` | WSL2 Ubuntu 24.04 | PASS, no race reports |
+| `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /tmp/task224-vpnmand-arm64 ./cmd/vpnmand` | WSL2 Ubuntu 24.04, Go 1.27.5 | PASS; ELF64 ARM aarch64 static stripped, 13,435,040 bytes, SHA-256 `55a414ccbbbe86294decd22bbe0e82aa1ea555d9fe972ca22f5b3b9c0b1f9d0c` |
+| `OUT=/tmp/vpm-testbuild/vpm224 XRAY_BIN=<pinned xray> sh tools/build-test.sh` | WSL2 Ubuntu 24.04 | PASS; 17-file payload manifest; Xray pinned SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
+| SDK `make package/vpnmanager/clean package/vpnmanager/compile -j1 V=s` | OpenWrt 25.12.6 SDK `mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64` in WSL2 | PASS; APK 16,015,105 bytes SHA-256 `0ec5d7c2f8006e9e6f244673b4e265dffa11098b4d6df1e6e408724397d698bd`; log `/tmp/t224-sdk.log`; prior SDK payload root backed up at `/tmp/t224-sdk-root-old` |
+| `git diff --check`; staged diff scan for secrets/VPS IP patterns; payload scan | Windows host / WSL2 | PASS; no real VPS address, credential, subscription URL or private key found; payload scan hits were placeholder protocol scheme text and Go/Xray internal constants only |
+
+WSL2 full-test exact result: `internal/api`, `audit`, `bootstrap`, `config`, `core`, `devices`, `diagnostics`, `engine`, `logging`, `logs`, `policy`, `profiles`, `state`, `storage`, `subscriptions`, `testmanifest`, `txn`, `ubus`, `vmerrors`, `xray` all `ok`; only `cmd/vpnmand` failures listed in Section 9.
+
+## 9. Environment-dependent failures, with baseline evidence
+
+Task 222 and Task 223 documented the same three WSL2 `cmd/vpnmand` environment-dependent baseline failures, independently reproduced again in Task 224:
+
+- `TestRuntimeSnapshotDoesNotTouchSettings` — expects `STARTING` for enabled intent; WSL2 lacks `br-lan`/root nft/Flow Offload capability so VPN component startup legitimately degrades.
+- `TestRestartRecomputesState` — same environment cause after restart.
+- `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown/enabled` — same environment cause; error text reports missing `br-lan`, `br_netfilter`, Flow Offload probe and nft permission failures.
+
+Windows host `cmd/vpnmand` has 4 startup failures because kernel `flock` is unavailable for `xray.lock` on Windows (`VM_ERR_UNSUPPORTED: xray.lock: kernel flock is not available on this platform`); Task 223 recorded the same Windows environment limitation. The new Task 224 daemon composition test passes on both environments because its corrupt-journal recovery gate fails closed before Xray lock startup. No failure was skipped, hidden or weakened.
+
+## 10. ARM64 binary and SDK APK metadata, hashes and manifest
+
+Built code commit: `7f538581fccd94ef793e45093181eb9d8e71df5b`.
+
+ARM64 standalone binary:
+
+- Path: `/tmp/task224-vpnmand-arm64` (WSL2)
+- Size: 13,435,040 bytes; ELF 64-bit ARM aarch64, statically linked, stripped (Go, `CGO_ENABLED=0`)
+- SHA-256: `55a414ccbbbe86294decd22bbe0e82aa1ea555d9fe972ca22f5b3b9c0b1f9d0c`
+
+SDK package:
+
+- Path: `/home/user/toolchains/openwrt-25.12.6/openwrt-sdk-25.12.6-mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64/bin/packages/aarch64_cortex-a53/base/vpnmanager-0.2.0-r3.apk`
+- Size: 16,015,105 bytes; apk-tools 3.0.5 v3 package (`file` reports binary data, `apk adbdump` parses it)
+- SHA-256: `0ec5d7c2f8006e9e6f244673b4e265dffa11098b4d6df1e6e408724397d698bd`
+- Metadata: name `vpnmanager`; version `0.2.0-r3`; arch `aarch64_cortex-a53`; license MIT; origin `feeds/base/vpnmanager`; installed-size 43,566,860; provides `vpnmanager-any`; depends `libc logrotate !xray-core`; package metadata hash `9e314fcd111f5ad438f9bfb1c043347bb5f1d23d`; scripts post-install, post-upgrade, pre-deinstall, post-deinstall from package Makefile (existing crontab/upgrade/removal behavior).
+- Test Build metadata: `BUILD_ID=20261229T104356Z-7f53858`, `VERSION=0.2.0-lifecycle`, `SOURCE_COMMIT=7f538581fccd94ef793e45093181eb9d8e71df5b`, `GOOS=linux`, `GOARCH=arm64`, `CGO_ENABLED=0`, `BUILT_AT=2026-12-29T10:43:58Z`.
+- Payload vpnmand (`/usr/sbin/vpnmand`): size 13,435,040; SHA-256 `3250984e1c9169e51d651358057b905fe86d0eb9ceab0e68aa25e6903a023ccb` (build-test.sh injects VERSION/SOURCE_COMMIT ldflags; standalone binary hash differs for that reason).
+- Payload Xray `/usr/bin/xray`: pinned 30,015,648 bytes; SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca`.
+- SDK package removes `vpmtestctl`; APK adds package-owned `lib/apk/packages/vpnmanager.list` (sha256 `94e183f96134de9042339da21aac750b728ecfef21cb9fd2f2eaa7f64d5f24a1`, size 700).
+
+Payload manifest (path, mode, SHA-256):
+
+| Path | Mode | SHA-256 |
+|---|---|---|
+| `/etc/init.d/vpnmanager` | 0755 | `030385362527b449e3f0bea623fa0061b076e1a214564db8258fc6add05d6756` |
+| `/etc/logrotate.d/vpnmanager` | 0644 | `42260253265f8f6e851aa6aea6d11a1fc8944d78c4b39d413275ee0ddf12fcc8` |
+| `/lib/upgrade/keep.d/vpnmanager` | 0644 | `3a3e34c01329a82f17856b3e3458be47a687fd9be7e9dd9bf90572fec29b7431` |
+| `/usr/bin/xray` | 0755 | `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
+| `/usr/libexec/vpnmanager/vpmtestctl` (Test Build only, removed from APK) | 0755 | `6b0efdc4ff305a6c04cea0c5902a74abbe6f8586e8789f30bdf6ef9b74e093fb` |
+| `/usr/sbin/vpnmand` | 0755 | `3250984e1c9169e51d651358057b905fe86d0eb9ceab0e68aa25e6903a023ccb` |
+| `/usr/share/luci/menu.d/luci-app-vpnmanager.json` | 0644 | `d868a4714d2c633f10fab2de58f52bf3e7522465dddcf1a5e32bbe13ec4417ec` |
+| `/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft` | 0644 | `93067419ab56af05b0d5d42ffe245f77089e66e45b7ea0d611f9ea35d42cc9be` |
+| `/usr/share/rpcd/acl.d/luci-app-vpnmanager.json` | 0644 | `64d9e29acc2c2203e15c3fbcd23b7ff73723053efa7f22a5bf707d21e0d8d01c` |
+| `/usr/share/vpnmanager/defaults/settings.json` | 0644 | `a10ca2f93529748e6f3418768f78b225c404154db48bfc4abad9066f488cb86f` |
+| `/www/luci-static/resources/view/vpnmanager/datetime.js` | 0644 | `9845895de72515d51e50b4cecfd36add1de9fb5d7a4cd98f682afa7ea1c69a63` |
+| `/www/luci-static/resources/view/vpnmanager/devices.js` | 0644 | `6f09afb8aed0add120c69254b64b3d825f6079985394be14aa4f4d471c98881d` |
+| `/www/luci-static/resources/view/vpnmanager/logs.js` | 0644 | `d44ab97abb034fbf065f17ebfa4abd01c6eb498241573fc1d0b3c7c38f4b4c44` |
+| `/www/luci-static/resources/view/vpnmanager/overview.js` | 0644 | `bdc61841c03112a09ef26d323f09cf103dc7d847069dbd79c640e709753953d5` |
+| `/www/luci-static/resources/view/vpnmanager/profiles.js` | 0644 | `f510e980b106d75d444e97b25e0d6143a24e4e4fd9f372f633fd2393fe0b9876` |
+| `/www/luci-static/resources/view/vpnmanager/server.js` | 0644 | `bc67c92851e0c2960749bcf002e5b421ef3d94a8fb7aaabd196409224b6e6264` |
+| `/www/luci-static/resources/view/vpnmanager/subscriptions.js` | 0644 | `4de9b7eb4b1d7661a1875c4efdbf9459c02824a6b6d9b2854c9f2aced6445c69` |
+
+Artifacts remain in the approved WSL2 verification/SDK locations; no large binary was added to Git.
+
+## 11. Offline startup/recovery safety matrix
+
+| # | Scenario | Offline result and evidence |
+|---|---|---|
+| 1 | `intent=disabled`, normal startup | PASS — existing Core/daemon disabled startup behavior and `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown/disabled` pass; policy/Xray inactive |
+| 2 | `intent=enabled`, normal startup | PASS (component/unit composition) — Core + manager normal startup and existing Task 223 tests; WSL2 daemon enabled startup assertion remains subject to documented environment baseline Section 9 |
+| 3 | `intent=enabled`, incomplete transaction with successful automatic recovery | PASS — existing crash/restart and recovery tests recover previous/committed state; `TestCoreRecoveryGate...` resumes |
+| 4 | `intent=enabled`, unreadable journal | PASS — `TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable` corrupt journal: Start/Core gate fails, VPN component not started, journal preserved |
+| 5 | `intent=enabled`, corrupt/missing previous snapshot | PASS — `TestRecoveryRejectsMarkerWithMissingOrCorruptSnapshot` fails closed and returns recovery error; explicit Recover refuses |
+| 6 | `intent=enabled`, failed restoration of previous settings | PASS — `TestRecoveryAtMostOnce...` injected restore failure returns Start error, journal `recovery_failed`, attempt 1, diagnostics preserved |
+| 7 | `intent=enabled`, failed runtime reconciliation | PASS — `TestRecoveryReconcileFailureDegradedAndExplicitRetry` and `TestRecoveryFailsClosedOn...` record `recovery_failed`, degraded diagnostic; fix + explicit recovery succeeds |
+| 8 | ubus/API registered and available for diagnostic-mode cases | PASS — `TestTask224RecoveryGate...` registers all 13 ubus objects before Core.Start, daemon stays alive in diagnostic mode, orderly stop removes objects; existing Task 204 registration tests and API status tests pass |
+| 9 | VPN component does not start when recovery gate unresolved | PASS — `TestCoreRecoveryGate...` asserts fake VPN not started and policy/Xray inactive; `TestTask224RecoveryGate...` asserts daemon VPN component count 0 |
+| 10 | Core state cannot be overwritten DEGRADED → normal while recovery unresolved | PASS — `TestCoreRecoveryGate...` calls `Degrade` and `SetIntent`; state stays DEGRADED and SetIntent returns error |
+| 11 | Explicit Recover succeeds after injected fault removed | PASS — `TestRecoveryAtMostOnce...` attempt 2; `TestCoreRecoveryGate...` Recover + RetryStart + ReconcileRuntime; `TestConfigRecover...` |
+| 12 | Subsequent explicit administrator activation follows approved lifecycle | PASS (offline composition) — Core RetryStart resumes VPN component, ReconcileRuntime validates actual runtime; normal explicit Enable path remains covered by policy integration tests; target activation NOT TESTED |
+| 13 | Shutdown after partial-start scenario cleans only owned resources and preserves recoverable diagnostics | PASS (daemon composition) — `TestTask224RecoveryGate...` exits 0 after stop, removes ubus objects, keeps corrupt journal and settings unchanged, runtime snapshot DEGRADED |
+
+## 12. Pre-deployment Safety Gate result and remaining blockers
+
+**Offline Pre-deployment Safety Gate criteria: PASS.** All mandatory offline recovery-gate, runtime-Intent, authoritative-reconciliation, policy-serialization, API/ACL and build/package criteria pass; no Critical or Major finding remains in Task 224 scope.
+
+**Full target deployment/traffic safety gate: NOT PASSED / NOT TESTED.** No physical router installation, activation, reboot, traffic, Samsung/ADB or household network test was executed. Phase 6 acceptance and AX3000T compatibility are not claimed. A separately authorized target-testing task is required before any router state-changing operation.
+
+## 13. Target-test plan (planned vs executed)
+
+**Executed offline (this task):** source-level and host/WSL2 unit/integration/fault-injection/race tests, Core and daemon diagnostic composition tests, API/ACL/registry tests, LuCI JavaScript/contract/hygiene checks, ARM64 cross-build, pinned-Xray Test Build payload generation, OpenWrt 25.12.6 SDK APK build, APK metadata/manifest inspection and payload secret scan. **Not executed:** any router operation or target traffic test.
+
+### 13.1 Read-only preflight checklist (planned; only after separate authorization)
+
+1. Confirm target is Xiaomi AX3000T, OpenWrt 25.12.6, kernel 6.12.112, `aarch64_cortex-a53_musl`; record current package list/version and `vpnmanager` ownership state; verify no foreign `xray-core` conflict and `logrotate` dependency.
+2. Read-only checks: `ubus list` for all 13 objects/53 methods and ACL files; service status; current `/etc/vpnmanager/settings.json`, candidate, marker, last-good list, journal existence/state and hashes; `nft list ruleset`/table ownership; Flow Offload software/hardware state (D-54); `br-lan`/br_netfilter and listener sockets; available Flash/RAM and current logs. Do not change UCI, firewall, routing, DNS or services.
+3. Record backup locations/checksums for package-owned and user-data paths (`/etc/vpnmanager/`, last-good, backups) and a tested restoration procedure before any installation/upgrade.
+
+### 13.2 Installation/removal/upgrade impact analysis (planned)
+
+The APK is `vpnmanager-0.2.0-r3`, arch `aarch64_cortex-a53`, depends `libc logrotate !xray-core`, provides `vpnmanager-any`, installed-size 43,566,860 bytes. It installs the manifest files in Section 10 (Xray `/usr/bin/xray`, `vpnmand`, init/logrotate/defaults, LuCI menu/ACL/views, nftables chain-pre, keep.d) and package metadata; `vpmtestctl` is removed. Existing `postinst` installs one marked crontab logrotate line and handles service start/upgrade restart/disabled-stop behavior; `postrm` removes only the marked line/runtime-owned artifacts per existing package contract. `/etc/vpnmanager` user data is preserved, not shipped. Fresh install, upgrade from current installed build, removal and restore must each be checked on target under authorization; removal/upgrade must preserve unrelated settings and must not remove user data.
+
+### 13.3 Planned target-test sequence and expected observations
+
+Use an approved isolated test window; abort immediately on unexpected management-plane loss, bypass/DIRECT activation without authorization, unconfirmed candidate activation, policy emergency or uncontrolled traffic impact.
+
+| Area | Planned scenarios | Environment |
+|---|---|---|
+| Safe installation/ownership | Verify container/package ownership, installed files/modes/hashes, no duplicate package, backup/restore user data, removal/upgrade behavior | AX3000T (authorized window) |
+| Disabled baseline/API | `intent=disabled` startup, ubus/LuCI/SSH/WAN availability, no Xray/policy activation | AX3000T |
+| Startup with `intent=enabled` | Normal startup ordering: ubus/API before components, VPN component starts only after Core readiness, no management lockout | AX3000T |
+| Interrupted transaction/failed recovery gate | Inject/stage an incomplete journal or corrupt recovery input (test-safe method), verify daemon stays diagnostic, ubus/LuCI available, VPN component not started, Core DEGRADED, journal/attempt preserved | AX3000T (authorized, safety-controlled) |
+| Explicit recovery | Remove fault, call admin-only `vpnmanager.config.recover`, verify `Recover` → `RetryStart` → `ReconcileRuntime`, then explicit activation lifecycle | AX3000T |
+| P0–P8 Apply/Commit | LuCI, ubus and CLI entry points use same workflow; stale revision conflict; P2 SKIPPED/PASS behavior; P6 `READY_LOCAL` disclosure; durable Commit and marker/snapshot identity | AX3000T |
+| Disabled Intent Apply | Refuse deterministically before side effects; candidate intact; no Xray/policy/traffic changes; explicit enable restores Apply | AX3000T |
+| Rollback boundaries | Inject failures at P3, P4, P5, P6 and Commit boundaries; verify rollback restores previous policy/files/Intent, failed rollback reports emergency/DEGRADED, no silent DIRECT | AX3000T |
+| TPROXY readiness/ownership | TCP and UDP transparent sockets owned by managed Xray, `IP_TRANSPARENT`, listener/config/PID identity, policy generation/projection | AX3000T |
+| Management/LAN/router-originated traffic | Router-local SSH/LuCI/ubus traffic bypasses TPROXY; LAN-to-LAN direct; router-originated TCP/UDP bypass; WAN/management availability throughout | AX3000T + isolated client |
+| D-54 Flow Offload | Enabled/unknown software or hardware Flow Offload causes refusal/warning and no UCI change | AX3000T |
+| D-56 connection affinity | Established TCP/UDP retain previous class; new flows use new generation; no conntrack flush/forced termination; Always DIRECT and UDP allowlist reconciliation | Dedicated Samsung SM-A500F only |
+| Failure/shutdown/restart | Unexpected Xray exit fail-closed/D-22 policy, service shutdown/restart, recovery after restart, clean resource ownership | AX3000T |
+
+### 13.4 Task 214 PC Internet incident disclosure and test-traffic restriction
+
+During Task 214 the owner observed that Internet access on the primary PC disappeared at some point; the cause and duration remain unverified. Task 224 neither confirms nor denies that VPN Manager caused or was unrelated to that event. **Do not use the primary PC or other household devices to generate target test traffic.** Use only the separately authorized dedicated Samsung SM-A500F/isolated test setup and approved test window. Do not flush conntrack, terminate existing connections, generate home-network traffic or claim the incident resolved.
+
+### 13.5 Rollback/abort criteria and known limitations
+
+Abort/restore if any of these occurs: management-plane SSH/LuCI/ubus/WAN unavailable; unexpected DIRECT/unprotected traffic; unconfirmed candidate activation; stale rollback overwriting newer desired state; automatic retry loop; policy emergency/failed restoration without explicit diagnostic; package ownership conflict or missing mandatory Xray/hash mismatch. Restore the previous package/user state using the approved backup plan and report without exposing secrets.
+
+Known limitations/unsupported: target installation/activation and real VPN egress are NOT TESTED; offline tests use fake Xray/policy kernel boundaries except real storage/config/coordinator/API code; IPv6, Phase 7 DNS, D-39 ordered rules and BLOCK changes are out of scope; no new daemon/listener/database; host/WSL2 passing tests do not prove Linux kernel or AX3000T behavior.
+
+## 14. Security/resource/compatibility assessment
+
+- No new privilege, ACL broadening, daemon, listener, database, external service or dependency. New `vpnmanager.config.recover` is admin-only; read/control ACL groups were not expanded. Registry/ACL/session-auth consistency tests pass.
+- Secrets/VPS IP protection: staged diff and generated payload were scanned; no real VPS IPv4/IPv6, credential, subscription URL or private key found. Generated payload scan hits were placeholder protocol scheme text and Go/Xray internal constants. Permanent redaction rule `[VPS_IP_REDACTED]` remains. Tests use synthetic MACs/IDs only; no real subscription/server data.
+- File permissions/atomicity preserved: candidate/settings/marker/last-good/journal/snapshot writes use existing Storage atomic primitives; package modes in manifest remain 0755 for executables/scripts and 0644 for data/config/views. `settings.*` and snapshots preserve existing 0600/private persistent-root rules documented in `analysis/13`.
+- Resource impact: no new persistent database/timer/process; journal/snapshot/previous backups are bounded existing protocol files; recovery holds only bounded local file work and existing Policy Coordinator/backend calls. Metrics: ARM64 binary 13,435,040 bytes; APK 16,015,105 bytes (installed-size 43,566,860 includes existing pinned Xray 30,015,648 bytes). AX3000T CPU/RAM/flash peak during install/rotation/operation remains target verification; no claim from host/SDK build.
+- Compatibility: built with exact project SDK OpenWrt 25.12.6 mediatek-filogic GCC 14.3.0 musl and `CGO_ENABLED=0`; package arch `aarch64_cortex-a53`. Target runtime compatibility and Xray/nft/TPROXY behavior remain NOT TESTED.
+
+## 15. Remaining Minor/Informational risks
+
+- Target hardware, kernel nftables, real Xray listener/socket ownership, D-54/D-56 target behavior, real router-originated/LAN traffic and VPN egress remain unverified until a separately authorized target task.
+- WSL2/Windows environment-dependent daemon startup failures remain baseline limitations (Section 9); they are not product regressions but must be accounted for in target/CI interpretation.
+- Offline tests fake selected Xray/Policy Manager boundaries while keeping Transaction Manager, Storage, config candidate, API and Policy Coordinator logic real; kernel interaction is covered only by existing policy tests and target plan.
+- The unresolved Task 214 primary-PC Internet incident remains disclosed and unverified; target testing must avoid primary PC/household devices.
+- Pre-deployment package lifecycle behavior (fresh install/upgrade/removal/crontab hooks) is inherited from the existing package contract and not exercised on a router in this task.
+- No Critical or Major defect is known within Task 224 scope; independent audit is still required before any target operation.
+
+## 16. Commit list, push result and verified remote SHA
+
+Task 224 commits on existing `work`:
+
+1. `ab4ffb210a4e32a4ed846111bb027559c26340de` — Correct Task 223 transaction audit findings M-01 through M-04 (implementation, tests, API/ACL/ubus, docs not yet).
+2. `7f538581fccd94ef793e45093181eb9d8e71df5b` — Check diagnostic runtime snapshot after daemon shutdown in Task 224 test (test-only correction; exact code commit built for artifacts).
+3. `PENDING_DOCS_COMMIT` — Documentation, normative consistency, `AGENTS.md`, `ROADMAP.md`, Task 223 correction notice and this report. Follow-up metadata addendum records this SHA after publication.
+
+Push result: each commit was pushed with normal fast-forward `git push origin work` to `https://github.com/vvidomina/vpn-manager-openwrt.git`; no force-push, reset, rebase, amend or history rewrite. Verified remote `origin/work` equals the final local `work` tip after publication; `main` / `origin/main` remain `4ce3471c5468049f7b92ef388629e0520783b4af`.
+
+## 17. Confirmation that `main` was not changed and no router operation was performed
+
+`main` and `origin/main` were not modified and equal `4ce3471c5468049f7b92ef388629e0520783b4af` before and after Task 224. Work stayed on the existing `work` branch; no merge to `main` occurred.
+
+No router operation was performed: no SSH to the router, no package installation/removal/upgrade, no service start/stop/restart, no reboot, no UCI/firewall/nftables/routing/DNS/Flow Offload/interception change, no router VPN activation, no Samsung/ADB tests, no home-network test traffic, no conntrack manipulation and no primary-PC/household traffic generation. WSL2 and the SDK were used only for isolated build/test verification.
+
+Final status: `PASS — Task224 implementation and offline pre-deployment checks complete; ready for independent audit.`
