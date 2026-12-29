@@ -483,7 +483,11 @@ func TestCandidateWritersFailExplicitlyWhenCandidateLockUnavailable(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(filepath.Join(h.root, config.CandidateLockFileName), 0o700); err != nil {
+	lockPath := filepath.Join(h.root, config.CandidateLockFileName)
+	if err := os.Remove(lockPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(lockPath, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	cfg := view.Settings
