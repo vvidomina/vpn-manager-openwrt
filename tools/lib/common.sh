@@ -276,11 +276,13 @@ policy_cmd_available() {
 }
 
 policy_cmd_run() {
+	cmd="$1"
+	shift
 	if is_test_root && [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
-		"$VPNM_TEST_POLICY_BIN/$1" "$@"
+		"$VPNM_TEST_POLICY_BIN/$cmd" "$@"
 		return $?
 	fi
-	command "$@"
+	command "$cmd" "$@"
 }
 
 # inet vpnmanager table: list all tables and classify the exact owned name.

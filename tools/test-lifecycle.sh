@@ -78,8 +78,9 @@ esac
 EOF
 chmod 0755 "$R/etc/init.d/cron"
 
-run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="${VPNM_TEST_POLICY_BIN:-}" STUB_NFT_TABLES="${STUB_NFT_TABLES:-absent}" STUB_FW4_ADMISSION="${STUB_FW4_ADMISSION:-absent}" STUB_IP_RULE="${STUB_IP_RULE:-absent}" STUB_IP_ROUTE="${STUB_IP_ROUTE:-absent}" "$SHELL_BIN" tools/test-install.sh "$@"; }
-run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="${VPNM_TEST_POLICY_BIN:-}" STUB_NFT_TABLES="${STUB_NFT_TABLES:-absent}" STUB_FW4_ADMISSION="${STUB_FW4_ADMISSION:-absent}" STUB_IP_RULE="${STUB_IP_RULE:-absent}" STUB_IP_ROUTE="${STUB_IP_ROUTE:-absent}" VPNM_TEST_FW4_RELOAD_FAIL="${VPNM_TEST_FW4_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+P_BIN=""; P_NT=absent; P_FW=absent; P_IR=absent; P_RT=absent; P_FWFAIL=0
+run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" "$SHELL_BIN" tools/test-install.sh "$@"; }
+run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" VPNM_TEST_FW4_RELOAD_FAIL="$P_FWFAIL" "$SHELL_BIN" tools/test-remove.sh "$@"; }
 run_remove_residual() { residual=$1; shift; VPNM_TEST_POLICY_RESIDUAL="$residual" run_remove "$@"; }
 run_remove_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 run_remove "$@"; }
 run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
@@ -983,70 +984,76 @@ NO_IP_BIN="$T/policy-bin-no-ip"
 # Environment helper: one function level sets the scenario values that
 # run_install/run_remove forward to the real script process.
 stub_run_remove() {
-	bin=$1; nt=$2; fw=$3; ir=$4; rt=$5; shift 5
-	VPNM_TEST_POLICY_BIN="$bin" STUB_NFT_TABLES="$nt" STUB_FW4_ADMISSION="$fw" STUB_IP_RULE="$ir" STUB_IP_ROUTE="$rt" run_remove "$@"
+	P_BIN=$1; P_NT=$2; P_FW=$3; P_IR=$4; P_RT=$5; shift 5
+	run_remove "$@"
+	_stub_rc=$?
+	P_BIN=""; P_NT=absent; P_FW=absent; P_IR=absent; P_RT=absent
+	return $_stub_rc
 }
 stub_run_install() {
-	bin=$1; nt=$2; fw=$3; ir=$4; rt=$5; shift 5
-	VPNM_TEST_POLICY_BIN="$bin" STUB_NFT_TABLES="$nt" STUB_FW4_ADMISSION="$fw" STUB_IP_RULE="$ir" STUB_IP_ROUTE="$rt" run_install "$@"
+	P_BIN=$1; P_NT=$2; P_FW=$3; P_IR=$4; P_RT=$5; shift 5
+	run_install "$@"
+	_stub_rc=$?
+	P_BIN=""; P_NT=absent; P_FW=absent; P_IR=absent; P_RT=absent
+	return $_stub_rc
 }
 
 run_fail_no_success() {
-	name=$1; shift
+	_case_name=$1; shift
 	set +e
-	out=$("$@" 2>&1)
-	rc=$?
+	_case_out=$("$@" 2>&1)
+	_case_rc=$?
 	set -e
-	[ "$rc" -eq 8 ] && ok "$name" || bad "$name (ожидался 8, получен $rc)"
-	case "$out" in
+	[ "$_case_rc" -eq 8 ] && ok "$_case_name" || bad "$_case_name (ожидался 8, получен $_case_rc)"
+	case "$_case_out" in
 		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*)
-			bad "$name: false success report" ;;
+			bad "$_case_name: false success report" ;;
 		*)
-			ok "$name: no false success report" ;;
+			ok "$_case_name: no false success report" ;;
 	esac
 }
 
 # A refusal before any deletion must keep manifest, payload, user data and the
 # manifest status. Restoring diagnostics must let the same operation complete.
 policy_remove_refusal() {
-	name=$1; shift
-	install_ok "$name: install"
+	_case_name=$1; shift
+	install_ok "$_case_name: install"
 	mkdir -p "$R/etc/vpnmanager"
 	printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
-	run_fail_no_success "$name" stub_run_remove "$@" --all --confirm-delete-data
-	assert_content "$R/etc/vpnmanager/keep.json" keep "$name: user data kept"
-	assert_present /usr/sbin/vpnmand "$name: payload kept"
-	assert_present /etc/vpnmanager-test/manifest.json "$name: manifest kept"
-	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$name: manifest valid" || bad "$name: manifest invalid"
-	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "$name: status installed" || bad "$name: status changed"
-	expect "$name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
-	assert_roots_absent "$name: retry"
+	run_fail_no_success "$_case_name" stub_run_remove "$@" --all --confirm-delete-data
+	assert_content "$R/etc/vpnmanager/keep.json" keep "$_case_name: user data kept"
+	assert_present /usr/sbin/vpnmand "$_case_name: payload kept"
+	assert_present /etc/vpnmanager-test/manifest.json "$_case_name: manifest kept"
+	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$_case_name: manifest valid" || bad "$_case_name: manifest invalid"
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "$_case_name: status installed" || bad "$_case_name: status changed"
+	expect "$_case_name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$_case_name: retry"
 }
 
 # Admission-rule checks run after the include is removed and firewall reloaded,
 # so the manifest becomes partial-remove; recovery information must survive.
 policy_remove_admission_refusal() {
-	name=$1; fw=$2
-	install_ok "$name: install"
+	_case_name=$1; _case_fw=$2
+	install_ok "$_case_name: install"
 	mkdir -p "$R/etc/vpnmanager"
 	printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
-	run_fail_no_success "$name" stub_run_remove "$PBIN" absent "$fw" absent absent --all --confirm-delete-data
-	assert_present /etc/vpnmanager-test/manifest.json "$name: manifest kept"
-	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$name: manifest valid" || bad "$name: manifest invalid"
-	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "$name: status partial-remove" || bad "$name: status is not partial-remove"
-	expect "$name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
-	assert_roots_absent "$name: retry"
+	run_fail_no_success "$_case_name" stub_run_remove "$PBIN" absent "$_case_fw" absent absent --all --confirm-delete-data
+	assert_present /etc/vpnmanager-test/manifest.json "$_case_name: manifest kept"
+	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$_case_name: manifest valid" || bad "$_case_name: manifest invalid"
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "$_case_name: status partial-remove" || bad "$_case_name: status is not partial-remove"
+	expect "$_case_name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$_case_name: retry"
 }
 
 # Installer must refuse PRESENT and UNKNOWN before creating any state.
 policy_install_refusal() {
-	name=$1; shift
-	run_fail_no_success "$name" stub_run_install "$@"
-	assert_absent /etc/vpnmanager-test "$name: no manifest directory"
-	assert_absent /usr/sbin/vpnmand "$name: no payload"
-	expect "$name: retry after diagnostics restored" 0 stub_run_install "$PBIN" absent absent absent absent
-	expect "$name: cleanup" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
-	assert_roots_absent "$name: cleanup"
+	_case_name=$1; shift
+	run_fail_no_success "$_case_name" stub_run_install "$@"
+	assert_absent /etc/vpnmanager-test "$_case_name: no manifest directory"
+	assert_absent /usr/sbin/vpnmand "$_case_name: no payload"
+	expect "$_case_name: retry after diagnostics restored" 0 stub_run_install "$PBIN" absent absent absent absent
+	expect "$_case_name: cleanup" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$_case_name: cleanup"
 }
 
 # 18.1 Clean stub-driven install/remove and idempotency (all resources ABSENT).
@@ -1095,7 +1102,7 @@ policy_remove_refusal "route malformed output (UNKNOWN)" "$PBIN" absent absent a
 install_ok "stub reload failure: install"
 mkdir -p "$R/etc/vpnmanager"
 printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
-stub_run_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 stub_run_remove "$@"; }
+stub_run_fwfail() { P_FWFAIL=1; stub_run_remove "$@"; _stub_rc=$?; P_FWFAIL=0; return $_stub_rc; }
 run_fail_no_success "firewall reload failure refuses removal" stub_run_fwfail "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_present /etc/vpnmanager-test/manifest.json "firewall reload failure: manifest kept"
 [ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "firewall reload failure: status partial-remove" || bad "firewall reload failure: status is not partial-remove"
