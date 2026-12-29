@@ -513,6 +513,22 @@ VPNM_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/
 
 crontab_path() { p "${VPNM_CRONTAB_PATH:-/etc/crontabs/root}"; }
 
+# Validate the crontab location before an install changes any file. A symlink
+# or non-regular crontab/directory is never adopted or repaired.
+crontab_preflight_check() {
+	path="$(crontab_path)"
+	[ -L "$path" ] && fail 4 "crontab path is a symlink: $path"
+	if [ -e "$path" ]; then
+		is_regular "$path" || fail 4 "crontab path is not a regular file: $path"
+	fi
+	dir=$(dirname "$path")
+	[ -L "$dir" ] && fail 4 "crontab directory is a symlink: $dir"
+	if [ -e "$dir" ] && [ ! -d "$dir" ]; then
+		fail 4 "crontab directory is not a directory: $dir"
+	fi
+	return 0
+}
+
 cron_line_owned() {
 	case "$1" in
 		*'/usr/sbin/logrotate'*'/etc/logrotate.d/vpnmanager'*"$VPNM_CRON_MARKER") return 0 ;;

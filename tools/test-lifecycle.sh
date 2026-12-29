@@ -853,12 +853,12 @@ if ln -s "$T/cron-outside/control" "$R/etc/crontabs/root" 2>/dev/null && [ -L "$
 else
 	blocked "cron: symlinked crontab (no symlink support)"
 fi
-expect "cleanup after cron edge cases" 0 run_remove --all --confirm-delete-data
+assert_absent /etc/vpnmanager-test "cron symlink refusal created no manifest"
+assert_absent /usr/sbin/vpnmand "cron symlink refusal created no payload"
 
 # 15. Task 226: Test Build autostart ownership. The installer never creates an
 # /etc/rc.d link; a pre-existing matching link is unowned and causes refusal
 # without deletion for both install and remove.
-expect "cleanup before autostart tests" 0 run_remove --all --confirm-delete-data
 if [ "$SYMLINK_OK" -eq 1 ]; then
 	mkdir -p "$R/etc/rc.d"
 	ln -s ../init.d/vpnmanager "$R/etc/rc.d/S95vpnmanager"

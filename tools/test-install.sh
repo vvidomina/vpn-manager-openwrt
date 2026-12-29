@@ -226,6 +226,7 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 	fi
 done < "$WORK/files.txt"
 process_state_check
+crontab_preflight_check
 verify_no_policy_residuals || fail 8 "pre-existing Policy Manager resources remain; install refuses without adopting or deleting them"
 
 # Созданные установщиком каталоги (только отсутствующие до операции).
