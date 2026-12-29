@@ -397,18 +397,12 @@ func (c *Core) runStartupFinalizers(ctx context.Context, h *lifeHandle) error {
 			return errLifecycleStale
 		}
 		c.mu.RUnlock()
-		if err := ctx.Err(); err != nil {
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
-		}
 		finalizer, ok := comp.(StartupFinalizer)
 		if !ok {
 			continue
 		}
 		if err := c.safeFinalize(ctx, comp, finalizer); err != nil {
 			return err
-		}
-		if err := ctx.Err(); err != nil {
-			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
 		}
 	}
 	return nil
@@ -457,6 +451,20 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 			return err
 		}
 		return vmerrors.Wrap(vmerrors.CodeInternal, "core.finalize", err)
+	}
+	if err := ctx.Err(); err != nil {
+		// Cancellation during an explicit retry aborts readiness publication
+		// without clearing ownership or overwriting the existing degraded
+		// reason. Shutdown is still synchronized by the lifecycle guard.
+		c.mu.Lock()
+		if !c.lifeCurrentLocked(h) {
+			c.mu.Unlock()
+			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
+		}
+		c.startupPending = true
+		c.ready = false
+		c.mu.Unlock()
+		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
 	}
 	c.mu.RLock()
 	if !c.lifeCurrentLocked(h) {
