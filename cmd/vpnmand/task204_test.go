@@ -883,6 +883,13 @@ func TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable(t *testing.T) 
 	if body, err := os.ReadFile(journalPath); err != nil || !bytes.Equal(body, corrupt) {
 		t.Fatalf("recovery diagnostics/journal not preserved: %q err=%v", body, err)
 	}
+	// The core probe signals when Core.Start returns, before the daemon logs
+	// the diagnostic result. Wait for that log with a bounded deadline so the
+	// assertion is not scheduler-dependent under the race detector.
+	logDeadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(h.buf.String(), "core is not ready: diagnostic mode") && time.Now().Before(logDeadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if !strings.Contains(h.buf.String(), "core is not ready: diagnostic mode") {
 		t.Fatalf("diagnostic startup not logged: %s", h.buf.String())
 	}
