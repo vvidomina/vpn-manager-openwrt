@@ -575,3 +575,16 @@ Ownership remains until `Stop()` succeeds, and a later `Core.Stop()` may retry
 failed cleanup. Startup rollback retains protected fallback components as
 before; final state-publication rollback stops all components, including retained
 ones, and retains only those whose cleanup failed.
+
+**Lifecycle serialization (Task 224 M-07-R1).** `Core` admits one lifecycle
+operation at a time. `Start`/`RetryStart` are refused while an active `Stop`
+owns shutdown; a new start or recovery cannot cancel Stop or replace its handle.
+Concurrent `Stop` calls wait for the active Stop result and do not duplicate
+cleanup. The shutdown gate remains authoritative through component cleanup and
+terminal publication. Cleanup failure or timeout keeps the gate and component
+ownership incomplete; later `Stop` retries cleanup, while `Start`/`RetryStart`
+remain refused. Readiness and degraded state are published only under the
+current lifecycle guard; serialized StateStore publication plus pending
+authoritative shutdown repair prevents a stale finalizer from leaving READY or
+overwriting the terminal shutdown state. Successful Stop clears the gate and
+allows a fresh lifecycle; repeated successful Stop remains idempotent.

@@ -429,3 +429,94 @@ Existing `core_startup_gate_test.go` and production-composition `task224_recover
 ### 19.7 Git
 
 This corrective continuation is committed on existing `work` and pushed with normal fast-forward. `main` and `origin/main` remain unchanged. Task 224 remains unaccepted pending independent audit; owner acceptance is separate.
+
+## 20. Corrective addendum (2026-12-29) — M-07-R1 lifecycle admission, shutdown ownership and publication ordering
+
+### 20.1 Confirmed audit findings at `f6306e6`
+
+Independent audit of commit `f6306e6cb19adefe3c53fa707ef2b66d2869050e` confirmed **M-07-R1**: `Core.Stop` cleared `shuttingDown` before calling `closeStarted`, so a new `Start`/`RetryStart` could enter during component cleanup, replace the lifecycle handle and cancel the active Stop context. `beginLife` checked admission and installed a new handle in separate critical sections, leaving an admission/installation race. The cancellation test canceled before proving the finalizer was entered and contained an empty conditional. There was no deterministic StateStore publication-versus-shutdown race test.
+
+### 20.2 Root cause and corrected lifecycle protocol
+
+Shared lifecycle state remained protected by `c.mu`, but lifecycle ownership was split between a replaceable handle and a boolean gate that was cleared too early. The correction separates start/retry work ownership from stop ownership:
+
+- `currentLife` is the single active Start or RetryStart work handle. A new Start or RetryStart is admitted only when no shutdown owns the lifecycle and no work handle is active; admission is refused atomically rather than superseding an active operation.
+- `stopLife` is the single active Stop handle. Stop admission atomically sets `shuttingDown`/`shutdownIncomplete` and installs `stopLife`. A concurrent Stop waits on the active `stopLife.done`; it never replaces or cancels the active Stop and never duplicates cleanup.
+- Stop cancels and waits (bounded by the existing stop timeout) for the active work handle before touching components. It keeps `shuttingDown` true through cleanup and terminal publication. A stale finalizer checks both `shuttingDown` and `currentLife == h` and cannot publish READY or clear recovery diagnostics.
+- After successful cleanup and publication of the stopped snapshot, Stop clears the gate and resets per-lifecycle recovery state. After cleanup failure or timeout, `shuttingDown`/`shutdownIncomplete` and component ownership remain; Start/RetryStart are refused with a cleanup-incomplete diagnostic, and a later Stop retries the remaining owned components.
+- `main` keeps the existing ubus drain before `Core.Stop`; no ubus contract change was needed.
+
+### 20.3 Allowed lifecycle transitions
+
+| From | Event | Result |
+|---|---|---|
+| idle | Start | components start in order; finalizers run; READY only after success |
+| startup | finalizer failure | running with retained components, `startupPending`, DEGRADED/not ready; explicit RetryStart only |
+| startup | Stop | cancel/wait work; cleanup owned components; terminal stopped state or retained cleanup failure |
+| pending finalization | RetryStart | finalization-only retry; no duplicate component Start |
+| pending finalization | Stop | cancel/wait finalizer; then cleanup and terminal state |
+| cleanup | Start/RetryStart | refused atomically; cannot cancel active Stop |
+| cleanup | concurrent Stop | waits for active Stop result; no duplicate cleanup |
+| cleanup failure | Stop | retries only still-owned components |
+| shutdown timeout | Start/RetryStart | refused; timeout degraded state and ownership retained; later Stop may complete cleanup |
+| stopped (successful Stop) | Start | allowed as a fresh lifecycle; per-lifecycle recovery state is reset |
+
+### 20.4 State publication ordering
+
+All Core StateStore writes are serialized by a publication token. Lifecycle writes run through a guard that executes under `c.mu` and are rechecked after `state.Set` returns. Stop timeout/failure records an authoritative pending shutdown snapshot. If a stale publication is blocked inside `state.Set` when shutdown times out, the token holder observes the pending snapshot before releasing the token and writes the authoritative shutdown state, so the stale operation cannot leave READY or overwrite the timeout state. Stop terminal publication waits for the token within its context; if blocked, it records the terminal snapshot as pending and the current token holder publishes it. The ordering guarantee is: lifecycle ownership/mutation and shutdown gate under `c.mu`, then serialized StateStore publication, then readiness mutation only while the lifecycle guard still holds; terminal shutdown publication is the last authoritative write for that lifecycle.
+
+Context cancellation is respected for explicit RetryStart and Stop synchronization without replacing lifecycle ownership: an already-canceled daemon context still permits the established immediate-start diagnostic/disabled startup publication contract, while a canceled in-progress RetryStart does not publish readiness and preserves the existing degraded reason. Stop uses cancellation plus bounded wait and lifecycle ownership to prevent stale results.
+
+### 20.5 Files changed
+
+- `internal/core/core.go` — separated `stopLife` from `currentLife`; atomic admission; shutdown gate retained through cleanup/terminal state; concurrent Stop wait; timeout/failure ownership retention; serialized guarded publication and pending authoritative repair; cancellation and stale-publication guards. No API/ubus/contract change.
+- `internal/core/core_lifecycle_race_test.go` — rewritten deterministic lifecycle tests with concurrency-safe component barriers and a blocking StateStore test double.
+- `internal/core/core_startup_gate_test.go` — existing behavior preserved and still passing.
+- `analysis/233-phase6-task224-task223-audit-corrections.md`, `analysis/11`, `analysis/17`, `analysis/20`, `ROADMAP.md` — this addendum, lifecycle/traceability/state-machine clarifications and status.
+
+`cmd/vpnmand/main.go` was inspected again; the existing ubus drain before `Core.Stop` remains correct and was not changed.
+
+### 20.6 New/updated tests and risk mapping
+
+| Test | Risk covered |
+|---|---|
+| `TestCoreLifecycleStartDuringComponentCleanup` | Start cannot enter, cancel Stop or duplicate cleanup during component Stop; fresh Start works after completed Stop |
+| `TestCoreLifecycleRetryStartDuringComponentCleanup` | RetryStart cannot enter or replace active shutdown during cleanup |
+| `TestCoreLifecycleConcurrentRepeatedStop` | Second Stop waits/times out without canceling first Stop; concurrent successful Stop has no duplicate cleanup |
+| `TestCoreLifecycleCleanupFailure` | Failed component cleanup retains ownership, publishes degraded state, rejects Start with cleanup diagnostic and retries only failed Stop |
+| `TestCoreLifecycleShutdownTimeoutWhileFinalizerUnresponsive` | Bounded Stop timeout, retained ownership, authoritative degraded timeout state, late finalizer cannot overwrite state, later Stop completes cleanup |
+| `TestCoreLifecycleCleanupTimeoutRetainsOwnership` | Bounded per-component cleanup timeout retains ownership and allows retry |
+| `TestCoreLifecycleStatePublicationRaceAtShutdownTimeout` | Blocked finalization StateStore publication is repaired to authoritative timeout state; stale finalizer leaves no READY and cannot overwrite shutdown |
+| `TestCoreLifecycleCanceledContextDuringFinalization` | Finalizer proven entered and blocked before cancellation; canceled retry fails, preserves ownership and existing degraded reason, no stale readiness/publication, later recovery succeeds without duplicate Start |
+| `TestCoreLifecycleStartRacingStop` | Initial Start racing Stop is superseded safely |
+| `TestCoreLifecycleStopSupersedesBlockedRetryFinalization` / `...WithError` | Late finalizer success and error after shutdown cannot publish stale READY/DEGRADED or overwrite stopped state |
+| `TestCoreLifecycleStartWithAlreadyCanceledContextStillPublishes` | Preserves established daemon immediate-stop/diagnostic startup behavior while explicit retry cancellation is guarded |
+| `TestCoreLifecycleRepeatedStopAfterSuccessfulCleanup` | Idempotent repeated Stop |
+| `TestCoreLifecycleExplicitRecoveryWithoutShutdown` / `TestCoreLifecycleNoDuplicateStartDuringRecovery` | M-03 same-daemon recovery and no duplicate component Start |
+
+### 20.7 Verification evidence (host/WSL2; target NOT TESTED)
+
+Starting audited base: `f6306e6cb19adefe3c53fa707ef2b66d2869050e`. Implementation commits on existing `work`: `fe5d590b9abbc463003949ca2c53f2bb9c847c19`, `fb8fdd60a2250e47bceac69d721f4fd1b623690e`, `c396a39fe36cd04e8b2bb0004ad53e67c31e5b9c`.
+
+| Check | Command / environment | Result |
+|---|---|---|
+| Formatting, vet, build | Windows Git Bash: `gofmt -l internal/core cmd/vpnmand`; `go vet ./...`; `go build ./...` | PASS; no gofmt files; vet/build clean |
+| Windows internal suite | Windows: `go test ./internal/... -count=1` | PASS all internal packages |
+| Repeated lifecycle tests | Windows: `go test ./internal/core/ -run 'TestCoreLifecycle' -count=10`; `go test ./internal/core/ -count=1` | PASS |
+| Task224 daemon composition | Windows: `go test ./cmd/vpnmand/ -run 'TestTask224|TestStartupFinalizer' -count=1` | PASS |
+| WSL2 internal suite | WSL2 Ubuntu 24.04, Go 1.27.5 at `c396a39`: `go vet ./...`; `go test ./internal/... -count=1` | PASS all internal packages |
+| WSL2 race affected packages | WSL2: `go test -race ./internal/core ./internal/state ./internal/txn ./internal/api ./internal/ubus -count=1` | PASS, no race reports |
+| WSL2 race daemon composition | WSL2: `go test -race ./cmd/vpnmand -run 'TestTask224|TestStartupFinalizer' -count=1` | PASS no race reports |
+| WSL2 full daemon suite | WSL2: `go test ./cmd/vpnmand -count=1` | Only the three documented environment baseline failures: `TestRuntimeSnapshotDoesNotTouchSettings`, `TestRestartRecomputesState`, `TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown/enabled` (missing `br-lan`/root nft/Flow Offload capability); all Task224 tests PASS |
+| ARM64 cross-build | WSL2: `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -ldflags="-s -w" -o ... ./cmd/vpnmand` | PASS; ELF64 ARM aarch64 static stripped, 13,435,040 bytes, SHA-256 `4745a75702bdd51efcc12186c572cf651db0b8072504a5143e3fc7e7e6aa0f5e`; artifact `/home/user/t224-m07-artifacts/vpnmand-arm64` |
+| Test Build payload | WSL2: `OUT=/tmp/vpm-testbuild/t224-m07 XRAY_BIN=/home/user/t223-sdk-backup/root/usr/bin/xray VERSION=0.2.0-r3 sh tools/build-test.sh` | PASS; 17-file payload; `vpnmand` SHA-256 `0516cbbc8e9fa0db6c5e620372f46fcbdb5e2c83abd3b5b2f80e13be9fd4df7d`; pinned Xray SHA-256 unchanged |
+| OpenWrt SDK package build | WSL2 SDK 25.12.6 mediatek-filogic: current payload/Makefile staged, `make package/vpnmanager/clean package/vpnmanager/compile -j1 V=s` | PASS; APK 16,025,100 bytes, SHA-256 `7b953e3e149ecbd9998fca94e597a72913d0af10cb8331bdc7701273cf36aeb8`; artifact `/home/user/t224-m07-artifacts/vpnmanager-0.2.0-r3.apk`; SDK package staging restored from prior backup |
+| Diff/secret scan | Windows: `git diff --check`; changed Go files scanned for IPv4/VPS patterns | PASS; no VPS IP or secret introduced |
+
+ARM64 and SDK builds verify compilation/package construction only; they do not establish Xiaomi AX3000T hardware runtime compatibility. No router operation, package installation/removal, service change, firewall/routing/DNS change or target network test was performed.
+
+### 20.8 Remaining limitations and status
+
+WSL2 full `cmd/vpnmand` retains the documented three environment-dependent failures; no failures were skipped or weakened. Target behavior and target traffic remain NOT TESTED. WSL2 `/tmp` was cleaned during verification, so final artifacts are retained under `/home/user/t224-m07-artifacts/`.
+
+Corrective status: `READY FOR INDEPENDENT AUDIT` on existing `work`; Task 224 is not accepted by this report and Phase 6 acceptance is not claimed. `main` was not changed and no router operation was performed.
