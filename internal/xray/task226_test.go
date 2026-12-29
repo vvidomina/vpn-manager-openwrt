@@ -165,7 +165,10 @@ func TestTask226StopReportsLockStillHeld(t *testing.T) {
 // path is an explicit verification error, never treated as a free lock.
 func TestTask226LockVerificationErrorsAreNotFree(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "no-such-dir", "xray.lock")
+	path := filepath.Join(dir, "xray.lock")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatalf("create directory at lock path: %v", err)
+	}
 	if _, err := lockIsHeld(path); err == nil {
 		t.Fatal("lockIsHeld reported a free lock for an inaccessible path")
 	}

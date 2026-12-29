@@ -866,6 +866,7 @@ if [ "$SYMLINK_OK" -eq 1 ]; then
 	assert_absent /etc/vpnmanager-test "install refusal created no manifest"
 	assert_absent /usr/sbin/vpnmand "install refusal created no payload"
 	rm -f "$R/etc/rc.d/S95vpnmanager"
+	rmdir "$R/etc/rc.d" 2>/dev/null || true
 
 	install_ok "autostart test install"
 	assert_absent /etc/rc.d "clean install creates no rc.d directory or link"
