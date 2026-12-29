@@ -40,10 +40,13 @@ type ConfigView struct {
 }
 
 // ConfigRevision derives a stable non-negative int32-compatible revision from
-// the canonical settings document. The same deterministic function is used
-// for the candidate revision and for the confirmed baseline revision.
+// the canonical editable-settings projection (all settings fields except the
+// runtime-only Intent). The same deterministic function is used for the
+// candidate revision, the confirmed baseline revision and the comparison
+// between them, so Enable/Disable intent changes never invalidate a candidate
+// revision or a confirmed marker.
 func ConfigRevision(cfg config.Config) (int64, error) {
-	return config.Revision(cfg)
+	return config.EditableRevision(cfg)
 }
 
 // configState reports what is true about the confirmed settings document. A

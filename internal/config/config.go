@@ -242,9 +242,27 @@ func Parse(r io.Reader) (Config, error) {
 	return ParseBytes(raw)
 }
 
-// Revision derives the stable non-negative settings revision from the
-// canonical settings document. Candidate and confirmed revisions use this same
-// deterministic function.
+// EditableProjection returns the canonical editable-settings projection of
+// cfg. Intent is runtime-only control and is excluded from candidate and
+// confirmed-baseline revisions and comparisons, so the projection replaces it
+// with a fixed value before hashing. All other fields are preserved.
+func EditableProjection(cfg Config) Config {
+	cfg.Intent = IntentDisabled
+	return cfg
+}
+
+// EditableRevision derives the stable non-negative revision of the editable
+// settings projection (all fields except the runtime-only Intent). Candidate
+// revision, confirmed-baseline revision and candidate-versus-confirmed
+// comparison use this same deterministic function.
+func EditableRevision(cfg Config) (int64, error) {
+	return Revision(EditableProjection(cfg))
+}
+
+// Revision derives the stable non-negative full-document settings revision
+// from the canonical settings document, including Intent. It remains a general
+// document revision; candidate and confirmed-baseline code uses
+// EditableRevision instead.
 func Revision(cfg Config) (int64, error) {
 	body, err := Marshal(cfg)
 	if err != nil {

@@ -161,6 +161,28 @@ func TestInterruptedCandidateMigrationIsSafeAndIdempotent(t *testing.T) {
 	}
 }
 
+func TestCandidateInitializationParticipatesInCandidateLock(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("candidate OS lock uses Unix flock; verified in WSL2")
+	}
+	f := newFixture(t)
+	settings := `{"schema_version":1,"intent":"enabled","strategy":"random"}`
+	f.write(t, SettingsFile, settings)
+	// A directory at the shared lock path makes candidate lock acquisition fail.
+	if err := os.Mkdir(filepath.Join(f.root, config.CandidateLockFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.init(t); err == nil {
+		t.Fatal("init created the candidate without acquiring the shared candidate lock")
+	}
+	if got := f.read(t, SettingsFile); got != settings {
+		t.Fatalf("settings changed after lock failure: %q", got)
+	}
+	if f.exists(config.CandidateFileName) {
+		t.Fatal("lock failure still created the candidate")
+	}
+}
+
 func TestLegacyConfigMigrationCreatesSettingsAndCandidate(t *testing.T) {
 	f := newFixture(t)
 	f.write(t, LegacyConfigFile, `{"schema_version":1,"intent":"enabled","direct_on_failure":false}`)

@@ -167,6 +167,7 @@ func TestConfigSetRejectsBadInputAndConflicts(t *testing.T) {
 		{"patch": map[string]any{"direct_on_failure": false}},
 		{"patch": map[string]any{"direct_on_failure": "false"}, "expected_revision": 7},
 		{"patch": map[string]any{"strategy": "leastPing"}, "expected_revision": 7},
+		{"patch": map[string]any{"intent": "enabled"}, "expected_revision": 7},
 		{"patch": map[string]any{"direct_on_failure": false}, "expected_revision": "7"},
 		{"patch": map[string]any{"direct_on_failure": false}, "expected_revision": -1},
 	}

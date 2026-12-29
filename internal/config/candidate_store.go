@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
@@ -16,17 +18,22 @@ type CandidateBackend interface {
 	WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error)
 }
 
-// CandidateStore owns candidate read-modify-write operations. One process-wide
-// mutex per storage root serializes all components that edit the candidate
-// document, so the engine and the subscription manager cannot overwrite each
-// other's changes through independent read/modify/write sequences.
+// CandidateStore owns candidate read-modify-write operations. Each operation
+// takes the process-local mutex and a blocking exclusive OS lock on the shared
+// per-root settings.candidate.lock file, so independent processes (the daemon
+// and the one-shot auto-update process) serialize the complete read, revision
+// check, mutation, validation, revision calculation and atomic publication.
+// The lock file is separate from the candidate document and is never replaced.
 type CandidateStore struct {
 	backend CandidateBackend
 	key     string
+	root    string
 }
 
 // CandidateSnapshot is one consistent view of the confirmed and effective
-// candidate settings documents.
+// candidate settings documents. Candidate. Intent is always the confirmed
+// runtime intent: a legacy or stale Intent stored in the candidate file is
+// never authoritative.
 type CandidateSnapshot struct {
 	Confirmed Config
 	Candidate Config
@@ -59,23 +66,72 @@ func candidateMutex(key string) *sync.Mutex {
 }
 
 // NewCandidateStore creates the candidate owner for backend. key identifies the
-// persistent root so all in-process owners share one serialization mutex.
+// persistent root: it selects the shared in-process mutex and the shared
+// settings.candidate.lock file inside that root.
 func NewCandidateStore(backend CandidateBackend, key string) *CandidateStore {
+	key = strings.TrimSpace(key)
+	root := ""
 	if key == "" {
 		key = fmt.Sprintf("%p", backend)
+	} else {
+		root = filepath.Clean(key)
+		key = root
 	}
-	return &CandidateStore{backend: backend, key: key}
+	return &CandidateStore{backend: backend, key: key, root: root}
 }
 
-func (s *CandidateStore) lock() func() {
-	mu := candidateMutex(s.key)
+// WithCandidateLock runs fn under the same per-root candidate serialization
+// used by CandidateStore. Bootstrap uses it for candidate initialization so
+// that every candidate-file writer participates in the single lock protocol.
+// The blocking OS lock is used only for bounded local file work.
+func WithCandidateLock(root string, fn func() error) error {
+	if fn == nil {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "candidate.lock", "callback is required")
+	}
+	root = strings.TrimSpace(root)
+	if root == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "candidate.lock", "persistent root is empty")
+	}
+	release, err := lockCandidateRoot(filepath.Clean(root))
+	if err != nil {
+		return err
+	}
+	defer release()
+	return fn()
+}
+
+func lockCandidateRoot(root string) (func(), error) {
+	if root == "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "candidate.lock",
+			"candidate lock root is not configured")
+	}
+	mu := candidateMutex(root)
 	mu.Lock()
-	return mu.Unlock
+	releaseFile, err := acquireCandidateLock(filepath.Join(root, CandidateLockFileName))
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		releaseFile()
+		mu.Unlock()
+	}, nil
+}
+
+func (s *CandidateStore) lock() (func(), error) {
+	if s.root == "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "candidate.lock",
+			"candidate lock root is not configured")
+	}
+	return lockCandidateRoot(s.root)
 }
 
 // Load returns the confirmed settings document and the effective candidate.
 func (s *CandidateStore) Load() (CandidateSnapshot, error) {
-	unlock := s.lock()
+	unlock, err := s.lock()
+	if err != nil {
+		return CandidateSnapshot{}, err
+	}
 	defer unlock()
 	return s.loadLocked()
 }
@@ -103,7 +159,10 @@ func (s *CandidateStore) loadLocked() (CandidateSnapshot, error) {
 		}
 		candidateFound = true
 	}
-	rev, err := Revision(candidate)
+	// Runtime intent is authoritative. A legacy or stale intent in the
+	// candidate file never becomes the effective candidate intent.
+	candidate.Intent = confirmed.Intent
+	rev, err := EditableRevision(candidate)
 	if err != nil {
 		return CandidateSnapshot{}, err
 	}
@@ -116,9 +175,13 @@ func (s *CandidateStore) loadLocked() (CandidateSnapshot, error) {
 }
 
 // Save replaces the candidate only when expectedRevision matches its current
-// effective revision. It never writes the confirmed settings document.
+// effective revision. It never writes the confirmed settings document and
+// never changes the runtime intent stored there.
 func (s *CandidateStore) Save(cfg Config, expectedRevision int64) CandidateWrite {
-	unlock := s.lock()
+	unlock, err := s.lock()
+	if err != nil {
+		return CandidateWrite{Err: err}
+	}
 	defer unlock()
 	snap, err := s.loadLocked()
 	if err != nil {
@@ -128,6 +191,7 @@ func (s *CandidateStore) Save(cfg Config, expectedRevision int64) CandidateWrite
 		return CandidateWrite{Err: vmerrors.New(vmerrors.CodeConflict, "engine.candidate",
 			"expected_revision does not match the candidate revision")}
 	}
+	cfg.Intent = snap.Confirmed.Intent
 	if err := cfg.Validate(); err != nil {
 		return CandidateWrite{Err: err}
 	}
@@ -135,9 +199,13 @@ func (s *CandidateStore) Save(cfg Config, expectedRevision int64) CandidateWrite
 }
 
 // Update performs one serialized read-modify-write of the candidate under the
-// candidate mutex. A no-op update (same canonical revision) performs no write.
+// candidate lock. A no-op update (same canonical revision) performs no write.
+// A callback cannot change the runtime intent.
 func (s *CandidateStore) Update(update func(*Config) error) CandidateWrite {
-	unlock := s.lock()
+	unlock, err := s.lock()
+	if err != nil {
+		return CandidateWrite{Err: err}
+	}
 	defer unlock()
 	snap, err := s.loadLocked()
 	if err != nil {
@@ -147,10 +215,11 @@ func (s *CandidateStore) Update(update func(*Config) error) CandidateWrite {
 	if err := update(&cfg); err != nil {
 		return CandidateWrite{Err: err}
 	}
+	cfg.Intent = snap.Confirmed.Intent
 	if err := cfg.Validate(); err != nil {
 		return CandidateWrite{Err: err}
 	}
-	targetRev, err := Revision(cfg)
+	targetRev, err := EditableRevision(cfg)
 	if err != nil {
 		return CandidateWrite{Err: err}
 	}
@@ -162,9 +231,13 @@ func (s *CandidateStore) Update(update func(*Config) error) CandidateWrite {
 
 // Restore writes cfg as the candidate only when expectedRevision matches its
 // current effective revision. When the effective candidate already equals cfg,
-// it performs no write.
+// it performs no write. The written candidate always carries the current
+// confirmed runtime intent, never an intent from cfg or a stale candidate.
 func (s *CandidateStore) Restore(cfg Config, expectedRevision int64) CandidateWrite {
-	unlock := s.lock()
+	unlock, err := s.lock()
+	if err != nil {
+		return CandidateWrite{Err: err}
+	}
 	defer unlock()
 	snap, err := s.loadLocked()
 	if err != nil {
@@ -174,10 +247,11 @@ func (s *CandidateStore) Restore(cfg Config, expectedRevision int64) CandidateWr
 		return CandidateWrite{Err: vmerrors.New(vmerrors.CodeConflict, "engine.discard",
 			"expected_revision does not match the candidate revision")}
 	}
+	cfg.Intent = snap.Confirmed.Intent
 	if err := cfg.Validate(); err != nil {
 		return CandidateWrite{Err: err}
 	}
-	targetRev, err := Revision(cfg)
+	targetRev, err := EditableRevision(cfg)
 	if err != nil {
 		return CandidateWrite{Err: err}
 	}
@@ -192,7 +266,7 @@ func (s *CandidateStore) writeLocked(cfg Config) CandidateWrite {
 	if err != nil {
 		return CandidateWrite{Err: err}
 	}
-	rev, err := Revision(cfg)
+	rev, err := EditableRevision(cfg)
 	if err != nil {
 		return CandidateWrite{Err: err}
 	}

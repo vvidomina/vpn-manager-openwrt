@@ -18,6 +18,11 @@ const CandidateFileName = "settings.candidate.json"
 // mismatched marker never proves that settings.json was confirmed.
 const ConfirmedMarkerFileName = "settings.confirmed.json"
 
+// CandidateLockFileName is the dedicated OS lock file inside the persistent
+// root. It is never replaced, so all processes lock the same inode; the kernel
+// releases the lock when the holder exits or is killed.
+const CandidateLockFileName = "settings.candidate.lock"
+
 // CandidateSchemaVersion and ConfirmedMarkerSchemaVersion are the supported
 // envelope schema versions.
 const (

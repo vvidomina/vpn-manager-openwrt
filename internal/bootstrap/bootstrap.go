@@ -120,6 +120,14 @@ func InitPersistent(opts Options) (*Result, error) {
 // confirmed-baseline marker is created because a saved settings document does
 // not prove that it was successfully applied.
 func ensureCandidate(store *storage.Store, settings config.Config) error {
+	// Candidate initialization is a candidate-file writer too. It participates
+	// in the same per-root OS lock as the daemon and scheduled processes.
+	return config.WithCandidateLock(store.Root(), func() error {
+		return ensureCandidateLocked(store, settings)
+	})
+}
+
+func ensureCandidateLocked(store *storage.Store, settings config.Config) error {
 	exists, err := store.Exists(config.CandidateFileName)
 	if err != nil {
 		return err

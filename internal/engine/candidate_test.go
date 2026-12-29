@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -329,6 +330,178 @@ func TestCandidateAndDiscardDoNotChangeIntentOrPolicyInputs(t *testing.T) {
 	}
 	if got, _ := h.store.Read(config.SettingsFileName); string(got) != string(confirmedBody) {
 		t.Fatal("discard changed confirmed settings (including intent)")
+	}
+}
+
+func TestEnableDisableDoNotChangeCandidateRevisionOrConfirmedMarker(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	confirmedRev := seedConfirmedBaseline(t, h)
+	markerBefore, err := h.store.Read(config.ConfirmedMarkerFileName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := h.engine.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Revision != confirmedRev || before.CandidateRevision != confirmedRev {
+		t.Fatalf("initial revisions = %+v, want %d", before, confirmedRev)
+	}
+	if before.ConfirmedState != ConfirmedStateConfirmed || before.CandidateState != CandidateStateUnchanged {
+		t.Fatalf("initial states = %+v, want confirmed/unchanged", before)
+	}
+
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	afterEnable, err := h.engine.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterEnable.Revision != before.Revision || afterEnable.CandidateRevision != before.Revision {
+		t.Fatalf("Enable changed candidate revision: before=%d after=%+v", before.Revision, afterEnable)
+	}
+	if afterEnable.ConfirmedState != ConfirmedStateConfirmed || afterEnable.ConfirmedRevision == nil || *afterEnable.ConfirmedRevision != confirmedRev {
+		t.Fatalf("Enable invalidated the confirmed marker: %+v", afterEnable)
+	}
+	if afterEnable.CandidateState != CandidateStateUnchanged || afterEnable.ConfigState != CandidateStateUnchanged {
+		t.Fatalf("Enable changed an unchanged candidate: %+v", afterEnable)
+	}
+	if afterEnable.Settings.Intent != config.IntentEnabled {
+		t.Fatalf("candidate view intent after Enable = %q", afterEnable.Settings.Intent)
+	}
+	if got, err := h.store.Read(config.ConfirmedMarkerFileName); err != nil || string(got) != string(markerBefore) {
+		t.Fatal("Enable changed the confirmed marker file")
+	}
+
+	cfg := afterEnable.Settings
+	cfg.DirectOnFail = false
+	saved, err := h.engine.SaveCandidateConfig(ctx, cfg, afterEnable.Revision)
+	if err != nil {
+		t.Fatalf("SaveCandidateConfig: %v", err)
+	}
+	if saved.CandidateState != CandidateStateModified || saved.ConfigState != saved.CandidateState {
+		t.Fatalf("candidate should be modified: %+v", saved)
+	}
+
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
+	}
+	afterDisable, err := h.engine.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterDisable.Revision != saved.Revision || afterDisable.CandidateRevision != saved.Revision {
+		t.Fatalf("Disable changed candidate revision: before=%d after=%+v", saved.Revision, afterDisable)
+	}
+	if afterDisable.ConfirmedState != ConfirmedStateConfirmed || afterDisable.ConfirmedRevision == nil || *afterDisable.ConfirmedRevision != confirmedRev {
+		t.Fatalf("Disable invalidated the confirmed marker: %+v", afterDisable)
+	}
+	if afterDisable.CandidateState != CandidateStateModified || afterDisable.ConfigState != CandidateStateModified {
+		t.Fatalf("Disable changed candidate state: %+v", afterDisable)
+	}
+	if afterDisable.Settings.Intent != config.IntentDisabled {
+		t.Fatalf("candidate view intent after Disable = %q", afterDisable.Settings.Intent)
+	}
+	if got, err := h.store.Read(config.ConfirmedMarkerFileName); err != nil || string(got) != string(markerBefore) {
+		t.Fatal("Disable changed the confirmed marker file")
+	}
+}
+
+func TestStaleCandidateIntentCannotOverrideRuntimeIntent(t *testing.T) {
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	confirmed := h.cfg
+	confirmed.Intent = config.IntentEnabled
+	if err := h.engine.saveSettings(confirmed); err != nil {
+		t.Fatal(err)
+	}
+	seedConfirmedBaseline(t, h)
+	stale := config.Default()
+	stale.Intent = config.IntentDisabled
+	stale.DirectOnFail = false
+	body, err := config.MarshalCandidate(stale)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(h.root, config.CandidateFileName), body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	view, err := h.engine.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.Settings.Intent != config.IntentEnabled {
+		t.Fatalf("stale candidate intent became effective: %q", view.Settings.Intent)
+	}
+	if view.CandidateState != CandidateStateModified {
+		t.Fatalf("candidate state = %q, want modified by direct_on_failure only", view.CandidateState)
+	}
+	if view.ConfirmedState != ConfirmedStateConfirmed {
+		t.Fatalf("confirmed state = %q, want confirmed", view.ConfirmedState)
+	}
+
+	cfg := view.Settings
+	cfg.Intent = config.IntentDisabled
+	cfg.Strategy = config.StrategyLeastPing
+	saved, err := h.engine.SaveCandidateConfig(ctx, cfg, view.Revision)
+	if err != nil {
+		t.Fatalf("SaveCandidateConfig: %v", err)
+	}
+	if saved.Settings.Intent != config.IntentEnabled || saved.Settings.Strategy != config.StrategyLeastPing {
+		t.Fatalf("saved candidate view = %+v", saved.Settings)
+	}
+	if onDisk := readCandidateFile(t, h); onDisk.Intent != config.IntentEnabled {
+		t.Fatalf("candidate file intent = %q, want confirmed runtime intent", onDisk.Intent)
+	}
+	if confirmedNow, _ := h.engine.loadSettings(); confirmedNow.Intent != config.IntentEnabled {
+		t.Fatalf("candidate save changed confirmed intent: %q", confirmedNow.Intent)
+	}
+
+	// Discard restores editable fields but keeps the current runtime intent.
+	discarded, err := h.engine.DiscardCandidateConfig(ctx, saved.Revision)
+	if err != nil {
+		t.Fatalf("Discard: %v", err)
+	}
+	if discarded.Settings.Intent != config.IntentEnabled {
+		t.Fatalf("discard changed runtime intent in view: %q", discarded.Settings.Intent)
+	}
+	if onDisk := readCandidateFile(t, h); onDisk.Intent != config.IntentEnabled {
+		t.Fatalf("discard wrote stale intent: %q", onDisk.Intent)
+	}
+}
+
+func TestCandidateWritersFailExplicitlyWhenCandidateLockUnavailable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("candidate OS lock uses Unix flock; verified in WSL2")
+	}
+	h := newHarness(t, server("srv_1", false))
+	ctx := context.Background()
+	seedConfirmedBaseline(t, h)
+	view, err := h.engine.GetConfig(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(h.root, config.CandidateLockFileName), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := view.Settings
+	cfg.DirectOnFail = false
+	if _, err := h.engine.SaveCandidateConfig(ctx, cfg, view.Revision); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("SaveCandidateConfig lock error = %v, want VM_ERR_STORAGE", err)
+	}
+	if err := h.engine.SetStrategy(ctx, "leastPing"); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("SetStrategy lock error = %v, want VM_ERR_STORAGE", err)
+	}
+	if err := h.engine.SetOverride(ctx, "srv_1"); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("SetOverride lock error = %v, want VM_ERR_STORAGE", err)
+	}
+	if _, err := h.engine.DiscardCandidateConfig(ctx, view.Revision); !vmerrors.Is(err, vmerrors.CodeStorage) {
+		t.Fatalf("DiscardCandidateConfig lock error = %v, want VM_ERR_STORAGE", err)
+	}
+	if exists, err := h.store.Exists(config.CandidateFileName); err != nil || exists {
+		t.Fatalf("lock failure created a candidate: exists=%v err=%v", exists, err)
 	}
 }
 

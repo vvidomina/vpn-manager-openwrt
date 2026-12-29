@@ -207,6 +207,45 @@ func TestLoadThroughStorage(t *testing.T) {
 	}
 }
 
+func TestEditableRevisionExcludesIntentWhileFullRevisionKeepsIt(t *testing.T) {
+	disabled := Default()
+	enabled := Default()
+	enabled.Intent = IntentEnabled
+
+	a, err := EditableRevision(disabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := EditableRevision(enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != b {
+		t.Fatalf("editable revision changed with intent: %d != %d", a, b)
+	}
+	changed := enabled
+	changed.DirectOnFail = false
+	c, err := EditableRevision(changed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c == a {
+		t.Fatal("editable revision did not change with an editable field")
+	}
+
+	fullA, err := Revision(disabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fullB, err := Revision(enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fullA == fullB {
+		t.Fatal("general full-document revision must still include intent")
+	}
+}
+
 func TestParseLegacyMapsFields(t *testing.T) {
 	in := `{"schema_version":1,"intent":"enabled","strategy":"roundRobin","direct_on_failure":false,"udp_allowlist":[{"from":443,"to":443}]}`
 	cfg, err := ParseLegacy([]byte(in))
