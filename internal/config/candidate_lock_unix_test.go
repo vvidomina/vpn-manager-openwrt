@@ -392,8 +392,12 @@ func TestCandidateStoreCrossProcessContention(t *testing.T) {
 // the kernel lock and a later process can acquire it.
 func TestCandidateLockReleasedOnProcessDeath(t *testing.T) {
 	store, root := candidateRoot(t, Default())
-	rev := candidateRevision(t, store, root)
-	cfg := candidateFileState(t, store)
+	snap, err := NewCandidateStore(store, root).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := snap.Revision
+	cfg := snap.Candidate
 	cfg.Strategy = StrategyLeastPing
 	gateDir := t.TempDir()
 	ready := filepath.Join(gateDir, "ready")
