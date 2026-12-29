@@ -78,8 +78,8 @@ esac
 EOF
 chmod 0755 "$R/etc/init.d/cron"
 
-run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-install.sh "$@"; }
-run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_FW4_RELOAD_FAIL="${VPNM_TEST_FW4_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="${VPNM_TEST_POLICY_BIN:-}" STUB_NFT_TABLES="${STUB_NFT_TABLES:-absent}" STUB_FW4_ADMISSION="${STUB_FW4_ADMISSION:-absent}" STUB_IP_RULE="${STUB_IP_RULE:-absent}" STUB_IP_ROUTE="${STUB_IP_ROUTE:-absent}" "$SHELL_BIN" tools/test-install.sh "$@"; }
+run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="${VPNM_TEST_POLICY_BIN:-}" STUB_NFT_TABLES="${STUB_NFT_TABLES:-absent}" STUB_FW4_ADMISSION="${STUB_FW4_ADMISSION:-absent}" STUB_IP_RULE="${STUB_IP_RULE:-absent}" STUB_IP_ROUTE="${STUB_IP_ROUTE:-absent}" VPNM_TEST_FW4_RELOAD_FAIL="${VPNM_TEST_FW4_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-remove.sh "$@"; }
 run_remove_residual() { residual=$1; shift; VPNM_TEST_POLICY_RESIDUAL="$residual" run_remove "$@"; }
 run_remove_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 run_remove "$@"; }
 run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
@@ -912,6 +912,215 @@ expect "remove retry after firewall reload failure" 0 run_remove --all --confirm
 [ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "firewall reload removed the owned admission effect" || bad "owned admission effect remained loaded"
 assert_roots_absent "after firewall reload test"
 expect "remove with firewall reload stub success" 0 run_remove --all --confirm-delete-data
+
+# 18. Task 227: tri-state diagnostics. Command stubs replace nft/ip so each
+# PRESENT / ABSENT / UNKNOWN outcome of every owned resource query is driven
+# deterministically through the complete install/remove lifecycle.
+PBIN="$T/policy-bin"
+mkdir -p "$PBIN" "$T/policy-bin-no-nft" "$T/policy-bin-no-ip"
+cat > "$PBIN/nft" <<'STUB'
+#!/bin/sh
+case "$*" in
+	"list tables")
+		case "${STUB_NFT_TABLES:-absent}" in
+			present) printf 'table inet fw4\ntable inet vpnmanager\n'; exit 0 ;;
+			absent) printf 'table inet fw4\n'; exit 0 ;;
+			empty) exit 0 ;;
+			fail) printf 'nft: unable to inspect tables\n' >&2; exit 1 ;;
+			malformed) printf 'table inet fw4\nnot an nft table line\n'; exit 0 ;;
+			*) exit 2 ;;
+		esac
+		;;
+	"list chain inet fw4 input")
+		case "${STUB_FW4_ADMISSION:-absent}" in
+			present)
+				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tmeta mark 0x1000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"\n\t}\n}\n'
+				exit 0
+				;;
+			absent)
+				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n'
+				exit 0
+				;;
+			fail) printf 'nft: unable to inspect fw4 input\n' >&2; exit 1 ;;
+			malformed) printf 'garbage fw4 chain output\n'; exit 0 ;;
+			*) exit 2 ;;
+		esac
+		;;
+	*) printf 'unexpected nft arguments: %s\n' "$*" >&2; exit 2 ;;
+esac
+STUB
+cat > "$PBIN/ip" <<'STUB'
+#!/bin/sh
+case "$*" in
+	"-4 rule show")
+		case "${STUB_IP_RULE:-absent}" in
+			present) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup 1000\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			absent) printf '0:\tfrom all lookup local\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			fail) printf 'ip: unable to inspect rules\n' >&2; exit 1 ;;
+			malformed) printf 'not an ip rule listing\n'; exit 0 ;;
+			*) exit 2 ;;
+		esac
+		;;
+	"-4 route show table 1000")
+		case "${STUB_IP_ROUTE:-absent}" in
+			present) printf '10.0.0.0/24 dev br-lan scope link\n'; exit 0 ;;
+			absent) exit 0 ;;
+			fail) printf 'ip: unable to inspect route table\n' >&2; exit 1 ;;
+			malformed) printf 'malformed route data\n'; exit 0 ;;
+			*) exit 2 ;;
+		esac
+		;;
+	*) printf 'unexpected ip arguments: %s\n' "$*" >&2; exit 2 ;;
+esac
+STUB
+chmod 0755 "$PBIN/nft" "$PBIN/ip"
+cp "$PBIN/ip" "$T/policy-bin-no-nft/ip"
+cp "$PBIN/nft" "$T/policy-bin-no-ip/nft"
+chmod 0755 "$T/policy-bin-no-nft/ip" "$T/policy-bin-no-ip/nft"
+NO_NFT_BIN="$T/policy-bin-no-nft"
+NO_IP_BIN="$T/policy-bin-no-ip"
+
+# Environment helper: one function level sets the scenario values that
+# run_install/run_remove forward to the real script process.
+stub_run_remove() {
+	bin=$1; nt=$2; fw=$3; ir=$4; rt=$5; shift 5
+	VPNM_TEST_POLICY_BIN="$bin" STUB_NFT_TABLES="$nt" STUB_FW4_ADMISSION="$fw" STUB_IP_RULE="$ir" STUB_IP_ROUTE="$rt" run_remove "$@"
+}
+stub_run_install() {
+	bin=$1; nt=$2; fw=$3; ir=$4; rt=$5; shift 5
+	VPNM_TEST_POLICY_BIN="$bin" STUB_NFT_TABLES="$nt" STUB_FW4_ADMISSION="$fw" STUB_IP_RULE="$ir" STUB_IP_ROUTE="$rt" run_install "$@"
+}
+
+run_fail_no_success() {
+	name=$1; shift
+	set +e
+	out=$("$@" 2>&1)
+	rc=$?
+	set -e
+	[ "$rc" -eq 8 ] && ok "$name" || bad "$name (ожидался 8, получен $rc)"
+	case "$out" in
+		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*)
+			bad "$name: false success report" ;;
+		*)
+			ok "$name: no false success report" ;;
+	esac
+}
+
+# A refusal before any deletion must keep manifest, payload, user data and the
+# manifest status. Restoring diagnostics must let the same operation complete.
+policy_remove_refusal() {
+	name=$1; shift
+	install_ok "$name: install"
+	mkdir -p "$R/etc/vpnmanager"
+	printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
+	run_fail_no_success "$name" stub_run_remove "$@" --all --confirm-delete-data
+	assert_content "$R/etc/vpnmanager/keep.json" keep "$name: user data kept"
+	assert_present /usr/sbin/vpnmand "$name: payload kept"
+	assert_present /etc/vpnmanager-test/manifest.json "$name: manifest kept"
+	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$name: manifest valid" || bad "$name: manifest invalid"
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "$name: status installed" || bad "$name: status changed"
+	expect "$name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$name: retry"
+}
+
+# Admission-rule checks run after the include is removed and firewall reloaded,
+# so the manifest becomes partial-remove; recovery information must survive.
+policy_remove_admission_refusal() {
+	name=$1; fw=$2
+	install_ok "$name: install"
+	mkdir -p "$R/etc/vpnmanager"
+	printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
+	run_fail_no_success "$name" stub_run_remove "$PBIN" absent "$fw" absent absent --all --confirm-delete-data
+	assert_present /etc/vpnmanager-test/manifest.json "$name: manifest kept"
+	"$HELPER" validate-manifest "$R/etc/vpnmanager-test/manifest.json" >/dev/null 2>&1 && ok "$name: manifest valid" || bad "$name: manifest invalid"
+	[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "$name: status partial-remove" || bad "$name: status is not partial-remove"
+	expect "$name: retry after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$name: retry"
+}
+
+# Installer must refuse PRESENT and UNKNOWN before creating any state.
+policy_install_refusal() {
+	name=$1; shift
+	run_fail_no_success "$name" stub_run_install "$@"
+	assert_absent /etc/vpnmanager-test "$name: no manifest directory"
+	assert_absent /usr/sbin/vpnmand "$name: no payload"
+	expect "$name: retry after diagnostics restored" 0 stub_run_install "$PBIN" absent absent absent absent
+	expect "$name: cleanup" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+	assert_roots_absent "$name: cleanup"
+}
+
+# 18.1 Clean stub-driven install/remove and idempotency (all resources ABSENT).
+expect "stub install with all resources absent" 0 stub_run_install "$PBIN" absent absent absent absent
+expect "stub remove with all resources conclusively absent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "stub clean removal"
+expect "stub repeated clean removal is idempotent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+
+# 18.2 nft table PRESENT, absent, failure, malformed, missing tool.
+policy_remove_refusal "nft table present" "$PBIN" present absent absent absent
+policy_remove_refusal "nft table inspection failure (UNKNOWN)" "$PBIN" fail absent absent absent
+policy_remove_refusal "nft table malformed output (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_remove_refusal "nft command missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+
+# 18.3 fw4 admission rule PRESENT, failure, malformed, reload success+inspection failure.
+policy_remove_admission_refusal "fw4 admission rule present" present
+policy_remove_admission_refusal "fw4 admission inspection failure after reload success (UNKNOWN)" fail
+policy_remove_admission_refusal "fw4 admission malformed output (UNKNOWN)" malformed
+policy_install_refusal "install refuses fw4 admission rule present" "$PBIN" absent present absent absent
+policy_install_refusal "install refuses fw4 admission inspection failure (UNKNOWN)" "$PBIN" absent fail absent absent
+policy_install_refusal "install refuses fw4 admission malformed output (UNKNOWN)" "$PBIN" absent malformed absent absent
+
+# 18.4 Ordinary removal admission UNKNOWN keeps user data and manifest.
+install_ok "ordinary admission unknown: install"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
+run_fail_no_success "ordinary removal refuses admission UNKNOWN" stub_run_remove "$PBIN" absent fail absent absent
+assert_content "$R/etc/vpnmanager/keep.json" keep "ordinary admission unknown: user data kept"
+assert_present /etc/vpnmanager-test/manifest.json "ordinary admission unknown: manifest kept"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "ordinary admission unknown: status partial-remove" || bad "ordinary admission unknown: status is not partial-remove"
+expect "ordinary admission unknown: retry --all after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "ordinary admission unknown: retry"
+
+# 18.5 IPv4 rule PRESENT, failure, malformed, missing tool.
+policy_remove_refusal "ip rule present" "$PBIN" absent absent present absent
+policy_remove_refusal "ip rule inspection failure (UNKNOWN)" "$PBIN" absent absent fail absent
+policy_remove_refusal "ip rule malformed output (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_remove_refusal "ip command missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+
+# 18.6 Route table PRESENT, failure, malformed.
+policy_remove_refusal "route table present" "$PBIN" absent absent absent present
+policy_remove_refusal "route inspection failure (UNKNOWN)" "$PBIN" absent absent absent fail
+policy_remove_refusal "route malformed output (UNKNOWN)" "$PBIN" absent absent absent malformed
+
+# 18.7 Firewall reload failure keeps recoverable manifest and retry completes.
+install_ok "stub reload failure: install"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
+stub_run_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 stub_run_remove "$@"; }
+run_fail_no_success "firewall reload failure refuses removal" stub_run_fwfail "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_present /etc/vpnmanager-test/manifest.json "firewall reload failure: manifest kept"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "firewall reload failure: status partial-remove" || bad "firewall reload failure: status is not partial-remove"
+expect "firewall reload failure: retry" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "firewall reload failure: retry"
+
+# 18.8 Installer refuses PRESENT/UNKNOWN/foreign checks before any change.
+policy_install_refusal "install refuses residual nft table" "$PBIN" present absent absent absent
+policy_install_refusal "install refuses nft table inspection failure (UNKNOWN)" "$PBIN" fail absent absent absent
+policy_install_refusal "install refuses nft table malformed output (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_install_refusal "install refuses missing nft (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+policy_install_refusal "install refuses residual ip rule" "$PBIN" absent absent present absent
+policy_install_refusal "install refuses ip rule inspection failure (UNKNOWN)" "$PBIN" absent absent fail absent
+policy_install_refusal "install refuses ip rule malformed output (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_install_refusal "install refuses missing ip (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+policy_install_refusal "install refuses residual route table" "$PBIN" absent absent absent present
+policy_install_refusal "install refuses route inspection failure (UNKNOWN)" "$PBIN" absent absent absent fail
+policy_install_refusal "install refuses route malformed output (UNKNOWN)" "$PBIN" absent absent absent malformed
+
+# 18.9 Foreign resources visible in successful listings are not treated as owned
+# (stub ABSENT lists fw4 table and local/main rules; install and remove proceed).
+expect "install proceeds with foreign resources present" 0 stub_run_install "$PBIN" absent absent absent absent
+assert_present /usr/sbin/vpnmand "foreign resources: payload installed"
+expect "remove proceeds when only foreign resources remain" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "foreign resources: removal"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

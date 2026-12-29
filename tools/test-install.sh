@@ -227,7 +227,16 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 done < "$WORK/files.txt"
 process_state_check
 crontab_preflight_check
-verify_no_policy_residuals || fail 8 "pre-existing Policy Manager resources remain; install refuses without adopting or deleting them"
+verify_no_policy_residuals
+policy_state=$?
+[ "$policy_state" -eq 0 ] || fail 8 "pre-existing Policy Manager resources remain or cannot be inspected; install refuses without adopting or deleting them"
+fw4_admission_loaded
+admission_state=$?
+case "$admission_state" in
+	0) fail 8 "pre-existing owned fw4 admission rule is loaded; install refuses without adopting or deleting it" ;;
+	1) ;;
+	*) fail 8 "cannot inspect the owned fw4 admission rule; install refuses (state unknown)" ;;
+esac
 
 # Созданные установщиком каталоги (только отсутствующие до операции).
 while IFS='|' read -r path mode uid gid sha rel state; do

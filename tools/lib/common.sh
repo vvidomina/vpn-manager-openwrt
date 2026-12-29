@@ -217,67 +217,236 @@ lock_is_free() {
 rc_autostart_links() {
 	rc_dir="$(p /etc/rc.d)"
 	[ -d "$rc_dir" ] || return 0
-	find "$rc_dir" -type l -print 2>/dev/null | while IFS= read -r link; do
-		target=$(readlink "$link" 2>/dev/null) || continue
+	[ -L "$rc_dir" ] && return 2
+	out=$(find "$rc_dir" -type l -print 2>&1) || return 2
+	[ -n "$out" ] || return 0
+	while IFS= read -r link; do
+		[ -n "$link" ] || continue
+		target=$(readlink "$link" 2>&1) || return 2
 		case "$target" in
 			/etc/init.d/vpnmanager|../init.d/vpnmanager) printf '%s\n' "$link" ;;
 		esac
-	done
+	done <<EOF
+$out
+EOF
+	return 0
 }
 
 require_no_rc_autostart() {
 	links=$(rc_autostart_links)
+	rc=$?
+	[ "$rc" -eq 0 ] || fail 4 "cannot inspect /etc/rc.d for unowned VPN Manager autostart links"
 	[ -z "$links" ] && return 0
 	first=$(printf '%s\n' "$links" | head -1)
 	fail 4 "unowned VPN Manager autostart link exists: $first; the Test Build never creates autostart and does not adopt or delete it"
 }
 
-# Dynamic Policy Manager kernel resources (nft table, fwmark ip rule, routing
-# table). The admission include in fw4 is checked separately after its file is
-# removed and the native firewall reload runs. A value means residual state.
-policy_residuals() {
-	if is_test_root; then
-		[ -n "${VPNM_TEST_POLICY_RESIDUAL:-}" ] && printf '%s\n' "$VPNM_TEST_POLICY_RESIDUAL"
-		return 0
-	fi
-	if command -v nft >/dev/null 2>&1; then
-		if nft list table inet vpnmanager >/dev/null 2>&1; then
-			printf '%s\n' 'nft-table-inet-vpnmanager'
-		fi
-	else
-		printf '%s\n' 'unverifiable-nft'
-	fi
-	if command -v ip >/dev/null 2>&1; then
-		if ip -4 rule show 2>/dev/null | grep -Eq 'fwmark 0x1000.*lookup 1000|lookup 1000'; then
-			printf '%s\n' 'ip-rule-table-1000'
-		fi
-		if [ -n "$(ip -4 route show table 1000 2>/dev/null)" ]; then
-			printf '%s\n' 'route-table-1000'
-		fi
-	else
-		printf '%s\n' 'unverifiable-ip'
-	fi
+# Tri-state resource inspection contract (Task 227):
+#   0 — PRESENT: inspection succeeded and the owned resource was found.
+#   1 — ABSENT:  inspection succeeded and proved the owned resource is absent.
+#   2 — UNKNOWN: inspection failed, a required tool is missing, or the output
+#                could not be reliably classified. Callers must fail closed.
+#
+# Diagnostic commands are run with their status preserved and their combined
+# output captured for validation. Output is never treated as proof of absence
+# unless the command exited successfully and every non-empty line matched the
+# expected format. Diagnostic text is not printed (it is not needed and must
+# never leak sensitive data); only the resource name and state are reported.
+
+# Test-only fault injection: VPNM_TEST_POLICY_RESIDUAL lists owned resources to
+# report as PRESENT, VPNM_TEST_POLICY_UNKNOWN lists resources to report as
+# UNKNOWN. VPNM_TEST_POLICY_BIN uses command stubs in that directory instead of
+# the isolated test root default (conclusive absence).
+policy_injected_state() {
+	case "${VPNM_TEST_POLICY_UNKNOWN:-}" in
+		*"$1"*) return 2 ;;
+	esac
+	case "${VPNM_TEST_POLICY_RESIDUAL:-}" in
+		*"$1"*) return 0 ;;
+	esac
+	return 3
 }
 
-verify_no_policy_residuals() {
-	residual=$(policy_residuals)
-	[ -z "$residual" ] && return 0
-	printf 'vpnmanager: owned dynamic policy resources remain after stop:\n' >&2
-	printf '%s\n' "$residual" | sed 's/^/  /' >&2
+policy_cmd_available() {
+	if is_test_root && [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
+		[ -x "$VPNM_TEST_POLICY_BIN/$1" ] && [ ! -d "$VPNM_TEST_POLICY_BIN/$1" ]
+		return $?
+	fi
+	command -v "$1" >/dev/null 2>&1
+}
+
+policy_cmd_run() {
+	if is_test_root && [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
+		"$VPNM_TEST_POLICY_BIN/$1" "$@"
+		return $?
+	fi
+	command "$@"
+}
+
+# inet vpnmanager table: list all tables and classify the exact owned name.
+# `nft list table` returns a generic error both when the table is missing and
+# when inspection fails, so it cannot distinguish ABSENT from UNKNOWN.
+nft_table_state() {
+	if is_test_root; then
+		policy_injected_state nft-table-inet-vpnmanager
+		rc=$?
+		[ "$rc" -ne 3 ] && return "$rc"
+		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
+	fi
+	policy_cmd_available nft || return 2
+	out=$(policy_cmd_run nft list tables 2>&1)
+	rc=$?
+	[ "$rc" -eq 0 ] || return 2
+	found=0
+	bad=0
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		case "$line" in
+			'table inet vpnmanager') found=1 ;;
+		esac
+		printf '%s\n' "$line" | grep -Eq '^table [a-z0-9]+ [A-Za-z0-9_.-]+$' || bad=1
+	done <<EOF
+$out
+EOF
+	[ "$bad" -eq 0 ] || return 2
+	[ "$found" -eq 1 ] && return 0
 	return 1
 }
 
-# Whether the firewall4 admission rule from the include is loaded.
-fw4_admission_loaded() {
+# Owned IPv4 policy rule: the rule whose lookup is routing table 1000.
+ip_rule_table_state() {
 	if is_test_root; then
-		[ -e "$(p /tmp/vpm-fw4-admission)" ]
-		return $?
+		policy_injected_state ip-rule-table-1000
+		rc=$?
+		[ "$rc" -ne 3 ] && return "$rc"
+		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
 	fi
-	command -v nft >/dev/null 2>&1 || return 2
-	out=$(nft list chain inet fw4 input 2>/dev/null)
+	policy_cmd_available ip || return 2
+	out=$(policy_cmd_run ip -4 rule show 2>&1)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	printf '%s\n' "$out" | grep -Fq 'comment "vpnmanager:tproxy-input"'
+	found=0
+	bad=0
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		printf '%s\n' "$line" | grep -Eq '^[0-9]+:[[:space:]]' || bad=1
+		printf '%s\n' "$line" | grep -Eq '(^|[[:space:]])lookup[[:space:]]+1000([[:space:]]|$)' && found=1
+	done <<EOF
+$out
+EOF
+	[ "$bad" -eq 0 ] || return 2
+	[ "$found" -eq 1 ] && return 0
+	return 1
+}
+
+# Owned routing table 1000 contents.
+ip_route_table_state() {
+	if is_test_root; then
+		policy_injected_state route-table-1000
+		rc=$?
+		[ "$rc" -ne 3 ] && return "$rc"
+		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
+	fi
+	policy_cmd_available ip || return 2
+	out=$(policy_cmd_run ip -4 route show table 1000 2>&1)
+	rc=$?
+	[ "$rc" -eq 0 ] || return 2
+	found=0
+	bad=0
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		if printf '%s\n' "$line" | grep -Eq '^(unicast|local|broadcast|anycast|multicast|blackhole|unreachable|prohibit|throw|nat|default|nexthop|[0-9a-fA-F:.]+(/[0-9]{1,3})?)([[:space:]]|$)'; then
+			found=1
+		else
+			bad=1
+		fi
+	done <<EOF
+$out
+EOF
+	[ "$bad" -eq 0 ] || return 2
+	[ "$found" -eq 1 ] && return 0
+	return 1
+}
+
+# Compound check over all dynamic Policy Manager resources. UNKNOWN from any
+# sub-check propagates as UNKNOWN and is never collapsed into ABSENT; PRESENT is
+# reported even when another sub-check is UNKNOWN. ABSENT only when every
+# required query succeeded and established absence.
+verify_no_policy_residuals() {
+	present=""
+	unknown=""
+	nft_table_state
+	rc=$?
+	case "$rc" in
+		0) present="$present nft-table-inet-vpnmanager" ;;
+		1) ;;
+		*) unknown="$unknown nft-table-inet-vpnmanager" ;;
+	esac
+	ip_rule_table_state
+	rc=$?
+	case "$rc" in
+		0) present="$present ip-rule-table-1000" ;;
+		1) ;;
+		*) unknown="$unknown ip-rule-table-1000" ;;
+	esac
+	ip_route_table_state
+	rc=$?
+	case "$rc" in
+		0) present="$present route-table-1000" ;;
+		1) ;;
+		*) unknown="$unknown route-table-1000" ;;
+	esac
+	if [ -n "$unknown" ]; then
+		printf 'vpnmanager: cannot inspect owned dynamic policy resources; refusing (state unknown):\n' >&2
+		for item in $unknown; do printf '  %s\n' "$item" >&2; done
+		if [ -n "$present" ]; then
+			printf 'vpnmanager: owned dynamic policy resources also remain:\n' >&2
+			for item in $present; do printf '  %s\n' "$item" >&2; done
+		fi
+		return 2
+	fi
+	if [ -n "$present" ]; then
+		printf 'vpnmanager: owned dynamic policy resources remain after stop:\n' >&2
+		for item in $present; do printf '  %s\n' "$item" >&2; done
+		return 1
+	fi
+	return 0
+}
+
+# Firewall4 admission rule from the owned include: 0 PRESENT, 1 ABSENT,
+# 2 UNKNOWN. The chain listing must have the expected structure before a
+# missing rule can be treated as conclusive absence.
+fw4_admission_loaded() {
+	if is_test_root; then
+		policy_injected_state fw4-admission-rule
+		rc=$?
+		[ "$rc" -ne 3 ] && return "$rc"
+		if [ -z "${VPNM_TEST_POLICY_BIN:-}" ]; then
+			[ -e "$(p /tmp/vpm-fw4-admission)" ]
+			return $?
+		fi
+	fi
+	policy_cmd_available nft || return 2
+	out=$(policy_cmd_run nft list chain inet fw4 input 2>&1)
+	rc=$?
+	[ "$rc" -eq 0 ] || return 2
+	valid=$(printf '%s\n' "$out" | awk '
+		BEGIN { lines = 0; firstok = 0; chain = 0; last = "" }
+		/^[[:space:]]*$/ { next }
+		{
+			lines++
+			if (lines == 1 && $0 == "table inet fw4 {") firstok = 1
+			if ($0 ~ /^[[:space:]]*chain input \{/) chain = 1
+			last = $0
+		}
+		END {
+			if (lines > 0 && firstok && chain && last == "}") print "ok"
+		}')
+	[ "$valid" = "ok" ] || return 2
+	case "$out" in
+		*'comment "vpnmanager:tproxy-input"'*) return 0 ;;
+	esac
+	return 1
 }
 
 # Reload the native OpenWrt firewall after removing the owned include. In the

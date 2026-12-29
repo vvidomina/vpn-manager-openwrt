@@ -204,7 +204,9 @@ fi
 
 stop_test_service
 orphan_state_check
-verify_no_policy_residuals || fail 8 "Policy Manager resources remain after the service stop; removal refuses without broad cleanup"
+verify_no_policy_residuals
+policy_state=$?
+[ "$policy_state" -eq 0 ] || fail 8 "owned Policy Manager resources remain or cannot be inspected after the service stop; removal refuses without broad cleanup"
 
 if [ "$ALL" -eq 1 ]; then
 	# Родители payload могли измениться, пока сервис останавливался: до смены
@@ -244,11 +246,21 @@ if [ "$ALL" -eq 1 ]; then
 		note "остаток: native firewall reload failed after include removal"
 		fail 8 "native firewall reload failed; owned admission effect may remain"
 	fi
-	if fw4_admission_loaded; then
-		"$helper" set-status "$MANIFEST" partial-remove || true
-		note "остаток: owned fw4 admission rule is still loaded"
-		fail 8 "owned fw4 admission rule remains after reload"
-	fi
+	fw4_admission_loaded
+	admission_state=$?
+	case "$admission_state" in
+		0)
+			"$helper" set-status "$MANIFEST" partial-remove || true
+			note "остаток: owned fw4 admission rule is still loaded"
+			fail 8 "owned fw4 admission rule remains after reload"
+			;;
+		1) ;;
+		*)
+			"$helper" set-status "$MANIFEST" partial-remove || true
+			note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
+			fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
+			;;
+	esac
 	# 5. Manifest последним.
 	[ -s "$WORK/orphans.txt" ] && {
 		"$helper" set-status "$MANIFEST" partial-remove || true
@@ -289,10 +301,20 @@ if ! reload_firewall; then
 	"$helper" set-status "$MANIFEST" partial-remove || true
 	fail 8 "native firewall reload failed; owned admission effect may remain"
 fi
-if fw4_admission_loaded; then
-	"$helper" set-status "$MANIFEST" partial-remove || true
-	fail 8 "owned fw4 admission rule remains after reload"
-fi
+fw4_admission_loaded
+admission_state=$?
+case "$admission_state" in
+	0)
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		fail 8 "owned fw4 admission rule remains after reload"
+		;;
+	1) ;;
+	*)
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
+		fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
+		;;
+esac
 if [ -s "$WORK/preserved.txt" ]; then
 	while IFS= read -r path; do
 		"$helper" set-file-state "$MANIFEST" "$path" preserved || true
