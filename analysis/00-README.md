@@ -644,10 +644,11 @@ every mandatory row (`analysis/103` §5), and the product launch path is
 implemented and verified on the target (`analysis/103` §4.3). The owner accepted
 E-05 in Task 104; the Phase 2 exit gate is met.
 
-## Current task status (2026-12-29, Task 227)
+## Current task status (2026-12-29, Task 228)
 
 - **Task 224:** accepted by the owner; merged history preserved. Phase 6 acceptance is not implied.
 - **Task 225:** target test report supplied; its three Major findings (I-1 active-VPN Apply lock conflict, I-2 explicit recovery after partial component startup, I-3 immediate Stop→Start Xray lock race) remain open until Task 226 verification. Original report status and procedure deviation preserved in `analysis/234-task225-target-findings-record.md` (not independently re-verified here).
 - **Task 226:** implementation, documentation, host/WSL2/race verification and non-APK Test Build/ARM64 builds complete on `work`; pending independent review and owner acceptance; see `analysis/235-phase6-task226-lifecycle-recovery-report.md`. The independent task 226 audit confirmed a Major fail-open diagnostic defect in the Test Build tooling; Task 226 historical status is preserved and is corrected by Task 227.
-- **Task 227:** fail-closed PRESENT/ABSENT/UNKNOWN resource diagnostics implemented for Test Build installer/remover, with command-stub lifecycle tests; complete on `work`, pending independent review and owner acceptance; see `analysis/236-task227-fail-closed-diagnostics-report.md`.
-- **Phase 6:** NOT ACCEPTED. No router operation, APK build or target traffic was performed by Task 226 or Task 227.
+- **Task 227:** fail-closed PRESENT/ABSENT/UNKNOWN resource diagnostics implemented for Test Build installer/remover, with command-stub lifecycle tests; complete on `work`, pending independent review and owner acceptance; see `analysis/236-task227-fail-closed-diagnostics-report.md`. The independent Task 227 audit confirmed three Major defects (missing-manifest removal bypass, idempotent install bypass, incomplete output validation); Task 227 history is preserved and corrected by Task 228.
+- **Task 228:** complete fail-closed diagnostics across missing-manifest removal, idempotent installation and strict nft/ip/fw4 output validation implemented on `work` with extended lifecycle scenarios 19–21; pending independent review and owner acceptance; see `analysis/237-task228-complete-fail-closed-diagnostics-report.md`.
+- **Phase 6:** NOT ACCEPTED. No router operation, APK build or target traffic was performed by Task 226, Task 227 or Task 228.

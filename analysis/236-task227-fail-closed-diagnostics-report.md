@@ -147,3 +147,7 @@ No router install/remove/update, router service operation, router reboot, UCI/fi
 - AX3000T/OpenWrt 25.12.6 real `nft`, `ip`, `ip rule`, route-table and fw4 chain output formats; real `fw4 reload` behavior; real nftables/fw4/ip-rule/route cleanup remain **NOT TESTED** and require separate owner authorization with all Task 202 incident and Samsung SM-A500F-only network-traffic restrictions.
 - Task 226 I-1/I-2/I-3 target validation and Task 225 `op-4` remain outside this task and unverified.
 - Task 227 and Phase 6 acceptance remain separate owner decisions and are not claimed.
+
+## 14. Task 228 corrective addendum (2026-12-29; Task 227 history preserved)
+
+The independent Task 227 audit confirmed three Major defects in the delivered tooling: M-01 removal without a manifest could clean the crontab and report a clean state without inspecting dynamic resources; M-02 the already-installed/same-build install path could change the crontab and report success before the new diagnostics; and M-03 malformed or truncated nft/ip/fw4 output could still be classified as ABSENT. This report is preserved as historical: Task 227 is not accepted and its findings are not rewritten. Task 228 corrects these defects in `tools/lib/common.sh`, `tools/test-install.sh`, `tools/test-remove.sh` and `tools/test-lifecycle.sh` and records evidence in `analysis/237-task228-complete-fail-closed-diagnostics-report.md`. D-58/D-59/D-60 are unchanged; Phase 6 remains NOT ACCEPTED; no router operation, target test or APK build was performed.
