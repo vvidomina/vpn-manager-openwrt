@@ -117,8 +117,12 @@ type Core struct {
 	stopLife           *lifeHandle
 	shuttingDown       bool
 	shutdownIncomplete bool
-	pendingState       *state.Snapshot
-	pubToken           chan struct{}
+	// shutdownDegraded records that an authoritative timeout or cleanup-error
+	// snapshot has been published for the current shutdown and must not be
+	// replaced by a generic shutting-down snapshot.
+	shutdownDegraded bool
+	pendingState     *state.Snapshot
+	pubToken         chan struct{}
 }
 
 // Option configures the core.
@@ -684,6 +688,7 @@ func (c *Core) Stop(ctx context.Context) error {
 		if stopErr != nil {
 			reason := "DEGRADED: остановка компонентов завершилась с ошибкой: " + stopErr.Error()
 			c.mu.Lock()
+			c.shutdownDegraded = true
 			snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
 			c.mu.Unlock()
 			if pubErr := c.setPendingShutdownState(snap); pubErr != nil {
@@ -710,6 +715,7 @@ func (c *Core) recordShutdownTimeout(reason string) {
 	c.running = false
 	c.ready = false
 	c.shutdownIncomplete = true
+	c.shutdownDegraded = true
 	snap := c.degradedSnapshotLocked(reason, c.cfg.Intent == config.IntentEnabled)
 	c.mu.Unlock()
 	if err := c.setPendingShutdownState(snap); err != nil {
@@ -745,6 +751,7 @@ func (c *Core) clearShutdown() {
 	c.mu.Lock()
 	c.shuttingDown = false
 	c.shutdownIncomplete = false
+	c.shutdownDegraded = false
 	c.recoveryBlock = ""
 	c.pendingState = nil
 	c.mu.Unlock()
@@ -1180,8 +1187,9 @@ func (c *Core) publishGuarded(ctx context.Context, snap state.Snapshot, guard fu
 		if guard != nil && !guard() {
 			// Only a shutdown-in-progress stale publication may replace the
 			// pending write with the shutdown snapshot. A merely displaced or
-			// canceled operation must not invent a shutting-down state.
-			if !flushed && !wroteStale && c.shuttingDown {
+			// canceled operation must not invent a shutting-down state, and it
+			// must not overwrite an authoritative timeout/cleanup-error state.
+			if !flushed && !wroteStale && c.shuttingDown && !c.shutdownDegraded {
 				p := c.shutdownSnapshotLocked()
 				c.mu.Unlock()
 				_ = c.state.Set(p)

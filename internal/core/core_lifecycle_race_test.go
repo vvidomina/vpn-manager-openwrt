@@ -13,6 +13,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
 // raceComp is a concurrency-safe test component with deterministic barriers for
@@ -89,6 +90,12 @@ func (r *raceComp) FinalizeStartup(context.Context) error {
 		fn()
 	}
 	return err
+}
+
+func (r *raceComp) setStartErr(err error) {
+	r.mu.Lock()
+	r.startErr = err
+	r.mu.Unlock()
 }
 
 func (r *raceComp) setFinalizeErr(err error) {
@@ -1173,60 +1180,152 @@ func TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication(t *testi
 	}
 }
 
-// TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout covers the
-// delayed-Start error case: a blocked first component returns an error after
-// shutdown has superseded the lifecycle, no later component starts, and no
-// cleanup is duplicated by the displaced startup.
+// TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout covers M-07-R2:
+// the first component starts successfully, the second component blocks in
+// Start, and Stop demonstrably returns the typed timeout error before the
+// blocked Start is released. The second Start then returns its injected error
+// after timeout. The displaced startup must not stop the first component or
+// start the third sentinel component, must retain first-component ownership,
+// and must not overwrite authoritative shutdown state. A later Stop completes
+// cleanup exactly once.
 func TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout(t *testing.T) {
 	ctx := context.Background()
 	first := &raceComp{name: "first"}
 	second := &raceComp{name: "second"}
+	third := &raceComp{name: "third"}
 	cfg := config.Default()
 	cfg.Intent = config.IntentDisabled
 	st := state.NewStore()
 	c := New(cfg, logging.New(io.Discard, logging.LevelError), st, WithStopTimeout(100*time.Millisecond))
-	if err := c.Register(first); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Register(second); err != nil {
-		t.Fatal(err)
+	for _, comp := range []Component{first, second, third} {
+		if err := c.Register(comp); err != nil {
+			t.Fatalf("register %s: %v", comp.Name(), err)
+		}
 	}
 
-	first.mu.Lock()
-	first.startErr = errors.New("boom")
-	first.mu.Unlock()
-
+	injectedErr := errors.New("delayed component start failed")
+	second.setStartErr(injectedErr)
 	entered := make(chan struct{})
 	release := make(chan struct{})
-	first.setStartBlock(entered, release)
+	var releaseOnce sync.Once
+	releaseBlockedStart := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseBlockedStart()
+	t.Cleanup(func() {
+		stopCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+		defer cancel()
+		_ = c.Stop(stopCtx)
+	})
+	second.setStartBlock(entered, release)
 
 	startDone := make(chan error, 1)
 	go func() { startDone <- c.Start(ctx) }()
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for second component Start barrier")
+	}
+	if starts, _, _ := first.counts(); starts != 1 {
+		t.Fatalf("first component starts = %d, want 1", starts)
+	}
+	if starts, _, _ := second.counts(); starts != 1 {
+		t.Fatalf("second component starts = %d, want 1", starts)
+	}
+	if starts, _, _ := third.counts(); starts != 0 {
+		t.Fatalf("third component started before delayed Start returned: starts=%d", starts)
+	}
 
 	stopDone := make(chan error, 1)
 	go func() { stopDone <- c.Stop(ctx) }()
-	waitCoreShuttingDown(t, c)
-	close(release)
+	stopErr := recvResult(t, "first Stop timeout", stopDone, time.Second)
+	if !vmerrors.Is(stopErr, vmerrors.CodeTimeout) {
+		t.Fatalf("first Stop error = %v, want VM_ERR_TIMEOUT", stopErr)
+	}
+	select {
+	case err := <-startDone:
+		t.Fatalf("Start returned before blocked component release: %v", err)
+	default:
+	}
 
-	if err := <-startDone; err == nil {
-		t.Fatal("expected delayed start error")
+	// The timeout result was observed while the second Start was still blocked.
+	if fs, fStops, _ := first.counts(); fs != 1 || fStops != 0 {
+		t.Fatalf("first component counts at Stop timeout: starts=%d stops=%d, want 1/0", fs, fStops)
 	}
-	if err := <-stopDone; err != nil {
-		t.Fatalf("Stop: %v", err)
+	if ss, sStops, _ := second.counts(); ss != 1 || sStops != 0 {
+		t.Fatalf("second component counts at Stop timeout: starts=%d stops=%d, want 1/0", ss, sStops)
 	}
-	fs, _, _ := first.counts()
-	ss, _, _ := second.counts()
-	if fs != 1 || ss != 0 {
-		t.Fatalf("starts first=%d second=%d, want 1/0", fs, ss)
+	if ts, tStops, _ := third.counts(); ts != 0 || tStops != 0 {
+		t.Fatalf("third component counts at Stop timeout: starts=%d stops=%d, want 0/0", ts, tStops)
 	}
-	c.mu.Lock()
-	started := len(c.started)
-	c.mu.Unlock()
-	if started != 0 {
-		t.Fatalf("started=%d, want 0", started)
+	shuttingDown, incomplete, running, ready, _, started, _ := coreLifeState(c)
+	if !shuttingDown || !incomplete || running || ready || started != 1 {
+		t.Fatalf("state at Stop timeout: shuttingDown=%t incomplete=%t running=%t ready=%t started=%d",
+			shuttingDown, incomplete, running, ready, started)
+	}
+	c.mu.RLock()
+	ownedFirst := len(c.started) == 1 && c.started[0] == first
+	c.mu.RUnlock()
+	if !ownedFirst {
+		t.Fatal("first component is not the sole owned component at Stop timeout")
+	}
+	if got := st.Snapshot(); got.State != state.StateDegraded || !strings.Contains(got.Reason, "shutdown timed out") {
+		t.Fatalf("store snapshot at Stop timeout = %+v, want DEGRADED timeout", got)
+	}
+
+	releaseBlockedStart()
+	startErr := recvResult(t, "delayed Start error", startDone, time.Second)
+	if !errors.Is(startErr, injectedErr) {
+		t.Fatalf("delayed Start error = %v, want injected error", startErr)
+	}
+	if fs, fStops, _ := first.counts(); fs != 1 || fStops != 0 {
+		t.Fatalf("first component counts after delayed error: starts=%d stops=%d, want 1/0", fs, fStops)
+	}
+	if ss, sStops, _ := second.counts(); ss != 1 || sStops != 0 {
+		t.Fatalf("second component counts after delayed error: starts=%d stops=%d, want 1/0", ss, sStops)
+	}
+	if ts, tStops, _ := third.counts(); ts != 0 || tStops != 0 {
+		t.Fatalf("third component started by displaced startup: starts=%d stops=%d, want 0/0", ts, tStops)
+	}
+	shuttingDown, incomplete, running, ready, _, started, _ = coreLifeState(c)
+	if !shuttingDown || !incomplete || running || ready || started != 1 {
+		t.Fatalf("state after delayed error: shuttingDown=%t incomplete=%t running=%t ready=%t started=%d",
+			shuttingDown, incomplete, running, ready, started)
+	}
+	c.mu.RLock()
+	ownedFirst = len(c.started) == 1 && c.started[0] == first
+	c.mu.RUnlock()
+	if !ownedFirst {
+		t.Fatal("first component ownership was lost after delayed Start error")
+	}
+	if got := st.Snapshot(); got.State != state.StateDegraded || !strings.Contains(got.Reason, "shutdown timed out") {
+		t.Fatalf("store snapshot after delayed error = %+v, want DEGRADED timeout", got)
 	}
 	if c.Ready() {
-		t.Fatal("core must not be ready")
+		t.Fatal("core must not be ready after delayed Start error")
+	}
+
+	stopCtx, cancelStop := context.WithTimeout(ctx, time.Second)
+	defer cancelStop()
+	if err := c.Stop(stopCtx); err != nil {
+		t.Fatalf("second Stop: %v", err)
+	}
+	if fs, fStops, _ := first.counts(); fs != 1 || fStops != 1 {
+		t.Fatalf("first component counts after final Stop: starts=%d stops=%d, want 1/1", fs, fStops)
+	}
+	if ss, sStops, _ := second.counts(); ss != 1 || sStops != 0 {
+		t.Fatalf("second component counts after final Stop: starts=%d stops=%d, want 1/0", ss, sStops)
+	}
+	if ts, tStops, _ := third.counts(); ts != 0 || tStops != 0 {
+		t.Fatalf("third component counts after final Stop: starts=%d stops=%d, want 0/0", ts, tStops)
+	}
+	shuttingDown, incomplete, running, ready, pending, started, recoveryBlock := coreLifeState(c)
+	if shuttingDown || incomplete || running || ready || pending || started != 0 || recoveryBlock != "" {
+		t.Fatalf("state after final Stop: shuttingDown=%t incomplete=%t running=%t ready=%t pending=%t started=%d block=%q",
+			shuttingDown, incomplete, running, ready, pending, started, recoveryBlock)
+	}
+	if got := st.Snapshot(); got.State != state.StateUnknown || got.Reason != "демон остановлен" {
+		t.Fatalf("final store snapshot = %+v, want UNKNOWN stopped", got)
+	}
+	if got := c.Status(); got.State != state.StateUnknown {
+		t.Fatalf("status after final Stop = %+v, want UNKNOWN", got)
 	}
 }
