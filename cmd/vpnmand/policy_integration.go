@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
@@ -151,13 +150,20 @@ func handleUnexpectedXrayExit(ctx context.Context, coord engineDownPolicy, info 
 type policyRuntime struct {
 	api.Runtime
 	coord    policyLifecycle
-	mutation *sync.Mutex
+	mutation policyMutationGuard
 }
 
 // Enable starts Xray, then applies interception. If policy activation fails
 // after Xray started, the newly started Xray is stopped and the failure is
-// reported; success is never reported without an applied generation.
+// reported; success is never reported without an applied generation. The
+// coordinator-owned mutation boundary serializes the complete operation with
+// any active transaction before intent or runtime state changes.
 func (r *policyRuntime) Enable(ctx context.Context, serverID, profileID string) (xray.Status, error) {
+	unlock, lockErr := lockPolicyMutation(r.mutation)
+	if lockErr != nil {
+		return xray.Status{}, lockErr
+	}
+	defer unlock()
 	st, err := r.Runtime.Enable(ctx, serverID, profileID)
 	if err != nil {
 		return st, err
@@ -185,6 +191,11 @@ func (r *policyRuntime) Enable(ctx context.Context, serverID, profileID string) 
 // failure keeps the engine running rather than leaving interception without a
 // listener or silently falling back to DIRECT.
 func (r *policyRuntime) Disable(ctx context.Context) error {
+	unlock, lockErr := lockPolicyMutation(r.mutation)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	if r.coord == nil {
 		return r.Runtime.Disable(ctx)
 	}
@@ -240,7 +251,10 @@ func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expec
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
 			"engine is not available")
 	}
-	unlock := lockPolicyMutation(r.mutation)
+	unlock, lockErr := lockPolicyMutation(r.mutation)
+	if lockErr != nil {
+		return engine.ConfigView{}, lockErr
+	}
 	defer unlock()
 	prev, err := cr.GetConfig(ctx)
 	if err != nil {
@@ -383,7 +397,7 @@ type policyDeviceFeatures struct {
 		SetMode(context.Context, string, string, devices.Meta) (devices.Item, error)
 	}
 	coord    policyReapplier
-	mutation *sync.Mutex
+	mutation policyMutationGuard
 }
 
 type policyReapplier interface {
@@ -399,7 +413,10 @@ func (p *policyDeviceFeatures) SetMode(ctx context.Context, rawMAC, mode string,
 	if err != nil {
 		return devices.Item{}, err
 	}
-	unlock := lockPolicyMutation(p.mutation)
+	unlock, lockErr := lockPolicyMutation(p.mutation)
+	if lockErr != nil {
+		return devices.Item{}, lockErr
+	}
 	defer unlock()
 	if !coordinatorApplied(p.coord) {
 		return p.DeviceFeatures.SetMode(ctx, rawMAC, mode, meta)
@@ -551,7 +568,10 @@ func (p *policyDeviceFeatures) Delete(ctx context.Context, rawMAC string, meta d
 	if p.DeviceFeatures == nil {
 		return vmerrors.New(vmerrors.CodeUnsupported, op, "device storage is not available")
 	}
-	unlock := lockPolicyMutation(p.mutation)
+	unlock, lockErr := lockPolicyMutation(p.mutation)
+	if lockErr != nil {
+		return lockErr
+	}
 	defer unlock()
 	if !coordinatorApplied(p.coord) {
 		return p.DeviceFeatures.Delete(ctx, rawMAC, meta)
@@ -612,12 +632,19 @@ type reconcileDiagnostics interface {
 	ClearReconcileError()
 }
 
-func lockPolicyMutation(mu *sync.Mutex) func() {
-	if mu == nil {
-		return func() {}
+// policyMutationGuard is the coordinator-owned policy mutation boundary. All
+// policy-affecting API operations (device mode/delete, UDP allowlist save,
+// Enable/Disable) acquire it before persisting desired state, so a transaction
+// lease and a non-transaction mutation cannot interleave.
+type policyMutationGuard interface {
+	BeginMutation() (func(), error)
+}
+
+func lockPolicyMutation(guard policyMutationGuard) (func(), error) {
+	if guard == nil {
+		return func() {}, nil
 	}
-	mu.Lock()
-	return mu.Unlock
+	return guard.BeginMutation()
 }
 
 func coordinatorApplied(coord any) bool {

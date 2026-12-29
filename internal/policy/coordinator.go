@@ -40,6 +40,12 @@ type Coordinator struct {
 	failClosedActive bool
 	reconcileErr     string
 
+	// Non-transaction mutation boundary. mutationMu serializes device/UDP/
+	// Enable/Disable mutations; mutating is checked atomically by
+	// BeginTransaction so a mutation cannot interleave with a transaction.
+	mutationMu sync.Mutex
+	mutating   bool
+
 	// Transaction Manager guard. While active, only the transaction methods
 	// may change policy; other lifecycle mutations are refused.
 	txnActive  bool
@@ -623,8 +629,19 @@ func (c *Coordinator) recoverResidual(ctx context.Context) error {
 	if enabled {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "VPN intent is enabled; recovery is refused")
 	}
+	// Use the same mutation boundary as every other policy mutation so
+	// recovery cannot interleave with an active transaction, device/UDP
+	// mutation or concurrent Reapply.
+	unlock, lockErr := c.BeginMutation()
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.txnActive {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "policy transaction is active; recovery is refused")
+	}
 	if c.applied {
 		return vmerrors.New(vmerrors.CodeInvalidState, "policy.recover", "active policy is present; recovery is refused")
 	}

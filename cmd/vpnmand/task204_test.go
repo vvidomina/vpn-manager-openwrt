@@ -841,3 +841,59 @@ func TestTask204CompleteRegistrationAllowsStartupAndOrderedShutdown(t *testing.T
 		})
 	}
 }
+
+// TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable verifies the
+// real daemon composition: an unreadable transaction journal closes the VPN
+// startup gate even with persisted intent=enabled, while ubus registration and
+// the diagnostic daemon stay available until an explicit stop.
+func TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable(t *testing.T) {
+	l := newLayout(t)
+	env := testEnvironment(t)
+	settings := `{"schema_version":1,"intent":"enabled"}`
+	writeSettings(t, l, settings)
+	if err := os.MkdirAll(filepath.Join(l.dir, "tx"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	journalPath := filepath.Join(l.dir, "tx", "journal.json")
+	corrupt := []byte("{not-json")
+	if err := os.WriteFile(journalPath, corrupt, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fake := newFakeUbusd(t)
+	probe := newActivationProbe()
+	opts := probe.options()
+	opts.readyTimeout = 2 * time.Second
+	opts.newUbusServer = testUbusServer
+	h := startDaemon(layoutArgs(l, fake.path), env, opts)
+	defer h.stop()
+
+	paths := fake.waitRegistered(t, len(ubus.Registry()), 3*time.Second)
+	if len(paths) != len(ubus.Registry()) {
+		t.Fatalf("registered %d objects, want %d", len(paths), len(ubus.Registry()))
+	}
+	waitProbeDone(t, h, probe, 3*time.Second)
+	select {
+	case code := <-h.codeCh:
+		t.Fatalf("daemon exited instead of staying in diagnostic mode: code=%d log=%s", code, h.buf.String())
+	default:
+	}
+	if coreStarts, vpnStarts := probe.snapshot(); coreStarts != 1 || vpnStarts != 0 {
+		t.Fatalf("component calls: core=%d vpn=%d, want 1/0", coreStarts, vpnStarts)
+	}
+	if body, err := os.ReadFile(filepath.Join(l.runtimeDir, "runtime.json")); err != nil || !strings.Contains(string(body), string(state.StateDegraded)) {
+		t.Fatalf("diagnostic runtime snapshot does not report DEGRADED: %q err=%v", body, err)
+	}
+	if body, err := os.ReadFile(journalPath); err != nil || !bytes.Equal(body, corrupt) {
+		t.Fatalf("recovery diagnostics/journal not preserved: %q err=%v", body, err)
+	}
+	if !strings.Contains(h.buf.String(), "core is not ready: diagnostic mode") {
+		t.Fatalf("diagnostic startup not logged: %s", h.buf.String())
+	}
+	assertSettingsUnchanged(t, l, settings)
+
+	h.stop()
+	if code := h.wait(t, 3*time.Second); code != 0 {
+		t.Fatalf("exit code = %d, want 0: %s", code, h.buf.String())
+	}
+	fake.waitRemoved(t, len(ubus.Registry()), 2*time.Second)
+}

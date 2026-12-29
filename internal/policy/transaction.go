@@ -3,6 +3,7 @@ package policy
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -42,10 +43,100 @@ func (b *Backend) CurrentApplied() (Applied, bool) {
 	return b.applied.applied, true
 }
 
+// BeginMutation acquires the coordinator-owned policy mutation boundary. It
+// serializes non-transaction policy-affecting operations (device mode/delete,
+// UDP allowlist save, Enable/Disable) with a transaction lease. While a
+// transaction holds the boundary, BeginMutation refuses before the caller
+// persists desired state or changes kernel/Xray state.
+func (c *Coordinator) BeginMutation() (func(), error) {
+	if c == nil || c.backend == nil {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "policy.mutation", "policy backend is not configured")
+	}
+	c.mutationMu.Lock()
+	c.mu.Lock()
+	if c.txnActive {
+		c.mu.Unlock()
+		c.mutationMu.Unlock()
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "policy.mutation",
+			"policy transaction is active; mutation refused before any change")
+	}
+	c.mutating = true
+	c.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			c.mu.Lock()
+			c.mutating = false
+			c.mu.Unlock()
+			c.mutationMu.Unlock()
+		})
+	}, nil
+}
+
+// BeginTransaction atomically captures the previous applied generation and
+// acquires the policy transaction guard. From this point until Commit or
+// Rollback, no competing mutation can start; if a non-transaction mutation is
+// already in progress the transaction refuses before any Xray or kernel change.
+func (c *Coordinator) BeginTransaction(ctx context.Context) (Applied, bool, error) {
+	if c == nil || c.backend == nil {
+		return Applied{}, false, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_begin", "policy backend is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.txnActive {
+		return Applied{}, false, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_begin", "another policy transaction is active")
+	}
+	if c.mutating {
+		return Applied{}, false, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_begin",
+			"a policy mutation is in progress; transaction refused before any change")
+	}
+	if c.applied {
+		rec, ok := c.backend.CurrentApplied()
+		if !ok {
+			return Applied{}, false, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_begin",
+				"previous applied policy record is unavailable")
+		}
+		c.txnActive = true
+		c.txnApplied = false
+		c.txnPlanID = ""
+		c.txnPlanGen = 0
+		return rec, true, nil
+	}
+	c.txnActive = true
+	c.txnApplied = false
+	c.txnPlanID = ""
+	c.txnPlanGen = 0
+	return Applied{}, false, nil
+}
+
+// AbortTransaction releases a transaction guard acquired by BeginTransaction
+// when no transaction policy generation was applied. An applied transaction
+// must use RollbackTransaction instead.
+func (c *Coordinator) AbortTransaction(ctx context.Context) error {
+	if c == nil || c.backend == nil {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_abort", "policy backend is not configured")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.txnActive {
+		return nil
+	}
+	if c.txnApplied {
+		return vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_abort",
+			"transaction policy was applied; rollback is required")
+	}
+	c.txnActive = false
+	c.txnApplied = false
+	c.txnPlanID = ""
+	c.txnPlanGen = 0
+	return nil
+}
+
 // StageTransaction stages one candidate capture policy generation without
 // changing kernel state. It serializes policy mutations until the transaction
 // commits or rolls back, so another owner cannot interleave a policy change
-// between staging, listener start and activation.
+// between staging, listener start and activation. A transaction lease from
+// BeginTransaction may already be active; only a second staged plan conflicts.
 func (c *Coordinator) StageTransaction(ctx context.Context, udp []PortRange) (Plan, error) {
 	if c.backend == nil {
 		return Plan{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_stage", "policy backend is not configured")
@@ -58,7 +149,7 @@ func (c *Coordinator) StageTransaction(ctx context.Context, udp []PortRange) (Pl
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.txnActive {
+	if c.txnPlanID != "" {
 		return Plan{}, vmerrors.New(vmerrors.CodeInvalidState, "policy.txn_stage", "another policy transaction is active")
 	}
 	macs, err := c.alwaysDirect(ctx)

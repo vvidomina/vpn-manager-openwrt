@@ -6,7 +6,7 @@ import "testing"
 // (таблицы методов). Это независимая копия ожиданий, а не вывод из registry.go.
 var expectedMethods = map[string][]string{
 	"vpnmanager":               {"status", "enable", "disable", "reload"},
-	"vpnmanager.config":        {"get", "set", "validate", "apply", "discard"},
+	"vpnmanager.config":        {"get", "set", "validate", "apply", "discard", "recover"},
 	"vpnmanager.servers":       {"list", "get", "get_strategy", "set_strategy", "set_override"},
 	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"},
 	"vpnmanager.profiles":      {"list", "get", "save", "remove", "assign"},
@@ -42,8 +42,8 @@ func TestRegistryObjectAndMethodSet(t *testing.T) {
 			}
 		}
 	}
-	if got := totalMethods(objects); got != 52 {
-		t.Fatalf("total methods = %d, want 52", got)
+	if got := totalMethods(objects); got != 53 {
+		t.Fatalf("total methods = %d, want 53", got)
 	}
 }
 
@@ -63,9 +63,10 @@ func TestRegistryAccessSplit(t *testing.T) {
 			}
 		}
 	}
-	// Matrix 12 section 6: 21 read, 27 control, 4 admin (delete, create, restore, policy.remove).
-	if read != 21 || control != 27 || admin != 4 {
-		t.Fatalf("access split = %d/%d/%d, want 21/27/4", read, control, admin)
+	// Matrix 12 section 6: 21 read, 27 control, 5 admin (delete, create,
+	// restore, policy.remove, config.recover).
+	if read != 21 || control != 27 || admin != 5 {
+		t.Fatalf("access split = %d/%d/%d, want 21/27/5", read, control, admin)
 	}
 }
 
@@ -75,6 +76,7 @@ func TestRegistryAdminOnlyMethods(t *testing.T) {
 		"vpnmanager.backup.create":  true,
 		"vpnmanager.backup.restore": true,
 		"vpnmanager.policy.remove":  true,
+		"vpnmanager.config.recover": true,
 	}
 	got := make(map[string]bool)
 	for _, obj := range Registry() {

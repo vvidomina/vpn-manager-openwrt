@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/api"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
@@ -855,11 +854,30 @@ func TestC01DeviceDeleteReconciliation(t *testing.T) {
 	})
 }
 
+type sharedMutationGuard struct {
+	mu      sync.Mutex
+	counted sync.Mutex
+	calls   int
+	second  chan struct{}
+}
+
+func (g *sharedMutationGuard) BeginMutation() (func(), error) {
+	g.counted.Lock()
+	g.calls++
+	if g.calls == 2 {
+		close(g.second)
+	}
+	g.counted.Unlock()
+	g.mu.Lock()
+	var once sync.Once
+	return func() { once.Do(func() { g.mu.Unlock() }) }, nil
+}
+
 func TestC01SharedMutationLockSerializesDeviceModeAndUDP(t *testing.T) {
 	ctx := context.Background()
-	var mu sync.Mutex
+	guard := &sharedMutationGuard{second: make(chan struct{})}
 	dev, devPol, devFeatures := newDeviceHarness(devices.Assignment{MAC: "aa:bb:cc:dd:ee:ff", Mode: devices.ModeFollow})
-	devFeatures.mutation = &mu
+	devFeatures.mutation = guard
 	entered := make(chan struct{})
 	gate := make(chan struct{})
 	var once sync.Once
@@ -870,7 +888,7 @@ func TestC01SharedMutationLockSerializesDeviceModeAndUDP(t *testing.T) {
 		})
 	}
 	eng, cfgPol, cfgRuntime := newConfigHarness(t, asUDP(443)...)
-	cfgRuntime.mutation = &mu
+	cfgRuntime.mutation = guard
 
 	devDone := make(chan error, 1)
 	go func() {
@@ -887,8 +905,9 @@ func TestC01SharedMutationLockSerializesDeviceModeAndUDP(t *testing.T) {
 		cfgDone <- err
 	}()
 	// The UDP mutation must wait for the active device mutation, including
-	// readback/reapply/verification, because both share one narrow lock.
-	time.Sleep(40 * time.Millisecond)
+	// readback/reapply/verification, because both share one narrow boundary.
+	// The guard signals deterministically when the second mutation enters.
+	<-guard.second
 	if eng.getCalls != 0 || eng.saveCalls != 0 {
 		t.Fatalf("UDP mutation entered while device mutation was active: get=%d save=%d", eng.getCalls, eng.saveCalls)
 	}

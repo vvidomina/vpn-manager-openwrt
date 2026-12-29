@@ -31,6 +31,7 @@ func (c statusCore) Operation(string) (core.OperationStatus, error) {
 	return core.OperationStatus{}, nil
 }
 func (c statusCore) SetIntent(context.Context, bool) error { return nil }
+func (c statusCore) RetryStart(context.Context) error      { return nil }
 
 type statusRuntime struct {
 	process   xray.Status

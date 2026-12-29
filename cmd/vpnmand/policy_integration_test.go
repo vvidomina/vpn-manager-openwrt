@@ -452,3 +452,59 @@ func TestHandleUnexpectedXrayExitPublishesVerifiedStateOnly(t *testing.T) {
 		})
 	}
 }
+
+type refusingMutationGuard struct{ calls int }
+
+func (g *refusingMutationGuard) BeginMutation() (func(), error) {
+	g.calls++
+	return nil, vmerrors.New(vmerrors.CodeInvalidState, "policy.mutation",
+		"policy transaction is active; mutation refused before any change")
+}
+
+func TestPolicyMutationBoundaryRefusesBeforeAnyPersistenceOrRuntimeChange(t *testing.T) {
+	ctx := context.Background()
+	guard := &refusingMutationGuard{}
+
+	// Device mode mutation: refused before Device Manager persistence.
+	feat := &fakeDeviceFeatures{mode: devices.ModeFollow}
+	resolver := &fakeDeviceResolver{features: feat}
+	dev := &policyDeviceFeatures{DeviceFeatures: feat, resolver: resolver, setter: feat, mutation: guard}
+	if _, err := dev.SetMode(ctx, "aa:bb:cc:dd:ee:ff", string(devices.ModeAlwaysDirect), devices.Meta{}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("device SetMode error = %v, want VM_ERR_INVALID_STATE", err)
+	}
+	if len(feat.setCalls) != 0 || feat.mode != devices.ModeFollow {
+		t.Fatalf("device mutation persisted despite refused boundary: calls=%v mode=%q", feat.setCalls, feat.mode)
+	}
+
+	// UDP allowlist save: refused before confirmed settings persistence.
+	view := engine.ConfigView{Revision: 4, CandidateRevision: 4, Settings: config.Default(), ConfigState: "Saved"}
+	cfgRT := &fakeConfigEngineRuntime{view: view}
+	pr := &policyRuntime{Runtime: cfgRT, coord: &fakePolicyLifecycle{}, mutation: guard}
+	changed := view.Settings
+	changed.UDP.Allowlist = []config.PortRange{{From: 6000, To: 6005}}
+	if _, err := pr.SaveConfig(ctx, changed, view.Revision); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("SaveConfig error = %v, want VM_ERR_INVALID_STATE", err)
+	}
+	if cfgRT.view.Revision != view.Revision {
+		t.Fatalf("SaveConfig persisted despite refused boundary: revision=%d", cfgRT.view.Revision)
+	}
+
+	// Enable/Disable: refused before Xray or policy runtime changes.
+	order := &[]string{}
+	eng := &fakeEngineRuntime{order: order}
+	pol := &fakePolicyLifecycle{order: order}
+	pr2 := &policyRuntime{Runtime: eng, coord: pol, mutation: guard}
+	if _, err := pr2.Enable(ctx, "srv", "prof"); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("Enable error = %v, want VM_ERR_INVALID_STATE", err)
+	}
+	if err := pr2.Disable(ctx); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("Disable error = %v, want VM_ERR_INVALID_STATE", err)
+	}
+	if eng.enableCalls != 0 || eng.disableCalls != 0 || pol.applyCalls != 0 || pol.disableCalls != 0 || len(*order) != 0 {
+		t.Fatalf("runtime changed despite refused boundary: order=%v enable=%d disable=%d apply=%d poldisable=%d",
+			*order, eng.enableCalls, eng.disableCalls, pol.applyCalls, pol.disableCalls)
+	}
+	if guard.calls != 4 {
+		t.Fatalf("mutation boundary calls = %d, want 4", guard.calls)
+	}
+}

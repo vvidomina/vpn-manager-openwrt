@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
@@ -212,8 +213,9 @@ func (applyTxnStub) Latest(context.Context) (txn.Operation, error) {
 }
 func (applyTxnStub) Rollback(context.Context, string, string) error { return nil }
 func (applyTxnStub) Recover(context.Context) (txn.RecoveryReport, error) {
-	return txn.RecoveryReport{}, nil
+	return txn.RecoveryReport{Recovered: true, State: "rolled_back", Outcome: "recovered_previous", Attempt: 2}, nil
 }
+func (applyTxnStub) ReconcileRuntime(context.Context) error { return nil }
 
 func TestConfigApplyUsesTransactionManagerAndValidatesRevision(t *testing.T) {
 	rt := &candidateRuntime{view: candidateView()}
@@ -249,6 +251,79 @@ func TestConfigApplyUsesTransactionManagerAndValidatesRevision(t *testing.T) {
 		t.Fatalf("apply response = %+v", res)
 	}
 }
+
+func TestConfigApplyNeverForcesRuntimeIntentEnabled(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	rt.view.Settings.Intent = config.IntentDisabled
+	fc := &fakeCore{ready: true}
+	svc := New(fc)
+	svc.SetRuntime(rt)
+	svc.SetTransactions(applyTxnStub{})
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 56}); err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		fc.mu.Lock()
+		n := len(fc.intents)
+		var got []bool
+		got = append(got, fc.intents...)
+		fc.mu.Unlock()
+		if n > 0 {
+			for _, enabled := range got {
+				if enabled {
+					t.Fatalf("Apply forced runtime intent enabled: %v", got)
+				}
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("Apply did not publish the authoritative runtime intent")
+}
+
+func TestConfigRecoverRetriesResumesCoreAndReconciles(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	fc := &fakeCore{ready: false}
+	svc := New(fc)
+	svc.SetRuntime(rt)
+	svc.SetTransactions(&recoverTxnStub{t: &recoverOrder{}, core: fc})
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "recover", map[string]any{})
+	if err != nil {
+		t.Fatalf("recover: %v", err)
+	}
+	if res["recovered"] != true || res["state"] != "rolled_back" || res["attempt"] != int64(2) {
+		t.Fatalf("recover response = %+v", res)
+	}
+	if fc.retryCalls != 1 {
+		t.Fatalf("RetryStart calls = %d, want 1", fc.retryCalls)
+	}
+	if !fc.ready {
+		t.Fatal("core did not become ready after recovery resume")
+	}
+}
+
+type recoverOrder struct {
+	order []string
+}
+
+type recoverTxnStub struct {
+	applyTxnStub
+	t    *recoverOrder
+	core *fakeCore
+}
+
+func (r *recoverTxnStub) Recover(ctx context.Context) (txn.RecoveryReport, error) {
+	r.t.order = append(r.t.order, "recover")
+	return txn.RecoveryReport{Recovered: true, State: "rolled_back", Outcome: "recovered_previous", Attempt: 2}, nil
+}
+
+func (r *recoverTxnStub) ReconcileRuntime(ctx context.Context) error {
+	r.t.order = append(r.t.order, "reconcile")
+	return nil
+}
+
+func (f *fakeCore) recordRetryStart() { f.retryCalls++ }
 
 func TestConfigValidateDoesNotMutateCandidate(t *testing.T) {
 	rt := &candidateRuntime{view: candidateView()}

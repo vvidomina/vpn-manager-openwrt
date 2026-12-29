@@ -36,13 +36,15 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.mu.Unlock()
 
 	if err := m.ensureLayout(); err != nil {
-		m.markDegraded("transaction layout is unavailable: " + sanitizeMessage(err))
-		return nil
+		reason := "transaction layout is unavailable: " + sanitizeMessage(err)
+		m.markRecoveryFailed(reason)
+		return vmerrors.New(vmerrors.CodeStorage, "txn.start", reason)
 	}
 	rec, exists, err := m.readJournal()
 	if err != nil {
-		m.markDegraded("transaction journal is unreadable: " + sanitizeMessage(err))
-		return nil
+		reason := "transaction journal is unreadable: " + sanitizeMessage(err)
+		m.markRecoveryFailed(reason)
+		return vmerrors.New(vmerrors.CodeStorage, "txn.start", reason)
 	}
 	if !exists {
 		return nil
@@ -55,12 +57,38 @@ func (m *Manager) Start(ctx context.Context) error {
 	m.publish(op)
 	m.rememberToken(rec)
 	if firstStart && (operationIncomplete(rec.Operation.State) || rec.Operation.State == StateRecoveryFailed || rec.Operation.State == StateRollbackFailed) {
-		// S-5: one automatic attempt per daemon start. Start returns nil even
-		// on failure so the management plane stays available for diagnostics
-		// and explicit administrator recovery.
+		// S-5: one automatic attempt per daemon start. On failure the Start
+		// error closes the Core VPN startup gate while the management plane
+		// stays available for diagnostics and explicit administrator recovery.
 		if _, recErr := m.recoverLocked(ctx, true); recErr != nil {
 			m.warn("automatic transaction recovery failed", "error", sanitizeMessage(recErr))
+			return vmerrors.New(vmerrors.CodeStorage, "txn.start",
+				"transaction recovery failed: "+sanitizeMessage(recErr))
 		}
+		rec, exists, err = m.readJournal()
+		if err != nil {
+			reason := "transaction journal is unreadable after recovery: " + sanitizeMessage(err)
+			m.markRecoveryFailed(reason)
+			return vmerrors.New(vmerrors.CodeStorage, "txn.start", reason)
+		}
+		if exists && (operationIncomplete(rec.Operation.State) || rec.Operation.State == StateRecoveryFailed || rec.Operation.State == StateRollbackFailed) {
+			reason := "transaction recovery remains unresolved"
+			m.markRecoveryFailed(reason)
+			return vmerrors.New(vmerrors.CodeInvalidState, "txn.start", reason)
+		}
+		if exists {
+			if gateErr := m.verifyRecoveryInputsLocked(ctx); gateErr != nil {
+				return gateErr
+			}
+		}
+		return nil
+	}
+	if operationIncomplete(rec.Operation.State) || rec.Operation.State == StateRecoveryFailed || rec.Operation.State == StateRollbackFailed {
+		// Same daemon lifetime: S-5 forbids a second automatic attempt, and the
+		// unresolved recovery keeps the VPN startup gate closed.
+		reason := "transaction recovery remains unresolved; explicit recovery or a new daemon start is required"
+		m.markRecoveryFailed(reason)
+		return vmerrors.New(vmerrors.CodeInvalidState, "txn.start", reason)
 	}
 	return nil
 }
@@ -106,22 +134,19 @@ func (m *Manager) Recover(ctx context.Context) (RecoveryReport, error) {
 	if err != nil {
 		return report, err
 	}
-	m.mu.Lock()
-	pending := m.pending
-	m.mu.Unlock()
-	if pending != nil {
-		if rerr := m.reconcileRuntimeLocked(ctx); rerr != nil {
-			return RecoveryReport{
-				Recovered: false,
-				State:     string(StateRecoveryFailed),
-				Outcome:   report.Outcome,
-				Reason:    sanitizeMessage(rerr),
-				Attempt:   report.Attempt,
-			}, rerr
-		}
-		report.Recovered = true
-		report.State = "recovered"
+	// Pre-start reconciliation validates the recovered durable state against the
+	// authoritative runtime inputs. Post-start actual runtime reconciliation is
+	// ReconcileRuntime, called after the normal lifecycle resumes.
+	if gateErr := m.verifyRecoveryInputsLocked(ctx); gateErr != nil {
+		return RecoveryReport{
+			Recovered: false,
+			State:     string(StateRecoveryFailed),
+			Outcome:   report.Outcome,
+			Reason:    sanitizeMessage(gateErr),
+			Attempt:   report.Attempt,
+		}, gateErr
 	}
+	report.Recovered = true
 	return report, nil
 }
 
@@ -227,7 +252,7 @@ func (m *Manager) finishRecoveryFailure(rec *journalRecord, cause error) (Recove
 	m.mu.Lock()
 	m.recoverFail = true
 	m.mu.Unlock()
-	m.markDegraded(fmt.Sprintf("transaction %s recovery failed: %s", rec.Operation.ID, rec.Recovery.Reason))
+	m.markRecoveryFailed(fmt.Sprintf("transaction %s recovery failed: %s", rec.Operation.ID, rec.Recovery.Reason))
 	err := vmerrors.New(vmerrors.CodeStorage, "txn.recover", rec.Recovery.Reason)
 	return RecoveryReport{
 		Recovered: false,
@@ -239,6 +264,12 @@ func (m *Manager) finishRecoveryFailure(rec *journalRecord, cause error) (Recove
 }
 
 func (m *Manager) recoverFiles(rec *journalRecord) (runtimeCheck, error) {
+	// Runtime Intent is preserved from the authoritative current settings
+	// document. Snapshot embedded runtime-only Intent is never authoritative.
+	currentIntent, err := m.currentRuntimeIntent()
+	if err != nil {
+		return runtimeCheck{}, err
+	}
 	markerBody, err := m.store.Read(config.ConfirmedMarkerFileName)
 	markerExists := err == nil
 	if err != nil && !vmerrors.Is(err, vmerrors.CodeNotFound) {
@@ -261,31 +292,33 @@ func (m *Manager) recoverFiles(rec *journalRecord) (runtimeCheck, error) {
 			if rec.TargetPolicyGeneration != 0 && snap.Policy.Generation != rec.TargetPolicyGeneration {
 				return runtimeCheck{}, errors.New("confirmed snapshot policy generation differs from transaction commit record")
 			}
-			if err := m.ensureSnapshotState(snap); err != nil {
+			if err := m.ensureSnapshotState(snap, currentIntent); err != nil {
 				return runtimeCheck{}, err
 			}
 			out := runtimeCheck{Outcome: "committed_new", Snapshot: &snap}
 			return out, nil
 		}
 		// A valid old marker still points to the previous snapshot.
-		if err := m.restorePrevious(rec, &snap); err != nil {
+		if err := m.restorePrevious(rec, &snap, currentIntent); err != nil {
 			return runtimeCheck{}, err
 		}
 		return runtimeCheck{Outcome: "recovered_previous", Snapshot: &snap}, nil
 	}
 	// No confirmed marker exists: restore the exact unconfirmed previous files
 	// without fabricating a confirmed baseline.
-	if err := m.restorePrevious(rec, nil); err != nil {
+	if err := m.restorePrevious(rec, nil, currentIntent); err != nil {
 		return runtimeCheck{}, err
 	}
 	return runtimeCheck{Outcome: "recovered_previous"}, nil
 }
 
-func (m *Manager) ensureSnapshotState(snap config.LastGoodSnapshot) error {
+func (m *Manager) ensureSnapshotState(snap config.LastGoodSnapshot, intent config.Intent) error {
 	cfg, err := config.ParseBytes(snap.Settings)
 	if err != nil {
 		return fmt.Errorf("parse confirmed snapshot settings: %w", err)
 	}
+	// Preserve the current authoritative runtime Intent across recovery.
+	cfg.Intent = intent
 	settingsBytes, err := config.Marshal(cfg)
 	if err != nil {
 		return err
@@ -305,7 +338,7 @@ func (m *Manager) ensureSnapshotState(snap config.LastGoodSnapshot) error {
 	return nil
 }
 
-func (m *Manager) restorePrevious(rec *journalRecord, previousSnap *config.LastGoodSnapshot) error {
+func (m *Manager) restorePrevious(rec *journalRecord, previousSnap *config.LastGoodSnapshot, intent config.Intent) error {
 	var failures []string
 	// Marker first: remove or restore it before touching settings/artifact.
 	if rec.PreviousMarkerPresent {
@@ -326,15 +359,28 @@ func (m *Manager) restorePrevious(rec *journalRecord, previousSnap *config.LastG
 		body, ok, err := m.readBackup(previousSettings)
 		if err != nil || !ok || len(body) == 0 {
 			failures = append(failures, "previous settings backup is missing")
-		} else if _, parseErr := config.ParseBytes(body); parseErr != nil {
+		} else if prevCfg, parseErr := config.ParseBytes(body); parseErr != nil {
 			failures = append(failures, "previous settings backup is invalid")
-		} else if out, werr := m.store.WriteAtomicOutcome(config.SettingsFileName, body, storage.FileMode); werr != nil || out != storage.WritePublished {
-			failures = append(failures, fmt.Sprintf("restore previous settings failed (outcome=%d): %v", out, werr))
+		} else {
+			// Preserve the current authoritative runtime Intent.
+			prevCfg.Intent = intent
+			restored, merr := config.Marshal(prevCfg)
+			if merr != nil {
+				failures = append(failures, "previous settings backup cannot be marshalled")
+			} else if out, werr := m.store.WriteAtomicOutcome(config.SettingsFileName, restored, storage.FileMode); werr != nil || out != storage.WritePublished {
+				failures = append(failures, fmt.Sprintf("restore previous settings failed (outcome=%d): %v", out, werr))
+			}
 		}
 	} else if previousSnap != nil {
 		cfg, perr := config.ParseBytes(previousSnap.Settings)
 		if perr != nil {
 			failures = append(failures, "previous snapshot settings are invalid")
+		} else {
+			// Preserve the current authoritative runtime Intent.
+			cfg.Intent = intent
+		}
+		if perr != nil {
+			// keep failure recorded above
 		} else if body, merr := config.Marshal(cfg); merr != nil {
 			failures = append(failures, "previous snapshot settings cannot be marshalled")
 		} else if out, werr := m.store.WriteAtomicOutcome(config.SettingsFileName, body, storage.FileMode); werr != nil || out != storage.WritePublished {
@@ -409,6 +455,103 @@ func (m *Manager) ReconcileRuntime(ctx context.Context) error {
 	return nil
 }
 
+// currentRuntimeIntent reads the authoritative runtime Intent from the
+// current settings document. A missing or unreadable document is an error,
+// never an implicit disabled/enabled value.
+func (m *Manager) currentRuntimeIntent() (config.Intent, error) {
+	body, err := m.store.Read(config.SettingsFileName)
+	if err != nil {
+		return "", fmt.Errorf("read current settings for runtime intent: %w", err)
+	}
+	cfg, err := config.ParseBytes(body)
+	if err != nil {
+		return "", fmt.Errorf("parse current settings for runtime intent: %w", err)
+	}
+	return cfg.Intent, nil
+}
+
+func (m *Manager) markRecoveryFailed(reason string) {
+	if m.onRecoveryFail != nil && strings.TrimSpace(reason) != "" {
+		m.onRecoveryFail(reason)
+	}
+	m.markDegraded(reason)
+}
+
+// failRecoveryLocked records an unresolved recovery/reconciliation failure in
+// the journal, keeps the diagnostics and closes the startup gate.
+func (m *Manager) failRecoveryLocked(reason string) error {
+	rec, exists, err := m.readJournal()
+	if err == nil && exists {
+		now := m.now()
+		rec.Recovery.Succeeded = false
+		rec.Recovery.Reason = reason
+		rec.Recovery.FinishedAt = now
+		cpRec := rec.Recovery
+		rec.Operation.Recovery = &cpRec
+		rec.Operation.State = StateRecoveryFailed
+		rec.Operation.Result = "recovery_failed"
+		rec.Operation.FinishedAt = now
+		if rec.Operation.Error == "" {
+			rec.Operation.Error = reason
+		}
+		_ = m.writeJournal(&rec)
+	}
+	m.mu.Lock()
+	m.recoverFail = true
+	m.mu.Unlock()
+	m.markRecoveryFailed("transaction runtime reconciliation failed: " + reason)
+	return vmerrors.New(vmerrors.CodeInvalidState, "txn.reconcile", reason)
+}
+
+// verifyRecoveryInputsLocked is the pre-start recovery gate. It reconciles the
+// recovered durable state against authoritative current inputs (restored
+// settings runtime Intent, Device Manager policy inputs through Policy Manager)
+// before any VPN component may start. Unknown or contradictory state fails
+// closed.
+func (m *Manager) verifyRecoveryInputsLocked(ctx context.Context) error {
+	m.mu.Lock()
+	check := m.pending
+	m.mu.Unlock()
+	if check == nil || check.Snapshot == nil {
+		return nil
+	}
+	body, err := m.store.Read(config.SettingsFileName)
+	if err != nil {
+		return m.failRecoveryLocked("recovered settings are unreadable: " + sanitizeMessage(err))
+	}
+	cfg, err := config.ParseBytes(body)
+	if err != nil {
+		return m.failRecoveryLocked("recovered settings are invalid: " + sanitizeMessage(err))
+	}
+	intentEnabled := cfg.Intent == config.IntentEnabled
+	polSt, err := m.policy.Status(ctx)
+	if err != nil {
+		return m.failRecoveryLocked("policy status is unavailable during recovery: " + sanitizeMessage(err))
+	}
+	if polSt.Emergency || polSt.Mismatch || polSt.BackendMismatch || polSt.RecoveryRequired ||
+		polSt.ReconcileError != "" || polSt.SyncState == policy.SyncUnknown {
+		return m.failRecoveryLocked("policy manager reports mismatched, unknown or emergency state after recovery")
+	}
+	if polSt.DesiredPolicy == nil {
+		return m.failRecoveryLocked("authoritative policy inputs are unavailable after recovery")
+	}
+	if intentEnabled {
+		if polSt.Present {
+			if !polSt.Owned || polSt.Mode != policy.ModeCapture || polSt.Generation == 0 ||
+				polSt.ExpectedGeneration != polSt.Generation || polSt.AppliedPolicy == nil ||
+				!polSt.AppliedPolicy.Equal(*polSt.DesiredPolicy) ||
+				!polSt.Synchronized || polSt.SyncState != policy.SyncSynchronized {
+				return m.failRecoveryLocked("applied policy does not match authoritative runtime inputs after recovery")
+			}
+		} else if polSt.Synchronized || polSt.SyncState == policy.SyncSynchronized {
+			return m.failRecoveryLocked("policy reports synchronized state without an owned generation")
+		}
+	} else if polSt.Present {
+		return m.failRecoveryLocked("policy is present although runtime intent is disabled")
+	}
+	return nil
+}
+
 func (m *Manager) reconcileRuntimeLocked(ctx context.Context) error {
 	m.mu.Lock()
 	check := m.pending
@@ -420,27 +563,7 @@ func (m *Manager) reconcileRuntimeLocked(ctx context.Context) error {
 	m.mu.Unlock()
 
 	fail := func(reason string) error {
-		rec, exists, err := m.readJournal()
-		if err == nil && exists {
-			now := m.now()
-			rec.Recovery.Succeeded = false
-			rec.Recovery.Reason = reason
-			rec.Recovery.FinishedAt = now
-			cpRec := rec.Recovery
-			rec.Operation.Recovery = &cpRec
-			rec.Operation.State = StateRecoveryFailed
-			rec.Operation.Result = "recovery_failed"
-			rec.Operation.FinishedAt = now
-			if rec.Operation.Error == "" {
-				rec.Operation.Error = reason
-			}
-			_ = m.writeJournal(&rec)
-		}
-		m.mu.Lock()
-		m.recoverFail = true
-		m.mu.Unlock()
-		m.markDegraded("transaction runtime reconciliation failed: " + reason)
-		return vmerrors.New(vmerrors.CodeInvalidState, "txn.reconcile", reason)
+		return m.failRecoveryLocked(reason)
 	}
 
 	if cp.Snapshot == nil {
@@ -455,11 +578,28 @@ func (m *Manager) reconcileRuntimeLocked(ctx context.Context) error {
 		return nil
 	}
 
-	cfg, err := config.ParseBytes(cp.Snapshot.Settings)
+	// Runtime Intent comes from the restored authoritative settings document,
+	// never from the runtime-only Intent embedded in the snapshot.
+	settingsBody, err := m.store.Read(config.SettingsFileName)
 	if err != nil {
-		return fail("recovered snapshot settings are unreadable")
+		return fail("recovered settings are unreadable: " + sanitizeMessage(err))
+	}
+	cfg, err := config.ParseBytes(settingsBody)
+	if err != nil {
+		return fail("recovered settings are invalid: " + sanitizeMessage(err))
 	}
 	intentEnabled := cfg.Intent == config.IntentEnabled
+
+	// The persisted Xray artifact must be the exact bytes of the recovered
+	// confirmed snapshot before runtime readiness is compared with it.
+	xrayBody, err := m.store.Read(xrayConfigFile)
+	if err != nil {
+		return fail("recovered xray artifact is unreadable: " + sanitizeMessage(err))
+	}
+	if sha256HexBytes(xrayBody) != cp.Snapshot.XrayConfigSHA256 {
+		return fail("recovered xray artifact does not match the recovered confirmed snapshot")
+	}
+
 	st, err := m.xray.Status(ctx)
 	if err != nil {
 		return fail("xray status is unavailable during reconciliation")
@@ -470,28 +610,40 @@ func (m *Manager) reconcileRuntimeLocked(ctx context.Context) error {
 		}
 		snap, err := m.xray.TProxyReadiness(ctx, xray.TProxyListenPort)
 		if err != nil || snap.State != xray.ReadinessReady || snap.PID != st.PID ||
-			snap.ConfigHash != cp.Snapshot.XrayConfigSHA256 || !snap.TCP.Verified || !snap.UDP.Verified ||
+			snap.ConfigHash != cp.Snapshot.XrayConfigSHA256 ||
+			snap.Address != xray.TProxyListenAddress || snap.Port != xray.TProxyListenPort ||
+			!snap.TCP.Verified || snap.TCP.Error != "" || !snap.UDP.Verified || snap.UDP.Error != "" ||
 			!snap.TCP.IPTransparent || !snap.UDP.IPTransparent {
 			return fail("managed xray readiness does not match the recovered confirmed snapshot")
 		}
 	} else if st.Running {
-		return fail("managed xray is running although recovered intent is disabled")
+		return fail("managed xray is running although recovered runtime intent is disabled")
 	}
 
+	// Policy expectations use the Policy Manager's authoritative desired
+	// projection (Device Manager Resolve + confirmed UDP allowlist). Snapshot
+	// policy fields describe historical policy only and are not current truth.
 	polSt, err := m.policy.Status(ctx)
 	if err != nil {
 		return fail("policy status is unavailable during reconciliation")
 	}
-	if polSt.Emergency || polSt.Mismatch || polSt.BackendMismatch || polSt.RecoveryRequired || polSt.ReconcileError != "" {
-		return fail("policy manager reports mismatched or emergency state after recovery")
+	if polSt.Emergency || polSt.Mismatch || polSt.BackendMismatch || polSt.RecoveryRequired ||
+		polSt.ReconcileError != "" || polSt.SyncState == policy.SyncUnknown {
+		return fail("policy manager reports mismatched, unknown or emergency state after recovery")
 	}
-	expected := policy.ProjectionFor(cp.Snapshot.Policy.AlwaysDirect, configPolicyRanges(cp.Snapshot.Policy.UDPAllowlist))
+	if polSt.DesiredPolicy == nil {
+		return fail("authoritative policy inputs are unavailable after recovery")
+	}
 	if intentEnabled {
-		if !polSt.Present || !polSt.Owned || polSt.Mode != policy.ModeCapture || polSt.AppliedPolicy == nil || !polSt.AppliedPolicy.Equal(expected) {
-			return fail("applied policy does not match the recovered confirmed snapshot")
+		if !polSt.Present || !polSt.Owned || polSt.Mode != policy.ModeCapture || polSt.Generation == 0 ||
+			polSt.ExpectedGeneration != polSt.Generation || polSt.AppliedPolicy == nil ||
+			!polSt.AppliedPolicy.Equal(*polSt.DesiredPolicy) ||
+			!polSt.Synchronized || polSt.SyncState != policy.SyncSynchronized {
+			return fail("applied policy does not match authoritative runtime inputs after recovery")
 		}
-	} else if polSt.Present {
-		return fail("policy is active although recovered intent is disabled")
+	} else if polSt.Present || polSt.AppliedPolicy != nil ||
+		(polSt.Synchronized && polSt.SyncState == policy.SyncSynchronized) {
+		return fail("policy is active although recovered runtime intent is disabled")
 	}
 
 	m.mu.Lock()

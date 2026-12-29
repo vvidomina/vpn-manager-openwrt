@@ -68,14 +68,31 @@ func TestACLConsistencyForConfigCandidateMethods(t *testing.T) {
 	if readGroup.Write != nil && len(readGroup.Write.Ubus["vpnmanager.config"]) > 0 {
 		t.Fatal("read group must not grant config mutation")
 	}
-	if adminGroup.Write != nil && len(adminGroup.Write.Ubus["vpnmanager.config"]) > 0 {
-		t.Fatal("admin group must not grant config mutation")
+	if adminGroup.Write != nil {
+		for _, method := range []string{"set", "apply", "discard", "validate"} {
+			if containsString(adminGroup.Write.Ubus["vpnmanager.config"], method) {
+				t.Fatalf("admin group must not grant config mutation %s", method)
+			}
+		}
+	}
+	// Explicit transaction recovery is admin-only and does not broaden the
+	// control or read groups.
+	if adminGroup.Write == nil || !containsString(adminGroup.Write.Ubus["vpnmanager.config"], "recover") {
+		t.Fatal("admin group does not grant vpnmanager.config.recover")
+	}
+	for name, group := range map[string]aclGroup{
+		"luci-app-vpnmanager":         readGroup,
+		"luci-app-vpnmanager-control": controlGroup,
+	} {
+		if group.Write != nil && containsString(group.Write.Ubus["vpnmanager.config"], "recover") {
+			t.Fatalf("%s must not grant vpnmanager.config.recover", name)
+		}
 	}
 
 	// Registry access levels agree with the ACL classification.
 	want := map[string]AccessLevel{
 		"get": AccessRead, "set": AccessControl, "validate": AccessControl,
-		"apply": AccessControl, "discard": AccessControl,
+		"apply": AccessControl, "discard": AccessControl, "recover": AccessAdmin,
 	}
 	for _, obj := range Registry() {
 		if obj.Name != "vpnmanager.config" {

@@ -71,6 +71,8 @@ type Xray interface {
 // Manager never manipulates nftables, fwmarks, rules or routes.
 type Policy interface {
 	CurrentApplied(ctx context.Context) (policy.Applied, bool)
+	BeginTransaction(ctx context.Context) (policy.Applied, bool, error)
+	AbortTransaction(ctx context.Context) error
 	StageTransaction(ctx context.Context, udp []policy.PortRange) (policy.Plan, error)
 	ApplyTransaction(ctx context.Context, plan policy.Plan) (policy.Applied, error)
 	VerifyTransaction(ctx context.Context, generation uint64, alwaysDirect []string, udp []policy.PortRange) (policy.Status, error)

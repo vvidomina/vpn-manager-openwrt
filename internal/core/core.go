@@ -14,6 +14,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,14 +70,15 @@ type OperationStatus struct {
 
 // Core — координатор жизненного цикла.
 type Core struct {
-	cfg        config.Config
-	log        logging.Logger
-	state      StateStore
-	now        func() time.Time
-	stopT      time.Duration
-	cfgState   state.ConfigState
-	cfgErr     string
-	runtimeErr string
+	cfg           config.Config
+	log           logging.Logger
+	state         StateStore
+	now           func() time.Time
+	stopT         time.Duration
+	cfgState      state.ConfigState
+	cfgErr        string
+	runtimeErr    string
+	recoveryBlock string
 
 	mu         sync.RWMutex
 	components []Component
@@ -155,19 +157,32 @@ func (c *Core) Register(comp Component) error {
 // готовность не публикуется, операции изменения отклоняются. Ошибка старта
 // компонента и паника компонента также оставляют ядро запущенным в DEGRADED;
 // вызывающий не должен завершать процесс из-за этой ошибки.
-func (c *Core) Start(ctx context.Context) error {
+func (c *Core) Start(ctx context.Context) error { return c.start(ctx, false) }
+
+// RetryStart resumes component startup after a failed Start left the daemon in
+// diagnostic mode with no owned components. It reuses the same ordered startup
+// and final state publication as Start. It refuses while the daemon is ready or
+// still owns components.
+func (c *Core) RetryStart(ctx context.Context) error { return c.start(ctx, true) }
+
+func (c *Core) start(ctx context.Context, retry bool) error {
 	c.mu.Lock()
 	if c.running {
-		c.mu.Unlock()
-		return vmerrors.New(vmerrors.CodeInvalidState, "core.start", "ядро уже запущено")
-	}
-	if len(c.started) > 0 {
+		if !retry || c.ready || len(c.started) > 0 {
+			c.mu.Unlock()
+			return vmerrors.New(vmerrors.CodeInvalidState, "core.start", "ядро уже запущено")
+		}
+	} else if len(c.started) > 0 {
 		// A previous lifecycle still has components that were not stopped
 		// successfully. Starting now would discard retained ownership and
 		// could overlap with components that are still running.
 		c.mu.Unlock()
 		return vmerrors.New(vmerrors.CodeInvalidState, "core.start",
 			"cleanup of previous lifecycle is incomplete (очистка не завершена)")
+	}
+	if retry {
+		// The explicit recovery succeeded before the caller resumes startup.
+		c.recoveryBlock = ""
 	}
 	c.running = true
 	c.started = nil
@@ -285,6 +300,11 @@ func (c *Core) SetIntent(ctx context.Context, enabled bool) error {
 		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.intent", err)
 	}
 	c.mu.Lock()
+	if c.recoveryBlock != "" {
+		c.mu.Unlock()
+		return vmerrors.New(vmerrors.CodeInvalidState, "core.intent",
+			"transaction recovery failure must be resolved before intent changes")
+	}
 	if enabled {
 		c.cfg.Intent = config.IntentEnabled
 	} else {
@@ -365,7 +385,35 @@ func (c *Core) Degrade(reason string) error {
 	if reason == "" {
 		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.degrade", "empty reason")
 	}
+	c.mu.RLock()
+	blocked := c.recoveryBlock
+	c.mu.RUnlock()
+	if blocked != "" {
+		// An unresolved transaction recovery failure is the stronger state and
+		// must not be overwritten by a later generic degradation reason.
+		return nil
+	}
 	cfgState, cfgErr, intentEnabled := c.configSnapshot()
+	if cfgState == state.ConfigInvalid {
+		return nil
+	}
+	return c.state.Set(state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now()))
+}
+
+// RecoveryFail publishes an explicit, unresolved transaction recovery failure.
+// Readiness is withdrawn and later generic state publications cannot overwrite
+// the degraded reason until an explicit recovery and RetryStart succeed. The
+// management plane stays available.
+func (c *Core) RecoveryFail(reason string) error {
+	if strings.TrimSpace(reason) == "" {
+		return vmerrors.New(vmerrors.CodeInvalidArgument, "core.recovery_fail", "empty reason")
+	}
+	c.mu.Lock()
+	c.recoveryBlock = reason
+	c.ready = false
+	cfgState, cfgErr := c.cfgState, c.cfgErr
+	intentEnabled := c.cfg.Intent == config.IntentEnabled
+	c.mu.Unlock()
 	if cfgState == state.ConfigInvalid {
 		return nil
 	}

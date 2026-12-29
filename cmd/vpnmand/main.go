@@ -16,7 +16,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -472,13 +471,14 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	var txnMgr *txn.Manager
 	if persistent != nil && candidateStore != nil && eng != nil {
 		mgr, tErr := txn.NewManager(txn.Options{
-			Store:      persistent.Store,
-			Candidates: candidateStore,
-			Engine:     txnEngineAdapter{eng: eng, xray: xrayMgr},
-			Xray:       xrayMgr,
-			Policy:     policyCoord,
-			Log:        log,
-			OnDegraded: func(reason string) { _ = c.Degrade(reason) },
+			Store:            persistent.Store,
+			Candidates:       candidateStore,
+			Engine:           txnEngineAdapter{eng: eng, xray: xrayMgr},
+			Xray:             xrayMgr,
+			Policy:           policyCoord,
+			Log:              log,
+			OnDegraded:       func(reason string) { _ = c.Degrade(reason) },
+			OnRecoveryFailed: func(reason string) { _ = c.RecoveryFail(reason) },
 		})
 		if tErr != nil {
 			log.Error("transaction manager not created", "error", tErr)
@@ -520,17 +520,16 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if txnMgr != nil {
 		svc.SetTransactions(txnMgr)
 	}
-	// Policy-dependent API mutations share one narrow serialization lock so
-	// readback, reapply, rollback and verification cannot interleave across
-	// device mode, device deletion and UDP allowlist settings.
-	var policyMutation sync.Mutex
+	// Policy-dependent API mutations use the Policy Coordinator's single
+	// serialization boundary so device mode/delete, UDP allowlist saves,
+	// Enable/Disable and transaction staging/rollback cannot interleave.
 	if deviceMgr != nil {
 		svc.SetDevices(&policyDeviceFeatures{
 			DeviceFeatures: deviceMgr,
 			resolver:       deviceMgr,
 			setter:         deviceMgr,
 			coord:          policyCoord,
-			mutation:       &policyMutation,
+			mutation:       policyCoord,
 		})
 	}
 	if profileMgr != nil {
@@ -542,7 +541,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		svc.SetLogs(logSvc)
 	}
 	if eng != nil {
-		svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: &policyMutation})
+		svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: policyCoord})
 	}
 	// A long operation runs on the daemon context, not on the request context
 	// of the ubus call that started it.

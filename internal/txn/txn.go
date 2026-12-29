@@ -176,6 +176,7 @@ type Transactions interface {
 	Latest(ctx context.Context) (Operation, error)
 	Rollback(ctx context.Context, opID string, reason string) error
 	Recover(ctx context.Context) (RecoveryReport, error)
+	ReconcileRuntime(ctx context.Context) error
 }
 
 // Stub is retained only for focused unit tests of callers. Production
@@ -218,3 +219,6 @@ func (*Stub) Rollback(ctx context.Context, opID string, reason string) error {
 func (*Stub) Recover(ctx context.Context) (RecoveryReport, error) {
 	return RecoveryReport{}, vmerrors.Unsupported("txn.recover", "crash recovery (stage 3)")
 }
+
+// ReconcileRuntime implements Transactions; no recovery is pending.
+func (*Stub) ReconcileRuntime(ctx context.Context) error { return nil }

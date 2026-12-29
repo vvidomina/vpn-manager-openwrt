@@ -115,12 +115,12 @@ func registrySource() []Object {
 			}},
 			{Name: "apply", Access: AccessControl, Args: []Arg{
 				{Name: "expected_revision", Type: TypeInt32},
-				{Name: "canary_mac", Type: TypeString},
 				{Name: "client_token", Type: TypeString},
 			}},
 			{Name: "discard", Access: AccessControl, Args: []Arg{
 				{Name: "expected_revision", Type: TypeInt32},
 			}},
+			{Name: "recover", Access: AccessAdmin},
 		}},
 		{Name: "vpnmanager.servers", Methods: []Method{
 			{Name: "list", Access: AccessRead, Args: []Arg{

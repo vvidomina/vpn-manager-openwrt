@@ -27,6 +27,9 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 	if method == "apply" {
 		return s.configApply(ctx, args)
 	}
+	if method == "recover" {
+		return s.configRecover(ctx)
+	}
 	cr, ok := s.runtime.(ConfigRuntime)
 	if !ok || s.runtime == nil {
 		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config."+method,
@@ -150,11 +153,58 @@ func (s *Service) configApply(ctx context.Context, args map[string]any) (map[str
 		}
 		op, applyErr := s.transactions.Begin(base, req)
 		if applyErr == nil && op.State == txn.StateCommitted {
-			_ = s.core.SetIntent(base, true)
+			// Publish only the authoritative runtime Intent from the confirmed
+			// settings document. Apply never forces Intent to enabled.
+			if cr, ok := s.runtime.(ConfigRuntime); ok && s.runtime != nil {
+				if view, verr := cr.GetConfig(base); verr == nil {
+					_ = s.core.SetIntent(base, view.Settings.Intent == config.IntentEnabled)
+				}
+			}
 		}
 		_ = s.core.FinishOperation(opID, applyErr)
 	}()
 	return map[string]any{"op_id": opID}, nil
+}
+
+// configRecover is the explicit administrator recovery action for an
+// unresolved transaction recovery failure (S-5). It retries recovery, resumes
+// the Core lifecycle if startup was gated, and then verifies actual runtime
+// state. The management plane stays available throughout.
+func (s *Service) configRecover(ctx context.Context) (map[string]any, error) {
+	if s.transactions == nil || s.core == nil {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.config.recover",
+			"transaction manager is not available")
+	}
+	base := s.baseCtx
+	if base == nil {
+		base = ctx
+	}
+	report, err := s.transactions.Recover(base)
+	if err != nil {
+		return nil, err
+	}
+	if !s.core.Ready() {
+		if retryErr := s.core.RetryStart(base); retryErr != nil {
+			return nil, retryErr
+		}
+	}
+	if recErr := s.transactions.ReconcileRuntime(base); recErr != nil {
+		return nil, recErr
+	}
+	out := map[string]any{
+		"recovered": report.Recovered,
+		"state":     report.State,
+	}
+	if report.Outcome != "" {
+		out["outcome"] = report.Outcome
+	}
+	if report.Reason != "" {
+		out["reason"] = report.Reason
+	}
+	if report.Attempt != 0 {
+		out["attempt"] = int64(report.Attempt)
+	}
+	return out, nil
 }
 
 func phaseProgress(p txn.Phase) int {

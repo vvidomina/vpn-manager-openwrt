@@ -39,6 +39,10 @@ type Options struct {
 	// OnDegraded reports an explicit degraded/critical diagnostic. It must not
 	// withdraw management-plane availability.
 	OnDegraded func(reason string)
+	// OnRecoveryFailed reports an unresolved transaction recovery failure. The
+	// Core uses it to withdraw readiness and keep the VPN gate closed while the
+	// management plane stays available.
+	OnRecoveryFailed func(reason string)
 	// Wait bounds readiness polling; phase timeouts are bounded similarly.
 	WaitTimeout  time.Duration
 	PollInterval time.Duration
@@ -79,18 +83,19 @@ type runtimeCheck struct {
 
 // Manager is the production D-06 Transaction Manager.
 type Manager struct {
-	store      Store
-	root       string
-	candidates *config.CandidateStore
-	engine     Engine
-	xray       Xray
-	policy     Policy
-	now        func() time.Time
-	log        logging.Logger
-	onDegraded func(string)
-	wait       time.Duration
-	poll       time.Duration
-	crash      func(string)
+	store          Store
+	root           string
+	candidates     *config.CandidateStore
+	engine         Engine
+	xray           Xray
+	policy         Policy
+	now            func() time.Time
+	log            logging.Logger
+	onDegraded     func(string)
+	onRecoveryFail func(string)
+	wait           time.Duration
+	poll           time.Duration
+	crash          func(string)
 
 	// opMu serializes complete transactions, explicit rollback and recovery.
 	opMu sync.Mutex
@@ -135,18 +140,19 @@ func NewManager(opts Options) (*Manager, error) {
 		}
 	}
 	return &Manager{
-		store:      opts.Store,
-		root:       root,
-		candidates: opts.Candidates,
-		engine:     opts.Engine,
-		xray:       opts.Xray,
-		policy:     opts.Policy,
-		now:        now,
-		log:        opts.Log,
-		onDegraded: opts.OnDegraded,
-		wait:       wait,
-		poll:       poll,
-		crash:      opts.CrashPoint,
+		store:          opts.Store,
+		root:           root,
+		candidates:     opts.Candidates,
+		engine:         opts.Engine,
+		xray:           opts.Xray,
+		policy:         opts.Policy,
+		now:            now,
+		log:            opts.Log,
+		onDegraded:     opts.OnDegraded,
+		onRecoveryFail: opts.OnRecoveryFailed,
+		wait:           wait,
+		poll:           poll,
+		crash:          opts.CrashPoint,
 	}, nil
 }
 

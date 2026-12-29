@@ -38,6 +38,7 @@ type Core interface {
 	FinishOperation(opID string, opErr error) error
 	Operation(opID string) (core.OperationStatus, error)
 	SetIntent(ctx context.Context, enabled bool) error
+	RetryStart(ctx context.Context) error
 }
 
 // Request — запрос LuCI → демон.

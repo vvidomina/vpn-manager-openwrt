@@ -233,8 +233,12 @@ type fakePolicy struct {
 	now        func() time.Time
 	generation uint64
 	applied    *policy.Applied
+	desired    *policy.PolicyProjection
+	mismatch   bool
+	unknown    bool
 	txnActive  bool
 	txnApplied bool
+	txnStaged  bool
 
 	stageCalls    int
 	applyCalls    int
@@ -266,12 +270,42 @@ func (p *fakePolicy) CurrentApplied(context.Context) (policy.Applied, bool) {
 	return *p.applied, true
 }
 
+func (p *fakePolicy) BeginTransaction(ctx context.Context) (policy.Applied, bool, error) {
+	if p.txnActive {
+		return policy.Applied{}, false, vmerrors.New(vmerrors.CodeInvalidState, "fake.policy", "transaction already active")
+	}
+	p.txnActive = true
+	p.txnApplied = false
+	p.txnStaged = false
+	if p.applied != nil {
+		return *p.applied, true, nil
+	}
+	return policy.Applied{}, false, nil
+}
+
+func (p *fakePolicy) AbortTransaction(ctx context.Context) error {
+	if p.txnActive && !p.txnApplied {
+		p.txnActive = false
+		p.txnStaged = false
+	}
+	return nil
+}
+
+// BeginMutation mirrors the coordinator mutation boundary so tests can prove
+// that a device/UDP mutation is refused while a transaction lease is held.
+func (p *fakePolicy) BeginMutation() (func(), error) {
+	if p.txnActive {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "fake.policy", "policy transaction is active")
+	}
+	return func() {}, nil
+}
+
 func (p *fakePolicy) StageTransaction(ctx context.Context, udp []policy.PortRange) (policy.Plan, error) {
 	p.stageCalls++
 	if p.stageErr != nil {
 		return policy.Plan{}, p.stageErr
 	}
-	if p.txnActive {
+	if p.txnStaged {
 		return policy.Plan{}, vmerrors.New(vmerrors.CodeInvalidState, "fake.policy", "transaction already active")
 	}
 	p.generation++
@@ -286,6 +320,7 @@ func (p *fakePolicy) StageTransaction(ctx context.Context, udp []policy.PortRang
 		},
 	}
 	p.txnActive = true
+	p.txnStaged = true
 	return plan, nil
 }
 
@@ -323,6 +358,7 @@ func (p *fakePolicy) CommitTransaction(ctx context.Context) error {
 	}
 	p.txnActive = false
 	p.txnApplied = false
+	p.txnStaged = false
 	return nil
 }
 
@@ -334,6 +370,7 @@ func (p *fakePolicy) RollbackTransaction(ctx context.Context, prev *policy.Appli
 	wasApplied := p.txnApplied
 	p.txnActive = false
 	p.txnApplied = false
+	p.txnStaged = false
 	if !wasApplied {
 		return nil
 	}
@@ -373,6 +410,13 @@ func (p *fakePolicy) VerifyTransaction(ctx context.Context, generation uint64, m
 
 func (p *fakePolicy) Status(ctx context.Context) (policy.Status, error) {
 	st := policy.Status{}
+	desired := policy.ProjectionFor(nil, nil)
+	if p.desired != nil {
+		desired = *p.desired
+	} else if p.applied != nil {
+		desired = p.projectionFromPlan(p.applied.Plan)
+	}
+	st.DesiredPolicy = &desired
 	if p.applied != nil {
 		app := *p.applied
 		proj := p.projectionFromPlan(app.Plan)
@@ -383,6 +427,36 @@ func (p *fakePolicy) Status(ctx context.Context) (policy.Status, error) {
 		st.Mode = app.Plan.Desired.Mode
 		st.ListenerReady = true
 		st.AppliedPolicy = &proj
+		if proj.Equal(desired) && !p.mismatch && !p.unknown {
+			st.Synchronized = true
+			st.SyncState = policy.SyncSynchronized
+		} else {
+			st.Mismatch = true
+			st.DesiredAppliedMismatch = !proj.Equal(desired)
+			st.RecoveryRequired = true
+			st.SyncState = policy.SyncMismatch
+			if p.mismatch {
+				st.BackendMismatch = true
+			}
+			if p.unknown {
+				st.SyncState = policy.SyncUnknown
+				st.ReconcileError = "device desired state unavailable"
+			}
+		}
+	} else {
+		st.SyncState = policy.SyncInactive
+		if p.mismatch {
+			st.Mismatch = true
+			st.BackendMismatch = true
+			st.RecoveryRequired = true
+			st.SyncState = policy.SyncMismatch
+		}
+		if p.unknown {
+			st.Mismatch = true
+			st.RecoveryRequired = true
+			st.SyncState = policy.SyncUnknown
+			st.ReconcileError = "device desired state unavailable"
+		}
 	}
 	return st, nil
 }
@@ -417,7 +491,7 @@ func newHarness(t *testing.T) *testHarness {
 	}
 	fs := &faultStore{Store: st}
 	base := config.Default()
-	base.Intent = config.IntentDisabled
+	base.Intent = config.IntentEnabled
 	base.DirectOnFail = true
 	settingsBytes, err := config.Marshal(base)
 	if err != nil {
@@ -1289,8 +1363,8 @@ func TestRecoveryAtMostOncePerDaemonStartAndExplicitRetry(t *testing.T) {
 	h2.fs.failOutcome = storage.WriteNotPublished
 	h2.fs.failErr = errInjected
 	h2.fs.failOnce = true
-	if err := h2.mgr.Start(context.Background()); err != nil {
-		t.Fatalf("automatic recovery failure must keep management plane and Start nil: %v", err)
+	if err := h2.mgr.Start(context.Background()); err == nil {
+		t.Fatal("automatic recovery failure must close the VPN startup gate")
 	}
 	rec := readJournalFromStore(t, h.store)
 	if rec.Operation.State != StateRecoveryFailed || rec.Recovery.Succeeded || rec.Recovery.Attempt != 1 {
@@ -1302,8 +1376,8 @@ func TestRecoveryAtMostOncePerDaemonStartAndExplicitRetry(t *testing.T) {
 	// Second Start in the same daemon lifetime must not loop or retry, even
 	// though the transient fault has already been consumed.
 	callsBefore := h2.fs.writeCalls
-	if err := h2.mgr.Start(context.Background()); err != nil {
-		t.Fatalf("second Start: %v", err)
+	if err := h2.mgr.Start(context.Background()); err == nil {
+		t.Fatal("repeated Start with unresolved recovery must stay gated")
 	}
 	if h2.fs.writeCalls != callsBefore {
 		t.Fatal("failed automatic recovery retried during the same daemon start")
@@ -1333,8 +1407,8 @@ func TestRecoveryAtMostOncePerDaemonStartAndExplicitRetry(t *testing.T) {
 	fresh1.fs.failOutcome = storage.WriteNotPublished
 	fresh1.fs.failErr = errInjected
 	fresh1.fs.failOnce = true
-	if err := fresh1.mgr.Start(context.Background()); err != nil {
-		t.Fatal(err)
+	if err := fresh1.mgr.Start(context.Background()); err == nil {
+		t.Fatal("failed automatic recovery must return an error")
 	}
 	if rec := readJournalFromStore(t, h3.store); rec.Operation.State != StateRecoveryFailed || rec.Recovery.Attempt != 1 {
 		t.Fatalf("first daemon recovery = %+v", rec.Recovery)
@@ -1379,6 +1453,9 @@ func TestRecoveryReconcileFailureDegradedAndExplicitRetry(t *testing.T) {
 	if err != nil || !report.Recovered || report.Outcome != "committed_new" || report.Attempt != 2 {
 		t.Fatalf("explicit recovery after reconcile failure = %+v err=%v", report, err)
 	}
+	if err := h2.mgr.ReconcileRuntime(context.Background()); err != nil {
+		t.Fatalf("ReconcileRuntime after explicit recovery: %v", err)
+	}
 	rec = readJournalFromStore(t, h.store)
 	if rec.Operation.State != StateCommitted || rec.Recovery.Attempt != 2 || !rec.Recovery.Succeeded {
 		t.Fatalf("journal after explicit reconcile retry = %+v", rec.Operation)
@@ -1395,8 +1472,8 @@ func TestRecoveryRejectsMarkerWithMissingOrCorruptSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	h2 := h.restart(nil)
-	if err := h2.mgr.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
+	if err := h2.mgr.Start(context.Background()); err == nil {
+		t.Fatal("invalid snapshot recovery must close the VPN startup gate")
 	}
 	rec := readJournalFromStore(t, h.store)
 	if rec.Operation.State != StateRecoveryFailed || rec.Recovery.Succeeded {
@@ -1551,4 +1628,332 @@ func TestCrashSubprocessRealProcessTerminationRecoversDeterministically(t *testi
 			}
 		})
 	}
+}
+
+// ---- Task 224 regression tests -------------------------------------------
+
+func (h *testHarness) writeSettingsIntent(intent config.Intent) {
+	h.t.Helper()
+	cfg := h.settings()
+	cfg.Intent = intent
+	body, err := config.Marshal(cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if out, err := h.store.WriteAtomicOutcome(config.SettingsFileName, body, storage.FileMode); err != nil || out != storage.WritePublished {
+		h.t.Fatalf("write intent: outcome=%v err=%v", out, err)
+	}
+}
+
+func (h *testHarness) configureDisabledRuntime() {
+	h.t.Helper()
+	h.writeSettingsIntent(config.IntentDisabled)
+	h.xray.running = false
+	h.xray.pid = 0
+	h.policy.applied = nil
+	h.policy.desired = &policy.PolicyProjection{AlwaysDirect: []string{}, UDPAllowlist: []policy.PortRange{}}
+}
+
+func (h *testHarness) writeCandidateWithIntent(intent config.Intent) {
+	h.t.Helper()
+	snap, err := h.candidates.Load()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	cfg := snap.Candidate
+	cfg.Intent = intent
+	body, err := config.MarshalCandidate(cfg)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	if out, err := h.store.WriteAtomicOutcome(config.CandidateFileName, body, storage.FileMode); err != nil || out != storage.WritePublished {
+		h.t.Fatalf("write stale candidate: outcome=%v err=%v", out, err)
+	}
+}
+
+func TestApplyPreservesRuntimeIntentAndStaleCandidateIsNeverAuthoritative(t *testing.T) {
+	h := newHarness(t)
+	if err := h.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	op := h.applyInitial("op-intent-1")
+	if op.State != StateCommitted {
+		t.Fatalf("op = %+v", op)
+	}
+	if got := h.settings().Intent; got != config.IntentEnabled {
+		t.Fatalf("successful Apply changed runtime intent to %q", got)
+	}
+	// A stale candidate Intent=disabled must not change runtime intent or
+	// invalidate the editable revision.
+	h.writeCandidateWithIntent(config.IntentDisabled)
+	if got := h.revision(); got != op.Revision {
+		t.Fatalf("stale candidate intent changed revision: %d -> %d", op.Revision, got)
+	}
+	h.editCandidate([]config.PortRange{{From: 443, To: 443}})
+	op2, err := h.mgr.Begin(context.Background(), h.request("op-intent-2", "tok-intent-2"))
+	if err != nil || op2.State != StateCommitted {
+		t.Fatalf("Apply with stale candidate Intent failed: op=%+v err=%v", op2, err)
+	}
+	if got := h.settings().Intent; got != config.IntentEnabled {
+		t.Fatalf("stale candidate Intent became authoritative: %q", got)
+	}
+}
+
+func TestApplyRefusesDisabledRuntimeIntentBeforeAnySideEffect(t *testing.T) {
+	h := newHarness(t)
+	// Confirmed runtime intent disabled; also write a stale candidate intent
+	// enabled to prove the candidate file cannot authorize Apply.
+	h.writeCandidateWithIntent(config.IntentEnabled)
+	h.writeSettingsIntent(config.IntentDisabled)
+	candidateBefore := mustRead(t, h.store, config.CandidateFileName)
+	settingsBefore := mustRead(t, h.store, config.SettingsFileName)
+	op, err := h.mgr.Begin(context.Background(), h.request("op-disabled", "tok-disabled"))
+	if !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+		t.Fatalf("disabled Apply error = %v, want VM_ERR_INVALID_STATE", err)
+	}
+	if op.State != StateFailed || op.Result != "failed" {
+		t.Fatalf("op = %+v", op)
+	}
+	if _, jerr := h.store.Read(journalFile); !vmerrors.Is(jerr, vmerrors.CodeNotFound) {
+		t.Fatalf("disabled Apply wrote journal: %v", jerr)
+	}
+	if h.engine.prepareCalls != 0 || h.policy.stageCalls != 0 || h.policy.applyCalls != 0 || h.xray.starts != 0 {
+		t.Fatal("disabled Apply caused runtime or policy side effects")
+	}
+	if h.policy.txnActive || h.policy.applied != nil {
+		t.Fatal("disabled Apply changed policy state")
+	}
+	if h.markerExists() {
+		t.Fatal("disabled Apply published a marker")
+	}
+	if string(mustRead(t, h.store, config.SettingsFileName)) != string(settingsBefore) {
+		t.Fatal("disabled Apply changed confirmed settings")
+	}
+	if string(mustRead(t, h.store, config.CandidateFileName)) != string(candidateBefore) {
+		t.Fatal("disabled Apply changed the candidate")
+	}
+	// Explicit enable restores normal Apply with the authoritative intent.
+	h.writeSettingsIntent(config.IntentEnabled)
+	h.editCandidate(nil)
+	if op, err := h.mgr.Begin(context.Background(), h.request("op-enabled", "tok-enabled")); err != nil || op.State != StateCommitted {
+		t.Fatalf("Apply after explicit enable failed: op=%+v err=%v", op, err)
+	}
+	if got := h.settings().Intent; got != config.IntentEnabled {
+		t.Fatalf("intent after commit = %q", got)
+	}
+}
+
+func TestApplyCommitFailureRollbackPreservesRuntimeIntent(t *testing.T) {
+	h := newHarness(t)
+	h.applyInitial("op-intent-init")
+	prevSnap := h.markerSnapshot()
+	h.editCandidate([]config.PortRange{{From: 443, To: 443}})
+	h.fs.failName = config.SettingsFileName
+	h.fs.failOutcome = storage.WriteNotPublished
+	h.fs.failErr = errInjected
+	h.fs.failOnce = true
+	op, err := h.mgr.Begin(context.Background(), h.request("op-intent-fail", "tok-intent-fail"))
+	if err == nil || op.State != StateRolledBack {
+		t.Fatalf("commit failure op=%+v err=%v", op, err)
+	}
+	if got := h.settings().Intent; got != config.IntentEnabled {
+		t.Fatalf("rollback changed runtime intent to %q", got)
+	}
+	if got := h.markerSnapshot(); got.SnapshotID != prevSnap.SnapshotID {
+		t.Fatal("commit failure changed confirmed snapshot")
+	}
+	if h.policy.txnActive {
+		t.Fatal("policy guard remained active after rollback")
+	}
+}
+
+func TestRecoveryUsesAuthoritativeRuntimeIntentAfterDisable(t *testing.T) {
+	h := newHarness(t)
+	h.applyInitial("op-intent-recover")
+	prevSnap := h.markerSnapshot()
+	if snapCfg, err := config.ParseBytes(prevSnap.Settings); err != nil || snapCfg.Intent != config.IntentEnabled {
+		t.Fatalf("historical snapshot must keep its recorded enabled intent: cfg=%+v err=%v", snapCfg, err)
+	}
+	// Interrupted later Apply after preparation/P6 while runtime intent was
+	// still enabled.
+	if !h.beginCrash(h.request("op-intent-crash", "tok-intent-crash"), "after_P6") {
+		t.Fatal("crash point not reached")
+	}
+	// The authoritative current runtime state is now explicitly disabled
+	// before recovery runs.
+	h.configureDisabledRuntime()
+	h2 := h.restart(nil)
+	if err := h2.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start recovery with disabled runtime intent: %v", err)
+	}
+	if err := h2.mgr.ReconcileRuntime(context.Background()); err != nil {
+		t.Fatalf("ReconcileRuntime with disabled runtime intent: %v", err)
+	}
+	rec := readJournalFromStore(t, h.store)
+	if rec.Operation.State != StateRolledBack || rec.Operation.Result != "recovered_previous" {
+		t.Fatalf("journal after disable recovery = %+v", rec.Operation)
+	}
+	if got := h.settings().Intent; got != config.IntentDisabled {
+		t.Fatalf("recovery overwrote authoritative runtime intent: %q", got)
+	}
+	if got := h.markerSnapshot(); got.SnapshotID != prevSnap.SnapshotID {
+		t.Fatal("recovery changed confirmed snapshot")
+	}
+	if h2.xray.running || h2.policy.applied != nil {
+		t.Fatal("disabled recovery left runtime active")
+	}
+	// Historical snapshot remains unchanged and still records enabled intent.
+	if snapCfg, err := config.ParseBytes(h.markerSnapshot().Settings); err != nil || snapCfg.Intent != config.IntentEnabled {
+		t.Fatal("recovery rewrote historical snapshot runtime-only Intent")
+	}
+}
+
+func TestRecoveryUsesAuthoritativeDevicePolicyAfterAlwaysDirectChange(t *testing.T) {
+	h := newHarness(t)
+	h.applyInitial("op-device-init")
+	prevSnap := h.markerSnapshot()
+	if len(prevSnap.Policy.AlwaysDirect) != 1 || prevSnap.Policy.AlwaysDirect[0] != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("initial snapshot policy = %+v", prevSnap.Policy)
+	}
+	// Crash during a later Apply, then authoritative device state is Always
+	// DIRECT for a different MAC (applied policy reflects it).
+	if !h.beginCrash(h.request("op-device-crash", "tok-device-crash"), "after_P6") {
+		t.Fatal("crash point not reached")
+	}
+	newMAC := []string{"de:ad:be:ef:00:01"}
+	h2 := h.restart(nil)
+	h2.xray.setRunning(prevSnap.XrayConfig)
+	gen := uint64(77)
+	plan := policy.Plan{
+		Generation: gen, PlanID: "device-plan", TProxyPort: xray.TProxyListenPort,
+		Desired: policy.Desired{
+			Mode: policy.ModeCapture, Generation: gen,
+			AlwaysDirect: append([]string(nil), newMAC...),
+			TProxyPort:   xray.TProxyListenPort,
+		},
+	}
+	h2.policy.applied = &policy.Applied{Plan: plan, Generation: gen, AppliedAt: h.now}
+	h2.policy.generation = gen
+	h2.policy.desired = func() *policy.PolicyProjection {
+		p := policy.ProjectionFor(newMAC, nil)
+		return &p
+	}()
+	if err := h2.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start after Always DIRECT change: %v", err)
+	}
+	if err := h2.mgr.ReconcileRuntime(context.Background()); err != nil {
+		t.Fatalf("ReconcileRuntime must use authoritative device Resolve, not stale snapshot: %v", err)
+	}
+	rec := readJournalFromStore(t, h.store)
+	if rec.Operation.State != StateRolledBack || rec.Recovery.Outcome != "recovered_previous" {
+		t.Fatalf("journal = %+v recovery=%+v", rec.Operation, rec.Recovery)
+	}
+}
+
+func TestRecoveryUsesAuthoritativeUDPAllowlistChange(t *testing.T) {
+	h := newHarness(t)
+	h.applyInitial("op-udp-init")
+	prevSnap := h.markerSnapshot()
+	if len(prevSnap.Policy.UDPAllowlist) != 0 {
+		t.Fatalf("initial snapshot UDP = %+v", prevSnap.Policy.UDPAllowlist)
+	}
+	if !h.beginCrash(h.request("op-udp-crash", "tok-udp-crash"), "after_P6") {
+		t.Fatal("crash point not reached")
+	}
+	udp := []policy.PortRange{{From: 6000, To: 6005}}
+	h2 := h.restart(nil)
+	h2.xray.setRunning(prevSnap.XrayConfig)
+	gen := uint64(88)
+	plan := policy.Plan{
+		Generation: gen, PlanID: "udp-plan", TProxyPort: xray.TProxyListenPort,
+		Desired: policy.Desired{
+			Mode: policy.ModeCapture, Generation: gen,
+			AlwaysDirect: []string{"aa:bb:cc:dd:ee:ff"},
+			UDPPorts:     append([]policy.PortRange(nil), udp...),
+			TProxyPort:   xray.TProxyListenPort,
+		},
+	}
+	h2.policy.applied = &policy.Applied{Plan: plan, Generation: gen, AppliedAt: h.now}
+	h2.policy.generation = gen
+	h2.policy.desired = func() *policy.PolicyProjection {
+		p := policy.ProjectionFor([]string{"aa:bb:cc:dd:ee:ff"}, udp)
+		return &p
+	}()
+	if err := h2.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start after UDP allowlist change: %v", err)
+	}
+	if err := h2.mgr.ReconcileRuntime(context.Background()); err != nil {
+		t.Fatalf("ReconcileRuntime must accept current confirmed UDP allowlist: %v", err)
+	}
+	rec := readJournalFromStore(t, h.store)
+	if rec.Recovery.Outcome != "recovered_previous" || rec.Operation.State != StateRolledBack {
+		t.Fatalf("journal = %+v recovery=%+v", rec.Operation, rec.Recovery)
+	}
+}
+
+func TestRecoveryFailsClosedOnMismatchedOrUnknownAuthoritativePolicy(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(*fakePolicy)
+	}{
+		{"applied projection mismatch", func(p *fakePolicy) {
+			p.desired = &policy.PolicyProjection{AlwaysDirect: []string{"de:ad:be:ef:00:01"}, UDPAllowlist: []policy.PortRange{}}
+		}},
+		{"backend mismatch", func(p *fakePolicy) { p.mismatch = true }},
+		{"unknown desired inputs", func(p *fakePolicy) { p.unknown = true }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.applyInitial("op-fail-init")
+			prevSnap := h.markerSnapshot()
+			if !h.beginCrash(h.request("op-fail-crash", "tok-fail-crash"), "after_P6") {
+				t.Fatal("crash point not reached")
+			}
+			h2 := h.restart(nil)
+			h2.xray.setRunning(prevSnap.XrayConfig)
+			// Apply policy from snapshot first, then inject the mismatch.
+			h2.configureRuntimeFromSnapshot(prevSnap)
+			tc.setup(h2.policy)
+			if err := h2.mgr.Start(context.Background()); err == nil {
+				t.Fatal("unresolved recovery mismatch must close the VPN startup gate")
+			}
+			rec := readJournalFromStore(t, h.store)
+			if rec.Operation.State != StateRecoveryFailed || rec.Recovery.Succeeded {
+				t.Fatalf("journal = %+v recovery=%+v", rec.Operation, rec.Recovery)
+			}
+		})
+	}
+}
+
+func TestPolicyMutationBoundaryHeldFromPreparationThroughStaging(t *testing.T) {
+	h := newHarness(t)
+	h.applyInitial("op-boundary-init")
+	prevApplied := *h.policy.applied
+	h.editCandidate([]config.PortRange{{From: 443, To: 443}})
+	mutationRefused := false
+	h.engine.prepareHook = func() {
+		// Interval after P0 preparation and before P3 staging: a competing
+		// device/UDP mutation boundary acquisition must be refused.
+		if _, err := h.policy.BeginMutation(); err == nil {
+			mutationRefused = false
+		} else {
+			mutationRefused = true
+		}
+		if h.policy.applied == nil || h.policy.applied.Generation != prevApplied.Generation {
+			t.Error("competing mutation changed applied policy during preparation")
+		}
+	}
+	op, err := h.mgr.Begin(context.Background(), h.request("op-boundary", "tok-boundary"))
+	if err != nil || op.State != StateCommitted {
+		t.Fatalf("apply: op=%+v err=%v", op, err)
+	}
+	if !mutationRefused {
+		t.Fatal("device/UDP mutation was not refused between P0 and P3")
+	}
+	// Commit releases the guard.
+	unlock, err := h.policy.BeginMutation()
+	if err != nil {
+		t.Fatalf("mutation boundary not released after commit: %v", err)
+	}
+	unlock()
 }

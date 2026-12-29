@@ -35,6 +35,7 @@ type txRuntime struct {
 	prevRunning      bool
 	prevPolicy       *policy.Applied
 
+	policyLease      bool
 	policyPlan       policy.Plan
 	policyPlanReady  bool
 	planAlwaysDirect []string
@@ -202,8 +203,10 @@ func (m *Manager) Begin(ctx context.Context, req Request) (Operation, error) {
 		}
 		tx.rec.PreviousSnapshotID = prevSnap.SnapshotID
 	}
+	// Runtime Intent is owned by the authoritative confirmed settings document.
+	// A candidate file never changes it, and Apply never forces it to enabled.
 	target := snap.Candidate
-	target.Intent = config.IntentEnabled
+	target.Intent = snap.Confirmed.Intent
 	if err := target.Validate(); err != nil {
 		return m.failBeforeJournal(tx, vmerrors.Wrap(vmerrors.CodeValidation, "txn.prepare", err))
 	}
@@ -211,6 +214,13 @@ func (m *Manager) Begin(ctx context.Context, req Request) (Operation, error) {
 	if err != nil || targetRev != req.ExpectedRevision {
 		return m.failBeforeJournal(tx, vmerrors.New(vmerrors.CodeConflict, "txn.prepare",
 			"candidate editable revision changed or cannot be derived"))
+	}
+	if snap.Confirmed.Intent != config.IntentEnabled {
+		// The approved P0-P8 workflow activates Xray and interception to verify
+		// P6 READY_LOCAL. It must never enable a disabled VPN merely to complete
+		// Apply, so a deterministic refusal happens before any side effect.
+		return m.failBeforeJournal(tx, vmerrors.New(vmerrors.CodeInvalidState, "txn.prepare",
+			"runtime intent is disabled; Apply requires enabled runtime intent and does not start Xray or policy for a disabled VPN"))
 	}
 	tx.target = target
 	tx.targetRevision = targetRev
@@ -256,8 +266,24 @@ func (m *Manager) Begin(ctx context.Context, req Request) (Operation, error) {
 				"previous settings backup is unavailable"))
 		}
 	}
-	if prev, ok := m.policy.CurrentApplied(ctx); ok {
-		copyPrev := prev
+	// Acquire the Policy Manager transaction boundary atomically with the
+	// previous applied generation capture so no device/UDP mutation can
+	// interleave between capture and P3 staging.
+	prevPolicy, hasPrevPolicy, leaseErr := m.policy.BeginTransaction(ctx)
+	if leaseErr != nil {
+		return m.failBeforeJournal(tx, vmerrors.Wrap(codeOr(leaseErr, vmerrors.CodeInvalidState), "txn.prepare", leaseErr))
+	}
+	tx.policyLease = true
+	defer func() {
+		if tx.policyLease {
+			if err := m.policy.AbortTransaction(context.Background()); err != nil {
+				m.warn("policy transaction lease release failed", "op_id", tx.rec.Operation.ID, "error", sanitizeMessage(err))
+			}
+			tx.policyLease = false
+		}
+	}()
+	if hasPrevPolicy {
+		copyPrev := prevPolicy
 		tx.prevPolicy = &copyPrev
 	}
 	if err := m.writeJournal(&tx.rec); err != nil {
@@ -421,6 +447,7 @@ func (m *Manager) Begin(ctx context.Context, req Request) (Operation, error) {
 		return m.rollback(ctx, tx, commitErr, req)
 	}
 
+	tx.policyLease = false
 	op = tx.rec.Operation
 	m.completeTokenLocked(op, req.ClientToken, "", "")
 	m.cleanupBackups()
@@ -652,14 +679,16 @@ func (m *Manager) rollback(ctx context.Context, tx *txRuntime, cause error, req 
 			rbErrs = append(rbErrs, "engine rollback: "+sanitizeMessage(err))
 		}
 	}
-	if tx.policyPlanReady || tx.policyTouched {
+	if tx.policyLease || tx.policyPlanReady || tx.policyTouched {
 		var prev *policy.Applied
 		if tx.prevPolicy != nil {
 			copyPrev := *tx.prevPolicy
 			prev = &copyPrev
 		}
-		if err := m.policy.RollbackTransaction(ctx, prev); err != nil {
-			rbErrs = append(rbErrs, "policy rollback: "+sanitizeMessage(err))
+		rbErr := m.policy.RollbackTransaction(ctx, prev)
+		tx.policyLease = false
+		if rbErr != nil {
+			rbErrs = append(rbErrs, "policy rollback: "+sanitizeMessage(rbErr))
 		}
 	}
 	if tx.persistenceTouched {
@@ -750,8 +779,20 @@ func (m *Manager) restorePersistence(tx *txRuntime) error {
 	if tx.settingsWritten || tx.persistenceTouched {
 		if !tx.hasPrevSettings || len(tx.previousSettings) == 0 {
 			failures = append(failures, "previous settings backup is missing")
-		} else if out, err := m.store.WriteAtomicOutcome(config.SettingsFileName, tx.previousSettings, storage.FileMode); err != nil || out != storage.WritePublished {
-			failures = append(failures, fmt.Sprintf("restore confirmed settings failed (outcome=%d): %v", out, err))
+		} else if intent, intentErr := m.currentRuntimeIntent(); intentErr != nil {
+			failures = append(failures, "current runtime intent is unknown: "+sanitizeMessage(intentErr))
+		} else if prevCfg, parseErr := config.ParseBytes(tx.previousSettings); parseErr != nil {
+			failures = append(failures, "previous settings backup is invalid")
+		} else {
+			// Runtime Intent is preserved from the authoritative current settings,
+			// never replaced by candidate or snapshot data.
+			prevCfg.Intent = intent
+			body, marshalErr := config.Marshal(prevCfg)
+			if marshalErr != nil {
+				failures = append(failures, "previous settings cannot be marshalled")
+			} else if out, err := m.store.WriteAtomicOutcome(config.SettingsFileName, body, storage.FileMode); err != nil || out != storage.WritePublished {
+				failures = append(failures, fmt.Sprintf("restore confirmed settings failed (outcome=%d): %v", out, err))
+			}
 		}
 	}
 	if tx.xrayWritten || tx.persistenceTouched {

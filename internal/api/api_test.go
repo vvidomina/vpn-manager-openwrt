@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,17 +13,36 @@ import (
 )
 
 type fakeCore struct {
-	snap   state.Snapshot
-	ready  bool
-	active string
+	mu         sync.Mutex
+	snap       state.Snapshot
+	ready      bool
+	active     string
+	intents    []bool
+	retryCalls int
+	retryErr   error
 }
 
-func (f *fakeCore) Status() state.Snapshot                { return f.snap }
-func (f *fakeCore) Ready() bool                           { return f.ready }
-func (f *fakeCore) ActiveOperation() string               { return f.active }
-func (f *fakeCore) Submit(op string) (string, error)      { return "op-1", nil }
-func (f *fakeCore) SetIntent(context.Context, bool) error { return nil }
-func (f *fakeCore) Complete(id string) error              { return nil }
+func (f *fakeCore) Status() state.Snapshot           { return f.snap }
+func (f *fakeCore) Ready() bool                      { return f.ready }
+func (f *fakeCore) ActiveOperation() string          { return f.active }
+func (f *fakeCore) Submit(op string) (string, error) { return "op-1", nil }
+func (f *fakeCore) SetIntent(_ context.Context, enabled bool) error {
+	f.mu.Lock()
+	f.intents = append(f.intents, enabled)
+	f.mu.Unlock()
+	return nil
+}
+func (f *fakeCore) RetryStart(context.Context) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retryCalls++
+	if f.retryErr != nil {
+		return f.retryErr
+	}
+	f.ready = true
+	return nil
+}
+func (f *fakeCore) Complete(id string) error { return nil }
 
 func (f *fakeCore) SubmitOperation(string, string) (string, bool, error) { return "op-1", true, nil }
 func (f *fakeCore) SetOperationProgress(string, string, int) error       { return nil }
