@@ -25,7 +25,7 @@ Final Task 224 history on `work`:
 
 - Implementation commit: `ab4ffb210a4e32a4ed846111bb027559c26340de` — M-01–M-04 fixes, integration/concurrency tests, ACL/API/ubus changes.
 - Test correction commit: `7f538581fccd94ef793e45093181eb9d8e71df5b` — diagnostic runtime snapshot assertion after daemon shutdown; this is the exact SHA built for ARM64/APK artifacts.
-- Documentation/report commit: `PENDING_DOCS_COMMIT` (the commit that adds this report; a follow-up metadata addendum records that SHA after publication, as a commit cannot contain its own SHA).
+- Documentation/report commit: `418425d6c3f356462d6880763fe8e4258a45a307` (adds this report; a follow-up report-metadata addendum records that SHA after publication, as a commit cannot contain its own SHA).
 - Push: normal fast-forward `git push origin work`; remote `origin/work` equals the final local `work` tip (verified after push; final tip reported in the Task 224 completion message).
 - `main` / `origin/main` unchanged at `4ce3471c5468049f7b92ef388629e0520783b4af`; never merged to `main`.
 
@@ -279,7 +279,7 @@ Task 224 commits on existing `work`:
 
 1. `ab4ffb210a4e32a4ed846111bb027559c26340de` — Correct Task 223 transaction audit findings M-01 through M-04 (implementation, tests, API/ACL/ubus, docs not yet).
 2. `7f538581fccd94ef793e45093181eb9d8e71df5b` — Check diagnostic runtime snapshot after daemon shutdown in Task 224 test (test-only correction; exact code commit built for artifacts).
-3. `PENDING_DOCS_COMMIT` — Documentation, normative consistency, `AGENTS.md`, `ROADMAP.md`, Task 223 correction notice and this report. Follow-up metadata addendum records this SHA after publication.
+3. `418425d6c3f356462d6880763fe8e4258a45a307` — Documentation, normative consistency, `AGENTS.md`, `ROADMAP.md`, Task 223 correction notice and this report. Follow-up report-metadata addendum records this SHA after publication; the addendum changes only this report and the final `origin/work` tip is verified after push.
 
 Push result: each commit was pushed with normal fast-forward `git push origin work` to `https://github.com/vvidomina/vpn-manager-openwrt.git`; no force-push, reset, rebase, amend or history rewrite. Verified remote `origin/work` equals the final local `work` tip after publication; `main` / `origin/main` remain `4ce3471c5468049f7b92ef388629e0520783b4af`.
 
