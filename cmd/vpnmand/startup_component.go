@@ -76,8 +76,9 @@ func (c *vpnComponent) setCapture(v bool) {
 
 // Start implements core.Component.
 func (c *vpnComponent) Start(ctx context.Context) error {
-	c.setFallback(false)
-	c.setCapture(false)
+	// RetryAfterRetainedFailure must keep the already-owned protective
+	// fallback. Fresh component instances start with zero flags; a completed
+	// Stop clears them for a later lifecycle.
 	c.mu.Lock()
 	c.policyRemoved = false
 	c.xrayStopped = false
@@ -99,11 +100,18 @@ func (c *vpnComponent) Start(ctx context.Context) error {
 		return nil
 	}
 
-	// 1. Apply and verify the protective fallback first.
-	if err := c.policyCoord.Start(ctx); err != nil {
-		return err
+	// 1. Apply and verify the protective fallback first. On a retried startup
+	// after a retained failure the fallback is already owned and verified, so
+	// it is not applied a second time.
+	c.mu.Lock()
+	fallback := c.fallbackApplied
+	c.mu.Unlock()
+	if !fallback {
+		if err := c.policyCoord.Start(ctx); err != nil {
+			return err
+		}
+		c.setFallback(true)
 	}
-	c.setFallback(true)
 
 	// 2. Start Xray only after fallback verification.
 	if err := c.xrayComp.Start(ctx); err != nil {
@@ -160,5 +168,9 @@ func (c *vpnComponent) Stop(ctx context.Context) error {
 	if firstErr != nil {
 		return firstErr
 	}
+	c.mu.Lock()
+	c.fallbackApplied = false
+	c.captureApplied = false
+	c.mu.Unlock()
 	return nil
 }

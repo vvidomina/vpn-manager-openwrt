@@ -211,6 +211,94 @@ lock_is_free() {
 	flock -n "$lock" true 2>/dev/null
 }
 
+# List symlinks in /etc/rc.d that point at the VPN Manager init script. The
+# Test Build installer never creates such links, so every match is unowned and
+# must never be adopted or deleted (Task 226).
+rc_autostart_links() {
+	rc_dir="$(p /etc/rc.d)"
+	[ -d "$rc_dir" ] || return 0
+	find "$rc_dir" -type l -print 2>/dev/null | while IFS= read -r link; do
+		target=$(readlink "$link" 2>/dev/null) || continue
+		case "$target" in
+			/etc/init.d/vpnmanager|../init.d/vpnmanager) printf '%s\n' "$link" ;;
+		esac
+	done
+}
+
+require_no_rc_autostart() {
+	links=$(rc_autostart_links)
+	[ -z "$links" ] && return 0
+	first=$(printf '%s\n' "$links" | head -1)
+	fail 4 "unowned VPN Manager autostart link exists: $first; the Test Build never creates autostart and does not adopt or delete it"
+}
+
+# Dynamic Policy Manager kernel resources (nft table, fwmark ip rule, routing
+# table). The admission include in fw4 is checked separately after its file is
+# removed and the native firewall reload runs. A value means residual state.
+policy_residuals() {
+	if is_test_root; then
+		[ -n "${VPNM_TEST_POLICY_RESIDUAL:-}" ] && printf '%s\n' "$VPNM_TEST_POLICY_RESIDUAL"
+		return 0
+	fi
+	if command -v nft >/dev/null 2>&1; then
+		if nft list table inet vpnmanager >/dev/null 2>&1; then
+			printf '%s\n' 'nft-table-inet-vpnmanager'
+		fi
+	else
+		printf '%s\n' 'unverifiable-nft'
+	fi
+	if command -v ip >/dev/null 2>&1; then
+		if ip -4 rule show 2>/dev/null | grep -Eq 'fwmark 0x1000.*lookup 1000|lookup 1000'; then
+			printf '%s\n' 'ip-rule-table-1000'
+		fi
+		if [ -n "$(ip -4 route show table 1000 2>/dev/null)" ]; then
+			printf '%s\n' 'route-table-1000'
+		fi
+	else
+		printf '%s\n' 'unverifiable-ip'
+	fi
+}
+
+verify_no_policy_residuals() {
+	residual=$(policy_residuals)
+	[ -z "$residual" ] && return 0
+	printf 'vpnmanager: owned dynamic policy resources remain after stop:\n' >&2
+	printf '%s\n' "$residual" | sed 's/^/  /' >&2
+	return 1
+}
+
+# Whether the firewall4 admission rule from the include is loaded.
+fw4_admission_loaded() {
+	if is_test_root; then
+		[ -e "$(p /tmp/vpm-fw4-admission)" ]
+		return $?
+	fi
+	command -v nft >/dev/null 2>&1 || return 2
+	out=$(nft list chain inet fw4 input 2>/dev/null)
+	rc=$?
+	[ "$rc" -eq 0 ] || return 2
+	printf '%s\n' "$out" | grep -Fq 'comment "vpnmanager:tproxy-input"'
+}
+
+# Reload the native OpenWrt firewall after removing the owned include. In the
+# isolated test root the stub /etc/init.d/firewall models the reload effect.
+reload_firewall() {
+	if is_test_root; then
+		[ "${VPNM_TEST_FW4_RELOAD_FAIL:-0}" = 1 ] && return 1
+		fw_init="$(p /etc/init.d/firewall)"
+		if [ -x "$fw_init" ]; then
+			"$fw_init" reload || return 1
+		else
+			rm -f "$(p /tmp/vpm-fw4-admission)"
+		fi
+		return 0
+	fi
+	command -v fw4 >/dev/null 2>&1 || return 1
+	fw4 check >/dev/null 2>&1 || return 1
+	fw4 reload >/dev/null 2>&1 || return 1
+	return 0
+}
+
 process_state_check() {
 	if is_test_root; then
 		[ "${VPNM_TEST_ACTIVE:-0}" = "1" ] && fail 5 "тестовый активный процесс"

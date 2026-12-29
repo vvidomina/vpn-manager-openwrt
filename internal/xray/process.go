@@ -236,9 +236,9 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	cmd := exec.Command(m.binary, "run", "-config", cfgPath)
 	cmd.Stdout = m.output
 	cmd.Stderr = m.output
-	// The lock descriptor is inherited through execve and stays open in the
-	// child, so the singleton is held by the kernel for the whole lifetime of
-	// the Xray process (acquireLock cleared FD_CLOEXEC).
+	// ExtraFiles maps the lock to the child's own descriptor. The parent's
+	// descriptor stays close-on-exec, so unrelated helper processes never
+	// inherit the singleton lock.
 	cmd.ExtraFiles = []*os.File{lock}
 
 	if err := cmd.Start(); err != nil {
@@ -324,7 +324,7 @@ func (m *ProcessManager) Stop(ctx context.Context) error {
 	defer timer.Stop()
 	select {
 	case <-done:
-		return nil
+		return m.verifyLockReleased(pid)
 	case <-ctx.Done():
 	case <-timer.C:
 	}
@@ -342,8 +342,28 @@ func (m *ProcessManager) Stop(ctx context.Context) error {
 		return vmerrors.New(vmerrors.CodeTimeout, "xray.stop",
 			fmt.Sprintf("xray (pid %d) did not terminate after SIGTERM and SIGKILL", pid))
 	}
+	if err := m.verifyLockReleased(pid); err != nil {
+		return err
+	}
 	return vmerrors.New(vmerrors.CodeTimeout, "xray.stop",
 		fmt.Sprintf("xray (pid %d) did not stop gracefully within %s; SIGKILL was used", pid, grace))
+}
+
+// verifyLockReleased proves through the kernel lock state that the managed
+// child no longer holds the singleton after it was reaped. A held or
+// unverifiable lock is an explicit failure; Stop never returns success while a
+// subsequent Start would observe lock_held.
+func (m *ProcessManager) verifyLockReleased(pid int) error {
+	held, err := lockIsHeld(m.lockPath)
+	if err != nil {
+		return vmerrors.Wrap(vmerrors.CodeInternal, "xray.stop",
+			fmt.Errorf("cannot verify the Xray lock after pid %d exited: %w", pid, err))
+	}
+	if held {
+		return vmerrors.New(vmerrors.CodeConflict, "xray.stop",
+			fmt.Sprintf("xray (pid %d) exited but the singleton lock %s is still held", pid, m.lockPath))
+	}
+	return nil
 }
 
 // Status reports the observed child, not an assumption: Running is true only

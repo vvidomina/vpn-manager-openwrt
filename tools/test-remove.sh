@@ -72,6 +72,7 @@ case "$STATUS" in
 esac
 
 require_no_apk_package
+require_no_rc_autostart
 
 # Проверка корней до любых удалений.
 for root in $ROOTS; do
@@ -203,6 +204,7 @@ fi
 
 stop_test_service
 orphan_state_check
+verify_no_policy_residuals || fail 8 "Policy Manager resources remain after the service stop; removal refuses without broad cleanup"
 
 if [ "$ALL" -eq 1 ]; then
 	# Родители payload могли измениться, пока сервис останавливался: до смены
@@ -231,12 +233,21 @@ if [ "$ALL" -eq 1 ]; then
 		require_not_apk_owned "$target"
 		rm -f "$target" || printf '%s\n' "$path" >> "$WORK/orphans.txt"
 	done < "$WORK/payload.txt"
-	# 4. rc.d-ссылки Test Build.
-	rc_dir="$(p /etc/rc.d)"
-	if [ -d "$rc_dir" ]; then
-		find "$rc_dir" -type l -print | while IFS= read -r link; do
-			[ "$(readlink "$link")" = "/etc/init.d/vpnmanager" ] && rm -f "$link"
-		done
+	# 4. Firewall admission include effect: remove the owned file first
+	# (done in step 3), then reload the native firewall and verify the
+	# owned admission rule is gone. Unrelated firewall state is untouched.
+	if [ -e "$(p /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft)" ]; then
+		printf '%s\n' '/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft' >> "$WORK/orphans.txt"
+	fi
+	if ! reload_firewall; then
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		note "остаток: native firewall reload failed after include removal"
+		fail 8 "native firewall reload failed; owned admission effect may remain"
+	fi
+	if fw4_admission_loaded; then
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		note "остаток: owned fw4 admission rule is still loaded"
+		fail 8 "owned fw4 admission rule remains after reload"
 	fi
 	# 5. Manifest последним.
 	[ -s "$WORK/orphans.txt" ] && {
@@ -273,11 +284,14 @@ while IFS='|' read -r path action; do
 	testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
 	rm -f "$(p "$path")" || fail 8 "не удалён payload: $path"
 done < "$WORK/payload.txt"
-rc_dir="$(p /etc/rc.d)"
-if [ -d "$rc_dir" ]; then
-	find "$rc_dir" -type l -print | while IFS= read -r link; do
-		[ "$(readlink "$link")" = "/etc/init.d/vpnmanager" ] && rm -f "$link"
-	done
+# Unowned rc.d links were refused in the preflight and are never deleted.
+if ! reload_firewall; then
+	"$helper" set-status "$MANIFEST" partial-remove || true
+	fail 8 "native firewall reload failed; owned admission effect may remain"
+fi
+if fw4_admission_loaded; then
+	"$helper" set-status "$MANIFEST" partial-remove || true
+	fail 8 "owned fw4 admission rule remains after reload"
 fi
 if [ -s "$WORK/preserved.txt" ]; then
 	while IFS= read -r path; do

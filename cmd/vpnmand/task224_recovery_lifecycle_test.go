@@ -58,13 +58,15 @@ func (e *prodFakeEngine) ActivateCommitted(context.Context, txn.Artifact) error 
 }
 
 type prodFakeXray struct {
-	store      *storage.Store
-	running    bool
-	pid        int
-	startTime  uint64
-	configHash string
-	starts     int
-	stops      int
+	store         *storage.Store
+	running       bool
+	pid           int
+	startTime     uint64
+	configHash    string
+	starts        int
+	stops         int
+	startAttempts int
+	startErr      error
 }
 
 func (x *prodFakeXray) Status(context.Context) (xray.Status, error) {
@@ -72,6 +74,13 @@ func (x *prodFakeXray) Status(context.Context) (xray.Status, error) {
 }
 
 func (x *prodFakeXray) Start(_ context.Context, cfg []byte) (xray.Status, error) {
+	x.startAttempts++
+	if x.startErr != nil {
+		return xray.Status{}, x.startErr
+	}
+	if x.running {
+		return xray.Status{}, vmerrors.New(vmerrors.CodeConflict, "xray.lock", "engine already running (lock_held)")
+	}
 	x.starts++
 	x.running = true
 	x.pid = 100 + x.starts
@@ -141,6 +150,7 @@ type prodFakePolicy struct {
 	transactionStages int
 	transactionApply  int
 	commits           int
+	applyTxnErr       error
 }
 
 func newProdFakePolicy() *prodFakePolicy {
@@ -216,6 +226,9 @@ func (p *prodFakePolicy) StageTransaction(_ context.Context, udp []policy.PortRa
 
 func (p *prodFakePolicy) ApplyTransaction(_ context.Context, plan policy.Plan) (policy.Applied, error) {
 	p.transactionApply++
+	if p.applyTxnErr != nil {
+		return policy.Applied{}, p.applyTxnErr
+	}
 	app := policy.Applied{Plan: plan, Generation: plan.Generation, AppliedAt: time.Now()}
 	p.applied = &app
 	p.txnApplied = true

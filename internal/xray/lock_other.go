@@ -15,3 +15,10 @@ func acquireLock(path string) (*os.File, error) {
 	return nil, vmerrors.New(vmerrors.CodeUnsupported, "xray.lock",
 		"kernel flock is not available on this platform: "+path)
 }
+
+// lockIsHeld reports that lock state cannot be verified without flock. The
+// caller treats the error as unverifiable, never as a free lock.
+func lockIsHeld(path string) (bool, error) {
+	return true, vmerrors.New(vmerrors.CodeUnsupported, "xray.lock",
+		"kernel flock is not available on this platform: "+path)
+}

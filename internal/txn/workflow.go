@@ -390,20 +390,30 @@ func (m *Manager) Begin(ctx context.Context, req Request) (Operation, error) {
 	if err != nil {
 		return m.rollback(ctx, tx, vmerrors.Wrap(vmerrors.CodeInvalidState, "txn.p4", err), req)
 	}
-	if beforeStart.Running {
-		// An already-running managed instance is stopped explicitly to
-		// transition to the validated candidate. No automatic respawn exists.
-		tx.xrayTouched = true
-		if err := m.xray.Stop(ctx); err != nil {
-			return m.rollback(ctx, tx, vmerrors.Wrap(vmerrors.CodeInvalidState, "txn.p4", fmt.Errorf("stop previous managed xray: %w", err)), req)
+	if beforeStart.Running && m.engineMatchesCandidate(ctx, beforeStart, artifact) {
+		// The managed engine already runs exactly the validated candidate
+		// configuration with verified listener identity. No engine transition
+		// and no second Xray start are needed.
+		tx.xrayTouched = false
+	} else {
+		if beforeStart.Running {
+			// An already-running managed instance is stopped explicitly to
+			// transition to the validated candidate. Stop proves that the
+			// singleton lock is released before the new start. No automatic
+			// respawn exists.
+			tx.xrayTouched = true
+			if err := m.xray.Stop(ctx); err != nil {
+				return m.rollback(ctx, tx, vmerrors.Wrap(codeOr(err, vmerrors.CodeInvalidState), "txn.p4",
+					fmt.Errorf("stop previous managed xray: %w", err)), req)
+			}
 		}
-	}
-	tx.xrayTouched = true
-	if _, err := m.xray.Start(ctx, artifact.ConfigJSON); err != nil {
-		return m.rollback(ctx, tx, vmerrors.Wrap(codeOr(err, vmerrors.CodeInvalidState), "txn.p4", err), req)
-	}
-	if err := m.waitEngineReady(ctx, artifact.ConfigSHA256); err != nil {
-		return m.rollback(ctx, tx, err, req)
+		tx.xrayTouched = true
+		if _, err := m.xray.Start(ctx, artifact.ConfigJSON); err != nil {
+			return m.rollback(ctx, tx, vmerrors.Wrap(codeOr(err, vmerrors.CodeInvalidState), "txn.p4", err), req)
+		}
+		if err := m.waitEngineReady(ctx, artifact.ConfigSHA256); err != nil {
+			return m.rollback(ctx, tx, err, req)
+		}
 	}
 	m.crashAt("after_P4")
 
@@ -467,6 +477,26 @@ func (m *Manager) failBeforeJournal(tx *txRuntime, err error) (Operation, error)
 func jsonValidObject(body []byte) bool {
 	trimmed := strings.TrimSpace(string(body))
 	return strings.HasPrefix(trimmed, "{") && strings.HasSuffix(trimmed, "}")
+}
+
+// engineMatchesCandidate reports whether the observed managed process already
+// serves the exact validated candidate configuration with verified TPROXY
+// listener identity. It is read-only and never starts or stops the engine.
+func (m *Manager) engineMatchesCandidate(ctx context.Context, st xray.Status, artifact Artifact) bool {
+	if !st.Running || st.PID <= 0 || artifact.ConfigSHA256 == "" {
+		return false
+	}
+	snap, err := m.xray.TProxyReadiness(ctx, xray.TProxyListenPort)
+	if err != nil || snap.State != xray.ReadinessReady {
+		return false
+	}
+	if snap.PID != st.PID || snap.StartTime == 0 {
+		return false
+	}
+	return snap.ConfigHash == artifact.ConfigSHA256 &&
+		snap.Address == xray.TProxyListenAddress && snap.Port == xray.TProxyListenPort &&
+		snap.TCP.Verified && snap.TCP.Error == "" && snap.UDP.Verified && snap.UDP.Error == "" &&
+		snap.TCP.IPTransparent && snap.UDP.IPTransparent
 }
 
 func (m *Manager) waitEngineReady(ctx context.Context, expectedSHA string) error {
@@ -748,6 +778,11 @@ func (m *Manager) restoreEngine(ctx context.Context, tx *txRuntime) error {
 	st, err := m.xray.Status(ctx)
 	if err != nil {
 		return err
+	}
+	prevArtifact := Artifact{ConfigSHA256: sha256HexBytes(tx.previousXray)}
+	if st.Running && m.engineMatchesCandidate(ctx, st, prevArtifact) {
+		// The engine still runs the previous confirmed configuration.
+		return nil
 	}
 	if st.Running {
 		if err := m.xray.Stop(ctx); err != nil {

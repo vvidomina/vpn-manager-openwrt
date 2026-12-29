@@ -79,7 +79,9 @@ EOF
 chmod 0755 "$R/etc/init.d/cron"
 
 run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-install.sh "$@"; }
-run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_FW4_RELOAD_FAIL="${VPNM_TEST_FW4_RELOAD_FAIL:-0}" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+run_remove_residual() { residual=$1; shift; VPNM_TEST_POLICY_RESIDUAL="$residual" run_remove "$@"; }
+run_remove_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 run_remove "$@"; }
 run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
 run_remove_orphan() { VPNM_TEST_ORPHAN=1 run_remove "$@"; }
 snapshot() { find "$R" \( -type f -o -type l \) -exec sh -c 'for p; do if [ -L "$p" ]; then printf "L %s -> %s\n" "$p" "$(readlink "$p")"; else sha256sum "$p"; fi; done' sh {} \; | LC_ALL=C sort > "$1"; }
@@ -851,6 +853,62 @@ else
 	blocked "cron: symlinked crontab (no symlink support)"
 fi
 expect "cleanup after cron edge cases" 0 run_remove --all --confirm-delete-data
+
+# 15. Task 226: Test Build autostart ownership. The installer never creates an
+# /etc/rc.d link; a pre-existing matching link is unowned and causes refusal
+# without deletion for both install and remove.
+expect "cleanup before autostart tests" 0 run_remove --all --confirm-delete-data
+if [ "$SYMLINK_OK" -eq 1 ]; then
+	mkdir -p "$R/etc/rc.d"
+	ln -s ../init.d/vpnmanager "$R/etc/rc.d/S95vpnmanager"
+	expect "install refuses pre-existing unowned rc.d link" 4 run_install
+	[ -L "$R/etc/rc.d/S95vpnmanager" ] && ok "install refusal keeps unowned rc.d link" || bad "install refusal changed unowned rc.d link"
+	assert_absent /etc/vpnmanager-test "install refusal created no manifest"
+	assert_absent /usr/sbin/vpnmand "install refusal created no payload"
+	rm -f "$R/etc/rc.d/S95vpnmanager"
+
+	install_ok "autostart test install"
+	assert_absent /etc/rc.d "clean install creates no rc.d directory or link"
+	ln -s ../init.d/vpnmanager "$R/etc/rc.d/S95vpnmanager"
+	expect "remove refuses unowned matching rc.d link" 4 run_remove --all --confirm-delete-data
+	[ -L "$R/etc/rc.d/S95vpnmanager" ] && ok "remove refusal keeps unowned rc.d link" || bad "remove refusal deleted unowned rc.d link"
+	assert_present /usr/sbin/vpnmand "remove refusal keeps payload"
+	assert_present /etc/vpnmanager-test/manifest.json "remove refusal keeps manifest"
+	rm -f "$R/etc/rc.d/S95vpnmanager"
+	expect "remove after unowned link removed" 0 run_remove --all --confirm-delete-data
+	assert_roots_absent "after rc.d ownership test"
+else
+	blocked "rc.d autostart ownership (no symlink support)"
+	expect "cleanup after autostart block" 0 run_remove --all --confirm-delete-data
+fi
+
+# 16. Task 226: policy residuals after stop cause fail-closed removal refusal.
+install_ok "policy residual test install"
+mkdir -p "$R/etc/vpnmanager"
+printf 'keep\n' > "$R/etc/vpnmanager/keep.json"
+expect "remove refuses residual nft policy table" 8 run_remove_residual nft-table-inet-vpnmanager --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/keep.json" keep "policy residual refusal keeps data"
+assert_present /usr/sbin/vpnmand "policy residual refusal keeps payload"
+assert_present /etc/vpnmanager-test/manifest.json "policy residual refusal keeps manifest"
+expect "remove refuses residual ip rule" 8 run_remove_residual ip-rule-table-1000 --all --confirm-delete-data
+assert_present /usr/sbin/vpnmand "ip rule residual refusal keeps payload"
+expect "remove refuses residual route table" 8 run_remove_residual route-table-1000 --all --confirm-delete-data
+assert_present /usr/sbin/vpnmand "route residual refusal keeps payload"
+expect "remove after residual cleared" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after policy residual test"
+
+# 17. Task 226: firewall include effect is removed through native reload and
+# verified. A reload failure leaves a recoverable manifest; retry succeeds.
+install_ok "firewall reload test install"
+mkdir -p "$R/tmp"
+: > "$R/tmp/vpm-fw4-admission"
+expect "remove refuses on firewall reload failure" 8 run_remove_fwfail --all --confirm-delete-data
+assert_present /etc/vpnmanager-test/manifest.json "firewall reload failure keeps manifest"
+[ -e "$R/tmp/vpm-fw4-admission" ] && ok "firewall reload failure keeps loaded admission marker" || bad "firewall reload failure removed admission marker"
+expect "remove retry after firewall reload failure" 0 run_remove --all --confirm-delete-data
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "firewall reload removed the owned admission effect" || bad "owned admission effect remained loaded"
+assert_roots_absent "after firewall reload test"
+expect "remove with firewall reload stub success" 0 run_remove --all --confirm-delete-data
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]

@@ -14,11 +14,12 @@ import (
 // VM_ERR_CONFLICT: the holder is neither adopted nor terminated, because the
 // launcher cannot prove it is the managed Xray with the expected configuration.
 //
-// The descriptor keeps FD_CLOEXEC cleared so it survives execve and the child
-// holds the lock for its whole lifetime; the kernel releases it when the last
-// descriptor is closed. A consequence of the cleared flag is that any child the
-// daemon forks inherits the descriptor; vpnmand forks only the Xray child, and
-// a lost descriptor never releases the lock while another holder exists.
+// The descriptor keeps FD_CLOEXEC set (Go's default for os.OpenFile). The single
+// Xray child receives the lock through exec.Cmd.ExtraFiles, which maps it to
+// the child descriptor independently of the parent flag. Any other child the
+// daemon executes (nft, ip, `xray run -test`) therefore never inherits the
+// lock, so it cannot keep the singleton held after the managed child exits.
+// The kernel releases the lock when the child closes its last descriptor.
 func acquireLock(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
@@ -35,29 +36,27 @@ func acquireLock(path string) (*os.File, error) {
 		}
 		return nil, vmerrors.Wrap(vmerrors.CodeInternal, "xray.lock", err)
 	}
-	if err := clearCloseOnExec(f); err != nil {
-		_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
-		_ = f.Close()
-		return nil, vmerrors.Wrap(vmerrors.CodeInternal, "xray.lock", err)
-	}
 	return f, nil
 }
 
-// clearCloseOnExec removes FD_CLOEXEC from the descriptor. The lock must not be
-// dropped by execve: the singleton is enforced by the kernel, not by a PID file.
-func clearCloseOnExec(f *os.File) error {
-	raw, err := f.SyscallConn()
+// lockIsHeld reports whether the kernel currently holds the exclusive lock on
+// path. The file's existence alone proves nothing. An open or flock error is
+// returned to the caller, which must treat it as unverifiable, never as free.
+func lockIsHeld(path string) (bool, error) {
+	f, err := os.OpenFile(path, os.O_RDWR, 0o600)
 	if err != nil {
-		return err
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	var errno syscall.Errno
-	if cerr := raw.Control(func(fd uintptr) {
-		_, _, errno = syscall.Syscall(syscall.SYS_FCNTL, fd, syscall.F_SETFD, 0)
-	}); cerr != nil {
-		return cerr
+	defer f.Close()
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		if err == syscall.EWOULDBLOCK || err == syscall.EAGAIN {
+			return true, nil
+		}
+		return false, err
 	}
-	if errno != 0 {
-		return errno
-	}
-	return nil
+	_ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	return false, nil
 }

@@ -395,3 +395,9 @@ No Xray source, version, commit, registry/variant (D-15) or build configuration 
 | `analysis/52-runtime-integration-plan.md` | §2.1 module row now `go 1.27.4`; §11.3 item 3 now records `CGO_ENABLED=0`, `-s -w`, the corrected stripping statement and the Go version |
 
 O-3 (version injection through `-X`) was **not** implemented: `main.Version` stays a `const`, `-X` is still ignored, and no version-injection flag was added to the recipe.
+
+## 14. Task 226 owner clarification — artifact separation and version progression (2026-12-29; D-57/D-59)
+
+- **Official APK vs Test Build.** The SDK APK packaging path is used only for an official release. A Test Build is not an APK: it is produced and installed only by the non-APK Test Build path (`tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh`). No Test Build may be packaged, named, documented or treated as a release APK; never run SDK APK packaging for a Test Build. Official APK lifecycle (`packaging/vpnmanager/Makefile` hooks) is not changed for Test Build convenience.
+- **Version vs release/revision.** Before any version change inspect source/package metadata, tags/releases, version history and project rules. Keep monotonic Unix-like version progression; never reuse, repeat or decrease a version. `PKG_VERSION` (application version) and `PKG_RELEASE` (package release/revision) are distinct and must agree across source metadata, package metadata and documentation. Test Build IDs are not official package versions and never increment `PKG_RELEASE`. Follow the existing project scheme without inventing a replacement without owner approval.
+- The owner requirements D-57/D-59 are recorded in `analysis/14` §21; they do not alter the approved build flags of §13.

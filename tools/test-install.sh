@@ -217,6 +217,7 @@ else
 fi
 
 require_no_apk_package
+require_no_rc_autostart
 while IFS='|' read -r path mode uid gid sha rel state; do
 	target="$(p "$path")"
 	if [ -e "$target" ] || [ -L "$target" ]; then
@@ -225,6 +226,7 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 	fi
 done < "$WORK/files.txt"
 process_state_check
+verify_no_policy_residuals || fail 8 "pre-existing Policy Manager resources remain; install refuses without adopting or deleting them"
 
 # Созданные установщиком каталоги (только отсутствующие до операции).
 while IFS='|' read -r path mode uid gid sha rel state; do
@@ -358,5 +360,6 @@ fi
 awk -F'|' 'BEGIN{OFS="|"} {$7="installed"; print}' "$WORK/files.txt" > "$WORK/files.installed" && mv "$WORK/files.installed" "$WORK/files.txt"
 write_manifest installed || fail 8 "не записан финальный manifest"
 sync
+require_no_rc_autostart
 note "Test Build установлена; сервис не запускался и autostart не включался"
 exit 0

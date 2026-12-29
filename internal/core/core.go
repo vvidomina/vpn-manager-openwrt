@@ -106,6 +106,8 @@ type Core struct {
 	mu                 sync.RWMutex
 	components         []Component
 	started            []Component
+	startedIdx         []int // registration index of each started/retained component
+	failedIdx          int   // registration index of the component whose Start failed; -1 when none
 	running            bool
 	ready              bool
 	startupPending     bool
@@ -223,10 +225,18 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		c.mu.Unlock()
 		return c.retryFinalization(ctx, h)
 	}
+	resuming := false
 	if c.running {
-		if !retry || c.ready || len(c.started) > 0 {
+		if !retry || c.ready || c.startupPending {
 			c.mu.Unlock()
 			return vmerrors.New(vmerrors.CodeInvalidState, "core.start", "ядро уже запущено")
+		}
+		if len(c.started) > 0 {
+			// A component start failed while retained ownership stayed in
+			// Core (for example the protective fallback). Explicit recovery
+			// resumes the ordered startup without starting an owned component
+			// again and without discarding that ownership.
+			resuming = true
 		}
 	} else if len(c.started) > 0 {
 		// A previous lifecycle still has components that were not stopped
@@ -240,15 +250,30 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// The explicit recovery succeeded before the caller resumes startup.
 		c.recoveryBlock = ""
 	}
-	c.running = true
-	c.started = nil
-	c.startupPending = false
+	if !resuming {
+		c.running = true
+		c.started = nil
+		c.startedIdx = nil
+		c.failedIdx = -1
+		c.startupPending = false
+	} else if len(c.startedIdx) != len(c.started) {
+		// Ownership cannot be mapped to registration order: refuse instead of
+		// guessing and starting a component twice.
+		c.mu.Unlock()
+		return vmerrors.New(vmerrors.CodeInvalidState, "core.start",
+			"partial startup ownership cannot be resumed safely")
+	}
 	comps := append([]Component(nil), c.components...)
+	owned := make(map[int]bool, len(c.startedIdx))
+	for _, idx := range c.startedIdx {
+		owned[idx] = true
+	}
+	failedIdx := c.failedIdx
 	cfgState, cfgErr := c.cfgState, c.cfgErr
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
 	c.mu.Unlock()
 
-	if cfgState == state.ConfigInvalid {
+	if !resuming && cfgState == state.ConfigInvalid {
 		snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
 		if err := c.publishGuarded(ctx, snap, func() bool { return c.lifeCurrentLocked(h) }); err != nil {
 			return err
@@ -260,7 +285,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	}
 
 	runtimeErr := c.runtimeErr
-	if runtimeErr != "" {
+	if !resuming && runtimeErr != "" {
 		// Runtime storage is unavailable: the daemon stays reachable for
 		// diagnostics but is not operational and does not fall back to
 		// another directory.
@@ -278,7 +303,13 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		return vmerrors.New(vmerrors.CodeStorage, "core.start", runtimeErr)
 	}
 
-	for _, comp := range comps {
+	for i, comp := range comps {
+		if resuming && owned[i] && i != failedIdx {
+			// The component is still owned from the interrupted startup and
+			// already started successfully. The failed component itself is
+			// retried below without duplicating its ownership record.
+			continue
+		}
 		// A displaced or shutting-down lifecycle must not initiate another
 		// component Start, even if a previous delayed Start has not returned.
 		if !c.lifeCurrent(h) {
@@ -298,7 +329,15 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 			// before applying its protected resources is not retained.
 			if rc, ok := comp.(RetainedComponent); ok && rc.RetainOnFailure() {
 				c.mu.Lock()
-				c.started = append(c.started, comp)
+				if !(resuming && owned[i]) {
+					c.started = append(c.started, comp)
+					c.startedIdx = append(c.startedIdx, i)
+				}
+				c.failedIdx = i
+				c.mu.Unlock()
+			} else {
+				c.mu.Lock()
+				c.failedIdx = i
 				c.mu.Unlock()
 			}
 			stopErr := c.closeStarted(ctx, h, true)
@@ -322,8 +361,15 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		}
 		c.mu.Lock()
 		// Ownership is recorded even when shutdown already superseded this
-		// start: Stop must not lose a component that actually started.
-		c.started = append(c.started, comp)
+		// start: Stop must not lose a component that actually started. A
+		// retained component that is retried already has its ownership record.
+		if !(resuming && owned[i]) {
+			c.started = append(c.started, comp)
+			c.startedIdx = append(c.startedIdx, i)
+		}
+		if c.failedIdx == i {
+			c.failedIdx = -1
+		}
 		c.mu.Unlock()
 		c.log.Debug("компонент запущен", "component", comp.Name())
 		// A delayed Start that completed after displacement must not initiate
@@ -337,6 +383,20 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 			return errLifecycleStale
 		}
 	}
+
+	// A resumed startup restarts components in registration order after a
+	// retained component. Keep ownership in registration order so shutdown
+	// stops components in the approved reverse order.
+	c.mu.Lock()
+	if len(c.startedIdx) == len(c.started) {
+		for i := 1; i < len(c.startedIdx); i++ {
+			for j := i; j > 0 && c.startedIdx[j] < c.startedIdx[j-1]; j-- {
+				c.startedIdx[j], c.startedIdx[j-1] = c.startedIdx[j-1], c.startedIdx[j]
+				c.started[j], c.started[j-1] = c.started[j-1], c.started[j]
+			}
+		}
+	}
+	c.mu.Unlock()
 
 	// Final runtime reconciliation is part of startup. Readiness stays
 	// unpublished until every finalizer succeeds. On failure the started
@@ -395,6 +455,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	c.ready = true
 	c.startupPending = false
 	c.recoveryBlock = ""
+	c.failedIdx = -1
 	c.mu.Unlock()
 	if !c.isShuttingDown() {
 		c.logReady(len(comps), intentEnabled, cfgState)
@@ -883,6 +944,10 @@ func (c *Core) closeStarted(ctx context.Context, h *lifeHandle, retainRetained b
 	}
 	c.mu.Lock()
 	started := append([]Component(nil), c.started...)
+	startedIdx := append([]int(nil), c.startedIdx...)
+	if len(startedIdx) != len(started) {
+		startedIdx = nil
+	}
 	c.mu.Unlock()
 
 	// Track cleanup failures by index into the snapshot, never by the
@@ -914,6 +979,7 @@ func (c *Core) closeStarted(ctx context.Context, h *lifeHandle, retainRetained b
 	// retained components (when retainRetained) and components whose Stop
 	// failed; never compare Component interface values.
 	newStarted := make([]Component, 0, len(started))
+	newIdx := make([]int, 0, len(started))
 	for i, comp := range started {
 		keep := false
 		if retainRetained {
@@ -926,9 +992,17 @@ func (c *Core) closeStarted(ctx context.Context, h *lifeHandle, retainRetained b
 		}
 		if keep {
 			newStarted = append(newStarted, comp)
+			if startedIdx != nil {
+				newIdx = append(newIdx, startedIdx[i])
+			}
 		}
 	}
 	c.started = newStarted
+	if startedIdx != nil {
+		c.startedIdx = newIdx
+	} else {
+		c.startedIdx = nil
+	}
 	return errors.Join(errs...)
 }
 

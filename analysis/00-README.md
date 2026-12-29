@@ -643,3 +643,10 @@ continuation was installed and removed on the target in Task 103, E-05 ran on
 every mandatory row (`analysis/103` §5), and the product launch path is
 implemented and verified on the target (`analysis/103` §4.3). The owner accepted
 E-05 in Task 104; the Phase 2 exit gate is met.
+
+## Current task status (2026-12-29, Task 226)
+
+- **Task 224:** accepted by the owner; merged history preserved. Phase 6 acceptance is not implied.
+- **Task 225:** target test report supplied; its three Major findings (I-1 active-VPN Apply lock conflict, I-2 explicit recovery after partial component startup, I-3 immediate Stop→Start Xray lock race) remain open until Task 226 verification. Original report status and procedure deviation preserved in `analysis/234-task225-target-findings-record.md` (not independently re-verified here).
+- **Task 226:** in progress on `work`; Stage A documentation reconciliation, Stage B Test Build tooling audit/correction, Stage C I-1/I-2/I-3 corrections and regression tests; see `analysis/235-phase6-task226-lifecycle-recovery-report.md`.
+- **Phase 6:** NOT ACCEPTED. No router operation, APK build or target traffic was performed by Task 226.

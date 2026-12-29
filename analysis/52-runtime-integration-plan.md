@@ -1114,8 +1114,8 @@ Test Build rules:
 1. Not installed via `apk add`; the installed APK database is not changed.
 2. Copied by an install script (§17.1), not by the package manager.
 3. Uses future release paths; file permissions, owners and locations match the Release APK.
-4. Autostart not enabled: no `/etc/rc.d` created, `enable` not run.
-5. No independent procd service created; `vpnmand` started manually.
+4. Autostart disabled by default (D-60): the installer creates no `/etc/rc.d` link and does not run `enable`; install/update/reboot never starts `vpnmand` or activates interception. A pre-existing matching link is refused as unowned.
+5. No independent procd service created; the service starts only by an explicit test action after install/update/reboot.
 6. No UCI settings created or changed.
 7. The build staging directory may be in `/tmp/vpnmanager-test/`, but **after installation** files must be at release paths. The check “files at release paths” is the Test Build acceptance criterion.
 
@@ -1145,6 +1145,8 @@ Limitations:
 
 A full installable package: `vpnmand`, own Xray build in the agreed package delivery (§11.6), real init script, procd, rpcd/ubus and ACL, LuCI, UCI defaults only when proven necessary, procedures for installation, upgrade, removal and autostart.
 
+**Task 226 D-59 clarification:** RC APK is an official-release activity that requires separate owner authorization; it is not the ordinary next step after a Test Build and a Test Build is never assembled, named or installed as an APK. Official APK package lifecycle (`postinst` autostart when explicitly installing the official package) is unchanged. The sequence below applies only when an official RC APK is separately authorized.
+
 Before RC installation the following sequence is mandatory:
 
 | No. | Step | Criterion |
@@ -1171,7 +1173,7 @@ RC passes separate owner acceptance; only after acceptance of RC can it become t
 
 Requirements are fixed; implementation is a separate task. In No. 57 no scripts were created.
 
-**Clarification No. 71.** Detailed and verifiable contracts for lifecycle, manifest, `test-install.sh`, `test-remove.sh`, APK and `sysupgrade` are in [No. 71](71-lifecycle-scripts-spec.md). For mode `test-remove.sh --all` No. 71 explicitly allows deletion of modified Test Build files if they are listed in a valid manifest and do not belong to an APK; this exception applies only to `--all` and does not change the rule of normal mode “delete only files with matching SHA”. No. 71 also clarifies that the prohibition `rm -rf /etc/vpnmanager` in §17.2 applies to normal mode: `--all` deletes the whole designated directory `/etc/vpnmanager/` as a special irreversible operation after explicit confirmation, ownership verification, process stop and symlink check. The §17.3 requirement to preserve data applies to normal removal and does not extend to confirmed `--all`. rc.d links pointing to the Test Build init are checked and removed separately; they are not payload files and not a reason to use a mask.
+**Clarification No. 71.** Detailed and verifiable contracts for lifecycle, manifest, `test-install.sh`, `test-remove.sh`, APK and `sysupgrade` are in [No. 71](71-lifecycle-scripts-spec.md). For mode `test-remove.sh --all` No. 71 explicitly allows deletion of modified Test Build files if they are listed in a valid manifest and do not belong to an APK; this exception applies only to `--all` and does not change the rule of normal mode “delete only files with matching SHA”. No. 71 also clarifies that the prohibition `rm -rf /etc/vpnmanager` in §17.2 applies to normal mode: `--all` deletes the whole designated directory `/etc/vpnmanager/` as a special irreversible operation after explicit confirmation, ownership verification, process stop and symlink check. The §17.3 requirement to preserve data applies to normal removal and does not extend to confirmed `--all`. **Superseded in part by D-58/D-60 (Task 226):** the Test Build installer creates no `/etc/rc.d` symlink, and the remover never deletes a pre-existing matching `/etc/rc.d` symlink unless ownership is proven by the manifest contract; such a link is refused as unowned. Test Build install/update/reboot never enables or starts the service automatically (autostart disabled by default).
 
 ### 17.1. `tools/test-install.sh`
 
@@ -1303,3 +1305,9 @@ UDP policy. Imported Xray system sections are never written into the runtime
 configuration. Target Hysteria2 traffic verification was BLOCKED/PENDING at the
 time of Task 134; Task 150 later verified the real Hysteria2/QUIC target tunnel
 on AX3000T (`analysis/150`, `analysis/151`).
+
+---
+
+## 18. Task 226 reconciliation — daemon autostart versus VPN intent (2026-12-29)
+
+D-57–D-60 (`analysis/14` §21) distinguish two different things: **daemon autostart** (procd/init starts `vpnmand` at boot or package install) and **VPN runtime intent** (`intent=enabled`, whether Xray/policy intercept traffic). For a Test Build, daemon autostart is disabled by default and install/update/reboot must not start the service or activate interception; only an explicit test start action may start it. The Test Build installer creates no `/etc/rc.d` link and refuses a pre-existing matching link as unowned rather than adopting/deleting it. The Test Build remover verifies owned processes/locks are released, removes only manifest-owned payload and the owned firewall include, reloads firewall4 natively and verifies owned Policy Manager dynamic resources are gone; ambiguity, shutdown failure, residual policy or reload failure yields fail-closed refusal with recoverable manifest/payload. Official APK lifecycle behavior is unchanged. Test Builds are non-APK artifacts (`tools/build-test.sh`) and never become RC APKs as part of ordinary testing; RC APK is a separately authorized official-release activity. `analysis/235-phase6-task226-lifecycle-recovery-report.md` records implementation and evidence.
