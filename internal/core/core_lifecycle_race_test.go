@@ -1172,3 +1172,61 @@ func TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication(t *testi
 		t.Fatalf("Stop: %v", err)
 	}
 }
+
+// TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout covers the
+// delayed-Start error case: a blocked first component returns an error after
+// shutdown has superseded the lifecycle, no later component starts, and no
+// cleanup is duplicated by the displaced startup.
+func TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout(t *testing.T) {
+	ctx := context.Background()
+	first := &raceComp{name: "first"}
+	second := &raceComp{name: "second"}
+	cfg := config.Default()
+	cfg.Intent = config.IntentDisabled
+	st := state.NewStore()
+	c := New(cfg, logging.New(io.Discard, logging.LevelError), st, WithStopTimeout(100*time.Millisecond))
+	if err := c.Register(first); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Register(second); err != nil {
+		t.Fatal(err)
+	}
+
+	first.mu.Lock()
+	first.startErr = errors.New("boom")
+	first.mu.Unlock()
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	first.setStartBlock(entered, release)
+
+	startDone := make(chan error, 1)
+	go func() { startDone <- c.Start(ctx) }()
+	<-entered
+
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- c.Stop(ctx) }()
+	waitCoreShuttingDown(t, c)
+	close(release)
+
+	if err := <-startDone; err == nil {
+		t.Fatal("expected delayed start error")
+	}
+	if err := <-stopDone; err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	fs, _, _ := first.counts()
+	ss, _, _ := second.counts()
+	if fs != 1 || ss != 0 {
+		t.Fatalf("starts first=%d second=%d, want 1/0", fs, ss)
+	}
+	c.mu.Lock()
+	started := len(c.started)
+	c.mu.Unlock()
+	if started != 0 {
+		t.Fatalf("started=%d, want 0", started)
+	}
+	if c.Ready() {
+		t.Fatal("core must not be ready")
+	}
+}

@@ -243,11 +243,10 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	cfgState, cfgErr := c.cfgState, c.cfgErr
 	intentEnabled := c.cfg.Intent == config.IntentEnabled
 	c.mu.Unlock()
-	guard := func() bool { return c.lifeCurrentLocked(h) }
 
 	if cfgState == state.ConfigInvalid {
 		snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
-		if err := c.publishGuarded(ctx, snap, guard); err != nil {
+		if err := c.publishGuarded(ctx, snap, func() bool { return c.lifeCurrentLocked(h) }); err != nil {
 			return err
 		}
 		c.log.Error("конфигурация невалидна: демон остаётся в диагностическом режиме",
@@ -263,11 +262,11 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// another directory.
 		reason := "RUNTIME_UNAVAILABLE: " + runtimeErr
 		snap := state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())
-		if err := c.publishGuarded(ctx, snap, guard); err != nil {
+		if err := c.publishGuarded(ctx, snap, func() bool { return c.lifeCurrentLocked(h) }); err != nil {
 			return err
 		}
 		c.mu.Lock()
-		if guard() {
+		if c.lifeCurrentLocked(h) {
 			c.ready = false
 		}
 		c.mu.Unlock()
@@ -278,7 +277,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	for _, comp := range comps {
 		// A displaced or shutting-down lifecycle must not initiate another
 		// component Start, even if a previous delayed Start has not returned.
-		if !guard() {
+		if !c.lifeCurrent(h) {
 			c.mu.Lock()
 			c.running = false
 			c.ready = false
@@ -298,17 +297,17 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 				c.started = append(c.started, comp)
 				c.mu.Unlock()
 			}
-			stopErr := c.closeStarted(ctx, true)
+			stopErr := c.closeStarted(ctx, h, true)
 			reason := "DEGRADED: компонент " + comp.Name() + " не запущен: " + err.Error()
 			if stopErr != nil {
 				reason += "; остановка запущенных компонентов: " + stopErr.Error()
 			}
 			snap := state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())
-			if pubErr := c.publishGuarded(ctx, snap, guard); pubErr != nil && pubErr != errLifecycleStale {
+			if pubErr := c.publishGuarded(ctx, snap, func() bool { return c.lifeCurrentLocked(h) }); pubErr != nil && pubErr != errLifecycleStale {
 				c.log.Error("состояние деградации не опубликовано", "error", pubErr)
 			}
 			c.mu.Lock()
-			if guard() {
+			if c.lifeCurrentLocked(h) {
 				c.ready = false
 			}
 			c.mu.Unlock()
@@ -326,7 +325,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// A delayed Start that completed after displacement must not initiate
 		// the next component. Ownership above remains recorded; endLife closes
 		// the handle so a waiting Stop can finish cleanup.
-		if !guard() {
+		if !c.lifeCurrent(h) {
 			c.mu.Lock()
 			c.running = false
 			c.ready = false
@@ -362,7 +361,7 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	}
 
 	snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
-	if err := c.publishGuarded(ctx, snap, guard); err != nil {
+	if err := c.publishGuarded(ctx, snap, func() bool { return c.lifeCurrentLocked(h) }); err != nil {
 		c.mu.Lock()
 		stale := !c.lifeCurrentLocked(h)
 		c.mu.Unlock()
@@ -375,9 +374,9 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		// beyond its protective fallback (for example to Capture), so
 		// preserving it would leave an active, undocumented policy state.
 		// Retention applies only to component-start rollback, not here.
-		stopErr := c.closeStarted(ctx, false)
+		stopErr := c.closeStarted(ctx, h, false)
 		c.mu.Lock()
-		if guard() {
+		if c.lifeCurrentLocked(h) {
 			c.ready = false
 		}
 		c.mu.Unlock()
@@ -681,7 +680,7 @@ func (c *Core) Stop(ctx context.Context) error {
 		c.startupPending = false
 		c.mu.Unlock()
 
-		stopErr := c.closeStarted(stopCtx, false)
+		stopErr := c.closeStarted(stopCtx, nil, false)
 		if stopErr != nil {
 			reason := "DEGRADED: остановка компонентов завершилась с ошибкой: " + stopErr.Error()
 			c.mu.Lock()
@@ -844,7 +843,18 @@ func (c *Core) shutdownSnapshotLocked() state.Snapshot {
 }
 
 func (c *Core) lifeCurrentLocked(h *lifeHandle) bool {
+	// Caller must hold c.mu (or at least c.mu.RLock). This helper must never
+	// acquire the mutex itself.
 	return !c.shuttingDown && c.currentLife == h
+}
+
+// lifeCurrent is the unlocked counterpart of lifeCurrentLocked. It is safe to
+// call without holding c.mu and is intended for lifecycle checks outside a
+// critical section.
+func (c *Core) lifeCurrent(h *lifeHandle) bool {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.lifeCurrentLocked(h)
 }
 
 func (c *Core) isShuttingDown() bool {
@@ -857,7 +867,13 @@ func (c *Core) isShuttingDown() bool {
 // is removed only after a component's Stop succeeds; a failed Stop leaves the
 // component in c.started so a later Core.Stop can retry it. Retained components
 // are skipped only when retainRetained is true.
-func (c *Core) closeStarted(ctx context.Context, retainRetained bool) error {
+func (c *Core) closeStarted(ctx context.Context, h *lifeHandle, retainRetained bool) error {
+	// A displaced startup operation must not clean components that the active
+	// shutdown or newer lifecycle now owns. Leaving ownership intact lets the
+	// owner perform the single cleanup.
+	if h != nil && !c.lifeCurrent(h) {
+		return nil
+	}
 	c.mu.Lock()
 	started := append([]Component(nil), c.started...)
 	c.mu.Unlock()
