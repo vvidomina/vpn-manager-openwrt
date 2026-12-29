@@ -80,7 +80,11 @@ chmod 0755 "$R/etc/init.d/cron"
 
 P_BIN=""; P_NT=absent; P_FW=absent; P_IR=absent; P_RT=absent; P_FWFAIL=0
 run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" "$SHELL_BIN" tools/test-install.sh "$@"; }
-run_remove() { VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" VPNM_TEST_FW4_RELOAD_FAIL="$P_FWFAIL" "$SHELL_BIN" tools/test-remove.sh "$@"; }
+run_remove() {
+	_reload_fail="${VPNM_TEST_FW4_RELOAD_FAIL:-0}"
+	[ "$P_FWFAIL" = 1 ] && _reload_fail=1
+	VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" VPNM_TEST_FW4_RELOAD_FAIL="$_reload_fail" "$SHELL_BIN" tools/test-remove.sh "$@"
+}
 run_remove_residual() { residual=$1; shift; VPNM_TEST_POLICY_RESIDUAL="$residual" run_remove "$@"; }
 run_remove_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 run_remove "$@"; }
 run_remove_mock() { owned=$1; unknown=$2; shift 2; VPNM_TEST_APK_OWNED="$owned" VPNM_TEST_APK_UNKNOWN="$unknown" run_remove "$@"; }
@@ -1004,7 +1008,12 @@ run_fail_no_success() {
 	_case_out=$("$@" 2>&1)
 	_case_rc=$?
 	set -e
-	[ "$_case_rc" -eq 8 ] && ok "$_case_name" || bad "$_case_name (ожидался 8, получен $_case_rc)"
+	if [ "$_case_rc" -eq 8 ]; then
+		ok "$_case_name"
+	else
+		bad "$_case_name (ожидался 8, получен $_case_rc)"
+		printf '%s\n' "$_case_out" | sed 's/^/  /' >&2
+	fi
 	case "$_case_out" in
 		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*)
 			bad "$_case_name: false success report" ;;
