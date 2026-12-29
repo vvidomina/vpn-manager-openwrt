@@ -588,3 +588,5 @@ current lifecycle guard; serialized StateStore publication plus pending
 authoritative shutdown repair prevents a stale finalizer from leaving READY or
 overwriting the terminal shutdown state. Successful Stop clears the gate and
 allows a fresh lifecycle; repeated successful Stop remains idempotent.
+
+**Delayed Start and canceled RetryStart (Task 224 M-07-R2/R3).** A delayed successful component Start that returns after lifecycle displacement records component ownership but cannot initiate the next component; a later Stop waits for and cleans that component. Explicit RetryStart publication is cancellation-aware and lifecycle-authoritative: cancellation before, during, immediately after, or concurrently with publication prevents READY and repairs the StateStore to the authoritative degraded/recovery-required state; publication may complete before cancellation is observed, but readiness is not set and the store is repaired afterward. The established canceled-context diagnostic startup exception for initial daemon startup remains unchanged.

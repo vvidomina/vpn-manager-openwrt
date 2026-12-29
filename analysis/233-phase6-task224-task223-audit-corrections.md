@@ -520,3 +520,57 @@ ARM64 and SDK builds verify compilation/package construction only; they do not e
 WSL2 full `cmd/vpnmand` retains the documented three environment-dependent failures; no failures were skipped or weakened. Target behavior and target traffic remain NOT TESTED. WSL2 `/tmp` was cleaned during verification, so final artifacts are retained under `/home/user/t224-m07-artifacts/`.
 
 Corrective status: `READY FOR INDEPENDENT AUDIT` on existing `work`; Task 224 is not accepted by this report and Phase 6 acceptance is not claimed. `main` was not changed and no router operation was performed.
+
+## 21. Corrective addendum (2026-12-29) — M-07-R2 delayed component Start and M-07-R3 canceled RetryStart publication
+
+### 21.1 Confirmed audit findings at `cb4ba97`
+
+Independent audit of commit `cb4ba971cb883018795eb6b67e819c78f1db0f1b` confirmed two further Major issues after M-07-R1:
+
+- **M-07-R2:** `Core.Start` recorded a component after `safeStart` returned success and proceeded to the next component without a lifecycle-ownership check. A component that ignored cancellation or completed late could therefore allow a displaced startup operation to initiate subsequent component side effects. Ownership of a component that actually started was recorded, but late completion was not bounded before the next component.
+- **M-07-R3:** explicit `RetryStart` checked its context before publication, but publication waited and wrote using a non-cancellable path. A RetryStart canceled while StateStore publication was blocked could still complete publication and leave READY. The publication guard established lifecycle ownership but did not independently establish that RetryStart remained authorized to publish after cancellation.
+
+### 21.2 Root cause and corrected handling
+
+Lifecycle ownership and operation cancellation are separate events. `Stop` cancels a startup operation, but context cancellation does not forcibly terminate a Go component method. Therefore:
+
+- `Core.Start` now checks the lifecycle guard before each `safeStart` and again after a successful component Start. A displaced or shutting-down operation records ownership of the component that actually started, then returns `errLifecycleStale` instead of initiating the next component. `endLife` closes the handle, so a waiting or later `Stop` can coordinate with and clean the late-started component.
+- `Core.retryFinalization` now treats cancellation as fatal to readiness publication at every boundary: before finalization, after finalization, while waiting for publication, during `StateStore.Set`, and immediately after publication returns. A canceled RetryStart sets `startupPending=true`, `ready=false`, preserves the recovery block and existing degraded reason, and does not clear ownership.
+- Because `StateStore.Set` may already have completed with READY before cancellation is observed, `repairCanceledRetryState` publishes the authoritative degraded recovery-required snapshot after the original publication, but only while the same lifecycle operation still owns the transition and shutdown has not superseded it. If shutdown or a newer lifecycle owner has taken over, the repair is skipped and the authoritative owner retains state.
+- The guard-false path in `publishGuarded` no longer invents a shutting-down snapshot for a merely displaced or canceled operation; it writes the shutdown snapshot only when shutdown is actually in progress. Pending authoritative snapshots continue to be flushed first.
+- The established diagnostic startup contract is preserved: initial daemon startup with an already-canceled caller context still publishes diagnostic startup state through the non-cancellable publication path. Only explicit RetryStart publication is cancellation-aware.
+
+### 21.3 Files changed
+
+- `internal/core/core.go` — delayed-Start guard in the startup loop; cancellation-aware RetryStart publication and repair; guard-false publication refinement.
+- `internal/core/core_lifecycle_race_test.go` — deterministic delayed-Start and canceled-publication tests; race-safe component Start blocking fields; blocking StateStore `onSet` hook.
+- `analysis/11-stage2-component-contracts.md`, `analysis/17-requirements-matrix.md`, `analysis/20-state-machines.md`, `ROADMAP.md`, this report Section 21 — contract, traceability, state-machine and status updates.
+
+`cmd/vpnmand/main.go` was not changed; the existing ubus drain before `Core.Stop` remains correct.
+
+### 21.4 Tests added
+
+| Test | Risk covered |
+|---|---|
+| `TestCoreLifecycleDelayedComponentStartAfterStopTimeout` | First component Start blocks, Stop reaches timeout, delayed Start returns success, second component is not started, first component remains owned, no READY, later Stop cleans exactly once |
+| `TestCoreLifecycleRetryStartCancellationDuringPublication` | StateStore.Set blocked, RetryStart canceled, publication repaired to degraded recovery-required, no READY, subsequent fresh RetryStart recovers |
+| `TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication` | Cancellation as Set completes does not leave READY and is repaired |
+| `TestCoreLifecycleCanceledContextDuringFinalization` | Cancellation during finalization remains guarded and repairable |
+| Existing M-07-R1 tests | Admission, concurrent Stop, cleanup failure/timeout, stale publication and late finalizer behavior remain covered |
+
+### 21.5 Verification evidence (host/WSL2; target NOT TESTED)
+
+Implementation base for this correction: `cb4ba971cb883018795eb6b67e819c78f1db0f1b`.
+
+| Check | Command / environment | Result |
+|---|---|---|
+| Formatting, vet, build | Windows Git Bash: `gofmt -w internal/core/core.go internal/core/core_lifecycle_race_test.go`; `go vet ./...`; `go build ./...` | PASS; vet/build clean |
+| Windows Core suite | Windows: `go test ./internal/core/ -count=1` | PASS |
+| Windows race (via WSL2 mount) | WSL2: `go test -race ./internal/core/ -count=1` | PASS, no race reports |
+| WSL2 Core suite | WSL2 Ubuntu 24.04, Go 1.27.5: `go test ./internal/core/ -count=1` | PASS |
+| WSL2 race Core | WSL2: `go test -race ./internal/core/ -count=1` | PASS, no race reports |
+| Documentation checks | `git diff --check`; scan changed docs for IPv4/VPS patterns | PASS; no VPS IP or secret introduced |
+
+ARM64 and SDK artifacts from the previous M-07-R1 correction remain valid for that code state; this correction additionally changes only `internal/core/core.go` and tests/docs. A fresh ARM64/SDK build is not claimed for this final diff until it is run if required by audit.
+
+Task 224 remains unaccepted pending independent audit and explicit owner acceptance. Phase 6 is not accepted. No router operation, package installation/removal, service change, firewall/routing/DNS change or target network test was performed.

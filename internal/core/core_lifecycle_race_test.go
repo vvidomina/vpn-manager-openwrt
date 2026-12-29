@@ -21,25 +21,45 @@ import (
 type raceComp struct {
 	name string
 
-	mu                sync.Mutex
-	starts            int
-	stops             int
-	finalizes         int
-	startErr          error
-	stopErr           error
-	finalizeErr       error
-	stopReturnsCtxErr bool
-	onFinalize        func()
-	onStop            func(context.Context)
+	mu                 sync.Mutex
+	starts             int
+	stops              int
+	finalizes          int
+	startErr           error
+	stopErr            error
+	finalizeErr        error
+	stopReturnsCtxErr  bool
+	startBlock         bool
+	startEntered       chan struct{}
+	startRelease       chan struct{}
+	startReturnsCtxErr bool
+	startEnteredOnce   sync.Once
+	onFinalize         func()
+	onStop             func(context.Context)
 }
 
 func (r *raceComp) Name() string { return r.name }
 
-func (r *raceComp) Start(context.Context) error {
+func (r *raceComp) Start(ctx context.Context) error {
 	r.mu.Lock()
 	r.starts++
+	block := r.startBlock
+	entered := r.startEntered
+	release := r.startRelease
+	returnsCtxErr := r.startReturnsCtxErr
 	err := r.startErr
 	r.mu.Unlock()
+	if block {
+		if entered != nil {
+			r.startEnteredOnce.Do(func() { close(entered) })
+		}
+		if release != nil {
+			<-release
+		}
+	}
+	if returnsCtxErr {
+		return ctx.Err()
+	}
 	return err
 }
 
@@ -101,6 +121,26 @@ func (r *raceComp) setOnStop(fn func(context.Context)) {
 	r.mu.Unlock()
 }
 
+func (r *raceComp) setStartBlock(entered, release chan struct{}) {
+	r.mu.Lock()
+	r.startBlock = true
+	r.startEntered = entered
+	r.startRelease = release
+	r.mu.Unlock()
+}
+
+func (r *raceComp) setStartReturnsCtxErr(v bool) {
+	r.mu.Lock()
+	r.startReturnsCtxErr = v
+	r.mu.Unlock()
+}
+
+func (b *blockingStateStore) setOnSet(fn func()) {
+	b.mu.Lock()
+	b.onSet = fn
+	b.mu.Unlock()
+}
+
 func (r *raceComp) counts() (starts, stops, finalizes int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -117,6 +157,7 @@ type blockingStateStore struct {
 	entered   chan struct{}
 	release   chan struct{}
 	setCalls  int
+	onSet     func()
 }
 
 func newBlockingStateStore() *blockingStateStore {
@@ -148,7 +189,14 @@ func (b *blockingStateStore) Set(s state.Snapshot) error {
 		}
 		<-release
 	}
-	return b.inner.Set(s)
+	err := b.inner.Set(s)
+	b.mu.Lock()
+	fn := b.onSet
+	b.mu.Unlock()
+	if fn != nil {
+		fn()
+	}
+	return err
 }
 
 func (b *blockingStateStore) Snapshot() state.Snapshot { return b.inner.Snapshot() }
@@ -928,6 +976,197 @@ func TestCoreLifecycleNoDuplicateStartDuringRecovery(t *testing.T) {
 	}
 	if starts, _, _ := g.counts(); starts != 1 {
 		t.Fatalf("duplicate component start: starts=%d", starts)
+	}
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+// TestCoreLifecycleDelayedComponentStartAfterStopTimeout verifies M-07-R2:
+// a component Start that completes after Stop timed out is recorded as owned,
+// does not start subsequent components, and can be cleaned by a later Stop.
+func TestCoreLifecycleDelayedComponentStartAfterStopTimeout(t *testing.T) {
+	ctx := context.Background()
+	comp1 := &raceComp{name: "first"}
+	comp2 := &raceComp{name: "second"}
+	cfg := config.Default()
+	cfg.Intent = config.IntentEnabled
+	st := state.NewStore()
+	c := New(cfg, logging.New(io.Discard, logging.LevelError), st, WithStopTimeout(50*time.Millisecond))
+	if err := c.Register(comp1); err != nil {
+		t.Fatalf("register first: %v", err)
+	}
+	if err := c.Register(comp2); err != nil {
+		t.Fatalf("register second: %v", err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	comp1.setStartBlock(entered, release)
+
+	startDone := make(chan error, 1)
+	go func() { startDone <- c.Start(ctx) }()
+	<-entered
+	if starts, _, _ := comp1.counts(); starts != 1 {
+		t.Fatalf("first component starts = %d, want 1", starts)
+	}
+	if starts, _, _ := comp2.counts(); starts != 0 {
+		t.Fatalf("second component started before first completed: starts=%d", starts)
+	}
+
+	stopDone := make(chan error, 1)
+	go func() { stopDone <- c.Stop(ctx) }()
+	stopErr := recvResult(t, "Stop timeout", stopDone, time.Second)
+	if stopErr == nil {
+		t.Fatal("Stop succeeded while first component Start was blocked")
+	}
+	shuttingDown, incomplete, _, ready, _, started, _ := coreLifeState(c)
+	if !shuttingDown || !incomplete || ready || started != 0 {
+		t.Fatalf("state at timeout: shuttingDown=%t incomplete=%t ready=%t started=%d",
+			shuttingDown, incomplete, ready, started)
+	}
+
+	close(release)
+	startErr := recvResult(t, "stale Start", startDone, time.Second)
+	if startErr == nil {
+		t.Fatal("delayed Start succeeded after shutdown superseded it")
+	}
+	if starts, _, _ := comp1.counts(); starts != 1 {
+		t.Fatalf("first component starts = %d, want 1", starts)
+	}
+	if starts, _, _ := comp2.counts(); starts != 0 {
+		t.Fatalf("stale Start started second component: starts=%d", starts)
+	}
+	shuttingDown, incomplete, _, ready, _, started, _ = coreLifeState(c)
+	if !shuttingDown || !incomplete || ready || started != 1 {
+		t.Fatalf("state after delayed Start: shuttingDown=%t incomplete=%t ready=%t started=%d",
+			shuttingDown, incomplete, ready, started)
+	}
+	if c.Status().State == state.StateStarting {
+		t.Fatalf("stale Start published starting state: %+v", c.Status())
+	}
+
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop retry: %v", err)
+	}
+	if stops, _, _ := comp1.counts(); stops != 1 {
+		t.Fatalf("first component stops = %d, want 1", stops)
+	}
+	if _, _, _, ready, _, started, _ := coreLifeState(c); ready || started != 0 {
+		t.Fatalf("state after cleanup: ready=%t started=%d", ready, started)
+	}
+	if got := c.Status(); got.State != state.StateUnknown {
+		t.Fatalf("status after cleanup = %+v, want UNKNOWN", got)
+	}
+}
+
+// TestCoreLifecycleRetryStartCancellationDuringPublication verifies M-07-R3:
+// cancellation while StateStore.Set is blocked prevents READY publication and
+// repairs the authoritative state to degraded recovery-required.
+func TestCoreLifecycleRetryStartCancellationDuringPublication(t *testing.T) {
+	ctx := context.Background()
+	st := newBlockingStateStore()
+	c, g := newLifeCore(t, st, 2*time.Second)
+	g.setFinalizeErr(errors.New("initial fault"))
+	if err := c.Start(ctx); err == nil {
+		t.Fatal("Start succeeded although finalization failed")
+	}
+	g.setFinalizeErr(nil)
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	st.armBlock(entered, release)
+
+	retryCtx, cancel := context.WithCancel(ctx)
+	retryDone := make(chan error, 1)
+	go func() { retryDone <- c.RetryStart(retryCtx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for finalization state publication")
+	}
+	cancel()
+	close(release)
+
+	retryErr := recvResult(t, "RetryStart", retryDone, time.Second)
+	if retryErr == nil {
+		t.Fatal("RetryStart succeeded after cancellation during publication")
+	}
+	starts, stops, finalizes := g.counts()
+	if starts != 1 || stops != 0 || finalizes != 2 {
+		t.Fatalf("counts after canceled publication starts=%d stops=%d finalizes=%d, want 1/0/2",
+			starts, stops, finalizes)
+	}
+	if c.Ready() {
+		t.Fatal("core ready after canceled RetryStart publication")
+	}
+	got := st.Snapshot()
+	if got.State != state.StateDegraded {
+		t.Fatalf("store snapshot after canceled publication = %+v, want DEGRADED", got)
+	}
+	shuttingDown, incomplete, _, ready, pending, started, recoveryBlock := coreLifeState(c)
+	if ready || shuttingDown || incomplete || !pending || started != 1 || recoveryBlock == "" {
+		t.Fatalf("state after canceled publication: ready=%t shuttingDown=%t incomplete=%t pending=%t started=%d block=%q",
+			ready, shuttingDown, incomplete, pending, started, recoveryBlock)
+	}
+
+	// Fresh RetryStart recovers once the injected publication delay is gone.
+	if err := c.RetryStart(ctx); err != nil {
+		t.Fatalf("RetryStart after cancellation: %v", err)
+	}
+	if !c.Ready() {
+		t.Fatal("core not ready after successful RetryStart")
+	}
+	if got := st.Snapshot(); got.State != state.StateStarting {
+		t.Fatalf("store snapshot after recovery = %+v, want STARTING", got)
+	}
+	if err := c.Stop(ctx); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+}
+
+// TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication verifies
+// that a context canceled as StateStore.Set completes does not leave READY.
+func TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication(t *testing.T) {
+	ctx := context.Background()
+	st := newBlockingStateStore()
+	c, g := newLifeCore(t, st, 2*time.Second)
+	g.setFinalizeErr(errors.New("initial fault"))
+	if err := c.Start(ctx); err == nil {
+		t.Fatal("Start succeeded although finalization failed")
+	}
+	g.setFinalizeErr(nil)
+
+	retryCtx, cancel := context.WithCancel(ctx)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	st.armBlock(entered, release)
+	st.setOnSet(func() { cancel() })
+
+	retryDone := make(chan error, 1)
+	go func() { retryDone <- c.RetryStart(retryCtx) }()
+	select {
+	case <-entered:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for finalization state publication")
+	}
+	close(release)
+
+	retryErr := recvResult(t, "RetryStart", retryDone, time.Second)
+	if retryErr == nil {
+		t.Fatal("RetryStart succeeded after cancellation immediately after publication")
+	}
+	if c.Ready() {
+		t.Fatal("core ready after canceled RetryStart")
+	}
+	if got := st.Snapshot(); got.State != state.StateDegraded {
+		t.Fatalf("store snapshot after canceled RetryStart = %+v, want DEGRADED", got)
+	}
+	if err := c.RetryStart(ctx); err != nil {
+		t.Fatalf("RetryStart after cancellation: %v", err)
+	}
+	if !c.Ready() {
+		t.Fatal("core not ready after successful RetryStart")
 	}
 	if err := c.Stop(ctx); err != nil {
 		t.Fatalf("Stop: %v", err)

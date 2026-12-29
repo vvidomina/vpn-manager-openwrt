@@ -276,6 +276,15 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 	}
 
 	for _, comp := range comps {
+		// A displaced or shutting-down lifecycle must not initiate another
+		// component Start, even if a previous delayed Start has not returned.
+		if !guard() {
+			c.mu.Lock()
+			c.running = false
+			c.ready = false
+			c.mu.Unlock()
+			return errLifecycleStale
+		}
 		if err := c.safeStart(ctx, comp); err != nil {
 			c.log.Error("компонент не запущен", "component", comp.Name(), "error", err)
 			// A retained component keeps its applied resources (for example the
@@ -314,6 +323,16 @@ func (c *Core) start(ctx context.Context, retry bool) error {
 		c.started = append(c.started, comp)
 		c.mu.Unlock()
 		c.log.Debug("компонент запущен", "component", comp.Name())
+		// A delayed Start that completed after displacement must not initiate
+		// the next component. Ownership above remains recorded; endLife closes
+		// the handle so a waiting Stop can finish cleanup.
+		if !guard() {
+			c.mu.Lock()
+			c.running = false
+			c.ready = false
+			c.mu.Unlock()
+			return errLifecycleStale
+		}
 	}
 
 	// Final runtime reconciliation is part of startup. Readiness stays
@@ -464,6 +483,7 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 		c.startupPending = true
 		c.ready = false
 		c.mu.Unlock()
+		c.repairCanceledRetryState(h)
 		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", err)
 	}
 	c.mu.RLock()
@@ -477,6 +497,16 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 	guard := func() bool { return c.lifeCurrentLocked(h) }
 	snap := state.NewSnapshot(cfgState, cfgErr, intentEnabled, c.now())
 	if err := c.publishGuarded(ctx, snap, guard); err != nil {
+		if ctx.Err() != nil {
+			c.mu.Lock()
+			if c.lifeCurrentLocked(h) {
+				c.startupPending = true
+				c.ready = false
+			}
+			c.mu.Unlock()
+			c.repairCanceledRetryState(h)
+			return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", ctx.Err())
+		}
 		c.mu.Lock()
 		if !c.lifeCurrentLocked(h) {
 			c.mu.Unlock()
@@ -487,6 +517,18 @@ func (c *Core) retryFinalization(ctx context.Context, h *lifeHandle) error {
 		c.mu.Unlock()
 		_ = c.RecoveryFail("ready state publication failed: " + err.Error())
 		return err
+	}
+	if ctx.Err() != nil {
+		// Publication completed after cancellation. Do not publish READY;
+		// repair the StateStore with the authoritative degraded state.
+		c.mu.Lock()
+		if c.lifeCurrentLocked(h) {
+			c.startupPending = true
+			c.ready = false
+		}
+		c.mu.Unlock()
+		c.repairCanceledRetryState(h)
+		return vmerrors.Wrap(vmerrors.CodeTimeout, "core.finalize", ctx.Err())
 	}
 	c.mu.Lock()
 	if !c.lifeCurrentLocked(h) {
@@ -674,6 +716,30 @@ func (c *Core) recordShutdownTimeout(reason string) {
 	if err := c.setPendingShutdownState(snap); err != nil {
 		c.log.Error("состояние таймаута остановки не опубликовано", "error", err)
 	}
+}
+
+// repairCanceledRetryState publishes the authoritative degraded recovery state
+// after an explicit RetryStart loses authorization through cancellation or
+// displacement. It never overwrites shutdown or a newer lifecycle owner.
+func (c *Core) repairCanceledRetryState(h *lifeHandle) {
+	if c.isShuttingDown() {
+		return
+	}
+	c.mu.Lock()
+	owned := c.lifeCurrentLocked(h)
+	cfgState, cfgErr := c.cfgState, c.cfgErr
+	intentEnabled := c.cfg.Intent == config.IntentEnabled
+	reason := c.recoveryBlock
+	if reason == "" {
+		reason = "startup finalization canceled"
+	}
+	c.mu.Unlock()
+	if !owned {
+		return
+	}
+	guard := func() bool { return c.lifeCurrentLocked(h) && !c.shuttingDown }
+	snap := state.Degraded(cfgState, cfgErr, reason, intentEnabled, c.now())
+	_ = c.publishGuarded(context.WithoutCancel(context.Background()), snap, guard)
 }
 
 func (c *Core) clearShutdown() {
@@ -1096,7 +1162,10 @@ func (c *Core) publishGuarded(ctx context.Context, snap state.Snapshot, guard fu
 			continue
 		}
 		if guard != nil && !guard() {
-			if !flushed && !wroteStale {
+			// Only a shutdown-in-progress stale publication may replace the
+			// pending write with the shutdown snapshot. A merely displaced or
+			// canceled operation must not invent a shutting-down state.
+			if !flushed && !wroteStale && c.shuttingDown {
 				p := c.shutdownSnapshotLocked()
 				c.mu.Unlock()
 				_ = c.state.Set(p)
