@@ -553,6 +553,7 @@ Lifecycle ownership and operation cancellation are separate events. `Stop` cance
 | Test | Risk covered |
 |---|---|
 | `TestCoreLifecycleDelayedComponentStartAfterStopTimeout` | First component Start blocks, Stop reaches timeout, delayed Start returns success, second component is not started, first component remains owned, no READY, later Stop cleans exactly once |
+| `TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout` (corrected in Section 21.6) | First component succeeds, second Start blocks and returns its injected error only after the typed Stop timeout is observed, third sentinel is not started, first component remains owned, authoritative timeout state is not overwritten, later Stop cleans exactly once |
 | `TestCoreLifecycleRetryStartCancellationDuringPublication` | StateStore.Set blocked, RetryStart canceled, publication repaired to degraded recovery-required, no READY, subsequent fresh RetryStart recovers |
 | `TestCoreLifecycleRetryStartCancellationImmediatelyAfterPublication` | Cancellation as Set completes does not leave READY and is repaired |
 | `TestCoreLifecycleCanceledContextDuringFinalization` | Cancellation during finalization remains guarded and repairable |
@@ -574,3 +575,52 @@ Implementation base for this correction: `cb4ba971cb883018795eb6b67e819c78f1db0f
 ARM64 and SDK artifacts from the previous M-07-R1 correction remain valid for that code state; this correction additionally changes only `internal/core/core.go` and tests/docs. A fresh ARM64/SDK build is not claimed for this final diff until it is run if required by audit.
 
 Task 224 remains unaccepted pending independent audit and explicit owner acceptance. Phase 6 is not accepted. No router operation, package installation/removal, service change, firewall/routing/DNS change or target network test was performed.
+
+### 21.6 Corrective continuation (2026-12-29) — delayed failing Start timeout evidence and authoritative shutdown snapshot
+
+#### 21.6.1 Evidence defect and corrected test
+
+Independent audit of `b78ac92ab1278e327972900f13b8d043a7d1f207` found a Major evidence defect in `TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout`: the test released the blocked component as soon as the shutdown gate was set, before the first `Stop` returned. It also made the first component itself fail, so it did not prove that Stop timed out before the delayed Start error or that a previously successful component remained owned and was later cleaned by shutdown.
+
+The corrected test uses three registered components:
+
+- `first`: Start succeeds and becomes owned by Core.
+- `second`: Start blocks at a deterministic barrier and returns a known injected error only after the test releases it.
+- `third`: sentinel proving that no later component starts after lifecycle displacement.
+
+Corrected deterministic sequence:
+
+1. `Start` runs asynchronously and reaches the blocked `second` Start; `first` has already started successfully.
+2. `Stop` runs asynchronously with the configured 100 ms stop timeout.
+3. The test receives the first `Stop` result while `second` is still blocked and asserts `VM_ERR_TIMEOUT` through `vmerrors.Is`.
+4. Before releasing `second`, the test asserts `first` starts=1/stops=0, `second` starts=1/stops=0, `third` starts=0, `first` is the sole owned component in `c.started`, `shuttingDown=true`, `shutdownIncomplete=true`, `running=false`, no READY, and the StateStore holds `DEGRADED` with the shutdown-timeout reason.
+5. Only then the barrier is released. The original `Start` returns the injected error through wrapping; `errors.Is` proves the injected error is preserved.
+6. After the delayed error, the test asserts `first` was not stopped, `third` did not start, `first` remains the sole owned component, shutdown remains authoritative and incomplete, Core is not READY, and the StateStore still holds the shutdown-timeout state.
+7. A later `Stop` with a fresh bounded context cleans `first` exactly once. `second` remains starts=1/stops=0 (a component that failed Start was never owned for cleanup), `third` remains 0/0, shutdown flags and ownership clear consistently, and the final StateStore snapshot is `UNKNOWN` with the stopped reason.
+
+The test uses bounded channel waits, a `sync.Once` release and a failure-safe cleanup that releases the blocked goroutine and calls a bounded Stop. No timing-only synchronization is used.
+
+#### 21.6.2 Production defect exposed and fixed
+
+The corrected test failed on its first run because the delayed startup error path called `publishGuarded` after the first Stop had already published the authoritative timeout snapshot. With the shutdown gate active, the guard-false branch wrote a generic `DEGRADED: daemon is shutting down` snapshot over the more specific timeout state. This violated the requirement that a displaced startup must not overwrite authoritative shutdown/degraded state.
+
+Root fix in `internal/core/core.go`: add `shutdownDegraded` to record that an authoritative timeout or cleanup-error snapshot is published for the current shutdown. Set it on Stop timeout and cleanup failure, clear it only when shutdown clears, and skip the generic shutting-down replacement in `publishGuarded` while it is set. This is a minimal production correction inside the approved Core lifecycle scope; no API, ubus, component contract or architecture change was made.
+
+Files changed by this corrective continuation: `internal/core/core.go` (production guard fix), `internal/core/core_lifecycle_race_test.go` (deterministic test and `setStartErr` helper), this Section 21 update and `ROADMAP.md`. All other production code remained unchanged.
+
+#### 21.6.3 Verification (commit `4f1b356dab011ac02ceafc7c744cdc5be5d9d76e`; target NOT TESTED)
+
+Starting base for this continuation: `b78ac92ab1278e327972900f13b8d043a7d1f207`.
+
+| Check | Exact command / environment | Result |
+|---|---|---|
+| Formatting, focused tests, Core suite, vet, build | Windows Git Bash: `gofmt -w internal/core/core.go internal/core/core_lifecycle_race_test.go`; `go test ./internal/core -run 'TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout|TestCoreLifecycleDelayedComponentStartAfterStopTimeout' -count=5`; `go test ./internal/core -count=1`; `go vet ./...`; `go build ./...`; `git diff --check` | PASS |
+| WSL2 focused and full Core | WSL2 Ubuntu 24.04, Go 1.27.5: `go test ./internal/core -run 'TestCoreLifecycleDelayedComponentStartErrorAfterStopTimeout|TestCoreLifecycleDelayedComponentStartAfterStopTimeout' -count=5`; `go test ./internal/core -count=1` | PASS |
+| WSL2 race suite | WSL2: `go test -race ./internal/core ./internal/state ./internal/txn ./internal/api ./internal/ubus -count=1` | PASS; no race reports |
+| WSL2 Task 224 daemon composition | WSL2: `go test ./cmd/vpnmand -run 'TestTask224|TestStartupFinalizer' -count=1` | PASS |
+| ARM64 cross-build | WSL2: `CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOARM64=v8.0 go build -trimpath -ldflags="-s -w" -o /home/user/t224-final-correction-artifacts/vpnmand-arm64 ./cmd/vpnmand` | PASS; ELF64 ARM aarch64 static stripped, 13,435,040 bytes, SHA-256 `30d2277d1795458c6df8af4caab4d5359ec3bfa565ee27af224b5203f9feb5e9` |
+| Test Build payload | WSL2: `XRAY_BIN=/home/user/t220-sdk-backup/root/usr/bin/xray GO=/usr/bin/go OUT=/tmp/vpm-testbuild/t224-error-final tools/build-test.sh` | PASS; pinned Xray SHA-256 `1d2987a9e117849b55a933b9e419ea78cec2b05de88b7099ec1e0a48cf1a54ca` |
+| OpenWrt SDK package build | WSL2 OpenWrt 25.12.6 SDK `mediatek-filogic_gcc-14.3.0_musl.Linux-x86_64`: payload staged into `package/vpnmanager/root`; `make package/vpnmanager/clean package/vpnmanager/compile -j1 V=s`; log `/tmp/t224-error-final-sdk.log` | PASS; APK 16,025,924 bytes, SHA-256 `1c92dd45826f13032564eec4010bac8a35288b0432f882c3fc94ed7d43c402a7`; artifact `/home/user/t224-final-correction-artifacts/vpnmanager-0.2.0-r3.apk` |
+| Docs/secret scan | Windows: `git diff --check`; changed/staged files scanned for IPv4/VPS patterns | PASS; no VPS IP or secret introduced |
+
+This Section 21.6 verification supersedes the earlier note in Section 21.5 that fresh ARM64/SDK builds had not yet been run for the final diff. Existing M-07-R1/R2/R3 tests were retained and passed; no test was skipped, weakened, deleted or made less strict. Task 224 remains unaccepted pending independent audit and explicit owner acceptance. Phase 6 is not accepted. Target behavior remains NOT TESTED and no router or network operation was performed.
