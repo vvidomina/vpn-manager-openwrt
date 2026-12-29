@@ -213,7 +213,7 @@ func TestSubscriptionUpdateNetworkDoesNotHoldCandidateLock(t *testing.T) {
 			rebound = &value
 		}
 	}
-	if rebound == nil || !MatchesConfig(pinned, *rebound) {
+	if rebound == nil || !MatchesConfig(fromStored(pinned), *rebound) {
 		t.Fatalf("manual selection does not follow the pinned configuration: pinned=%+v selected=%+v", pinned, rebound)
 	}
 }
