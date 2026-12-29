@@ -2,11 +2,8 @@ package engine
 
 import (
 	"context"
-	"fmt"
-	"hash/fnv"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
-	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -46,13 +43,7 @@ type ConfigView struct {
 // the canonical settings document. The same deterministic function is used
 // for the candidate revision and for the confirmed baseline revision.
 func ConfigRevision(cfg config.Config) (int64, error) {
-	body, err := config.Marshal(cfg)
-	if err != nil {
-		return 0, err
-	}
-	h := fnv.New64a()
-	_, _ = h.Write(body)
-	return int64(h.Sum64() & 0x7fffffff), nil
+	return config.Revision(cfg)
 }
 
 // configState reports what is true about the confirmed settings document. A
@@ -85,18 +76,13 @@ func (e *Engine) GetConfig(ctx context.Context) (ConfigView, error) {
 
 // configViewLocked builds the configuration view. The caller holds e.mu.
 func (e *Engine) configViewLocked(ctx context.Context) (ConfigView, error) {
-	confirmed, err := e.loadSettings()
+	snap, err := e.candidates.Load()
 	if err != nil {
 		return ConfigView{}, err
 	}
-	candidate, _, err := e.loadCandidate(confirmed)
-	if err != nil {
-		return ConfigView{}, err
-	}
-	candRev, err := ConfigRevision(candidate)
-	if err != nil {
-		return ConfigView{}, err
-	}
+	confirmed := snap.Confirmed
+	candidate := snap.Candidate
+	candRev := snap.Revision
 	confirmedState, confirmedRev := e.confirmedBaseline(confirmed)
 	candidateState := CandidateStateUnknown
 	if confirmedState == ConfirmedStateConfirmed && confirmedRev != nil {
@@ -122,7 +108,7 @@ func (e *Engine) configViewLocked(ctx context.Context) (ConfigView, error) {
 	return ConfigView{
 		Revision:          candRev,
 		Settings:          candidate,
-		ConfigState:       e.configState(ctx),
+		ConfigState:       candidateState,
 		CandidateRevision: candRev,
 		CandidateState:    candidateState,
 		ConfirmedRevision: confirmedRev,
@@ -148,38 +134,6 @@ func (e *Engine) confirmedBaseline(confirmed config.Config) (string, *int64) {
 		return ConfirmedStateUnknown, nil
 	}
 	return ConfirmedStateConfirmed, &rev
-}
-
-// loadCandidate reads the persistent candidate document. A missing candidate
-// is not an error: the confirmed settings document is the effective candidate
-// baseline until the first candidate write. A corrupt or unsupported candidate
-// is an error and never falls back to the confirmed document.
-func (e *Engine) loadCandidate(confirmed config.Config) (config.Config, bool, error) {
-	body, err := e.store.Read(config.CandidateFileName)
-	if err != nil {
-		if vmerrors.Is(err, vmerrors.CodeNotFound) {
-			return confirmed, false, nil
-		}
-		return config.Config{}, false, vmerrors.Wrap(vmerrors.CodeStorage, "engine.candidate", err)
-	}
-	cfg, err := config.ParseCandidate(body)
-	if err != nil {
-		return config.Config{}, true, err
-	}
-	return cfg, true, nil
-}
-
-func (e *Engine) saveCandidate(cfg config.Config) error {
-	body, err := config.MarshalCandidate(cfg)
-	if err != nil {
-		return err
-	}
-	outcome, err := e.store.WriteAtomicOutcome(config.CandidateFileName, body, storage.FileMode)
-	if err != nil {
-		return vmerrors.Wrap(vmerrors.CodeStorage, "engine.candidate",
-			fmt.Errorf("candidate: published=%t: %w", outcome.Published(), err))
-	}
-	return nil
 }
 
 // SaveConfig validates the complete settings document and persists it to
@@ -220,27 +174,9 @@ func (e *Engine) SaveConfig(ctx context.Context, cfg config.Config, expectedRevi
 func (e *Engine) SaveCandidateConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (ConfigView, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	confirmed, err := e.loadSettings()
-	if err != nil {
-		return ConfigView{}, err
-	}
-	current, _, err := e.loadCandidate(confirmed)
-	if err != nil {
-		return ConfigView{}, err
-	}
-	rev, err := ConfigRevision(current)
-	if err != nil {
-		return ConfigView{}, err
-	}
-	if expectedRevision != rev {
-		return ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.candidate",
-			"expected_revision does not match the candidate revision")
-	}
-	if err := cfg.Validate(); err != nil {
-		return ConfigView{}, err
-	}
-	if err := e.saveCandidate(cfg); err != nil {
-		return ConfigView{}, err
+	result := e.candidates.Save(cfg, expectedRevision)
+	if result.Err != nil {
+		return ConfigView{}, result.Err
 	}
 	return e.configViewLocked(ctx)
 }
@@ -258,25 +194,12 @@ func (e *Engine) DiscardCandidateConfig(ctx context.Context, expectedRevision in
 	}
 	state, confirmedRev := e.confirmedBaseline(confirmed)
 	if state != ConfirmedStateConfirmed || confirmedRev == nil {
-		return ConfigView{}, vmerrors.New(vmerrors.CodeInvalidState, "engine.discard",
+		return ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.discard",
 			"no confirmed configuration baseline exists; candidate was not modified")
 	}
-	current, found, err := e.loadCandidate(confirmed)
-	if err != nil {
-		return ConfigView{}, err
-	}
-	rev, err := ConfigRevision(current)
-	if err != nil {
-		return ConfigView{}, err
-	}
-	if expectedRevision != rev {
-		return ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.discard",
-			"expected_revision does not match the candidate revision")
-	}
-	if !found || rev != *confirmedRev {
-		if err := e.saveCandidate(confirmed); err != nil {
-			return ConfigView{}, err
-		}
+	result := e.candidates.Restore(confirmed, expectedRevision)
+	if result.Err != nil {
+		return ConfigView{}, result.Err
 	}
 	return e.configViewLocked(ctx)
 }

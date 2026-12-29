@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"io"
 	"strings"
 
@@ -239,6 +240,19 @@ func Parse(r io.Reader) (Config, error) {
 		return Config{}, vmerrors.Wrap(vmerrors.CodeStorage, "config.parse", err)
 	}
 	return ParseBytes(raw)
+}
+
+// Revision derives the stable non-negative settings revision from the
+// canonical settings document. Candidate and confirmed revisions use this same
+// deterministic function.
+func Revision(cfg Config) (int64, error) {
+	body, err := Marshal(cfg)
+	if err != nil {
+		return 0, err
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(body)
+	return int64(h.Sum64() & 0x7fffffff), nil
 }
 
 // Marshal renders the canonical document. All documented fields are written,

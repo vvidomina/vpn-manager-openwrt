@@ -24,7 +24,7 @@ type ConfigRuntime interface {
 
 func (s *Service) configCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
 	if method == "apply" {
-		return nil, s.configApplyRejected(args)
+		return nil, s.configApplyRejected(ctx, args)
 	}
 	cr, ok := s.runtime.(ConfigRuntime)
 	if !ok || s.runtime == nil {
@@ -101,11 +101,23 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 }
 
 // configApplyRejected keeps the approved S-2 boundary: direct ubus/CLI Apply
-// is rejected with P6_BROWSER_CANARY_REQUIRED. It never promotes the candidate
-// and never changes the candidate or confirmed configuration.
-func (s *Service) configApplyRejected(args map[string]any) error {
-	if _, err := requiredRevision(args, "vpnmanager.config.apply"); err != nil {
+// validates the current candidate revision and is rejected with
+// P6_BROWSER_CANARY_REQUIRED. It never promotes the candidate and never changes
+// the candidate or confirmed configuration.
+func (s *Service) configApplyRejected(ctx context.Context, args map[string]any) error {
+	expected, err := requiredRevision(args, "vpnmanager.config.apply")
+	if err != nil {
 		return err
+	}
+	if cr, ok := s.runtime.(ConfigRuntime); ok && s.runtime != nil {
+		view, err := cr.GetConfig(ctx)
+		if err != nil {
+			return err
+		}
+		if view.CandidateRevision != expected {
+			return vmerrors.New(vmerrors.CodeConflict, "vpnmanager.config.apply",
+				"expected_revision does not match the current candidate revision")
+		}
 	}
 	return vmerrors.New(vmerrors.CodeBrowserCanaryRequired, "vpnmanager.config.apply",
 		"direct Apply is not available: the LuCI browser-originated P6 canary is required")

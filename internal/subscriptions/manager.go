@@ -47,6 +47,7 @@ type AutoUpdate struct {
 // Options configures the Manager.
 type Options struct {
 	Store       *storage.Store
+	Candidate   *config.CandidateStore
 	Logger      logging.Logger
 	Now         func() time.Time
 	HTTPClient  *http.Client
@@ -64,6 +65,7 @@ type Options struct {
 // registered as a core component so the cron line is kept in sync on start.
 type Manager struct {
 	fs          *fileStore
+	candidates  *config.CandidateStore
 	log         logging.Logger
 	now         func() time.Time
 	client      *http.Client
@@ -98,8 +100,14 @@ func New(opts Options) (*Manager, error) {
 	if binaryPath == "" {
 		binaryPath = DefaultBinaryPath
 	}
+	fs := &fileStore{store: opts.Store}
+	candidateStore := opts.Candidate
+	if candidateStore == nil {
+		candidateStore = config.NewCandidateStore(candidateBackend{fs: fs}, opts.Store.Root())
+	}
 	return &Manager{
-		fs:          &fileStore{store: opts.Store},
+		fs:          fs,
+		candidates:  candidateStore,
 		log:         opts.Logger,
 		now:         now,
 		client:      client,
@@ -356,8 +364,8 @@ func (m *Manager) persistParsedLocked(src Source, name string, restricted bool, 
 // Update re-reads one subscription. Failures before publication preserve the
 // previous server set. Once the new set is published, Update attempts to
 // reconcile the manual selection with the server set actually present in
-// servers.json, even when publication reports a storage error. If writing
-// settings.json fails, the storage error is returned; the previous
+// servers.json, even when publication reports a storage error. If writing the
+// candidate fails, the storage error is returned; the previous candidate
 // manual_server_id may remain on disk.
 func (m *Manager) Update(ctx context.Context, id string) (Report, error) {
 	release, err := m.acquire()
@@ -459,7 +467,7 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 		return Report{}, reconcileStorageError("subscriptions.update", pub.err, override)
 	}
 	if override.reachedTarget {
-		// settings.json holds the new selection but its durability is unknown.
+		// The candidate holds the new selection but its durability is unknown.
 		// All three files describe the new set, so a revert would leave the
 		// selection pointing at a server that no longer exists.
 		return Report{}, storageError("subscriptions.update",
@@ -472,7 +480,7 @@ func (m *Manager) updateLocked(ctx context.Context, id string) (Report, error) {
 		return Report{}, override.err
 	}
 	return Report{}, storageError("subscriptions.update",
-		"settings.json was not updated and the replacement could not be restored",
+		"the candidate manual selection was not updated and the replacement could not be restored",
 		override, rbServers, rbSubs)
 }
 
@@ -493,51 +501,51 @@ func (m *Manager) failUpdate(doc storedSubscriptions, idx int, report Report, ca
 }
 
 // reconcileOverride applies the exact-comparison rule of document 13 section
-// 3.1. The comparison lives only in this update; nothing is stored as history.
+// 3.1 to the persistent candidate preference. The comparison lives only in
+// this update; nothing is stored as history. The confirmed settings document is
+// never changed.
 func (m *Manager) reconcileOverride(previous []storedServer, next []Server, subscriptionID string) fileWrite {
-	cfg, err := m.fs.loadSettings()
-	if err != nil {
-		return fileWrite{name: SettingsFile, err: err}
-	}
-	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
-		return fileWrite{}
-	}
-	var pinned *Server
-	for i := range previous {
-		if previous[i].ID == *cfg.ManualServerID {
-			s := fromStored(previous[i])
-			pinned = &s
-			break
+	result := m.candidates.Update(func(cfg *config.Config) error {
+		if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
+			return nil
 		}
-	}
-	// Only the updated subscription can affect its own pinned server. An
-	// override into another subscription's set is left untouched.
-	if pinned != nil && pinned.SubscriptionID != subscriptionID {
-		return fileWrite{}
-	}
-	if pinned == nil {
-		// The referenced server is gone; return to automatic selection.
+		var pinned *Server
+		for i := range previous {
+			if previous[i].ID == *cfg.ManualServerID {
+				s := fromStored(previous[i])
+				pinned = &s
+				break
+			}
+		}
+		// Only the updated subscription can affect its own pinned server. An
+		// override into another subscription's set is left untouched.
+		if pinned != nil && pinned.SubscriptionID != subscriptionID {
+			return nil
+		}
+		if pinned == nil {
+			// The referenced server is gone; return to automatic selection.
+			cfg.SelectionMode = config.SelectionAuto
+			cfg.ManualServerID = nil
+			return nil
+		}
+		for i := range next {
+			if next[i].SubscriptionID == subscriptionID && MatchesConfig(*pinned, next[i]) {
+				id := next[i].ID
+				cfg.ManualServerID = &id
+				return nil
+			}
+		}
 		cfg.SelectionMode = config.SelectionAuto
 		cfg.ManualServerID = nil
-		return m.fs.saveSettings(cfg)
-	}
-	for i := range next {
-		if next[i].SubscriptionID == subscriptionID && MatchesConfig(*pinned, next[i]) {
-			id := next[i].ID
-			cfg.ManualServerID = &id
-			return m.fs.saveSettings(cfg)
-		}
-	}
-	cfg.SelectionMode = config.SelectionAuto
-	cfg.ManualServerID = nil
-	return m.fs.saveSettings(cfg)
+		return nil
+	})
+	return candidateFileWrite(result)
 }
 
-// Remove clears the manual selection when the selected server is no longer
-// present in the published server set. The settings update is attempted even
-// when publication reports a storage error. If writing settings.json fails,
-// the storage error is returned and the previous manual_server_id may remain
-// on disk.
+// Remove clears the candidate manual preference when the selected server is
+// no longer present in the published server set. The candidate update is
+// attempted even when publication reports a storage error. The confirmed
+// settings document is never changed.
 func (m *Manager) Remove(ctx context.Context, id string) error {
 	release, lockErr := m.acquire()
 	if lockErr != nil {
@@ -569,10 +577,6 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		}
 		keptServers = append(keptServers, s)
 	}
-	cfg, err := m.fs.loadSettings()
-	if err != nil {
-		return err
-	}
 	kept := append([]storedSubscription(nil), doc.Subscriptions[:idx]...)
 	kept = append(kept, doc.Subscriptions[idx+1:]...)
 	for i := range kept {
@@ -586,12 +590,18 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 		}
 	}
 
-	if pub.serverSetNew && cfg.ManualServerID != nil && removedIDs[*cfg.ManualServerID] {
+	if pub.serverSetNew {
 		// The selected server is absent from the published set: clear the
-		// selection even when the removal reported a storage problem.
-		cfg.SelectionMode = config.SelectionAuto
-		cfg.ManualServerID = nil
-		override := m.fs.saveSettings(cfg)
+		// candidate preference even when the removal reported a storage problem.
+		result := m.candidates.Update(func(cfg *config.Config) error {
+			if cfg.ManualServerID == nil || !removedIDs[*cfg.ManualServerID] {
+				return nil
+			}
+			cfg.SelectionMode = config.SelectionAuto
+			cfg.ManualServerID = nil
+			return nil
+		})
+		override := candidateFileWrite(result)
 		if override.err != nil {
 			if pub.err != nil {
 				return reconcileStorageError("subscriptions.remove", pub.err, override)
@@ -607,7 +617,7 @@ func (m *Manager) Remove(ctx context.Context, id string) error {
 				return override.err
 			}
 			return storageError("subscriptions.remove",
-				"settings.json was not updated and the removal could not be restored",
+				"the candidate manual selection was not updated and the removal could not be restored",
 				override, rbServers, rbSubs)
 		}
 	}
@@ -745,23 +755,23 @@ func (m *Manager) Server(ctx context.Context, id string) (Server, error) {
 	return Server{}, vmerrors.New(vmerrors.CodeNotFound, "servers.get", "unknown server")
 }
 
-// GetAutoUpdate returns the saved policy and the derived run times. An
-// immediate first run is never scheduled.
+// GetAutoUpdate returns the candidate policy and the derived run times. The
+// next run is reported only when the confirmed schedule matches the candidate,
+// because a candidate-only change has not been applied to the crontab.
 func (m *Manager) GetAutoUpdate(ctx context.Context) (AutoUpdate, error) {
-	cfg, err := m.fs.loadSettings()
+	snap, err := m.candidates.Load()
 	if err != nil {
 		return AutoUpdate{}, err
 	}
+	cfg := snap.Candidate
 	doc, err := m.fs.loadSubscriptions()
 	if err != nil {
 		return AutoUpdate{}, err
 	}
 	interval := cfg.Subscription.Autoupdate.IntervalHours
 	last := timeFromMilli(doc.LastScheduledRun)
-	// next_run is the next execution of the actual crontab entry, not an
-	// independent estimate.
 	var next time.Time
-	if cfg.Subscription.Autoupdate.Enabled {
+	if cfg.Subscription.Autoupdate == snap.Confirmed.Subscription.Autoupdate && cfg.Subscription.Autoupdate.Enabled {
 		anchor := m.anchorFrom(doc.ScheduleAnchor)
 		if anchor.IsZero() {
 			next = firstRun(m.now(), interval)
@@ -777,7 +787,9 @@ func (m *Manager) GetAutoUpdate(ctx context.Context) (AutoUpdate, error) {
 	}, nil
 }
 
-// SetAutoUpdate saves the policy and updates the standard crond entry.
+// SetAutoUpdate edits the candidate policy only. The confirmed settings
+// document, crontab entry and stored schedule anchor are not changed; the
+// candidate becomes active only through the future approved Commit path.
 func (m *Manager) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours int) error {
 	release, lockErr := m.acquire()
 	if lockErr != nil {
@@ -787,10 +799,6 @@ func (m *Manager) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	cfg, err := m.fs.loadSettings()
-	if err != nil {
-		return err
-	}
 	if enabled {
 		switch intervalHours {
 		case 6, 12, 24:
@@ -799,50 +807,22 @@ func (m *Manager) SetAutoUpdate(ctx context.Context, enabled bool, intervalHours
 				"interval_hours must be 6, 12 or 24")
 		}
 	}
-	previousCfg := cfg
-	cfg.Subscription.Autoupdate.Enabled = enabled
-	if enabled {
-		cfg.Subscription.Autoupdate.IntervalHours = intervalHours
-	}
-	// The first scheduled run is one interval after the change and is anchored
-	// to the enable minute, so no run happens immediately (REQ-134).
-	var anchor time.Time
-	if enabled {
-		anchor = firstRun(m.now(), intervalHours)
-	}
-	doc, err := m.fs.loadSubscriptions()
-	if err != nil {
-		return err
-	}
-	previousAnchor := doc.ScheduleAnchor
-	doc.ScheduleAnchor = unixMilli(anchor)
-
-	settings := m.fs.saveSettings(cfg)
-	if !settings.reachedTarget {
-		return settings.err
-	}
-	docWrite := m.fs.saveSubscriptions(doc)
-	if !docWrite.reachedTarget {
-		restoreSettings := m.fs.saveSettings(previousCfg)
-		if restoreSettings.durable {
-			return docWrite.err
+	result := m.candidates.Update(func(cfg *config.Config) error {
+		cfg.Subscription.Autoupdate.Enabled = enabled
+		if enabled {
+			cfg.Subscription.Autoupdate.IntervalHours = intervalHours
 		}
-		return storageError("subscriptions.set_autoupdate",
-			"subscriptions.json was not changed and settings.json could not be restored",
-			restoreSettings, docWrite)
-	}
-	if err := m.syncCron(cfg.Subscription.Autoupdate, anchor); err != nil {
-		restoreSettings := m.fs.saveSettings(previousCfg)
-		doc.ScheduleAnchor = previousAnchor
-		restoreDoc := m.fs.saveSubscriptions(doc)
-		if restoreSettings.durable && restoreDoc.durable {
-			return err
+		return nil
+	})
+	if result.Err != nil {
+		write := candidateFileWrite(result)
+		if write.reachedTarget {
+			return storageError("subscriptions.set_autoupdate",
+				"the change is published but its durability is not confirmed", write)
 		}
-		return storageError("subscriptions.set_autoupdate",
-			"the crontab was not updated and the stored policy could not be restored",
-			fileWrite{name: "the crontab", err: err}, restoreSettings, restoreDoc)
+		return result.Err
 	}
-	return durabilityError("subscriptions.set_autoupdate", settings, docWrite)
+	return nil
 }
 
 // AutoupdateAll is the single scheduled entry point used by crond. It runs the
@@ -1044,6 +1024,20 @@ func (m *Manager) publish(op string, prevServers, nextServers []storedServer, ne
 	return publication{serverSetNew: true, err: storageError(op,
 		"subscriptions.json was not changed and servers.json still contains the new server set",
 		servers, subs, restore)}
+}
+
+// candidateFileWrite maps a candidate result to the subscription persistence
+// diagnostics. A no-op update is reported as skipped, not as a write.
+func candidateFileWrite(result config.CandidateWrite) fileWrite {
+	if result.Err == nil && !result.Changed {
+		return fileWrite{}
+	}
+	return fileWrite{
+		name:          config.CandidateFileName,
+		reachedTarget: result.Outcome.Published() || result.Changed,
+		durable:       result.Err == nil,
+		err:           result.Err,
+	}
 }
 
 // reconcileStorageError reports a publication problem and a failed manual

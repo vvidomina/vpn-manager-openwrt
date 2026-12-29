@@ -73,6 +73,7 @@ type ObservationSource interface {
 // Options configures the engine.
 type Options struct {
 	Store       *storage.Store
+	Candidates  *config.CandidateStore
 	Profiles    *profiles.Manager
 	Servers     ServerSource
 	Process     ProcessRunner
@@ -151,6 +152,7 @@ type SelectionView struct {
 // Engine is the Phase 4 coordinator.
 type Engine struct {
 	store       *storage.Store
+	candidates  *config.CandidateStore
 	profiles    *profiles.Manager
 	servers     ServerSource
 	process     ProcessRunner
@@ -193,8 +195,13 @@ func New(opts Options) (*Engine, error) {
 			assetDirs = append([]string{env}, assetDirs...)
 		}
 	}
+	candidates := opts.Candidates
+	if candidates == nil {
+		candidates = config.NewCandidateStore(opts.Store, opts.Store.Root())
+	}
 	return &Engine{
 		store:         opts.Store,
+		candidates:    candidates,
 		profiles:      opts.Profiles,
 		servers:       opts.Servers,
 		process:       opts.Process,
@@ -605,12 +612,14 @@ func (e *Engine) loadRunningSelection() (runningSelection, bool) {
 	return sel, true
 }
 
-// GetStrategy returns the saved strategy and manual override.
+// GetStrategy returns the candidate strategy and manual preference. Runtime
+// selection remains derived from the confirmed configuration actually applied.
 func (e *Engine) GetStrategy(ctx context.Context) (string, string, string, error) {
-	cfg, err := e.loadSettings()
+	snap, err := e.candidates.Load()
 	if err != nil {
 		return "", "", "", err
 	}
+	cfg := snap.Candidate
 	override := ""
 	if cfg.ManualServerID != nil {
 		override = *cfg.ManualServerID
@@ -618,75 +627,70 @@ func (e *Engine) GetStrategy(ctx context.Context) (string, string, string, error
 	return string(cfg.Strategy), string(cfg.SelectionMode), override, nil
 }
 
-// SetStrategy saves a standard Xray strategy. A running process keeps the
-// configuration it started with; the selection view reports the saved value as
-// pending until an explicit stop and enable.
+// SetStrategy edits the candidate strategy only. The confirmed configuration,
+// running process and Policy Manager are not changed; the value becomes active
+// only after the future approved Commit path and an explicit activation.
 func (e *Engine) SetStrategy(ctx context.Context, strategy string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	cfg, err := e.loadSettings()
-	if err != nil {
-		return err
+	result := e.candidates.Update(func(cfg *config.Config) error {
+		cfg.Strategy = config.Strategy(strings.TrimSpace(strategy))
+		return nil
+	})
+	if result.Err != nil {
+		return result.Err
 	}
-	cfg.Strategy = config.Strategy(strings.TrimSpace(strategy))
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	if err := e.saveSettings(cfg); err != nil {
-		return err
-	}
-	e.infoSelectionChange(ctx, "strategy saved")
+	e.infoSelectionChange(ctx, "candidate strategy saved")
 	return nil
 }
 
-// SetOverride pins one server of the current set, or returns to automatic mode
-// when serverID is empty. The pinned server must exist. Like SetStrategy, the
-// change is saved and becomes active only after an explicit stop and enable.
+// SetOverride pins one server of the current set in the candidate, or returns
+// to automatic mode when serverID is empty. The pinned server must exist. The
+// confirmed configuration and running process are not changed.
 func (e *Engine) SetOverride(ctx context.Context, serverID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	cfg, err := e.loadSettings()
-	if err != nil {
-		return err
-	}
 	serverID = strings.TrimSpace(serverID)
-	if serverID == "" {
-		cfg.SelectionMode = config.SelectionAuto
-		cfg.ManualServerID = nil
-		if err := e.saveSettings(cfg); err != nil {
+	if serverID != "" {
+		srv, err := e.servers.Server(ctx, serverID)
+		if err != nil {
 			return err
 		}
-		e.infoSelectionChange(ctx, "manual override cleared")
+		if !srv.Enabled {
+			return vmerrors.New(vmerrors.CodeValidation, "engine.override",
+				"the selected server is disabled and cannot be pinned")
+		}
+	}
+	result := e.candidates.Update(func(cfg *config.Config) error {
+		if serverID == "" {
+			cfg.SelectionMode = config.SelectionAuto
+			cfg.ManualServerID = nil
+			return nil
+		}
+		id := serverID
+		cfg.SelectionMode = config.SelectionManual
+		cfg.ManualServerID = &id
 		return nil
+	})
+	if result.Err != nil {
+		return result.Err
 	}
-	srv, err := e.servers.Server(ctx, serverID)
-	if err != nil {
-		return err
+	if serverID == "" {
+		e.infoSelectionChange(ctx, "candidate manual override cleared")
+	} else {
+		e.infoSelectionChange(ctx, "candidate manual override saved")
 	}
-	if !srv.Enabled {
-		return vmerrors.New(vmerrors.CodeValidation, "engine.override",
-			"the selected server is disabled and cannot be pinned")
-	}
-	id := serverID
-	cfg.SelectionMode = config.SelectionManual
-	cfg.ManualServerID = &id
-	if err := cfg.Validate(); err != nil {
-		return err
-	}
-	if err := e.saveSettings(cfg); err != nil {
-		return err
-	}
-	e.infoSelectionChange(ctx, "manual override saved")
 	return nil
 }
 
-// Selection reports the saved selection, the applied configuration and the
-// pending state. It never presents a saved value as applied.
+// Selection reports the candidate selection, the applied configuration and the
+// pending state. It never presents a saved candidate value as applied.
 func (e *Engine) Selection(ctx context.Context) (SelectionView, error) {
-	cfg, err := e.loadSettings()
+	snap, err := e.candidates.Load()
 	if err != nil {
 		return SelectionView{}, err
 	}
+	cfg := snap.Candidate
 	view := SelectionView{
 		Strategy:         string(cfg.Strategy),
 		Mode:             string(cfg.SelectionMode),

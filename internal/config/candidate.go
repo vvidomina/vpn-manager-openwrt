@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -95,6 +96,9 @@ func ParseCandidate(data []byte) (Config, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return Config{}, vmerrors.Wrap(vmerrors.CodeValidation, "config.candidate", err)
 	}
+	if err := requireJSONEOF(dec); err != nil {
+		return Config{}, vmerrors.Wrap(vmerrors.CodeValidation, "config.candidate", err)
+	}
 	if len(bytes.TrimSpace(doc.Settings)) == 0 {
 		return Config{}, vmerrors.New(vmerrors.CodeValidation, "config.candidate",
 			"mandatory field settings is missing")
@@ -134,21 +138,45 @@ func ParseConfirmedMarker(data []byte) (int64, error) {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
-	var marker ConfirmedMarker
-	if err := dec.Decode(&marker); err != nil {
+	var doc struct {
+		SchemaVersion *int    `json:"schema_version"`
+		State         *string `json:"state"`
+		Revision      *int64  `json:"revision"`
+	}
+	if err := dec.Decode(&doc); err != nil {
 		return 0, vmerrors.Wrap(vmerrors.CodeValidation, "config.confirmed_marker", err)
 	}
-	if marker.SchemaVersion != ConfirmedMarkerSchemaVersion {
+	if err := requireJSONEOF(dec); err != nil {
+		return 0, vmerrors.Wrap(vmerrors.CodeValidation, "config.confirmed_marker", err)
+	}
+	if doc.SchemaVersion == nil || doc.State == nil || doc.Revision == nil {
+		return 0, vmerrors.New(vmerrors.CodeValidation, "config.confirmed_marker",
+			"confirmed marker is missing a mandatory field")
+	}
+	if *doc.SchemaVersion != ConfirmedMarkerSchemaVersion {
 		return 0, vmerrors.New(vmerrors.CodeValidation, "config.confirmed_marker",
 			"unsupported confirmed marker schema_version")
 	}
-	if marker.State != ConfirmedMarkerStateConfirmed {
+	if *doc.State != ConfirmedMarkerStateConfirmed {
 		return 0, vmerrors.New(vmerrors.CodeValidation, "config.confirmed_marker",
 			"confirmed marker state is not confirmed")
 	}
-	if marker.Revision < 0 {
+	if *doc.Revision < 0 {
 		return 0, vmerrors.New(vmerrors.CodeValidation, "config.confirmed_marker",
 			"confirmed marker revision must be non-negative")
 	}
-	return marker.Revision, nil
+	return *doc.Revision, nil
+}
+
+// requireJSONEOF rejects a second JSON value and any non-whitespace bytes after
+// the first decoded value.
+func requireJSONEOF(dec *json.Decoder) error {
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		if err == nil {
+			return vmerrors.New(vmerrors.CodeValidation, "config.json", "unexpected trailing JSON value")
+		}
+		return vmerrors.Wrap(vmerrors.CodeValidation, "config.json", err)
+	}
+	return nil
 }

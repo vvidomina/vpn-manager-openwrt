@@ -172,13 +172,14 @@ func TestUpdateOverrideFailureRevertsTheReplacement(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	before, _ := f.mgr.Servers(context.Background(), sub.ID)
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	pinned := before[0].ID
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &pinned
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
-	installFaults(f, failWrite(SettingsFile, 1, storedErr("settings write failed")))
+	installFaults(f, failWrite(config.CandidateFileName, 1, storedErr("candidate write failed")))
+	f.nowTime = f.nowTime.Add(time.Minute)
 	if err := os.WriteFile(path, []byte(feedTrojan+"\n"+feedVLESS), 0o600); err != nil {
 		t.Fatalf("rewrite feed: %v", err)
 	}
@@ -195,9 +196,12 @@ func TestUpdateOverrideFailureRevertsTheReplacement(t *testing.T) {
 			t.Fatalf("the replacement was not reverted")
 		}
 	}
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil || *cfg.ManualServerID != pinned {
 		t.Fatalf("the manual override changed: %+v", cfg)
+	}
+	if confirmed := readSettings(t, f.store); confirmed.ManualServerID != nil {
+		t.Fatalf("the confirmed settings were mutated: %+v", confirmed)
 	}
 	if _, err := f.mgr.Server(context.Background(), pinned); err != nil {
 		t.Fatalf("the manual override points to a missing server: %v", err)
@@ -247,13 +251,13 @@ func TestRemoveOverrideFailureRestoresTheSubscription(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	servers, _ := f.mgr.Servers(context.Background(), sub.ID)
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	pinned := servers[0].ID
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &pinned
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
-	installFaults(f, failWrite(SettingsFile, 1, storedErr("settings write failed")))
+	installFaults(f, failWrite(config.CandidateFileName, 1, storedErr("candidate write failed")))
 	if err := f.mgr.Remove(context.Background(), sub.ID); err == nil {
 		t.Fatal("the removal must fail when the override cannot be reset")
 	}
@@ -263,29 +267,33 @@ func TestRemoveOverrideFailureRestoresTheSubscription(t *testing.T) {
 	if list, _ := f.mgr.List(context.Background()); len(list) != 1 {
 		t.Fatalf("the subscription record was not restored: %+v", list)
 	}
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil || *cfg.ManualServerID != pinned {
 		t.Fatalf("the manual override was lost: %+v", cfg)
 	}
 }
 
-func TestSetAutoUpdateCronFailureRevertsThePolicy(t *testing.T) {
+func TestSetAutoUpdateDoesNotTouchCrontabOrConfirmed(t *testing.T) {
 	f := newFixture(t, nil)
 	f.mgr.crontabPath = filepath.Join(f.root, "missing", "crontab")
 
-	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err == nil {
-		t.Fatal("expected a crontab error")
+	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
+		t.Fatalf("candidate-only SetAutoUpdate must not depend on crontab: %v", err)
 	}
 	cfg := readSettings(t, f.store)
 	if cfg.Subscription.Autoupdate.Enabled || cfg.Subscription.Autoupdate.IntervalHours != 24 {
-		t.Fatalf("the policy was not restored: %+v", cfg.Subscription.Autoupdate)
+		t.Fatalf("confirmed settings were mutated: %+v", cfg.Subscription.Autoupdate)
+	}
+	candidate := readCandidate(t, f.store)
+	if !candidate.Subscription.Autoupdate.Enabled || candidate.Subscription.Autoupdate.IntervalHours != 6 {
+		t.Fatalf("candidate policy = %+v", candidate.Subscription.Autoupdate)
 	}
 	policy, err := f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {
 		t.Fatalf("GetAutoUpdate: %v", err)
 	}
-	if policy.Enabled || !policy.NextRun.IsZero() {
-		t.Fatalf("a disabled policy reports a schedule: %+v", policy)
+	if !policy.Enabled || !policy.NextRun.IsZero() {
+		t.Fatalf("a pending candidate reports a schedule: %+v", policy)
 	}
 }
 
@@ -293,6 +301,10 @@ func TestAnchorSurvivesRestartAndKeepsTheSchedule(t *testing.T) {
 	f := newFixture(t, nil)
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
+	}
+	confirmCandidate(t, f)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	first, err := f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {

@@ -40,6 +40,8 @@ func TestCandidateParseRejectsInvalidDocuments(t *testing.T) {
 		"invalid settings":   `{"schema_version":1,"settings":{"schema_version":2}}`,
 		"unknown setting":    `{"schema_version":1,"settings":{"schema_version":1,"monitor":{}}}`,
 		"oversize candidate": `{"schema_version":1,"settings":` + validSettings + `,"pad":"` + strings.Repeat("x", MaxCandidateBytes) + `"}`,
+		"second json value":  `{"schema_version":1,"settings":` + validSettings + `}{"schema_version":1}`,
+		"trailing bytes":     `{"schema_version":1,"settings":` + validSettings + `} trailing`,
 	}
 	for name, in := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -71,6 +73,12 @@ func TestConfirmedMarkerRoundTripAndRejection(t *testing.T) {
 		"wrong state":        `{"schema_version":1,"state":"unknown","revision":1}`,
 		"negative revision":  `{"schema_version":1,"state":"confirmed","revision":-1}`,
 		"unknown field":      `{"schema_version":1,"state":"confirmed","revision":1,"extra":true}`,
+		"missing schema":     `{"state":"confirmed","revision":1}`,
+		"missing state":      `{"schema_version":1,"revision":1}`,
+		"missing revision":   `{"schema_version":1,"state":"confirmed"}`,
+		"null revision":      `{"schema_version":1,"state":"confirmed","revision":null}`,
+		"second json value":  `{"schema_version":1,"state":"confirmed","revision":1}{"schema_version":1,"state":"confirmed","revision":1}`,
+		"trailing bytes":     `{"schema_version":1,"state":"confirmed","revision":1} trailing`,
 		"oversize confirmed": `{"schema_version":1,"state":"confirmed","revision":1,"pad":"` + strings.Repeat("x", 5000) + `"}`,
 	}
 	for name, in := range bad {
@@ -81,5 +89,9 @@ func TestConfirmedMarkerRoundTripAndRejection(t *testing.T) {
 				t.Fatalf("code = %q, want VM_ERR_VALIDATION (%v)", vmerrors.CodeOf(err), err)
 			}
 		})
+	}
+	// Whitespace after the single JSON value is not trailing data.
+	if rev, err := ParseConfirmedMarker([]byte(" {\"schema_version\":1,\"state\":\"confirmed\",\"revision\":7}\n\t ")); err != nil || rev != 7 {
+		t.Fatalf("marker with whitespace = %d, %v", rev, err)
 	}
 }

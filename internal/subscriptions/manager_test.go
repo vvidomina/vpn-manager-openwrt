@@ -77,6 +77,41 @@ func readSettings(t *testing.T, store *storage.Store) config.Config {
 	return cfg
 }
 
+func writeCandidate(t *testing.T, store *storage.Store, cfg config.Config) {
+	t.Helper()
+	body, err := config.MarshalCandidate(cfg)
+	if err != nil {
+		t.Fatalf("config.MarshalCandidate: %v", err)
+	}
+	if err := store.WriteAtomic(config.CandidateFileName, body, storage.FileMode); err != nil {
+		t.Fatalf("write candidate: %v", err)
+	}
+}
+
+func readCandidate(t *testing.T, store *storage.Store) config.Config {
+	t.Helper()
+	raw, err := store.Read(config.CandidateFileName)
+	if err != nil {
+		if vmerrors.Is(err, vmerrors.CodeNotFound) {
+			return readSettings(t, store)
+		}
+		t.Fatalf("read candidate: %v", err)
+	}
+	cfg, err := config.ParseCandidate(raw)
+	if err != nil {
+		t.Fatalf("config.ParseCandidate: %v", err)
+	}
+	return cfg
+}
+
+// confirmCandidate simulates the future Commit publication so runtime-focused
+// subscription tests can exercise confirmed behavior. S-3 tests assert that
+// the user-facing setters never perform this step.
+func confirmCandidate(t *testing.T, f *fixture) {
+	t.Helper()
+	writeSettings(t, f.store, readCandidate(t, f.store))
+}
+
 func writeFeed(t *testing.T, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "feed.txt")
@@ -259,11 +294,11 @@ func TestUpdateReplacesSetAndPreservesOverride(t *testing.T) {
 	before, _ := f.mgr.Servers(context.Background(), sub.ID)
 	pinned := before[0]
 
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	id := pinned.ID
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &id
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
 	// Reordered feed: the pinned configuration is still present.
 	if err := os.WriteFile(path, []byte(feedTrojan+"\n"+feedVLESS), 0o600); err != nil {
@@ -284,9 +319,12 @@ func TestUpdateReplacesSetAndPreservesOverride(t *testing.T) {
 	if after[0].ID == pinned.ID || after[1].ID == pinned.ID {
 		t.Fatalf("the replacement kept an old server ID")
 	}
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
 		t.Fatalf("override was not preserved: %+v", cfg)
+	}
+	if confirmed := readSettings(t, f.store); confirmed.SelectionMode != config.SelectionAuto || confirmed.ManualServerID != nil {
+		t.Fatalf("the confirmed selection was mutated: %+v", confirmed)
 	}
 	var rebound *Server
 	for i := range after {
@@ -310,11 +348,11 @@ func TestUpdateResetsOverrideWhenServerIsGone(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	before, _ := f.mgr.Servers(context.Background(), sub.ID)
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	id := before[0].ID
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &id
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
 	if err := os.WriteFile(path, []byte(feedTrojan), 0o600); err != nil {
 		t.Fatalf("rewrite feed: %v", err)
@@ -322,7 +360,7 @@ func TestUpdateResetsOverrideWhenServerIsGone(t *testing.T) {
 	if _, err := f.mgr.Update(context.Background(), sub.ID); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionAuto || cfg.ManualServerID != nil {
 		t.Fatalf("override was not reset: %+v", cfg)
 	}
@@ -342,15 +380,15 @@ func TestUpdateDoesNotRebindOverrideFromAnotherSubscription(t *testing.T) {
 	}
 	servers, _ := f.mgr.Servers(context.Background(), first.ID)
 	pinnedID := servers[0].ID
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &pinnedID
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
 	if _, err := f.mgr.Update(context.Background(), second.ID); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil || *cfg.ManualServerID != pinnedID {
 		t.Fatalf("an override into another subscription was changed: %+v", cfg)
 	}
@@ -452,16 +490,37 @@ func readManagedSchedule(t *testing.T, path string) string {
 	return ""
 }
 
-func TestAutoUpdateCronLifecycle(t *testing.T) {
+func TestAutoUpdateCandidateAndCommittedLifecycle(t *testing.T) {
 	f := newFixture(t, nil)
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
+	}
+	// The setter edits only the candidate: no crontab entry appears until a
+	// confirmed generation is active.
+	if _, err := os.Stat(f.cron); !os.IsNotExist(err) {
+		t.Fatalf("candidate-only auto-update touched crontab: %v", err)
+	}
+	if confirmed := readSettings(t, f.store); confirmed.Subscription.Autoupdate.Enabled {
+		t.Fatalf("confirmed settings changed from a candidate edit: %+v", confirmed.Subscription.Autoupdate)
+	}
+	policy, err := f.mgr.GetAutoUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("GetAutoUpdate: %v", err)
+	}
+	if !policy.Enabled || policy.IntervalHours != 6 || !policy.NextRun.IsZero() {
+		t.Fatalf("pending policy = %+v, want enabled 6 without next_run", policy)
+	}
+
+	// Once the candidate is confirmed, startup applies the real crontab entry.
+	confirmCandidate(t, f)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	anchor := firstRun(f.nowTime, 6)
 	if got, want := readManagedSchedule(t, f.cron), scheduleFor(anchor, 6).String(); got != want {
 		t.Fatalf("schedule = %q, want %q", got, want)
 	}
-	policy, err := f.mgr.GetAutoUpdate(context.Background())
+	policy, err = f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {
 		t.Fatalf("GetAutoUpdate: %v", err)
 	}
@@ -469,25 +528,26 @@ func TestAutoUpdateCronLifecycle(t *testing.T) {
 		t.Fatalf("next_run = %s, anchor = %s", policy.NextRun, anchor)
 	}
 
-	// Changing the interval re-anchors the first run from the change instant.
+	// A later interval edit is candidate-only and leaves the active entry alone.
 	f.nowTime = f.nowTime.Add(17 * time.Minute)
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 12); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
-	anchor12 := firstRun(f.nowTime, 12)
-	if got, want := readManagedSchedule(t, f.cron), scheduleFor(anchor12, 12).String(); got != want {
-		t.Fatalf("schedule after the change = %q, want %q", got, want)
+	if got, want := readManagedSchedule(t, f.cron), scheduleFor(anchor, 6).String(); got != want {
+		t.Fatalf("candidate edit changed the schedule = %q, want %q", got, want)
 	}
-	policy, err = f.mgr.GetAutoUpdate(context.Background())
-	if err != nil {
-		t.Fatalf("GetAutoUpdate: %v", err)
-	}
-	if !policy.NextRun.Equal(anchor12) {
-		t.Fatalf("next_run after the change = %s, want %s", policy.NextRun, anchor12)
+	policy, _ = f.mgr.GetAutoUpdate(context.Background())
+	if policy.IntervalHours != 12 || !policy.NextRun.IsZero() {
+		t.Fatalf("pending interval policy = %+v", policy)
 	}
 
+	// Disabling and confirming removes the managed entry on startup.
 	if err := f.mgr.SetAutoUpdate(context.Background(), false, 12); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
+	}
+	confirmCandidate(t, f)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	data, _ := os.ReadFile(f.cron)
 	if strings.Contains(string(data), cronMarker) {
@@ -512,6 +572,14 @@ func TestAutoUpdateKeepsOtherCronLines(t *testing.T) {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
 	data, _ := os.ReadFile(f.cron)
+	if strings.Contains(string(data), cronMarker) {
+		t.Fatalf("a candidate-only change wrote the managed entry: %q", string(data))
+	}
+	confirmCandidate(t, f)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	data, _ = os.ReadFile(f.cron)
 	if !strings.Contains(string(data), "/usr/bin/other") {
 		t.Fatalf("an unrelated cron line was removed: %q", string(data))
 	}
@@ -534,6 +602,17 @@ func TestAutoUpdatePolicyAndFirstRun(t *testing.T) {
 	}
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
+	}
+	policy, err = f.mgr.GetAutoUpdate(context.Background())
+	if err != nil {
+		t.Fatalf("GetAutoUpdate: %v", err)
+	}
+	if !policy.Enabled || policy.IntervalHours != 6 || !policy.NextRun.IsZero() {
+		t.Fatalf("candidate-only policy = %+v, want enabled 6 with no next_run", policy)
+	}
+	confirmCandidate(t, f)
+	if err := f.mgr.Start(context.Background()); err != nil {
+		t.Fatalf("Start: %v", err)
 	}
 	policy, err = f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {
@@ -562,6 +641,7 @@ func TestAutoupdateAllRunsOnce(t *testing.T) {
 	if err := f.mgr.SetAutoUpdate(context.Background(), true, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
+	confirmCandidate(t, f)
 
 	body = feedVLESS + "\n" + feedTrojan
 	f.nowTime = f.nowTime.Add(6 * time.Hour)
@@ -582,6 +662,7 @@ func TestAutoupdateAllRunsOnce(t *testing.T) {
 	if err := f.mgr.SetAutoUpdate(context.Background(), false, 6); err != nil {
 		t.Fatalf("SetAutoUpdate: %v", err)
 	}
+	confirmCandidate(t, f)
 	if err := f.mgr.AutoupdateAll(context.Background()); err != nil {
 		t.Fatalf("AutoupdateAll disabled: %v", err)
 	}

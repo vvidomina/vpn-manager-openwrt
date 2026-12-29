@@ -364,35 +364,43 @@ func TestStrategyAndOverrideStatesAreTruthful(t *testing.T) {
 	h := newHarness(t, server("srv_1", false), server("srv_2", false))
 	ctx := context.Background()
 
-	// Saved while stopped: nothing is applied.
+	// Candidate edits while stopped: nothing is applied and confirmed settings
+	// keep their previous values.
 	if err := h.engine.SetStrategy(ctx, "roundRobin"); err != nil {
 		t.Fatalf("SetStrategy: %v", err)
+	}
+	confirmed, err := h.engine.loadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.Strategy != config.StrategyRandom {
+		t.Fatalf("candidate strategy edit mutated confirmed settings: %+v", confirmed)
 	}
 	view, err := h.engine.Selection(ctx)
 	if err != nil {
 		t.Fatalf("Selection: %v", err)
 	}
 	if view.Strategy != "roundRobin" || view.ApplicationState != ApplicationNotActive || view.Applied != nil {
-		t.Fatalf("saved settings must not be reported as applied: %+v", view)
+		t.Fatalf("candidate settings must not be reported as applied: %+v", view)
 	}
 
-	// Start with the saved strategy.
+	// Enable uses the confirmed settings, not the unconfirmed candidate.
 	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}
 	view, _ = h.engine.Selection(ctx)
-	if view.ApplicationState != ApplicationApplied || view.Applied == nil || view.Applied.Strategy != "roundRobin" {
-		t.Fatalf("expected the applied state: %+v", view)
+	if view.ApplicationState != ApplicationPending || !view.PendingReconnect || view.Applied == nil || view.Applied.Strategy != "random" {
+		t.Fatalf("expected confirmed random applied with candidate roundRobin pending: %+v", view)
 	}
 
-	// Save a new strategy while the process runs: pending, not applied.
+	// A further candidate strategy edit remains pending, not applied.
 	if err := h.engine.SetStrategy(ctx, "leastPing"); err != nil {
 		t.Fatalf("SetStrategy: %v", err)
 	}
 	view, _ = h.engine.Selection(ctx)
-	if view.Strategy != "leastPing" || view.Applied.Strategy != "roundRobin" ||
+	if view.Strategy != "leastPing" || view.Applied.Strategy != "random" ||
 		!view.PendingReconnect || view.ApplicationState != ApplicationPending {
-		t.Fatalf("saved strategy must be pending, not applied: %+v", view)
+		t.Fatalf("candidate strategy must be pending, not applied: %+v", view)
 	}
 
 	// A manual override is pending in the same way.
@@ -403,8 +411,15 @@ func TestStrategyAndOverrideStatesAreTruthful(t *testing.T) {
 	if view.OverrideServerID != "srv_2" || view.Applied.ManualServer != "" || !view.PendingReconnect {
 		t.Fatalf("override must be pending: %+v", view)
 	}
+	confirmed, err = h.engine.loadSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if confirmed.SelectionMode != config.SelectionAuto || confirmed.ManualServerID != nil {
+		t.Fatalf("candidate override mutated confirmed settings: %+v", confirmed)
+	}
 
-	// A missing server is refused and the saved selection is unchanged.
+	// A missing server is refused and the candidate selection is unchanged.
 	if err := h.engine.SetOverride(ctx, "srv_missing"); !vmerrors.Is(err, vmerrors.CodeNotFound) {
 		t.Fatalf("SetOverride missing: %v", err)
 	}
@@ -413,13 +428,16 @@ func TestStrategyAndOverrideStatesAreTruthful(t *testing.T) {
 		t.Fatalf("a failed override changed settings: %+v", view)
 	}
 
-	// Explicit stop clears the applied values.
+	// Explicit stop clears the applied values but preserves the candidate.
 	if err := h.engine.Disable(ctx); err != nil {
 		t.Fatalf("Disable: %v", err)
 	}
 	view, _ = h.engine.Selection(ctx)
 	if view.Applied != nil || view.PendingReconnect || view.ApplicationState != ApplicationNotActive {
 		t.Fatalf("a stopped process has no applied settings: %+v", view)
+	}
+	if view.OverrideServerID != "srv_2" {
+		t.Fatalf("Disable discarded the candidate override: %+v", view)
 	}
 }
 

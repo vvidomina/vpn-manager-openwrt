@@ -15,8 +15,8 @@ func TestConfigGetAndSaveDirectOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if !view.Settings.DirectOnFail || view.ConfigState != "Saved" {
-		t.Fatalf("initial config = %+v, want direct_on_failure=true and Saved", view)
+	if !view.Settings.DirectOnFail || view.ConfigState != CandidateStateUnknown || view.CandidateState != CandidateStateUnknown {
+		t.Fatalf("initial config = %+v, want direct_on_failure=true and unknown candidate state", view)
 	}
 	cfg := view.Settings
 	cfg.DirectOnFail = false
@@ -57,8 +57,11 @@ func TestConfigSaveDoesNotRestartRunningChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfig: %v", err)
 	}
-	if view.ConfigState != "Applied" {
-		t.Fatalf("running state = %q, want Applied", view.ConfigState)
+	if view.Runtime.ApplicationState != ApplicationApplied {
+		t.Fatalf("running state = %q, want Applied", view.Runtime.ApplicationState)
+	}
+	if view.ConfigState != view.CandidateState {
+		t.Fatalf("config_state = %q, want candidate_state %q", view.ConfigState, view.CandidateState)
 	}
 	cfg := view.Settings
 	cfg.DirectOnFail = false
@@ -73,8 +76,11 @@ func TestConfigSaveDoesNotRestartRunningChild(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetConfig after save: %v", err)
 	}
-	if after.ConfigState != "PendingReconnect" {
-		t.Fatalf("saved change state = %q, want PendingReconnect", after.ConfigState)
+	if after.Runtime.ApplicationState != ApplicationPending {
+		t.Fatalf("runtime application state = %q, want PendingReconnect", after.Runtime.ApplicationState)
+	}
+	if after.ConfigState != after.CandidateState {
+		t.Fatalf("config_state = %q, want candidate_state %q", after.ConfigState, after.CandidateState)
 	}
 	if h.runner.started != 1 || !h.runner.running {
 		t.Fatalf("SaveConfig touched the running child: started=%d running=%v", h.runner.started, h.runner.running)

@@ -134,6 +134,21 @@ func (w fileWrite) state() string {
 	}
 }
 
+// candidateBackend adapts the manager's replaceable dataStore to the candidate
+// owner. The wrapper is dynamic so test fault injection through fileStore is
+// observed by candidate reads and writes as well.
+type candidateBackend struct {
+	fs *fileStore
+}
+
+func (b candidateBackend) Read(name string) ([]byte, error) {
+	return b.fs.store.Read(name)
+}
+
+func (b candidateBackend) WriteAtomicOutcome(name string, data []byte, perm os.FileMode) (storage.WriteOutcome, error) {
+	return b.fs.store.WriteAtomicOutcome(name, data, perm)
+}
+
 // fileStore is the persistent storage adapter. It holds no state of its own.
 type fileStore struct {
 	store dataStore

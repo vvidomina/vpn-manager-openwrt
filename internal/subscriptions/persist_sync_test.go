@@ -91,13 +91,13 @@ func TestUpdateSettingsSyncFailureKeepsOverrideValid(t *testing.T) {
 		t.Fatalf("Add: %v", err)
 	}
 	before, _ := f.mgr.Servers(context.Background(), sub.ID)
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	pinned := before[0].ID
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &pinned
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 
-	installPostPublishFaults(f, failWrite(SettingsFile, 1, storedErr("directory fsync failed")))
+	installPostPublishFaults(f, failWrite(config.CandidateFileName, 1, storedErr("directory fsync failed")))
 	f.nowTime = f.nowTime.Add(time.Minute)
 	if err := os.WriteFile(path, []byte(feedTrojan+"\n"+feedVLESS), 0o600); err != nil {
 		t.Fatalf("rewrite feed: %v", err)
@@ -108,12 +108,12 @@ func TestUpdateSettingsSyncFailureKeepsOverrideValid(t *testing.T) {
 		if !vmerrors.Is(err, vmerrors.CodeStorage) {
 			t.Fatalf("error code: %v", err)
 		}
-		if !strings.Contains(err.Error(), "durability") || !strings.Contains(err.Error(), SettingsFile) {
+		if !strings.Contains(err.Error(), "durability") || !strings.Contains(err.Error(), config.CandidateFileName) {
 			t.Fatalf("the diagnostic does not identify the uncertain file: %v", err)
 		}
 	}
 
-	cfg = readSettings(t, f.store)
+	cfg = readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
 		t.Fatalf("the manual selection was lost: %+v", cfg)
 	}
@@ -126,34 +126,34 @@ func TestUpdateSettingsSyncFailureKeepsOverrideValid(t *testing.T) {
 	}
 }
 
-func TestSetAutoUpdateSettingsSyncFailureIsReported(t *testing.T) {
+func TestSetAutoUpdateCandidateSyncFailureIsReported(t *testing.T) {
 	f := newFixture(t, nil)
-	installPostPublishFaults(f, failWrite(SettingsFile, 1, storedErr("directory fsync failed")))
+	installPostPublishFaults(f, failWrite(config.CandidateFileName, 1, storedErr("directory fsync failed")))
 
 	err := f.mgr.SetAutoUpdate(context.Background(), true, 6)
 	if !vmerrors.Is(err, vmerrors.CodeStorage) {
 		t.Fatalf("error code: %v", err)
 	}
-	if !strings.Contains(err.Error(), "durability") || !strings.Contains(err.Error(), SettingsFile) {
+	if !strings.Contains(err.Error(), "durability") || !strings.Contains(err.Error(), config.CandidateFileName) {
 		t.Fatalf("the diagnostic does not identify the uncertain file: %v", err)
 	}
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	if !cfg.Subscription.Autoupdate.Enabled || cfg.Subscription.Autoupdate.IntervalHours != 6 {
-		t.Fatalf("the stored policy is not the requested one: %+v", cfg)
+		t.Fatalf("the candidate policy is not the requested one: %+v", cfg)
+	}
+	confirmed := readSettings(t, f.store)
+	if confirmed.Subscription.Autoupdate.Enabled || confirmed.Subscription.Autoupdate.IntervalHours != 24 {
+		t.Fatalf("the confirmed policy was mutated: %+v", confirmed)
 	}
 	policy, err := f.mgr.GetAutoUpdate(context.Background())
 	if err != nil {
 		t.Fatalf("GetAutoUpdate: %v", err)
 	}
-	if want := firstRun(f.nowTime, 6); !policy.NextRun.Equal(want) {
-		t.Fatalf("next_run = %s, want %s", policy.NextRun, want)
+	if !policy.Enabled || policy.IntervalHours != 6 || !policy.NextRun.IsZero() {
+		t.Fatalf("a pending candidate must not publish a next run: %+v", policy)
 	}
-	data, readErr := os.ReadFile(f.cron)
-	if readErr != nil {
-		t.Fatalf("read crontab: %v", readErr)
-	}
-	if strings.Count(string(data), cronMarker) != 1 {
-		t.Fatalf("the managed entry is missing: %q", string(data))
+	if _, readErr := os.Stat(f.cron); !os.IsNotExist(readErr) {
+		t.Fatalf("a candidate-only change touched the crontab: %v", readErr)
 	}
 }
 

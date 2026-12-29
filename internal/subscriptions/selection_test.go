@@ -69,18 +69,18 @@ func pinSelection(t *testing.T, f *fixture, servers []storedServer, id string) s
 	if !found {
 		t.Fatalf("server %q is absent from servers.json", id)
 	}
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	cfg.SelectionMode = config.SelectionManual
 	cfg.ManualServerID = &id
-	writeSettings(t, f.store, cfg)
+	writeCandidate(t, f.store, cfg)
 	return pinned
 }
 
-// requireSelectionRecord checks that settings.json selects a server that
+// requireSelectionRecord checks that the candidate selects a server that
 // servers.json actually contains, and returns that server.
 func requireSelectionRecord(t *testing.T, f *fixture) storedServer {
 	t.Helper()
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
 		t.Fatalf("the manual selection is not active: %+v", cfg)
 	}
@@ -130,7 +130,7 @@ func TestUpdateSubscriptionsSyncFailureReconcilesSelection(t *testing.T) {
 		t.Fatal("an unconfirmed write must not be reported as success")
 	}
 
-	// servers.json holds the new set; settings.json must select one of its
+	// servers.json holds the new set; the candidate must select one of its
 	// records, and the record must keep the pinned configuration.
 	servers := readStoredServers(t, f)
 	if len(servers) != 2 {
@@ -181,7 +181,7 @@ func TestUpdateServersSyncFailureReconcilesSelection(t *testing.T) {
 	if selected.Host != pinned.Host || selected.Protocol != pinned.Protocol {
 		t.Fatalf("the selection does not follow the pinned configuration: pinned=%+v selected=%+v", pinned, selected)
 	}
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual {
 		t.Fatalf("the manual mode was lost: %+v", cfg)
 	}
@@ -214,7 +214,7 @@ func TestRemoveSelectedServerSyncFailureClearsSelection(t *testing.T) {
 	if doc := readStoredSubscriptions(t, f); len(doc.Subscriptions) != 0 {
 		t.Fatalf("subscriptions.json still holds the removed subscription: %+v", doc.Subscriptions)
 	}
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionAuto || cfg.ManualServerID != nil {
 		t.Fatalf("the selection still references the removed server: %+v", cfg)
 	}
@@ -327,8 +327,8 @@ func TestUpdateReconciliationFailureIsReportedWithPublicationProblem(t *testing.
 	// cannot heal the reference.
 	installFaultsWith(f,
 		func(name string, attempt int) error {
-			if name == SettingsFile && attempt == 1 {
-				return storedErr("settings write failed")
+			if name == config.CandidateFileName && attempt == 1 {
+				return storedErr("candidate write failed")
 			}
 			return nil
 		},
@@ -339,14 +339,14 @@ func TestUpdateReconciliationFailureIsReportedWithPublicationProblem(t *testing.
 	}
 
 	if _, err := f.mgr.Update(context.Background(), sub.ID); err != nil {
-		requireStorageError(t, err, "durability", ServersFile, "manual selection could not be reconciled", "settings write failed")
+		requireStorageError(t, err, "durability", ServersFile, "manual selection could not be reconciled", "candidate write failed")
 	} else {
 		t.Fatal("a failed reconciliation must not be reported as success")
 	}
 	// The old settings are unchanged; the error states that the reference was
 	// not repaired, so the state is not presented as valid.
-	cfg := readSettings(t, f.store)
+	cfg := readCandidate(t, f.store)
 	if cfg.SelectionMode != config.SelectionManual || cfg.ManualServerID == nil {
-		t.Fatalf("settings.json changed although its write failed: %+v", cfg)
+		t.Fatalf("candidate changed although its write failed: %+v", cfg)
 	}
 }

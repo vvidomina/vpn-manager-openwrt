@@ -239,6 +239,13 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		}
 	}
 
+	// One candidate owner per persistent root serializes candidate edits from
+	// the subscription manager, engine and API-facing mutations.
+	var candidateStore *config.CandidateStore
+	if persistent != nil {
+		candidateStore = config.NewCandidateStore(persistent.Store, persistent.Store.Root())
+	}
+
 	// Profiles own profiles.json and assignments.json. The manager is created
 	// before the subscription manager so that a replaced server set can
 	// reconcile stale assignments immediately.
@@ -261,6 +268,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if persistent != nil {
 		subOpts := subscriptions.Options{
 			Store:       persistent.Store,
+			Candidate:   candidateStore,
 			Logger:      log,
 			CrontabPath: env.crontabPath,
 			LockPath:    paths.subscriptionLock,
@@ -484,6 +492,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if persistent != nil && profileMgr != nil && subMgr != nil {
 		e, eErr := engine.New(engine.Options{
 			Store:         persistent.Store,
+			Candidates:    candidateStore,
 			Profiles:      profileMgr,
 			Servers:       subMgr,
 			Process:       xrayMgr,

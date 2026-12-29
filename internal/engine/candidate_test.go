@@ -154,7 +154,10 @@ func TestCandidateConcurrentUpdatesDoNotOverwrite(t *testing.T) {
 		go func(n int) {
 			defer wg.Done()
 			cfg := view.Settings
+			// Every competing write must change the canonical document; otherwise
+			// a no-op save could legally succeed with the same expected revision.
 			cfg.DirectOnFail = n%2 == 0
+			cfg.UDP.Allowlist = []config.PortRange{{From: 6000 + n, To: 6000 + n}}
 			_, err := h.engine.SaveCandidateConfig(ctx, cfg, view.Revision)
 			switch {
 			case err == nil:
@@ -186,7 +189,7 @@ func TestCandidateDiscardRestoreAndFailurePaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.engine.DiscardCandidateConfig(ctx, saved.Revision); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+	if _, err := h.engine.DiscardCandidateConfig(ctx, saved.Revision); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
 		t.Fatalf("discard without baseline error = %v, want VM_ERR_INVALID_STATE", err)
 	}
 	if readCandidateFile(t, h).DirectOnFail {
@@ -203,8 +206,8 @@ func TestCandidateDiscardRestoreAndFailurePaths(t *testing.T) {
 	if view.ConfirmedState != ConfirmedStateConfirmed || view.ConfirmedRevision == nil || *view.ConfirmedRevision != confirmedRev {
 		t.Fatalf("confirmed baseline not reported: %+v", view)
 	}
-	if view.CandidateState != CandidateStateModified {
-		t.Fatalf("candidate_state = %q, want modified", view.CandidateState)
+	if view.CandidateState != CandidateStateModified || view.ConfigState != view.CandidateState {
+		t.Fatalf("candidate_state = %q config_state = %q, want modified", view.CandidateState, view.ConfigState)
 	}
 	confirmedBefore, err := h.store.Read(config.SettingsFileName)
 	if err != nil {
@@ -271,8 +274,8 @@ func TestCandidateDiscardRestoreAndFailurePaths(t *testing.T) {
 	if view.ConfirmedState != ConfirmedStateUnknown || view.ConfirmedRevision != nil {
 		t.Fatalf("corrupt marker reported as confirmed: %+v", view)
 	}
-	if _, err := h.engine.DiscardCandidateConfig(ctx, confirmedRev); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
-		t.Fatalf("discard with corrupt marker error = %v, want VM_ERR_INVALID_STATE", err)
+	if _, err := h.engine.DiscardCandidateConfig(ctx, confirmedRev); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
+		t.Fatalf("discard with corrupt marker error = %v, want VM_ERR_CONFLICT", err)
 	}
 }
 

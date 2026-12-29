@@ -20,7 +20,7 @@ func (f *fakeConfigRuntime) GetConfig(context.Context) (engine.ConfigView, error
 		Revision:          f.rev,
 		CandidateRevision: f.rev,
 		Settings:          f.cfg,
-		ConfigState:       "Saved",
+		ConfigState:       engine.CandidateStateUnknown,
 		CandidateState:    engine.CandidateStateUnknown,
 		ConfirmedState:    engine.ConfirmedStateUnknown,
 		Runtime:           engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive},
@@ -40,7 +40,7 @@ func (f *fakeConfigRuntime) SaveCandidateConfig(_ context.Context, cfg config.Co
 	}
 	f.cfg = cfg
 	f.rev++
-	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: cfg, ConfigState: "Saved",
+	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: cfg, ConfigState: engine.CandidateStateUnknown,
 		CandidateState: engine.CandidateStateUnknown, ConfirmedState: engine.ConfirmedStateUnknown,
 		Runtime: engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive}}, nil
 }
@@ -49,7 +49,7 @@ func (f *fakeConfigRuntime) DiscardCandidateConfig(_ context.Context, expected i
 	if expected != f.rev {
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.discard", "revision conflict")
 	}
-	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: f.cfg, ConfigState: "Saved",
+	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: f.cfg, ConfigState: engine.CandidateStateUnknown,
 		CandidateState: engine.CandidateStateUnknown, ConfirmedState: engine.ConfirmedStateUnknown,
 		Runtime: engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive}}, nil
 }
@@ -84,7 +84,7 @@ func TestConfigGetSetAndValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set: %v", err)
 	}
-	if res["revision"] != int64(8) || res["config_state"] != "Saved" {
+	if res["revision"] != int64(8) || res["config_state"] != engine.CandidateStateUnknown {
 		t.Fatalf("set response = %+v", res)
 	}
 	if rt.cfg.DirectOnFail {
@@ -117,7 +117,7 @@ func TestConfigSetUDPAllowlist(t *testing.T) {
 	if err != nil {
 		t.Fatalf("set udp: %v", err)
 	}
-	if res["revision"] != int64(8) || res["config_state"] != "Saved" {
+	if res["revision"] != int64(8) || res["config_state"] != engine.CandidateStateUnknown {
 		t.Fatalf("set response = %+v", res)
 	}
 	if len(rt.cfg.UDP.Allowlist) != 2 || rt.cfg.UDP.Allowlist[0] != (config.PortRange{From: 6000, To: 6005}) || rt.cfg.UDP.Allowlist[1] != (config.PortRange{From: 443, To: 443}) {

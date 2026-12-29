@@ -39,6 +39,7 @@ func (r *candidateRuntime) SaveCandidateConfig(_ context.Context, cfg config.Con
 	r.view.Revision++
 	r.view.CandidateRevision = r.view.Revision
 	r.view.CandidateState = engine.CandidateStateModified
+	r.view.ConfigState = r.view.CandidateState
 	return r.view, nil
 }
 
@@ -52,6 +53,7 @@ func (r *candidateRuntime) DiscardCandidateConfig(_ context.Context, expected in
 	}
 	r.view.Settings.DirectOnFail = true
 	r.view.CandidateState = engine.CandidateStateUnchanged
+	r.view.ConfigState = r.view.CandidateState
 	return r.view, nil
 }
 
@@ -64,7 +66,7 @@ func candidateView() engine.ConfigView {
 		Revision:          56,
 		CandidateRevision: 56,
 		Settings:          cfg,
-		ConfigState:       "Applied",
+		ConfigState:       engine.CandidateStateModified,
 		CandidateState:    engine.CandidateStateModified,
 		ConfirmedRevision: &confirmedRev,
 		ConfirmedState:    engine.ConfirmedStateConfirmed,
@@ -90,8 +92,11 @@ func TestConfigGetDistinguishesCandidateConfirmedAndRuntimeWithoutSecrets(t *tes
 	if res["candidate_state"] != engine.CandidateStateModified || res["confirmed_state"] != engine.ConfirmedStateConfirmed {
 		t.Fatalf("states = %+v", res)
 	}
-	if res["confirmed_revision"] != int64(55) || res["config_state"] != "Applied" {
-		t.Fatalf("confirmed/config state = %+v", res)
+	if res["confirmed_revision"] != int64(55) || res["config_state"] != engine.CandidateStateModified {
+		t.Fatalf("config_state must equal candidate_state: %+v", res)
+	}
+	if res["config_state"] != res["candidate_state"] {
+		t.Fatalf("config_state %q != candidate_state %q", res["config_state"], res["candidate_state"])
 	}
 	runtime, ok := res["runtime"].(map[string]any)
 	if !ok {
@@ -118,7 +123,7 @@ func TestConfigGetHandlesUnknownConfirmedStateAndNoBaseline(t *testing.T) {
 	view.CandidateState = engine.CandidateStateUnknown
 	view.Runtime.AppliedRevision = nil
 	view.Runtime.ApplicationState = engine.ApplicationPending
-	view.ConfigState = "PendingReconnect"
+	view.ConfigState = engine.CandidateStateUnknown
 	svc := New(nil)
 	svc.SetRuntime(&candidateRuntime{view: view})
 	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "get", map[string]any{})
@@ -128,8 +133,8 @@ func TestConfigGetHandlesUnknownConfirmedStateAndNoBaseline(t *testing.T) {
 	if res["confirmed_revision"] != nil || res["confirmed_state"] != engine.ConfirmedStateUnknown {
 		t.Fatalf("confirmed state = %+v", res)
 	}
-	if res["candidate_state"] != engine.CandidateStateUnknown {
-		t.Fatalf("candidate state = %+v", res)
+	if res["candidate_state"] != engine.CandidateStateUnknown || res["config_state"] != engine.CandidateStateUnknown {
+		t.Fatalf("candidate/config state = %+v", res)
 	}
 	runtime := res["runtime"].(map[string]any)
 	if runtime["applied_revision"] != nil || runtime["application_state"] != engine.ApplicationPending {
@@ -154,8 +159,8 @@ func TestConfigSetUsesCandidatePathOnly(t *testing.T) {
 	if res["revision"] != int64(57) || res["candidate_revision"] != int64(57) || res["candidate_state"] != engine.CandidateStateModified {
 		t.Fatalf("set response = %+v", res)
 	}
-	if res["config_state"] != "Applied" {
-		t.Fatalf("runtime config_state must stay independent of candidate: %+v", res)
+	if res["config_state"] != engine.CandidateStateModified || res["config_state"] != res["candidate_state"] {
+		t.Fatalf("config_state must report candidate state: %+v", res)
 	}
 	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "set", map[string]any{
 		"patch": map[string]any{"direct_on_failure": false}, "expected_revision": 56,
@@ -178,14 +183,14 @@ func TestConfigDiscardSemanticsAndErrors(t *testing.T) {
 	if err != nil {
 		t.Fatalf("discard: %v", err)
 	}
-	if res["revision"] != int64(56) || res["candidate_state"] != engine.CandidateStateUnchanged {
+	if res["revision"] != int64(56) || res["candidate_state"] != engine.CandidateStateUnchanged || res["config_state"] != engine.CandidateStateUnchanged {
 		t.Fatalf("discard response = %+v", res)
 	}
 	if rt.discardCall != 2 || rt.saveConfigCall != 0 || rt.saveCandidateCall != 0 {
 		t.Fatalf("discard must use only the candidate discard path: %+v", rt)
 	}
-	rt.discardErr = vmerrors.New(vmerrors.CodeInvalidState, "engine.discard", "no confirmed configuration baseline exists; candidate was not modified")
-	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "discard", map[string]any{"expected_revision": 56}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+	rt.discardErr = vmerrors.New(vmerrors.CodeConflict, "engine.discard", "no confirmed configuration baseline exists; candidate was not modified")
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "discard", map[string]any{"expected_revision": 56}); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
 		t.Fatalf("no-baseline discard error = %v", err)
 	}
 	if rt.view.CandidateState != engine.CandidateStateUnchanged {
@@ -207,6 +212,9 @@ func TestConfigApplyRejectedWithBrowserCanaryRequired(t *testing.T) {
 	}
 	if rt.view.Revision != before.Revision || rt.view.Settings.DirectOnFail != before.Settings.DirectOnFail {
 		t.Fatal("rejected apply changed the candidate or confirmed view")
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 55}); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
+		t.Fatalf("stale apply expected_revision error = %v, want VM_ERR_CONFLICT", err)
 	}
 	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidArgument {
 		t.Fatalf("apply without expected_revision error = %v", err)
