@@ -88,6 +88,10 @@ Environment: Windows Freebuff workspace; WSL2 Ubuntu 24.04 (`go1.27.x`, cgo for 
 
 No SDK APK packaging path was run. No APK was built or published. A successful host build/test does not prove AX3000T compatibility.
 
+## 6a. Independent audit finding and Task 227 correction (added 2026-12-29, history preserved)
+
+The independent Task 226 audit confirmed a **Major** defect in the Task 226 tooling: `policy_residuals()` in `tools/lib/common.sh` treated failed `nft list table` and `ip` inspection commands as empty results, and `fw4_admission_loaded()` could return status `2` (inspection failed) while `tools/test-remove.sh` callers used boolean conditionals that treated any non-zero status as ABSENT. A failed diagnostic could therefore be read as proof that an owned resource was gone. This report's Task 226 verdict is preserved as historical: implementation was complete and awaited review, but the delivered tooling contained this confirmed Major finding. Task 227 corrects the diagnostic contract to explicit PRESENT/ABSENT/UNKNOWN (fail-closed UNKNOWN), updates all installer/remover callers, adds command-stub fault-injection lifecycle tests, and records evidence in `analysis/236-task227-fail-closed-diagnostics-report.md`. Task 226 acceptance and Phase 6 acceptance remain separate owner decisions and are not claimed here.
+
 ## 7. Known findings and remaining unverified behavior
 
 - Task 226 does not independently re-verify Task 225's raw target evidence; the `op-4` entry remains unexplained and should be investigated if target logs become available.
