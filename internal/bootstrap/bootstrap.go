@@ -96,6 +96,9 @@ func InitPersistent(opts Options) (*Result, error) {
 		if readErr != nil {
 			return nil, readErr
 		}
+		if err := ensureCandidate(store, cfg); err != nil {
+			return nil, err
+		}
 		return &Result{Store: store, Settings: cfg}, nil
 	}
 
@@ -107,6 +110,50 @@ func InitPersistent(opts Options) (*Result, error) {
 		return migrateLegacy(store)
 	}
 	return createFromDefaults(store, opts.DefaultsPath)
+}
+
+// ensureCandidate makes the persistent candidate document present without
+// overwriting an existing one. A missing candidate is initialized from the
+// current settings document. The migration is a single atomic exclusive write
+// of a new file: an interruption leaves settings.json readable and retries on
+// the next start; an existing candidate is validated and never replaced. No
+// confirmed-baseline marker is created because a saved settings document does
+// not prove that it was successfully applied.
+func ensureCandidate(store *storage.Store, settings config.Config) error {
+	exists, err := store.Exists(config.CandidateFileName)
+	if err != nil {
+		return err
+	}
+	if exists {
+		raw, readErr := store.Read(config.CandidateFileName)
+		if readErr != nil {
+			return readErr
+		}
+		if _, parseErr := config.ParseCandidate(raw); parseErr != nil {
+			return parseErr
+		}
+		return nil
+	}
+	body, err := config.MarshalCandidate(settings)
+	if err != nil {
+		return err
+	}
+	created, err := store.WriteAtomicIfAbsent(config.CandidateFileName, body, storage.FileMode)
+	if err != nil {
+		return err
+	}
+	if !created {
+		// Another initializer won the race. Its document must be valid and is
+		// kept untouched.
+		raw, readErr := store.Read(config.CandidateFileName)
+		if readErr != nil {
+			return readErr
+		}
+		if _, parseErr := config.ParseCandidate(raw); parseErr != nil {
+			return parseErr
+		}
+	}
+	return nil
 }
 
 // readSettings reads and validates the working settings document.
@@ -160,6 +207,9 @@ func migrateLegacy(store *storage.Store) (*Result, error) {
 			return nil, err
 		}
 	}
+	if err := ensureCandidate(store, published); err != nil {
+		return nil, err
+	}
 	return &Result{
 		Store:           store,
 		Settings:        published,
@@ -201,6 +251,9 @@ func createFromDefaults(store *storage.Store, defaultsPath string) (*Result, err
 		if err != nil {
 			return nil, err
 		}
+	}
+	if err := ensureCandidate(store, published); err != nil {
+		return nil, err
 	}
 	return &Result{Store: store, Settings: published, CreatedSettings: created}, nil
 }

@@ -67,7 +67,13 @@ function overviewHandlers(overrides) {
 			}
 		}),
 		'vpnmanager.servers.list': () => ({ total: 0, items: [] }),
-		'vpnmanager.servers.get_strategy': () => ({ strategy: 'random', mode: 'auto' })
+		'vpnmanager.servers.get_strategy': () => ({ strategy: 'random', mode: 'auto' }),
+		'vpnmanager.config.get': () => ({
+			revision: 5, candidate_revision: 5,
+			settings: { direct_on_failure: true },
+			candidate_state: 'unchanged', confirmed_state: 'confirmed', confirmed_revision: 5,
+			runtime: { process_running: false, application_state: 'not_applied', applied_revision: null }
+		})
 	}, overrides || {});
 }
 

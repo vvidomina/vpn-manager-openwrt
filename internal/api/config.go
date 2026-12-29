@@ -9,14 +9,23 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-// ConfigRuntime is the settings surface used by vpnmanager.config. The engine
-// implements it; a nil runtime keeps the object unsupported.
+// ConfigRuntime is the configuration surface used by vpnmanager.config. The
+// engine implements it; a nil runtime keeps the object unsupported.
+//
+// SaveConfig is the confirmed-configuration write seam retained for the
+// committed configuration path; config.set uses SaveCandidateConfig and never
+// mutates the confirmed configuration or Policy Manager state.
 type ConfigRuntime interface {
 	GetConfig(ctx context.Context) (engine.ConfigView, error)
 	SaveConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error)
+	SaveCandidateConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error)
+	DiscardCandidateConfig(ctx context.Context, expectedRevision int64) (engine.ConfigView, error)
 }
 
 func (s *Service) configCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	if method == "apply" {
+		return nil, s.configApplyRejected(args)
+	}
 	cr, ok := s.runtime.(ConfigRuntime)
 	if !ok || s.runtime == nil {
 		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config."+method,
@@ -28,11 +37,7 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{
-			"revision":     view.Revision,
-			"settings":     settingsMap(view.Settings),
-			"config_state": view.ConfigState,
-		}, nil
+		return configViewMap(view), nil
 
 	case "set":
 		patch, ok := args["patch"].(map[string]any)
@@ -52,11 +57,22 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 		if err != nil {
 			return nil, err
 		}
-		saved, err := cr.SaveConfig(ctx, cfg, expected)
+		saved, err := cr.SaveCandidateConfig(ctx, cfg, expected)
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"revision": saved.Revision, "config_state": saved.ConfigState}, nil
+		return configMutationMap(saved), nil
+
+	case "discard":
+		expected, err := requiredRevision(args, "vpnmanager.config.discard")
+		if err != nil {
+			return nil, err
+		}
+		discarded, err := cr.DiscardCandidateConfig(ctx, expected)
+		if err != nil {
+			return nil, err
+		}
+		return configMutationMap(discarded), nil
 
 	case "validate":
 		view, err := cr.GetConfig(ctx)
@@ -82,6 +98,55 @@ func (s *Service) configCall(ctx context.Context, method string, args map[string
 	}
 	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config."+method,
 		"method is not implemented in this phase")
+}
+
+// configApplyRejected keeps the approved S-2 boundary: direct ubus/CLI Apply
+// is rejected with P6_BROWSER_CANARY_REQUIRED. It never promotes the candidate
+// and never changes the candidate or confirmed configuration.
+func (s *Service) configApplyRejected(args map[string]any) error {
+	if _, err := requiredRevision(args, "vpnmanager.config.apply"); err != nil {
+		return err
+	}
+	return vmerrors.New(vmerrors.CodeBrowserCanaryRequired, "vpnmanager.config.apply",
+		"direct Apply is not available: the LuCI browser-originated P6 canary is required")
+}
+
+// configViewMap converts a ConfigView to the ubus response. Only safe
+// settings fields are exposed; the confirmed settings document and any
+// secret-bearing data are never returned.
+func configViewMap(view engine.ConfigView) map[string]any {
+	return map[string]any{
+		"revision":           view.Revision,
+		"candidate_revision": view.CandidateRevision,
+		"settings":           settingsMap(view.Settings),
+		"config_state":       view.ConfigState,
+		"candidate_state":    view.CandidateState,
+		"confirmed_state":    view.ConfirmedState,
+		"confirmed_revision": optionalInt64(view.ConfirmedRevision),
+		"runtime": map[string]any{
+			"process_running":   view.Runtime.ProcessRunning,
+			"application_state": view.Runtime.ApplicationState,
+			"applied_revision":  optionalInt64(view.Runtime.AppliedRevision),
+		},
+	}
+}
+
+func configMutationMap(view engine.ConfigView) map[string]any {
+	return map[string]any{
+		"revision":           view.Revision,
+		"candidate_revision": view.CandidateRevision,
+		"config_state":       view.ConfigState,
+		"candidate_state":    view.CandidateState,
+		"confirmed_state":    view.ConfirmedState,
+		"confirmed_revision": optionalInt64(view.ConfirmedRevision),
+	}
+}
+
+func optionalInt64(value *int64) any {
+	if value == nil {
+		return nil
+	}
+	return *value
 }
 
 func settingsMap(cfg config.Config) map[string]any {

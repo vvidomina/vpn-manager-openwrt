@@ -158,6 +158,38 @@ func (f *fakeConfigEngineRuntime) SaveConfig(_ context.Context, cfg config.Confi
 	return f.view, nil
 }
 
+func (f *fakeConfigEngineRuntime) SaveCandidateConfig(ctx context.Context, cfg config.Config, expected int64) (engine.ConfigView, error) {
+	return f.SaveConfig(ctx, cfg, expected)
+}
+
+func (f *fakeConfigEngineRuntime) DiscardCandidateConfig(context.Context, int64) (engine.ConfigView, error) {
+	return f.view, nil
+}
+
+func TestPolicyRuntimeCandidateWritesNeverTouchPolicy(t *testing.T) {
+	ctx := context.Background()
+	view := engine.ConfigView{Revision: 3, CandidateRevision: 3, Settings: config.Default(), ConfigState: "Saved"}
+	eng := &fakeConfigEngineRuntime{view: view}
+	coord := &fakePolicyLifecycle{}
+	r := &policyRuntime{Runtime: eng, coord: coord}
+	saved, err := r.SaveCandidateConfig(ctx, view.Settings, 3)
+	if err != nil {
+		t.Fatalf("SaveCandidateConfig: %v", err)
+	}
+	if saved.Revision != 4 {
+		t.Fatalf("revision = %d, want 4", saved.Revision)
+	}
+	if coord.reapplyCalls != 0 || coord.applyCalls != 0 || coord.disableCalls != 0 || coord.removeCalls != 0 {
+		t.Fatalf("candidate save touched Policy Manager: %+v", coord)
+	}
+	if _, err := r.DiscardCandidateConfig(ctx, 4); err != nil {
+		t.Fatalf("DiscardCandidateConfig: %v", err)
+	}
+	if coord.reapplyCalls != 0 || coord.applyCalls != 0 || coord.disableCalls != 0 || coord.removeCalls != 0 {
+		t.Fatalf("candidate discard touched Policy Manager: %+v", coord)
+	}
+}
+
 func TestPolicyRuntimeExposesConfigAPI(t *testing.T) {
 	svc := api.New(nil)
 	r := &policyRuntime{Runtime: &fakeConfigEngineRuntime{view: engine.ConfigView{

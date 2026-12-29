@@ -40,7 +40,9 @@ No coding was performed.
 ```text
 /etc/vpnmanager/
   schema.json            # schema version, migrations
-  settings.json          # intent + general settings (strategy, override, UDP allowlist, logs)
+  settings.json          # confirmed/working canonical settings document (intent, strategy, override, UDP allowlist, logs)
+  settings.candidate.json # persistent editable candidate configuration (S-3; separate revision)
+  settings.confirmed.json # confirmed-baseline marker (S-3; revision only, no secrets; created only by a future Commit path)
   subscriptions.json     # sources (URL with token)
   servers.json           # servers + secrets (0600)
   profiles.json          # profiles
@@ -133,6 +135,35 @@ The manual selection is **preserved** while the selected server remains in the n
 ```
 
 `strategy` — `random` | `roundRobin` | `leastPing` | `leastLoad`. `selection_mode` — `auto` | `manual`; `manual_server_id` is a meaningful persistent preference under `manual` and references a `srv_id` of the current set. `direct_on_failure` is a global setting, `true` by default, governing the D-22 situations only and never Policy Manager failure. `udp.allowlist` is the only UDP parameter. Observatory probe interval 300 s and concurrency are Xray settings. **Task 188 correction (D-46/D-47):** automatic selection uses exact native Xray Balancer/strategy semantics; there are no D-29 two-failure/three-success thresholds, no derived availability counters, and no persisted health. Selection preferences (`selection_mode`, `manual_server_id`) are persisted settings; the current runtime override target is runtime-only, lost on Xray restart and never persisted. Automatic backup/return and automatic unavailable-override cleanup are not provided in v1 (D-47 Option B, Task 192); no dangling preference/override survives server or subscription deletion (D-37). No continuous health history is stored. The log rotation threshold is also absent from settings: it is fixed (1 MB for each of the three files, O-2), `get_rotation` only reads the value, and `set_rotation` is removed. Geodata URL/schedule configuration is generated from the normative native-updater configuration (D-43), not a new user setting; observed geodata status is read-only and not persisted.
+
+#### 4.1.1 Candidate configuration and confirmed baseline (Task 219, S-3)
+
+**Files and ownership.** `/etc/vpnmanager/settings.candidate.json` and `/etc/vpnmanager/settings.confirmed.json` are persistent user-data files owned by the engine/config layer and written only through Storage atomic writes. They are not package files and are preserved across upgrade/reboot; directory `0700`, mode `0600` (conservative, no secrets present but mutation surface is control-only). Neither file is created in `/tmp`; neither is a second daemon, journal or state database.
+
+**Candidate document** (`schema_version: 1`, strict unknown-field rejection):
+
+```json
+{
+  "schema_version": 1,
+  "settings": { "schema_version": 1, "intent": "enabled", "strategy": "random", "selection_mode": "auto", "manual_server_id": null, "direct_on_failure": true, "subscription": {"autoupdate": {"enabled": false, "interval_hours": 24}}, "udp": {"allowlist": []}, "ui": {"show_advanced": false} }
+}
+```
+
+The embedded `settings` object is the canonical settings schema of §4.1. Serialization is deterministic JSON (stable field order, no trailing newline ambiguity) and bounded to **1 MiB**; oversized or malformed documents fail explicitly with no overwrite. The candidate revision is the FNV hash of the canonical candidate settings using the existing settings-revision function; it is independent of the `settings.json` revision. A missing candidate file is read as effective candidate equal to the confirmed `settings.json` settings without creating a file; bootstrap creates the candidate once from existing/new settings and never overwrites an existing candidate (even a corrupt one).
+
+**Confirmed marker** (`schema_version: 1`):
+
+```json
+{"schema_version": 1, "state": "confirmed", "revision": 123456789}
+```
+
+`revision` is the revision of the confirmed `settings.json` document, not a candidate revision. `confirmed_state` is `confirmed` only when this marker parses strictly, has `state:"confirmed"` and its revision equals the current `settings.json` revision; missing, corrupt, unsupported schema or mismatched marker yields `confirmed_state=unknown` and `confirmed_revision=null`. A valid `settings.json` alone is never proof of a confirmed baseline. Task 219 never creates this marker in bootstrap, migration or candidate writes; the marker is created only by the future Commit path after a successful verified Apply. Consequently, after migration the confirmed state is conservatively `unknown` unless a valid marker was already present.
+
+**Candidate state.** `candidate_state` is `modified`/`unchanged` only when `confirmed_state=confirmed` (compare canonical candidate settings against confirmed settings); otherwise `unknown`. `config.get` also reports observed runtime `{process_running, application_state, applied_revision}` separately; candidate state never implies applied state.
+
+**Write and failure semantics.** Writes use Storage atomic tmp → `fsync` → `rename` → `fsync` directory and report the three Storage outcomes (not published; published with unconfirmed durability; published and directory synced). A pre-publication failure leaves the previous file intact and the candidate preserved. A post-publication directory-sync failure returns `VM_ERR_STORAGE` while the new readable candidate is visible; a failed discard after publication keeps the visible candidate and reports the error. Concurrent mutations are serialized under the engine mutex with expected-revision checks (`VM_ERR_CONFLICT` on stale revision). No operation on candidate or discard changes confirmed settings, runtime Xray, Policy Manager/nftables, last-good, rollback state or enable/disable intent.
+
+**Migration and recovery.** Bootstrap runs before requests are served: existing `settings.json` (or a migrated legacy `config.json`) is kept as the confirmed/working document; a missing candidate is created from it atomically via `WriteAtomicIfAbsent`; existing candidate (valid or corrupt) is preserved and never silently replaced. An interrupted migration that leaves no candidate is retried safely on the next start; an already published candidate makes the step a no-op. No confirmed marker is invented during migration; the daemon reports `confirmed_state=unknown` until a future approved Commit writes a matching baseline.
 
 ### 4.2 `servers.json` (fragment)
 

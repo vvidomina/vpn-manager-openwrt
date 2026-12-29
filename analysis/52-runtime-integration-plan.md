@@ -519,7 +519,7 @@ Four levels, each with its own lifetime:
 | Level | Path | Contents | Survives reboot |
 |---|---|---|---|
 | Built-in defaults (belong to package) | `/usr/share/vpnmanager/defaults/` | `settings.json` | yes (Flash, recreated on package upgrade) |
-| Persistent user data | `/etc/vpnmanager/` | `settings.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `audit.jsonl`, `last-good/`, `backup/` | yes (Flash) |
+| Persistent user data | `/etc/vpnmanager/` | `settings.json`, `settings.candidate.json`, `settings.confirmed.json`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `devices.json`, `audit.jsonl`, `last-good/`, `backup/` | yes (Flash) |
 | Logs | `/var/log/vpnmanager/` | `vpnmanager.log`, `xray/access.log`, `xray/error.log` | no: on a standard OpenWrt configuration `/var` points to `/tmp` (RAM) |
 | Temporary runtime data | `/tmp/vpnmanager/` | `runtime.json`, `tx/`, temporary files for config build, other short-lived artifacts; there is no single copy of the Xray config here | no |
 | Locks and process files | `/var/run/vpn-manager/` | `xray.lock` | no |
@@ -547,7 +547,9 @@ Rules:
 
 | Data | In code | In init | Normative path | Purpose | Flash/RAM | Owner | Required change | After reboot |
 |---|---|---|---|---|---|---|---|---|
-| Settings + `intent` | `-config /etc/vpnmanager/config.json` | `CONFIG=` | `/etc/vpnmanager/settings.json` | intent, strategy, override, `direct_on_failure`, auto-update, UDP allowlist, logs | Flash | Storage | rename flag/path; migration `config.json` → `settings.json` (once, on first start) | preserved |
+| Settings + `intent` | `-config /etc/vpnmanager/config.json` | `CONFIG=` | `/etc/vpnmanager/settings.json` | confirmed/working canonical settings: intent, strategy, override, `direct_on_failure`, auto-update, UDP allowlist, logs | Flash | Storage | rename flag/path; migration `config.json` → `settings.json` (once, on first start) | preserved |
+| Candidate configuration (Task 219) | — | — | `/etc/vpnmanager/settings.candidate.json` | persistent editable candidate settings, schema v1, bounded 1 MiB, separate candidate revision; never implies confirmed/applied | Flash | engine/config via Storage | bootstrap creates from existing settings without overwriting; atomic writes only | preserved |
+| Confirmed baseline marker (Task 219) | — | — | `/etc/vpnmanager/settings.confirmed.json` | `{schema_version:1, state:"confirmed", revision:N}`; absent means `confirmed_state=unknown`; created only by future Commit path | Flash | engine/config via Storage | never created by bootstrap/migration/candidate writes in Task 219 | preserved |
 | Subscriptions/servers/profiles/assignments/devices | — | — | `/etc/vpnmanager/{subscriptions,servers,profiles,assignments,devices}.json` | user data | Flash | Storage | created on first daemon start, not in package | preserved |
 | Schema | — | — | `/etc/vpnmanager/schema.json` | `schema_version`, migrations | Flash | Storage | — | preserved |
 | Audit | — | — | `/etc/vpnmanager/audit.jsonl` | settings changes | Flash | Storage | — | preserved |

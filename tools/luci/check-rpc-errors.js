@@ -162,7 +162,13 @@ function overviewHandlers(overrides) {
 			selection: { application_state: 'applied', strategy: 'random', mode: 'auto', applied: { profile_id: 'prf_default', servers: 1 } }
 		}),
 		'vpnmanager.servers.list': () => SERVERS_OK,
-		'vpnmanager.servers.get_strategy': () => STRATEGY_OK
+		'vpnmanager.servers.get_strategy': () => STRATEGY_OK,
+		'vpnmanager.config.get': () => ({
+			revision: 5, candidate_revision: 5,
+			settings: { direct_on_failure: true },
+			candidate_state: 'unchanged', confirmed_state: 'confirmed', confirmed_revision: 5,
+			runtime: { process_running: true, application_state: 'applied', applied_revision: 5 }
+		})
 	}, overrides || {});
 }
 
@@ -217,7 +223,10 @@ async function main() {
 	const applied = await renderView('overview', overviewHandlers());
 	assert.ok(applied.text.indexOf('применена') >= 0, 'applied must be presented');
 	assert.ok(applied.text.indexOf('запущен') >= 0, 'a running process must be presented');
-	assert.ok(applied.text.indexOf('недоступно') < 0, 'no error on success');
+	assert.ok(applied.text.indexOf('Настройки недоступны') < 0 &&
+		applied.text.indexOf('Состояние VPN Manager недоступно') < 0 &&
+		applied.text.indexOf('Список серверов недоступен') < 0,
+		'no error on success');
 	const appliedStrategy = findSelect(applied.tree, 'roundRobin');
 	assert.ok(appliedStrategy, 'the strategy selector must render');
 	assert.ok(!appliedStrategy.attrs.disabled, 'the strategy selector must be enabled with loaded state');
@@ -345,7 +354,9 @@ async function main() {
 	}));
 	assert.ok(stale.text.indexOf('данные устарели') >= 0, 'stale observations must be presented');
 	assert.ok(stale.text.indexOf('устарело') >= 0, 'a stale row must be marked stale');
-	assert.ok(stale.text.indexOf('DIRECT') < 0 && stale.text.indexOf('blackhole') < 0,
+	assert.ok(stale.text.indexOf('Трафик, предназначенный для VPN') < 0 &&
+		stale.text.indexOf('направляется в blackhole (fallback-заглушка)') < 0 &&
+		stale.text.indexOf('направляется напрямую (DIRECT, direct_on_failure)') < 0,
 		'stale observations must not claim fallback');
 
 	const apiError = await renderView('overview', withObservability({
@@ -377,7 +388,9 @@ async function main() {
 		fallback: { active: true, mode: 'block', source: 'derived', basis: 'no_alive_outbound' }
 	}));
 	assert.ok(blockFallback.text.indexOf('blackhole') >= 0, 'block fallback must be presented');
-	assert.ok(blockFallback.text.indexOf('DIRECT') < 0, 'block fallback must not mention DIRECT');
+	assert.ok(blockFallback.text.indexOf('направляется напрямую (DIRECT, direct_on_failure)') < 0 &&
+		blockFallback.text.indexOf('идёт напрямую (DIRECT, direct_on_failure)') < 0,
+		'block fallback must not claim a DIRECT fallback');
 
 	const directFallback = await renderView('overview', withObservability({
 		state: 'ok', error_code: '', last_ok_ts: 1797488830000, observed_at: 1797488831000,

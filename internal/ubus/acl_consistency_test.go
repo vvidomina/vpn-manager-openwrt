@@ -40,6 +40,55 @@ func containsString(values []string, want string) bool {
 	return false
 }
 
+func TestACLConsistencyForConfigCandidateMethods(t *testing.T) {
+	groups := loadACLJSON(t)
+	readGroup := groups["luci-app-vpnmanager"]
+	controlGroup := groups["luci-app-vpnmanager-control"]
+	adminGroup := groups["luci-app-vpnmanager-admin"]
+
+	// config.get stays readable in every group.
+	for name, group := range map[string]aclGroup{
+		"luci-app-vpnmanager":         readGroup,
+		"luci-app-vpnmanager-control": controlGroup,
+		"luci-app-vpnmanager-admin":   adminGroup,
+	} {
+		if !containsString(group.Read.Ubus["vpnmanager.config"], "get") {
+			t.Fatalf("%s does not grant vpnmanager.config.get read access", name)
+		}
+	}
+	// Candidate mutation stays control-only; admin/read gain no config write.
+	if controlGroup.Write == nil {
+		t.Fatal("control group has no write section")
+	}
+	for _, method := range []string{"set", "apply", "discard", "validate"} {
+		if !containsString(controlGroup.Write.Ubus["vpnmanager.config"], method) {
+			t.Fatalf("control group does not grant vpnmanager.config.%s", method)
+		}
+	}
+	if readGroup.Write != nil && len(readGroup.Write.Ubus["vpnmanager.config"]) > 0 {
+		t.Fatal("read group must not grant config mutation")
+	}
+	if adminGroup.Write != nil && len(adminGroup.Write.Ubus["vpnmanager.config"]) > 0 {
+		t.Fatal("admin group must not grant config mutation")
+	}
+
+	// Registry access levels agree with the ACL classification.
+	want := map[string]AccessLevel{
+		"get": AccessRead, "set": AccessControl, "validate": AccessControl,
+		"apply": AccessControl, "discard": AccessControl,
+	}
+	for _, obj := range Registry() {
+		if obj.Name != "vpnmanager.config" {
+			continue
+		}
+		for _, m := range obj.Methods {
+			if level, ok := want[m.Name]; !ok || m.Access != level {
+				t.Fatalf("registry access for vpnmanager.config.%s = %v, want %v", m.Name, m.Access, level)
+			}
+		}
+	}
+}
+
 func TestACLConsistencyForPolicyRemove(t *testing.T) {
 	groups := loadACLJSON(t)
 

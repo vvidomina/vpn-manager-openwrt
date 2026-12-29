@@ -36,6 +36,10 @@ const (
 	CodeTProxyUnavailable Code = "VM_ERR_TPROXY_UNAVAILABLE"
 	CodeCapability        Code = "VM_ERR_CAPABILITY"
 	CodePolicyEmergency   Code = "VM_ERR_POLICY_EMERGENCY"
+
+	// CodeBrowserCanaryRequired is the approved S-2 rejection result for a
+	// direct ubus/CLI Apply without the LuCI browser-originated P6 canary.
+	CodeBrowserCanaryRequired Code = "P6_BROWSER_CANARY_REQUIRED"
 )
 
 // Error is an error with a code, operation and underlying cause.

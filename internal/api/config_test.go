@@ -16,10 +16,22 @@ type fakeConfigRuntime struct {
 }
 
 func (f *fakeConfigRuntime) GetConfig(context.Context) (engine.ConfigView, error) {
-	return engine.ConfigView{Revision: f.rev, Settings: f.cfg, ConfigState: "Saved"}, nil
+	return engine.ConfigView{
+		Revision:          f.rev,
+		CandidateRevision: f.rev,
+		Settings:          f.cfg,
+		ConfigState:       "Saved",
+		CandidateState:    engine.CandidateStateUnknown,
+		ConfirmedState:    engine.ConfirmedStateUnknown,
+		Runtime:           engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive},
+	}, nil
 }
 
 func (f *fakeConfigRuntime) SaveConfig(_ context.Context, cfg config.Config, expected int64) (engine.ConfigView, error) {
+	return f.SaveCandidateConfig(context.Background(), cfg, expected)
+}
+
+func (f *fakeConfigRuntime) SaveCandidateConfig(_ context.Context, cfg config.Config, expected int64) (engine.ConfigView, error) {
 	if expected != f.rev {
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.config", "revision conflict")
 	}
@@ -28,7 +40,18 @@ func (f *fakeConfigRuntime) SaveConfig(_ context.Context, cfg config.Config, exp
 	}
 	f.cfg = cfg
 	f.rev++
-	return engine.ConfigView{Revision: f.rev, Settings: cfg, ConfigState: "Saved"}, nil
+	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: cfg, ConfigState: "Saved",
+		CandidateState: engine.CandidateStateUnknown, ConfirmedState: engine.ConfirmedStateUnknown,
+		Runtime: engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive}}, nil
+}
+
+func (f *fakeConfigRuntime) DiscardCandidateConfig(_ context.Context, expected int64) (engine.ConfigView, error) {
+	if expected != f.rev {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.discard", "revision conflict")
+	}
+	return engine.ConfigView{Revision: f.rev, CandidateRevision: f.rev, Settings: f.cfg, ConfigState: "Saved",
+		CandidateState: engine.CandidateStateUnknown, ConfirmedState: engine.ConfirmedStateUnknown,
+		Runtime: engine.RuntimeConfigState{ApplicationState: engine.ApplicationNotActive}}, nil
 }
 
 func newConfigService(rt *fakeConfigRuntime) *Service {

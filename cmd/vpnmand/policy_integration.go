@@ -194,10 +194,19 @@ func (r *policyRuntime) Disable(ctx context.Context) error {
 	return r.Runtime.Disable(ctx)
 }
 
-// GetConfig and SaveConfig keep the engine's settings surface visible through
-// the policy wrapper. Embedding api.Runtime hides methods outside that
-// interface, so config.get/set would otherwise report the engine unavailable
-// even when the engine is running.
+// GetConfig and the candidate methods keep the engine's configuration surface
+// visible through the policy wrapper. Embedding api.Runtime hides methods
+// outside that interface, so config.get/set would otherwise report the engine
+// unavailable even when the engine is running.
+//
+// Candidate writes and discard (S-3) delegate directly to the engine and
+// never touch Policy Manager state. SaveConfig remains the confirmed-write
+// seam with C-01 UDP reconciliation; config.set does not call it.
+type confirmedConfigRuntime interface {
+	GetConfig(ctx context.Context) (engine.ConfigView, error)
+	SaveConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error)
+}
+
 func (r *policyRuntime) GetConfig(ctx context.Context) (engine.ConfigView, error) {
 	cr, ok := r.Runtime.(api.ConfigRuntime)
 	if !ok {
@@ -207,8 +216,26 @@ func (r *policyRuntime) GetConfig(ctx context.Context) (engine.ConfigView, error
 	return cr.GetConfig(ctx)
 }
 
-func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error) {
+func (r *policyRuntime) SaveCandidateConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error) {
 	cr, ok := r.Runtime.(api.ConfigRuntime)
+	if !ok {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
+			"engine is not available")
+	}
+	return cr.SaveCandidateConfig(ctx, cfg, expectedRevision)
+}
+
+func (r *policyRuntime) DiscardCandidateConfig(ctx context.Context, expectedRevision int64) (engine.ConfigView, error) {
+	cr, ok := r.Runtime.(api.ConfigRuntime)
+	if !ok {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.discard",
+			"engine is not available")
+	}
+	return cr.DiscardCandidateConfig(ctx, expectedRevision)
+}
+
+func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expectedRevision int64) (engine.ConfigView, error) {
+	cr, ok := r.Runtime.(confirmedConfigRuntime)
 	if !ok {
 		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.config.set",
 			"engine is not available")
@@ -291,7 +318,7 @@ func (r *policyRuntime) SaveConfig(ctx context.Context, cfg config.Config, expec
 // rollbackUDP conditionally restores only the policy-dependent UDP allowlist.
 // It refuses to overwrite a newer UDP mutation, uses the settings revision for
 // compare-before-restore, and verifies the visible persisted result.
-func (r *policyRuntime) rollbackUDP(ctx context.Context, cr api.ConfigRuntime, prevUDP []config.PortRange, failed engine.ConfigView) error {
+func (r *policyRuntime) rollbackUDP(ctx context.Context, cr confirmedConfigRuntime, prevUDP []config.PortRange, failed engine.ConfigView) error {
 	const op = "vpnmanager.config.set"
 	current, err := cr.GetConfig(ctx)
 	if err != nil {

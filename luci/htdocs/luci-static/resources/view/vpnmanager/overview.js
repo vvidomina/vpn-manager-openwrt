@@ -67,6 +67,12 @@ var callConfigSet = rpc.declare({
 	params: [ 'patch', 'expected_revision' ]
 });
 
+var callConfigDiscard = rpc.declare({
+	object: 'vpnmanager.config',
+	method: 'discard',
+	params: [ 'expected_revision' ]
+});
+
 var callOpStatus = rpc.declare({
 	object: 'vpnmanager.operation',
 	method: 'status',
@@ -113,7 +119,8 @@ function notifyError(err) {
  * reply, so every consumer must inspect the envelope itself.
  */
 function rpcFailure(value) {
-	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
+	if (value && typeof value.code === 'string' &&
+		(value.code.indexOf('VM_ERR_') === 0 || value.code === 'P6_BROWSER_CANARY_REQUIRED')) {
 		var err = new Error(value.message || value.code);
 		err.code = value.code;
 		return err;
@@ -231,6 +238,75 @@ return view.extend({
 		var configSettings = (configData.settings && typeof configData.settings === 'object') ? configData.settings : null;
 		var configKnown = !!configSettings && typeof configSettings.direct_on_failure === 'boolean';
 		var directOnFailure = configKnown ? configSettings.direct_on_failure : false;
+		// S-3 candidate model: candidate revision is the optimistic-concurrency
+		// token for set/discard; the confirmed baseline and runtime state are
+		// separate and never inferred from the candidate.
+		var candidateRevision = (typeof configData.candidate_revision === 'number')
+			? configData.candidate_revision
+			: (typeof configData.revision === 'number' ? configData.revision : null);
+		var candidateState = typeof configData.candidate_state === 'string' ? configData.candidate_state : 'unknown';
+		var confirmedState = typeof configData.confirmed_state === 'string' ? configData.confirmed_state : 'unknown';
+		var confirmedRevision = (typeof configData.confirmed_revision === 'number') ? configData.confirmed_revision : null;
+		var configRuntime = (configData.runtime && typeof configData.runtime === 'object') ? configData.runtime : null;
+		// The status selection block and the config.get runtime block come from
+		// the same engine observation; when the status is loaded it is the
+		// runtime authority for the page. config.get remains the fallback.
+		var statusSelection = status.selection || null;
+		var runtimeApplication = statusSelection && typeof statusSelection.application_state === 'string'
+			? statusSelection.application_state
+			: (configRuntime && typeof configRuntime.application_state === 'string'
+				? configRuntime.application_state : 'unknown');
+		var runtimeProcessKnown = !!configRuntime && typeof configRuntime.process_running === 'boolean';
+		var runtimeAppliedRevision = configRuntime && typeof configRuntime.applied_revision === 'number'
+			? configRuntime.applied_revision : null;
+		var candidateStateText;
+		switch (candidateState) {
+		case 'modified':
+			candidateStateText = _('изменён и отличается от подтверждённой конфигурации');
+			break;
+		case 'unchanged':
+			candidateStateText = _('совпадает с подтверждённой конфигурацией');
+			break;
+		default:
+			candidateStateText = _('отличие от подтверждённой конфигурации неизвестно');
+			break;
+		}
+		var confirmedStateText;
+		if (confirmedState === 'confirmed' && confirmedRevision != null)
+			confirmedStateText = _('подтверждена (ревизия %s)').format(String(confirmedRevision));
+		else if (confirmedState === 'confirmed')
+			confirmedStateText = _('подтверждена');
+		else
+			confirmedStateText = _('неизвестна: подтверждённая базовая конфигурация не установлена');
+		var runtimeConfigText;
+		switch (runtimeApplication) {
+		case 'applied':
+			runtimeConfigText = runtimeAppliedRevision != null
+				? _('применена (ревизия %s)').format(String(runtimeAppliedRevision))
+				: _('применена');
+			break;
+		case 'pending_reconnect':
+			runtimeConfigText = _('ожидает перезапуска: Xray использует предыдущую конфигурацию');
+			break;
+		case 'not_applied':
+			runtimeConfigText = _('не активна: Xray не запущен');
+			break;
+		default:
+			runtimeConfigText = _('неизвестно после перезапуска демона');
+			break;
+		}
+		if (!configRuntime || !runtimeProcessKnown)
+			runtimeConfigText = _('нет данных');
+		var candidateMismatchNote = configResult.ok && candidateState === 'modified'
+			? E('p', { 'class': 'alert-message warning' },
+				_('Кандидат изменён и отличается от подтверждённой конфигурации. Изменения кандидата не применены и не изменяют запущенный Xray или политику.'))
+			: null;
+		var confirmedUnknownNote = configResult.ok && confirmedState !== 'confirmed'
+			? E('p', { 'class': 'alert-message warning' },
+				_('Подтверждённая конфигурация неизвестна: сохранённый файл настроек не доказывает, что конфигурация была применена. Сброс кандидата невозможен до появления подтверждённой базовой конфигурации.'))
+			: null;
+		var discardAvailable = configResult.ok && configKnown && confirmedState === 'confirmed' &&
+			confirmedRevision != null && candidateRevision != null;
 		var savedStrategy = strategyResult.ok ? (strategyResult.data || {}) : {};
 		var runtimeSelection = status.selection || null;
 		var selection = runtimeSelection || savedStrategy;
@@ -347,12 +423,23 @@ return view.extend({
 		});
 
 		function saveConfig() {
-			if (!configKnown) {
+			if (!configKnown || candidateRevision == null) {
 				notifyError(new Error(_('Настройки недоступны.')));
 				return;
 			}
-			checked(callConfigSet({ direct_on_failure: !!directOnFailureCheckbox.checked }, configData.revision)).then(function(res) {
-				ui.addNotification(null, E('p', {}, _('Настройка сохранена. Она вступит в силу после остановки и запуска Xray.')), 'info');
+			checked(callConfigSet({ direct_on_failure: !!directOnFailureCheckbox.checked }, candidateRevision)).then(function(res) {
+				ui.addNotification(null, E('p', {}, _('Кандидат сохранён. Подтверждённая конфигурация, запущенный Xray, политика и намерение включения VPN не изменялись; применение кандидата пока не поддерживается.')), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(notifyError);
+		}
+
+		function discardCandidate() {
+			if (!discardAvailable) {
+				notifyError(new Error(_('Сброс кандидата невозможен: подтверждённая базовая конфигурация не установлена.')));
+				return;
+			}
+			checked(callConfigDiscard(candidateRevision)).then(function(res) {
+				ui.addNotification(null, E('p', {}, _('Кандидат восстановлен из подтверждённой конфигурации. Запущенный Xray, политика и намерение включения VPN не изменялись.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
 		}
@@ -416,6 +503,9 @@ return view.extend({
 					: process.running ? _('запущен, PID %s').format(String(process.pid || '—')) : _('остановлен')),
 				row(_('Применённая конфигурация'), applicationText),
 				row(_('Наблюдение'), observabilityText(obs)),
+				row(_('Кандидат конфигурации'), candidateStateText),
+				row(_('Подтверждённая конфигурация'), confirmedStateText),
+				row(_('Состояние применения настроек'), runtimeConfigText),
 				row(_('Стратегия'), selection.strategy || '—'),
 				row(_('Режим выбора'), selection.mode === 'manual'
 					? _('вручную: %s').format(nameByID[selection.override_server_id] || selection.override_server_id)
@@ -425,6 +515,8 @@ return view.extend({
 				row(_('Наблюдение за состоянием'), datetime.format(status.observed_at, zone))
 			]),
 			flowWarningNote,
+			candidateMismatchNote,
+			confirmedUnknownNote,
 			pendingNote,
 			E('p', { 'class': 'cbi-section-descr' },
 				_('Состояние процесса и наблюдение за серверами не доказывают, что трафик устройств направлен через VPN.')),
@@ -433,6 +525,29 @@ return view.extend({
 				' ',
 				E('button', { 'class': 'btn cbi-button cbi-button-reset', 'click': function() { engineAction('disable'); } }, _('Остановить Xray'))
 			]),
+			E('div', { 'class': 'cbi-section' }, [
+				E('h3', {}, _('Кандидат конфигурации')),
+				!configResult.ok
+					? E('p', { 'class': 'alert-message warning' },
+						_('Состояние кандидата не загружено: %s').format(errorText(configResult.error)))
+					: null,
+				E('p', { 'class': 'cbi-section-descr' },
+					_('Изменения сохраняются только в кандидате. Они не меняют подтверждённую конфигурацию, запущенный Xray, политику и намерение включения VPN. Применение кандидата выполняется только подтверждённой транзакцией D-06.')),
+				E('p', { 'class': 'alert-message warning' },
+					_('Применение конфигурации пока не поддерживается: для P6 требуется проверка трафика через браузер (P6_BROWSER_CANARY_REQUIRED). Прямой вызов Apply через ubus/CLI отклоняется.')),
+				E('div', { 'class': 'cbi-page-actions' }, [
+					E('button', {
+						'class': 'btn cbi-button cbi-button-reset',
+						'disabled': discardAvailable ? null : 'disabled',
+						'click': discardCandidate
+					}, _('Сбросить кандидата')),
+					' ',
+					E('button', {
+						'class': 'btn cbi-button cbi-button-apply',
+						'disabled': 'disabled'
+					}, _('Применить конфигурацию'))
+				])
+			].filter(isPresent)),
 			E('div', { 'class': 'cbi-section' }, [
 				E('h3', {}, _('При недоступности серверов')),
 				!configResult.ok
@@ -448,7 +563,7 @@ return view.extend({
 					directOnFailureCheckbox
 				]),
 				E('p', { 'class': 'cbi-section-descr' },
-					_('Если флажок снят, при недоступности всех серверов трафик направляется в blackhole. Сохранённое значение не считается применённым до остановки и запуска Xray.')),
+					_('Если флажок снят, при недоступности всех серверов трафик направляется в blackhole. Значение сохраняется только в кандидате; оно не меняет подтверждённую конфигурацию и не применяется к запущенному Xray.')),
 				E('div', { 'class': 'cbi-page-actions' },
 					E('button', {
 						'class': 'btn cbi-button cbi-button-save',

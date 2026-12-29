@@ -1,0 +1,234 @@
+package api
+
+import (
+	"context"
+	"testing"
+
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
+)
+
+// candidateRuntime is a narrow deterministic double for the candidate API
+// contract. It records which write path was used.
+type candidateRuntime struct {
+	fakeSelectionRuntime
+	view              engine.ConfigView
+	saveCandidateCall int
+	saveConfigCall    int
+	discardCall       int
+	discardErr        error
+}
+
+func (r *candidateRuntime) GetConfig(context.Context) (engine.ConfigView, error) { return r.view, nil }
+
+func (r *candidateRuntime) SaveConfig(context.Context, config.Config, int64) (engine.ConfigView, error) {
+	r.saveConfigCall++
+	return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "legacy", "confirmed save must not be called by config.set")
+}
+
+func (r *candidateRuntime) SaveCandidateConfig(_ context.Context, cfg config.Config, expected int64) (engine.ConfigView, error) {
+	if expected != r.view.Revision {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.candidate", "revision conflict")
+	}
+	if err := cfg.Validate(); err != nil {
+		return engine.ConfigView{}, err
+	}
+	r.saveCandidateCall++
+	r.view.Settings = cfg
+	r.view.Revision++
+	r.view.CandidateRevision = r.view.Revision
+	r.view.CandidateState = engine.CandidateStateModified
+	return r.view, nil
+}
+
+func (r *candidateRuntime) DiscardCandidateConfig(_ context.Context, expected int64) (engine.ConfigView, error) {
+	r.discardCall++
+	if r.discardErr != nil {
+		return engine.ConfigView{}, r.discardErr
+	}
+	if expected != r.view.Revision {
+		return engine.ConfigView{}, vmerrors.New(vmerrors.CodeConflict, "engine.discard", "revision conflict")
+	}
+	r.view.Settings.DirectOnFail = true
+	r.view.CandidateState = engine.CandidateStateUnchanged
+	return r.view, nil
+}
+
+func candidateView() engine.ConfigView {
+	confirmedRev := int64(55)
+	appliedRev := int64(55)
+	cfg := config.Default()
+	cfg.DirectOnFail = false
+	return engine.ConfigView{
+		Revision:          56,
+		CandidateRevision: 56,
+		Settings:          cfg,
+		ConfigState:       "Applied",
+		CandidateState:    engine.CandidateStateModified,
+		ConfirmedRevision: &confirmedRev,
+		ConfirmedState:    engine.ConfirmedStateConfirmed,
+		Runtime: engine.RuntimeConfigState{
+			ProcessRunning:   true,
+			ApplicationState: engine.ApplicationApplied,
+			AppliedRevision:  &appliedRev,
+		},
+	}
+}
+
+func TestConfigGetDistinguishesCandidateConfirmedAndRuntimeWithoutSecrets(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	svc := New(nil)
+	svc.SetRuntime(rt)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "get", map[string]any{})
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if res["revision"] != int64(56) || res["candidate_revision"] != int64(56) {
+		t.Fatalf("candidate revisions = %+v", res)
+	}
+	if res["candidate_state"] != engine.CandidateStateModified || res["confirmed_state"] != engine.ConfirmedStateConfirmed {
+		t.Fatalf("states = %+v", res)
+	}
+	if res["confirmed_revision"] != int64(55) || res["config_state"] != "Applied" {
+		t.Fatalf("confirmed/config state = %+v", res)
+	}
+	runtime, ok := res["runtime"].(map[string]any)
+	if !ok {
+		t.Fatalf("runtime missing: %+v", res["runtime"])
+	}
+	if runtime["process_running"] != true || runtime["application_state"] != engine.ApplicationApplied || runtime["applied_revision"] != int64(55) {
+		t.Fatalf("runtime = %+v", runtime)
+	}
+	settings := res["settings"].(map[string]any)
+	for _, forbidden := range []string{"password", "uuid", "url", "private_key", "public_key", "subscription_url", "token"} {
+		if _, exists := settings[forbidden]; exists {
+			t.Fatalf("config.get exposes secret-bearing field %q", forbidden)
+		}
+	}
+	if settings["direct_on_failure"] != false {
+		t.Fatalf("settings = %+v", settings)
+	}
+}
+
+func TestConfigGetHandlesUnknownConfirmedStateAndNoBaseline(t *testing.T) {
+	view := candidateView()
+	view.ConfirmedRevision = nil
+	view.ConfirmedState = engine.ConfirmedStateUnknown
+	view.CandidateState = engine.CandidateStateUnknown
+	view.Runtime.AppliedRevision = nil
+	view.Runtime.ApplicationState = engine.ApplicationPending
+	view.ConfigState = "PendingReconnect"
+	svc := New(nil)
+	svc.SetRuntime(&candidateRuntime{view: view})
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "get", map[string]any{})
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if res["confirmed_revision"] != nil || res["confirmed_state"] != engine.ConfirmedStateUnknown {
+		t.Fatalf("confirmed state = %+v", res)
+	}
+	if res["candidate_state"] != engine.CandidateStateUnknown {
+		t.Fatalf("candidate state = %+v", res)
+	}
+	runtime := res["runtime"].(map[string]any)
+	if runtime["applied_revision"] != nil || runtime["application_state"] != engine.ApplicationPending {
+		t.Fatalf("runtime = %+v", runtime)
+	}
+}
+
+func TestConfigSetUsesCandidatePathOnly(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	svc := New(nil)
+	svc.SetRuntime(rt)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "set", map[string]any{
+		"patch":             map[string]any{"direct_on_failure": true},
+		"expected_revision": 56,
+	})
+	if err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if rt.saveCandidateCall != 1 || rt.saveConfigCall != 0 {
+		t.Fatalf("write path: candidate=%d confirmed=%d", rt.saveCandidateCall, rt.saveConfigCall)
+	}
+	if res["revision"] != int64(57) || res["candidate_revision"] != int64(57) || res["candidate_state"] != engine.CandidateStateModified {
+		t.Fatalf("set response = %+v", res)
+	}
+	if res["config_state"] != "Applied" {
+		t.Fatalf("runtime config_state must stay independent of candidate: %+v", res)
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "set", map[string]any{
+		"patch": map[string]any{"direct_on_failure": false}, "expected_revision": 56,
+	}); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
+		t.Fatalf("stale set error = %v", err)
+	}
+	if rt.saveCandidateCall != 1 || rt.saveConfigCall != 0 {
+		t.Fatalf("stale set called write path: candidate=%d confirmed=%d", rt.saveCandidateCall, rt.saveConfigCall)
+	}
+}
+
+func TestConfigDiscardSemanticsAndErrors(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	svc := New(nil)
+	svc.SetRuntime(rt)
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "discard", map[string]any{"expected_revision": 0}); vmerrors.CodeOf(err) != vmerrors.CodeConflict {
+		t.Fatalf("stale discard error = %v", err)
+	}
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "discard", map[string]any{"expected_revision": 56})
+	if err != nil {
+		t.Fatalf("discard: %v", err)
+	}
+	if res["revision"] != int64(56) || res["candidate_state"] != engine.CandidateStateUnchanged {
+		t.Fatalf("discard response = %+v", res)
+	}
+	if rt.discardCall != 2 || rt.saveConfigCall != 0 || rt.saveCandidateCall != 0 {
+		t.Fatalf("discard must use only the candidate discard path: %+v", rt)
+	}
+	rt.discardErr = vmerrors.New(vmerrors.CodeInvalidState, "engine.discard", "no confirmed configuration baseline exists; candidate was not modified")
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "discard", map[string]any{"expected_revision": 56}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidState {
+		t.Fatalf("no-baseline discard error = %v", err)
+	}
+	if rt.view.CandidateState != engine.CandidateStateUnchanged {
+		t.Fatalf("failed discard changed candidate state: %+v", rt.view)
+	}
+}
+
+func TestConfigApplyRejectedWithBrowserCanaryRequired(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	svc := New(nil)
+	svc.SetRuntime(rt)
+	before := rt.view
+	_, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 56})
+	if vmerrors.CodeOf(err) != vmerrors.CodeBrowserCanaryRequired {
+		t.Fatalf("apply error = %v, code = %q, want P6_BROWSER_CANARY_REQUIRED", err, vmerrors.CodeOf(err))
+	}
+	if rt.saveCandidateCall != 0 || rt.saveConfigCall != 0 || rt.discardCall != 0 {
+		t.Fatalf("rejected apply called a write path: %+v", rt)
+	}
+	if rt.view.Revision != before.Revision || rt.view.Settings.DirectOnFail != before.Settings.DirectOnFail {
+		t.Fatal("rejected apply changed the candidate or confirmed view")
+	}
+	if _, err := svc.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{}); vmerrors.CodeOf(err) != vmerrors.CodeInvalidArgument {
+		t.Fatalf("apply without expected_revision error = %v", err)
+	}
+	// Direct Apply is rejected even when no runtime is available.
+	bare := New(nil)
+	if _, err := bare.Invoke(context.Background(), "vpnmanager.config", "apply", map[string]any{"expected_revision": 1}); vmerrors.CodeOf(err) != vmerrors.CodeBrowserCanaryRequired {
+		t.Fatalf("apply without runtime error = %v", err)
+	}
+}
+
+func TestConfigValidateDoesNotMutateCandidate(t *testing.T) {
+	rt := &candidateRuntime{view: candidateView()}
+	svc := New(nil)
+	svc.SetRuntime(rt)
+	res, err := svc.Invoke(context.Background(), "vpnmanager.config", "validate", map[string]any{
+		"settings": map[string]any{"direct_on_failure": true},
+	})
+	if err != nil || res["valid"] != true {
+		t.Fatalf("validate = %+v, %v", res, err)
+	}
+	if rt.saveCandidateCall != 0 || rt.saveConfigCall != 0 || rt.view.Settings.DirectOnFail {
+		t.Fatal("validate changed the candidate or confirmed configuration")
+	}
+}
