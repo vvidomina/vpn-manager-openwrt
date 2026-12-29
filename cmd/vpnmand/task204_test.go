@@ -880,9 +880,6 @@ func TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable(t *testing.T) 
 	if coreStarts, vpnStarts := probe.snapshot(); coreStarts != 1 || vpnStarts != 0 {
 		t.Fatalf("component calls: core=%d vpn=%d, want 1/0", coreStarts, vpnStarts)
 	}
-	if body, err := os.ReadFile(filepath.Join(l.runtimeDir, "runtime.json")); err != nil || !strings.Contains(string(body), string(state.StateDegraded)) {
-		t.Fatalf("diagnostic runtime snapshot does not report DEGRADED: %q err=%v", body, err)
-	}
 	if body, err := os.ReadFile(journalPath); err != nil || !bytes.Equal(body, corrupt) {
 		t.Fatalf("recovery diagnostics/journal not preserved: %q err=%v", body, err)
 	}
@@ -896,4 +893,7 @@ func TestTask224RecoveryGateKeepsDiagnosticDaemonAndUbusAvailable(t *testing.T) 
 		t.Fatalf("exit code = %d, want 0: %s", code, h.buf.String())
 	}
 	fake.waitRemoved(t, len(ubus.Registry()), 2*time.Second)
+	if body, err := os.ReadFile(filepath.Join(l.runtimeDir, "runtime.json")); err != nil || !strings.Contains(string(body), string(state.StateDegraded)) {
+		t.Fatalf("diagnostic runtime snapshot does not report DEGRADED: %q err=%v", body, err)
+	}
 }
