@@ -33,11 +33,13 @@ If implementation grows materially beyond the apparent problem, or successive fi
 
 ## 3. WSL2 workspace and temporary files
 
-The only persistent WSL2 working directory is /home/user/work. The only permitted location for disposable temporary files, logs and intermediate artifacts is /tmp.
+Use WSL2 only when the task actually requires a WSL/Linux environment, such as Linux-specific builds, tests or tooling. Do not move all task work into WSL2 by default. Choose the environment and tools appropriate to the task; use available GitHub/repository tools or the existing host environment when they are sufficient. Avoid unnecessary environment switching or copying project files into WSL2.
 
-Keep repositories, source edits, scripts, build outputs, caches and persistent task artifacts under /home/user/work. Put disposable test data, logs and temporary outputs under /tmp, preferably in a task-specific subdirectory.
+When WSL2 is used, the only persistent project working directory is /home/user/work. The only permitted location for disposable temporary files, logs and intermediate artifacts created in WSL2 is /tmp.
 
-Do not create working files, clones, archives, logs, caches, build directories or other project artifacts directly under /home/user or elsewhere. Do not use the home directory as a fallback workspace. Configure tool output, cache and temporary paths accordingly where supported. Preserve existing files; never clean unrelated content or perform broad cleanup. OS/package-manager-managed system files are excluded from this project-work restriction. If a required tool cannot respect these locations, stop and report rather than silently writing elsewhere.
+Keep WSL2 repositories, source edits, scripts, build outputs, caches and persistent task artifacts under /home/user/work. Put disposable test data, logs and temporary outputs under /tmp, preferably in a task-specific subdirectory.
+
+Do not create WSL2 project files, clones, archives, logs, caches, build directories or other working artifacts directly under /home/user or elsewhere in the WSL filesystem. Do not use the home directory as a fallback workspace. Configure WSL2 tool output, cache and temporary paths accordingly where supported. Preserve existing files; never clean unrelated content or perform broad cleanup. OS/package-manager-managed system files are excluded from this project-work restriction. If a required WSL2 tool cannot respect these locations, stop and report rather than silently writing elsewhere. These path restrictions apply to work performed in WSL2; they do not require using WSL2 and do not govern work performed in another approved environment.
 
 ## 4. Product architecture and security boundaries
 
