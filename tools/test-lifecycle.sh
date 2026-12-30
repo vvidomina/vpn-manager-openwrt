@@ -1377,8 +1377,7 @@ printf '%s\\n' "\$*" >> "$STOP_LOG"
 EOF
 chmod 0755 "$R/etc/init.d/vpnmanager"
 nom_process_reset() {
-	rm -f "$PID_P" "$LOCK_P" "$STOP_LOG"
-	rm -rf "$PROC_P" "$PROC_T/state"
+	rm -rf "$PID_P" "$LOCK_P" "$STOP_LOG" "$PROC_P" "$PROC_T/state"
 	mkdir -p "$PROC_P" "$PROC_T/state"
 }
 setup_none() { :; }
