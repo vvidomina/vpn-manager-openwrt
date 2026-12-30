@@ -761,6 +761,107 @@ assert_roots_absent "firewall isolation: full cleanup"
 PBIN=""
 
 # ============================================================
+# C3. OpenWrt relative /var -> tmp symlink handling (Task 250)
+# ============================================================
+PBIN="$T/policy-bin"
+expect "symlink allowlist: relative /var -> tmp accepted" 0 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var tmp
+expect "symlink allowlist: absolute /var -> /tmp accepted" 0 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var /tmp
+expect "symlink allowlist: absolute /var/run -> /tmp/run accepted" 0 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var/run /tmp/run
+expect "symlink allowlist: arbitrary relative /var target rejected" 1 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var etc
+expect "symlink allowlist: traversal target rejected" 1 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var tmp/../etc
+expect "symlink allowlist: relative /var/run target rejected" 1 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /var/run tmp/run
+expect "symlink allowlist: unrelated system link rejected" 1 \
+	sh -c '. tools/lib/common.sh; system_symlink_allowed "$1" "$2"' _ /etc /tmp
+
+setup_root
+rm -rf "$R/var"
+mkdir -p "$R/tmp/run"
+ln -s tmp "$R/var"
+printf 'stale include reference to /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft\n' > "$R/tmp/run/fw4.state"
+state_before=$(hash_of "$R/tmp/run/fw4.state")
+printf 'sentinel\n' > "$T/relative-var-sentinel"
+expect "relative /var: known log parent safety passes" 0 \
+	sh -c 'export VPNM_TEST_ROOT="$1"; . tools/lib/common.sh; path_parents_safe "$2"' _ "$R" /var/log/vpnmanager/vpnmanager.log
+expect "relative /var: known runtime parent safety passes" 0 \
+	sh -c 'export VPNM_TEST_ROOT="$1"; . tools/lib/common.sh; path_parents_safe "$2"' _ "$R" /var/run/vpn-manager/xray.lock
+expect "relative /var: install" 0 run_policy_install "$PBIN" absent absent absent absent
+seed_user_data
+assert_content /var/log/vpnmanager/vpnmanager.log "log:vpnmanager.log" "relative /var: known log present after seed"
+expect "relative /var: full-removal dry-run accepted" 0 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --dry-run
+case "$out" in
+	*"  /var/log/vpnmanager/vpnmanager.log"*) ok "relative /var: dry-run includes known log" ;;
+	*) bad "relative /var: dry-run missing known log" ;;
+esac
+assert_content /var/log/vpnmanager/vpnmanager.log "log:vpnmanager.log" "relative /var: dry-run keeps known log"
+set +e
+VPNM_TEST_APK_OWNED=/var/log/vpnmanager/vpnmanager.log run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 4 ] && ok "relative /var: APK-owned known log refused" || bad "relative /var: APK-owned known log test (got $rc)"
+assert_content /var/log/vpnmanager/vpnmanager.log "log:vpnmanager.log" "relative /var: APK refusal keeps known log"
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "relative /var: APK refusal keeps user data"
+set +e
+VPNM_TEST_APK_UNKNOWN=/var/log/vpnmanager/vpnmanager.log run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 4 ] && ok "relative /var: unknown APK ownership of known log refused" || bad "relative /var: unknown APK log test (got $rc)"
+mv "$R/tmp/log/vpnmanager/vpnmanager.log" "$T/relative-var-log.orig"
+ln -s "$T/relative-var-sentinel" "$R/tmp/log/vpnmanager/vpnmanager.log"
+expect "relative /var: symlink final component rejected" 4 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "relative /var: symlink log refusal keeps user data"
+[ "$(cat "$T/relative-var-sentinel")" = sentinel ] && ok "relative /var: symlink log target sentinel unchanged" || bad "relative /var: symlink log target damaged"
+rm -f "$R/tmp/log/vpnmanager/vpnmanager.log"
+mv "$T/relative-var-log.orig" "$R/tmp/log/vpnmanager/vpnmanager.log"
+
+# Arbitrary /var target is refused before any destructive mutation.
+rm -f "$R/var"
+ln -s etc "$R/var"
+mkdir -p "$R/etc/log/vpnmanager"
+printf 'foreign-var-log\n' > "$R/etc/log/vpnmanager/vpnmanager.log"
+printf 'sentinel\n' > "$R/etc/log/vpnmanager/sentinel"
+sentinel_before=$(hash_of "$R/etc/log/vpnmanager/sentinel")
+expect "relative /var: arbitrary target refused before mutation" 4 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+[ "$(hash_of "$R/etc/log/vpnmanager/sentinel")" = "$sentinel_before" ] && ok "relative /var: sentinel outside allowed root unchanged" || bad "relative /var: sentinel changed"
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "relative /var: refused cleanup keeps user data"
+assert_present /usr/sbin/vpnmand "relative /var: refused cleanup keeps payload"
+assert_present /etc/vpnmanager-test/manifest.json "relative /var: refused cleanup keeps manifest"
+rm -rf "$R/etc/log"
+rm -f "$R/var"
+ln -s tmp "$R/var"
+
+# Confirmed full removal with the standard relative mapping completes.
+: > "$R/tmp/vpm-fw4-admission"
+seed_cron_with_owned
+: > "$FW4_LOG"
+: > "$NFT_LOG"
+expect "relative /var: confirmed full removal completes" 0 \
+	run_policy_remove "$PBIN" absent marker absent absent --all --confirm-delete-data
+assert_roots_absent "relative /var: full cleanup"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "relative /var: owned include removed"
+assert_absent /var/log/vpnmanager/vpnmanager.log "relative /var: known log removed"
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "relative /var: admission rule cleared by reload" || bad "relative /var: admission marker remains"
+[ "$(reload_count)" = 1 ] && ok "relative /var: native firewall reload called once" || bad "relative /var: reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "relative /var: reload ran after include removal" || bad "relative /var: include present at reload"
+case "$out" in
+	*"firewall: native firewall reloaded; owned admission rule verified absent"*) ok "relative /var: post-reload absence verified" ;;
+	*) bad "relative /var: post-reload verification message missing" ;;
+esac
+[ "$(hash_of "$R/tmp/run/fw4.state")" = "$state_before" ] && ok "relative /var: fw4.state unchanged" || bad "relative /var: fw4.state changed"
+[ "$(cat "$T/relative-var-sentinel")" = sentinel ] && ok "relative /var: outside sentinel unchanged after cleanup" || bad "relative /var: outside sentinel damaged"
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" || true)" = 0 ] && ok "relative /var: owned cron removed" || bad "relative /var: owned cron remains"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "relative /var: unrelated cron preserved" || bad "relative /var: unrelated cron lost"
+PBIN=""
+
+# ============================================================
 # D. Partial-failure recovery
 # ============================================================
 setup_root

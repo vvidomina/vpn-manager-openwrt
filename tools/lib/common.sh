@@ -52,9 +52,10 @@ logical_path_valid() {
 }
 
 # Known system symlinks on OpenWrt. All other parent symlinks are refused.
+# /var -> tmp is the standard relative link; its parent is /, so it maps to /tmp.
 system_symlink_allowed() {
 	case "$1:$2" in
-		/var:/tmp) return 0 ;;
+		/var:/tmp|/var:tmp) return 0 ;;
 		/var/run:/tmp/run) return 0 ;;
 	esac
 	return 1
