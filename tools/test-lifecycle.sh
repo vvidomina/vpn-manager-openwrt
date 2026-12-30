@@ -67,6 +67,7 @@ printf 'BUILD_ID=20261130T210000Z-test001\nVERSION=0.2.0-test\nSOURCE_COMMIT=000
 # Cron service stub: reload/restart are logged; running state is controllable.
 CRON_LOG="$T/cron.log"
 : > "$CRON_LOG"
+export CRON_STUB_LOG="$CRON_LOG"
 mkdir -p "$R/etc/crontabs" "$R/etc/init.d"
 printf '# user entry\n0 1 * * * /bin/true # keep\n' > "$R/etc/crontabs/root"
 cat > "$R/etc/init.d/cron" <<'EOF'
