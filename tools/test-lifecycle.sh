@@ -966,7 +966,7 @@ case "$*" in
 			unbalanced) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]]}'; exit 0 ;;
 			badinner) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"bogusstmt":null}]}}]}'; exit 0 ;;
 			malformednested) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"match":{"op":"==","left":}}]}}]}'; exit 0 ;;
-			badquote) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"log":{"prefix":"bad\\q"}}]}}]}'; exit 0 ;;
+			badquote) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"log":{"prefix":"bad\q"}}]}}]}'; exit 0 ;;
 			dupkey) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
 			reordered) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"accept":null}]}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
 			trailing) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]} trailing'; exit 0 ;;
@@ -1324,6 +1324,8 @@ nom_manifest_clean_accept() {
 	assert_roots_absent "$_name"
 }
 for fw in badinner malformednested badquote dupkey reordered trailing; do
+	nom_manifest_seed_cron
+	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
 	nom_manifest_refuse "no-manifest fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
 	policy_install_refusal "install refuses fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
 	policy_remove_admission_refusal "fw4 strict $fw (UNKNOWN)" "$fw"
@@ -1342,11 +1344,15 @@ assert_roots_absent "fw4 chain comment cleanup"
 # 23. Task 229 M-03.2: typed ip rule/route fields, ranges, ordering and
 # combinations; malformed foreign lines are UNKNOWN even without table 1000.
 for rule in bad_tos bad_mark bad_cidr bad_port bad_proto bad_order; do
+	nom_manifest_seed_cron
+	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
 	nom_manifest_refuse "no-manifest ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
 	policy_install_refusal "install refuses ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
 	policy_remove_refusal "ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
 done
 for route in bad_metric bad_mtu bad_addr bad_prefix bad_scope bad_proto bad_pref bad_mark bad_via bad_hoplimit bad_weight bad_order bad_far_metric; do
+	nom_manifest_seed_cron
+	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
 	nom_manifest_refuse "no-manifest route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
 	policy_install_refusal "install refuses route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
 	policy_remove_refusal "route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
@@ -1372,8 +1378,8 @@ EOF
 chmod 0755 "$R/etc/init.d/vpnmanager"
 nom_process_reset() {
 	rm -f "$PID_P" "$LOCK_P" "$STOP_LOG"
-	rm -rf "$PROC_P"
-	mkdir -p "$PROC_P"
+	rm -rf "$PROC_P" "$PROC_T/state"
+	mkdir -p "$PROC_P" "$PROC_T/state"
 }
 setup_none() { :; }
 setup_lock_file() { : > "$LOCK_P"; }
@@ -1389,14 +1395,19 @@ setup_pid_overflow() { printf '99999999\n' > "$PID_P"; }
 setup_pid_live() { printf '1234\n' > "$PID_P"; mkdir -p "$PROC_P/1234"; }
 setup_pid_dead() { printf '9999\n' > "$PID_P"; }
 nom_process_refuse() {
-	_name=$1; _setup=$2
+	_name=$1; _setup=$2; shift 2
 	nom_manifest_seed_cron
 	nom_process_reset
 	"$_setup"
 	_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
 	set +e
-	_out=$(VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
-		stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data 2>&1)
+	_out=$(
+		for _e in "$@"; do
+			case "$_e" in VPNM_TEST_*=*) export "$_e" ;; *) exit 2 ;; esac
+		done
+		VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
+			stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data 2>&1
+	)
 	_rc=$?
 	set -e
 	[ "$_rc" -eq 5 ] && ok "$_name" || bad "$_name (ожидался 5, получен $_rc)"
