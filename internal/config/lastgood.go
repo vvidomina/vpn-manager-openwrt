@@ -15,6 +15,9 @@ import (
 const (
 	// LastGoodDir holds complete last-good snapshots inside the persistent root.
 	LastGoodDir = "last-good"
+	// SnapshotFilePrefix begins every newly published last-good snapshot file.
+	// The legacy unprefixed name remains readable and is never written.
+	SnapshotFilePrefix = "ovpnmngr_"
 	// LastGoodSchemaVersion is the supported last-good snapshot schema.
 	LastGoodSchemaVersion = 1
 	// ConfirmedSnapshotMarkerSchemaVersion is the complete confirmed marker
@@ -85,8 +88,15 @@ func ValidSnapshotID(id string) bool {
 	return !strings.Contains(id, "..")
 }
 
-// SnapshotFileName is the path of one snapshot inside the persistent root.
-func SnapshotFileName(id string) string { return LastGoodDir + "/" + id + ".json" }
+// SnapshotFileName is the path of one newly published snapshot inside the
+// persistent root.
+func SnapshotFileName(id string) string {
+	return LastGoodDir + "/" + SnapshotFilePrefix + id + ".json"
+}
+
+// LegacySnapshotFileName is the pre-Task-237 snapshot path. It remains readable
+// for existing installations and is never used for new writes.
+func LegacySnapshotFileName(id string) string { return LastGoodDir + "/" + id + ".json" }
 
 func sha256HexBytes(body []byte) string {
 	sum := sha256.Sum256(body)
@@ -338,7 +348,15 @@ func ReadConfirmedSnapshot(r Reader, markerBytes []byte) (LastGoodSnapshot, Conf
 	}
 	body, err := r.Read(SnapshotFileName(marker.SnapshotID))
 	if err != nil {
-		return LastGoodSnapshot{}, ConfirmedSnapshotMarker{}, nil, vmerrors.Wrap(vmerrors.CodeValidation, "config.lastgood", err)
+		// Only a missing prefixed file may fall back to the legacy name. Any
+		// other read error or later validation failure is returned directly.
+		if !vmerrors.Is(err, vmerrors.CodeNotFound) {
+			return LastGoodSnapshot{}, ConfirmedSnapshotMarker{}, nil, vmerrors.Wrap(vmerrors.CodeValidation, "config.lastgood", err)
+		}
+		body, err = r.Read(LegacySnapshotFileName(marker.SnapshotID))
+		if err != nil {
+			return LastGoodSnapshot{}, ConfirmedSnapshotMarker{}, nil, vmerrors.Wrap(vmerrors.CodeValidation, "config.lastgood", err)
+		}
 	}
 	if sha256HexBytes(body) != marker.SnapshotSHA256 {
 		return LastGoodSnapshot{}, ConfirmedSnapshotMarker{}, nil, vmerrors.New(vmerrors.CodeValidation, "config.lastgood", "last-good snapshot hash does not match confirmed marker")
