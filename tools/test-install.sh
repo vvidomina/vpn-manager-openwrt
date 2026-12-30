@@ -1,15 +1,16 @@
 #!/bin/sh
-# Test Build installer. Совместим с BusyBox ash. Не использует APK/UCI/autostart.
+# Test Build installer (non-APK, no autostart, no service start, no firewall
+# activation). Compatible with POSIX sh / BusyBox ash.
 set -u
 
-SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
 . "$SCRIPT_DIR/lib/common.sh"
 
 usage() {
 	cat <<'EOF'
 usage: tools/test-install.sh [--dry-run|--help]
-  --dry-run  показать полный план и ничего не менять
-  --help     эта справка
+  --dry-run  print the complete plan and change nothing
+  --help     show this help
 EOF
 }
 
@@ -18,38 +19,48 @@ case "${1:-}" in
 	--help) usage; exit 0 ;;
 	--dry-run) DRY=1; shift ;;
 	'') ;;
-	*) fail 2 "неизвестный аргумент: $1" ;;
+	*) die 2 "unknown argument: $1" ;;
 esac
-[ "$#" -eq 0 ] || fail 2 "лишние аргументы"
+[ "$#" -eq 0 ] || die 2 "unexpected extra arguments"
 
 require_root
-for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find cut wc dirname cmp uniq date; do
-	require_cmd "$cmd"
-done
-is_test_root || require_cmd chown
-is_test_root || require_cmd apk
-is_test_root || require_cmd flock
-is_test_root || require_cmd pidof
+require_commands cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find cut wc dirname cmp uniq date readlink ls head
+is_test_root || require_commands chown apk flock pidof sleep
 
 SRC="${VPNM_TEST_SRC:-build/test}"
 BUILD_FILE="$SRC/BUILD"
 LIST_FILE="$SRC/install-manifest.txt"
 ROOT_SRC="$SRC/root"
-[ -d "$SRC" ] || fail 3 "источник Test Build не найден: $SRC"
-is_regular "$BUILD_FILE" || fail 3 "BUILD не является обычным файлом: $BUILD_FILE"
-is_regular "$LIST_FILE" || fail 3 "install-manifest.txt не является обычным файлом: $LIST_FILE"
-is_real_dir "$ROOT_SRC" || fail 3 "root источника отсутствует или является symlink: $ROOT_SRC"
+is_real_dir "$SRC" || die 3 "Test Build source is missing or is a symlink: $SRC"
+is_regular "$BUILD_FILE" || die 3 "BUILD is missing or is not a regular file: $BUILD_FILE"
+is_regular "$LIST_FILE" || die 3 "install-manifest.txt is missing or is not a regular file: $LIST_FILE"
+is_real_dir "$ROOT_SRC" || die 3 "source root is missing or is a symlink: $ROOT_SRC"
 
-HELPER="$(helper_path)"
-[ -x "$HELPER" ] || fail 3 "helper manifest не найден: $HELPER"
+# The helper that parses the manifest is part of the source payload, so it is
+# available before the first installation on a clean router.
+if [ -n "${VPNM_TEST_HELPER:-}" ]; then
+	HELPER="$VPNM_TEST_HELPER"
+elif is_regular "$ROOT_SRC/usr/libexec/vpnmanager/vpmtestctl" && [ -x "$ROOT_SRC/usr/libexec/vpnmanager/vpmtestctl" ]; then
+	HELPER="$ROOT_SRC/usr/libexec/vpnmanager/vpmtestctl"
+else
+	HELPER="$(rp /usr/libexec/vpnmanager/vpmtestctl)"
+fi
+helper_ready || die 3 "manifest helper is unavailable: $HELPER"
 
+# ---------- validate BUILD ----------
 BUILD_ID=""; VERSION=""; SOURCE_COMMIT=""; BUILT_AT=""
-# Необязательные поля сборки: их отсутствие допустимо (совместимость со старыми
-# Test Build), но при наличии они обязаны называть целевую платформу.
 BUILD_GOOS=""; BUILD_GOARCH=""; BUILD_CGO=""
-while IFS='=' read -r key value; do
+seen=" "
+while IFS='=' read -r key value || [ -n "$key" ]; do
+	[ -n "$key" ] || continue
 	case "$key" in
-		''|\#*) continue ;;
+		'#'*) continue ;;
+	esac
+	case "$seen" in
+		*" $key "*) die 3 "duplicate BUILD field: $key" ;;
+	esac
+	seen="$seen$key "
+	case "$key" in
 		BUILD_ID) BUILD_ID="$value" ;;
 		VERSION) VERSION="$value" ;;
 		SOURCE_COMMIT) SOURCE_COMMIT="$value" ;;
@@ -57,237 +68,255 @@ while IFS='=' read -r key value; do
 		GOOS) BUILD_GOOS="$value" ;;
 		GOARCH) BUILD_GOARCH="$value" ;;
 		CGO_ENABLED) BUILD_CGO="$value" ;;
-		*) fail 3 "неизвестное поле BUILD: $key" ;;
+		*) die 3 "unknown BUILD field: $key" ;;
 	esac
 	case "$value" in
-		*' '*|*'"'*|*"'"*|*'$'*|*'`'*|*'
-'*) fail 3 "недопустимое значение BUILD для $key" ;;
+		*' '*|*'"'*|*"'"*|*'$'*|*'`'*) die 3 "invalid BUILD value for $key" ;;
 	esac
 done < "$BUILD_FILE"
-printf '%s' "$BUILD_ID" | grep -Eq '^[A-Za-z0-9._-]{8,64}$' || fail 3 "недопустимый BUILD_ID"
-printf '%s' "$VERSION" | grep -Eq '^[0-9A-Za-z.+~_-]{1,64}$' || fail 3 "недопустимый VERSION"
-printf '%s' "$SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' || fail 3 "недопустимый SOURCE_COMMIT"
-printf '%s' "$BUILT_AT" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || fail 3 "недопустимый BUILT_AT"
-[ -z "$BUILD_GOOS" ] || printf '%s' "$BUILD_GOOS" | grep -Eq '^[a-z0-9]{2,16}$' || fail 3 "недопустимый GOOS"
-[ -z "$BUILD_GOARCH" ] || printf '%s' "$BUILD_GOARCH" | grep -Eq '^[a-z0-9]{2,16}$' || fail 3 "недопустимый GOARCH"
-[ -z "$BUILD_CGO" ] || [ "$BUILD_CGO" = 0 ] || [ "$BUILD_CGO" = 1 ] || fail 3 "недопустимый CGO_ENABLED"
+printf '%s' "$BUILD_ID" | grep -Eq '^[A-Za-z0-9._-]{8,64}$' || die 3 "invalid BUILD_ID"
+printf '%s' "$VERSION" | grep -Eq '^[0-9A-Za-z.+~_-]{1,64}$' || die 3 "invalid VERSION"
+printf '%s' "$SOURCE_COMMIT" | grep -Eq '^[0-9a-f]{40}$' || die 3 "invalid SOURCE_COMMIT"
+printf '%s' "$BUILT_AT" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || die 3 "invalid BUILT_AT"
+[ -z "$BUILD_GOOS" ] || printf '%s' "$BUILD_GOOS" | grep -Eq '^[a-z0-9]{2,16}$' || die 3 "invalid GOOS"
+[ -z "$BUILD_GOARCH" ] || printf '%s' "$BUILD_GOARCH" | grep -Eq '^[a-z0-9]{2,16}$' || die 3 "invalid GOARCH"
+[ -z "$BUILD_CGO" ] || [ "$BUILD_CGO" = 0 ] || [ "$BUILD_CGO" = 1 ] || die 3 "invalid CGO_ENABLED"
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/vpm-install.XXXXXX")" || fail 3 "mktemp недоступен"
+if ! is_test_root; then
+	[ -f /etc/openwrt_release ] || die 3 "OpenWrt release file is missing"
+	if [ -n "$BUILD_GOARCH" ]; then
+		case "$(uname -m)" in
+			aarch64) host_goarch=arm64 ;;
+			x86_64) host_goarch=amd64 ;;
+			armv7l) host_goarch=arm ;;
+			*) host_goarch=unknown ;;
+		esac
+		[ "$host_goarch" = "$BUILD_GOARCH" ] || die 3 "build architecture $BUILD_GOARCH does not match router architecture $host_goarch"
+	fi
+fi
+
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/vpm-install.XXXXXX") || die 3 "cannot create temporary work directory"
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM
+: > "$WORK/old-dirs"
 
-# План: path|mode|uid|gid|sha256|source|state
-: > "$WORK/files.txt"
-: > "$WORK/sources.txt"
-: > "$WORK/dirs.txt"
-
+# ---------- validate install-manifest.txt and source payload ----------
+: > "$WORK/plan"
+: > "$WORK/paths"
+: > "$WORK/sources"
 line_no=0
-while IFS= read -r line; do
+while IFS= read -r line || [ -n "$line" ]; do
 	line_no=$((line_no + 1))
 	case "$line" in
-		''|\#*) continue ;;
+		''|'#'*) continue ;;
 	esac
-	count=$(printf '%s\n' "$line" | awk -F'|' '{print NF}')
-	[ "$count" = "6" ] || fail 3 "install-manifest.txt: строка $line_no: ожидается 6 полей"
+	[ "$(printf '%s\n' "$line" | awk -F'|' '{print NF}')" = 6 ] || die 3 "install-manifest.txt line $line_no: expected 6 fields"
 	path=$(printf '%s\n' "$line" | cut -d'|' -f1)
 	mode=$(printf '%s\n' "$line" | cut -d'|' -f2)
 	uid=$(printf '%s\n' "$line" | cut -d'|' -f3)
 	gid=$(printf '%s\n' "$line" | cut -d'|' -f4)
 	sha=$(printf '%s\n' "$line" | cut -d'|' -f5)
 	rel=$(printf '%s\n' "$line" | cut -d'|' -f6)
-	safe_abs_path "$path" || fail 3 "недопустимый целевой путь: $path"
-	safe_rel_path "$rel" || fail 3 "недопустимый source: $path"
-	# Пути из манифеста не считаются доверенными: пара source/target обязана
-	# совпасть с единственной разрешённой раскладкой Test Build.
-	expected_target=$(testbuild_target_for "$rel") || fail 3 "source вне allowlist Test Build: $rel"
-	[ "$path" = "$expected_target" ] || fail 3 "целевой путь вне allowlist Test Build: $path (для $rel ожидается $expected_target)"
-	expected_mode=$(testbuild_mode_for "$rel")
-	[ "$mode" = "$expected_mode" ] || fail 3 "недопустимый mode для $path: $mode (ожидается $expected_mode)"
-	printf '%s' "$mode" | grep -Eq '^[0-7]{4}$' || fail 3 "недопустимый mode: $path"
-	[ "$uid" = "0" ] && [ "$gid" = "0" ] || fail 3 "поддерживается только 0:0: $path"
-	printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || fail 3 "недопустимый SHA: $path"
+	logical_path_valid "$path" || die 3 "invalid target path: $path"
+	case "$rel" in
+		/*|*..*|*//*|*/|*'|'*) die 3 "invalid source path: $rel" ;;
+	esac
+	payload_source_allowed "$rel" || die 3 "source is outside the Test Build allowlist: $rel"
+	[ "$path" = "/$rel" ] || die 3 "target does not match the Test Build allowlist: $path"
+	[ "$mode" = "$(payload_mode_for "$rel")" ] || die 3 "unexpected mode for $path: $mode"
+	[ "$uid" = 0 ] && [ "$gid" = 0 ] || die 3 "only uid/gid 0:0 is supported: $path"
+	printf '%s' "$sha" | grep -Eq '^[0-9a-f]{64}$' || die 3 "invalid SHA-256 for $path"
 	source_file="$ROOT_SRC/$rel"
-	is_regular "$source_file" || fail 3 "source не является обычным файлом: $rel"
-	actual=$(sha256_file "$source_file")
-	[ "$actual" = "$sha" ] || fail 3 "SHA источника не совпадает: $rel"
-	printf '%s\n' "$rel" >> "$WORK/sources.txt"
-	printf '%s\n' "$path" >> "$WORK/paths.txt"
-	printf '%s|%s|%s|%s|%s|%s|pending\n' "$path" "$mode" "$uid" "$gid" "$sha" "$rel" >> "$WORK/files.txt"
+	is_regular "$source_file" || die 3 "source is missing or is not a regular file: $rel"
+	[ "$(file_hash "$source_file")" = "$sha" ] || die 3 "source SHA-256 does not match the list: $rel"
+	printf '%s\n' "$rel" >> "$WORK/sources"
+	printf '%s\n' "$path" >> "$WORK/paths"
+	printf '%s|%s|%s|%s|%s|%s|pending\n' "$path" "$mode" "$uid" "$gid" "$sha" "$rel" >> "$WORK/plan"
 done < "$LIST_FILE"
-
-[ -s "$WORK/files.txt" ] || fail 3 "install-manifest.txt пуст"
-sort "$WORK/paths.txt" | uniq -d | grep -q . && fail 3 "повторяющийся целевой путь в install-manifest"
-sort "$WORK/sources.txt" | uniq -d | grep -q . && fail 3 "повторяющийся source в install-manifest"
-find "$ROOT_SRC" -type f -print | sed "s#^$ROOT_SRC/##" | sort > "$WORK/root-files.txt"
-find "$ROOT_SRC" -type l -print | grep -q . && fail 3 "symlink в root источника запрещён"
-# Только обычные файлы и каталоги: fifo/socket/устройство установить нельзя.
-find "$ROOT_SRC" ! -type d ! -type f -print | grep -q . && fail 3 "неподдерживаемый тип файла в root источника"
-sort "$WORK/sources.txt" > "$WORK/sources-sorted.txt"
-cmp -s "$WORK/sources-sorted.txt" "$WORK/root-files.txt" || fail 3 "root содержит файлы, не перечисленные в install-manifest"
-# В root не должно быть каталогов, не являющихся предками ни одного source
-# разрешённой раскладки (пустой необязательный каталог допустим).
-cat "$WORK/sources.txt" > "$WORK/dir-sources.txt"
-testbuild_sources >> "$WORK/dir-sources.txt"
-find "$ROOT_SRC" -mindepth 1 -type d -print | sed "s#^$ROOT_SRC/##" | LC_ALL=C sort > "$WORK/root-dirs.txt"
+[ -s "$WORK/plan" ] || die 3 "install-manifest.txt is empty"
+[ -z "$(sort "$WORK/paths" | uniq -d)" ] || die 3 "duplicate target path in install-manifest.txt"
+[ -z "$(sort "$WORK/sources" | uniq -d)" ] || die 3 "duplicate source in install-manifest.txt"
+find "$ROOT_SRC" -type l -print | grep -q . && die 3 "symlink in source root is not allowed"
+find "$ROOT_SRC" ! -type d ! -type f -print | grep -q . && die 3 "unsupported file type in source root"
+find "$ROOT_SRC" -type f -print | sed "s#^$ROOT_SRC/##" | sort > "$WORK/root-files"
+sort "$WORK/sources" > "$WORK/sources-sorted"
+cmp -s "$WORK/sources-sorted" "$WORK/root-files" || die 3 "source root contains files not listed in install-manifest.txt"
+payload_sources > "$WORK/all-sources"
+find "$ROOT_SRC" -mindepth 1 -type d -print | sed "s#^$ROOT_SRC/##" | LC_ALL=C sort > "$WORK/root-dirs"
 while IFS= read -r dir; do
 	[ -n "$dir" ] || continue
-	expected_dir=0
-	while IFS= read -r src_rel; do
-		case "$src_rel" in "$dir"/*) expected_dir=1; break ;; esac
-	done < "$WORK/dir-sources.txt"
-	[ "$expected_dir" -eq 1 ] || fail 3 "неожиданный каталог в root источника: $dir"
-done < "$WORK/root-dirs.txt"
-# Symlink в существующем родительском каталоге цели запрещён до любых изменений.
-while IFS= read -r path; do
-	testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
-done < "$WORK/paths.txt"
+	expected=0
+	while IFS= read -r rel; do
+		case "$rel" in "$dir"/*) expected=1; break ;; esac
+	done < "$WORK/all-sources"
+	[ "$expected" -eq 1 ] || die 3 "unexpected directory in source root: $dir"
+done < "$WORK/root-dirs"
 
-# build_sha256 детерминированно покрывает BUILD, список и все payload-файлы.
+while IFS='|' read -r path mode uid gid sha rel state; do
+	path_parents_safe "$path" || die 4 "symlink in a parent directory of target: $path"
+done < "$WORK/plan"
+
+# Deterministic build identity covers BUILD, the file list and every payload SHA.
 {
-	printf 'BUILD\n'; cat "$BUILD_FILE"
-	printf 'LIST\n'; cat "$LIST_FILE"
-	while IFS= read -r line; do
-		printf '%s\n' "$line"
-	done < "$WORK/files.txt" | sort | while IFS='|' read -r path mode uid gid sha rel state; do
+	printf 'BUILD\n'
+	cat "$BUILD_FILE"
+	printf 'LIST\n'
+	cat "$LIST_FILE"
+	sort "$WORK/plan" | while IFS='|' read -r path mode uid gid sha rel state; do
 		printf '%s|%s|%s|%s|%s\n' "$path" "$mode" "$uid" "$gid" "$sha"
 	done
-} > "$WORK/build-input.txt"
-BUILD_SHA=$(sha256sum "$WORK/build-input.txt" | awk '{print $1}')
+} > "$WORK/build-input"
+BUILD_SHA=$(sha256sum "$WORK/build-input" | awk '{print $1}')
 
-MANIFEST="$(manifest_path)"
-MANIFEST_DIR="$(manifest_dir)"
+MANIFEST="$(rp /etc/vpnmanager-test/manifest.json)"
+MANIFEST_DIR="$(rp /etc/vpnmanager-test)"
+NOOP=0
 RECOVERY=0
-if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
-	is_regular "$MANIFEST" || fail 6 "manifest не является обычным файлом: $MANIFEST"
-	manifest_validate "$MANIFEST"
-	old_id=$(manifest_get "$MANIFEST" build_id)
-	old_sha=$(manifest_get "$MANIFEST" build_sha256)
-	old_status=$(manifest_get "$MANIFEST" status)
-	[ "$old_id" = "$BUILD_ID" ] || fail 4 "установлена другая Test Build: $old_id"
-	[ "$old_sha" = "$BUILD_SHA" ] || fail 4 "build_sha256 не совпадает с установленной Test Build"
-	case "$old_status" in
-		installed)
-			changed=0
-			while IFS='|' read -r path mode uid gid sha rel state; do
-				target="$(p "$path")"
-				if ! is_regular "$target" || [ "$(sha256_file "$target")" != "$sha" ]; then
-					changed=1
-				fi
-			done < "$WORK/files.txt"
-			[ "$changed" -eq 0 ] || fail 4 "та же сборка установлена, но файлы изменены; требуется test-remove.sh"
-			# A matching manifest and payload do not prove the runtime firewall
-			# and routing resources are clean. Run the same fail-closed checks
-			# before any crontab change or success report.
-			require_no_policy_resources_for_install
-			# A repeated install repairs a missing or duplicated rotation entry
-			# without touching any unrelated crontab line.
-			ensure_logrotate_cron
-			note "Test Build $BUILD_ID уже установлена; изменений нет"
-			exit 0
-			;;
-		installing|partial-install)
-			RECOVERY=1
-			;;
-		*) fail 4 "manifest в состоянии $old_status; сначала завершите удаление" ;;
-	esac
-	# Восстановление: уже установленные файлы обязаны совпадать.
-	if [ "$RECOVERY" -eq 1 ]; then
-		helper="$(helper_path)"
-		"$helper" files "$MANIFEST" > "$WORK/old-files.txt" || fail 6 "не удалось прочитать manifest"
-		tmp_new="$WORK/files.new"
-		: > "$tmp_new"
-		while IFS='|' read -r path mode uid gid sha rel state; do
-			old_state=$(awk -F'|' -v p="$path" '$1 == p {print $7}' "$WORK/old-files.txt")
-			target="$(p "$path")"
-			if [ -e "$target" ] || [ -L "$target" ]; then
-				is_regular "$target" || fail 6 "целевой путь не является обычным файлом: $path"
-				[ "$(sha256_file "$target")" = "$sha" ] || fail 6 "файл не совпадает с manifest: $path"
-				state=installed
-			else
-				state=pending
-			fi
-			printf '%s|%s|%s|%s|%s|%s|%s\n' "$path" "$mode" "$uid" "$gid" "$sha" "$rel" "$state" >> "$tmp_new"
-		done < "$WORK/files.txt"
-		mv "$tmp_new" "$WORK/files.txt"
+
+if path_exists "$MANIFEST" || [ -L "$MANIFEST" ] || path_exists "$MANIFEST_DIR"; then
+	if path_exists "$MANIFEST_DIR" || [ -L "$MANIFEST_DIR" ]; then
+		is_real_dir "$MANIFEST_DIR" || die 4 "/etc/vpnmanager-test exists but is not a real directory"
 	fi
-else
-	# Целевые файлы без manifest не имеют доказанного владельца.
-	while IFS='|' read -r path mode uid gid sha rel state; do
-		target="$(p "$path")"
-		if [ -e "$target" ] || [ -L "$target" ]; then
-			fail 4 "целевой файл существует без manifest: $path"
+	if path_exists "$MANIFEST" || [ -L "$MANIFEST" ]; then
+		is_regular "$MANIFEST" || die 6 "manifest is not a regular file: /etc/vpnmanager-test/manifest.json"
+		manifest_validate "$MANIFEST"
+		manifest_status_consistent "$MANIFEST" || die 6 "manifest status and file states are inconsistent"
+		old_id=$(manifest_get "$MANIFEST" build_id)
+		old_sha=$(manifest_get "$MANIFEST" build_sha256)
+		old_status=$(manifest_get "$MANIFEST" status)
+		[ "$old_id" = "$BUILD_ID" ] || die 4 "a different Test Build is installed: $old_id"
+		[ "$old_sha" = "$BUILD_SHA" ] || die 4 "installed build_sha256 does not match this Test Build"
+		case "$old_status" in
+			installed)
+				while IFS='|' read -r path mode uid gid sha rel state; do
+					target="$(rp "$path")"
+					is_regular "$target" || die 4 "installed file is missing or is not regular: $path"
+					[ "$(file_hash "$target")" = "$sha" ] || die 4 "same build is installed but the file changed: $path; use test-remove.sh"
+					reject_apk_owned "$target" "$path"
+				done < "$WORK/plan"
+				awk -F'|' 'BEGIN{OFS="|"} {$7="installed"; print}' "$WORK/plan" > "$WORK/plan.new" && mv "$WORK/plan.new" "$WORK/plan"
+				NOOP=1
+				;;
+			installing|partial-install)
+				RECOVERY=1
+				manifest_dirs "$MANIFEST" > "$WORK/old-dirs"
+				: > "$WORK/plan.recovered"
+				while IFS='|' read -r path mode uid gid sha rel state; do
+					target="$(rp "$path")"
+					if path_exists "$target" || [ -L "$target" ]; then
+						path_parents_safe "$path" || die 4 "symlink in a parent directory of target: $path"
+						is_regular "$target" || die 4 "existing target is not a regular file during recovery: $path"
+						[ "$(file_hash "$target")" = "$sha" ] || die 4 "existing target differs from this build during recovery: $path"
+						reject_apk_owned "$target" "$path"
+						state=installed
+					else
+						state=pending
+					fi
+					printf '%s|%s|%s|%s|%s|%s|%s\n' "$path" "$mode" "$uid" "$gid" "$sha" "$rel" "$state" >> "$WORK/plan.recovered"
+				done < "$WORK/plan"
+				mv "$WORK/plan.recovered" "$WORK/plan"
+				;;
+			*)
+				die 4 "manifest status $old_status requires removal before installation"
+				;;
+		esac
+	else
+		# Manifest absent but its directory exists: only an empty real directory is harmless.
+		for item in "$MANIFEST_DIR"/* "$MANIFEST_DIR"/.[!.]* "$MANIFEST_DIR"/..?*; do
+			path_exists "$item" && die 4 "/etc/vpnmanager-test contains entries without a manifest"
+		done
+		if ! [ -e "$MANIFEST" ]; then
+			while IFS='|' read -r path mode uid gid sha rel state; do
+				path_exists "$(rp "$path")" && die 4 "target exists without a manifest: $path"
+			done < "$WORK/plan"
 		fi
-	done < "$WORK/files.txt"
+	fi
+fi
+if ! path_exists "$MANIFEST" && ! path_exists "$MANIFEST_DIR"; then
+	while IFS='|' read -r path mode uid gid sha rel state; do
+		path_exists "$(rp "$path")" && die 4 "target exists without a manifest: $path"
+	done < "$WORK/plan"
 fi
 
-require_no_apk_package
-require_no_rc_autostart
+# ---------- global preflight before the first mutation ----------
+reject_apk_packages
+reject_rc_autostart
 while IFS='|' read -r path mode uid gid sha rel state; do
-	target="$(p "$path")"
-	if [ -e "$target" ] || [ -L "$target" ]; then
-		require_not_apk_owned "$target"
-		[ "$RECOVERY" -eq 1 ] || fail 4 "целевой файл уже существует: $path"
+	target="$(rp "$path")"
+	if path_exists "$target" || [ -L "$target" ]; then
+		reject_apk_owned "$target" "$path"
 	fi
-done < "$WORK/files.txt"
-process_state_check
-crontab_preflight_check
-require_no_policy_resources_for_install
+done < "$WORK/plan"
+require_install_inactive
+crontab_preflight
+policy_residuals_state
+[ "$?" -eq 0 ] || die 8 "pre-existing Policy Manager resources remain or cannot be inspected; install refuses"
+fw4_admission_state
+rc=$?
+case "$rc" in
+	1) ;;
+	0) die 8 "the owned firewall4 admission rule is still loaded; request an authorized firewall reload before installing" ;;
+	*) die 8 "cannot inspect the owned firewall4 admission rule" ;;
+esac
 
-# Созданные установщиком каталоги (только отсутствующие до операции).
+: > "$WORK/dirs"
+: > "$WORK/allowed-dirs"
 while IFS='|' read -r path mode uid gid sha rel state; do
-	dir=$(dirname "$path")
-	while [ "$dir" != "/" ] && [ "$dir" != "." ]; do
-		target="$(p "$dir")"
-		if [ ! -e "$target" ]; then
-			printf '%s\n' "$dir" >> "$WORK/dirs.txt"
+	cur=${path%/*}
+	while [ -n "$cur" ] && [ "$cur" != "/" ]; do
+		printf '%s\n' "$cur" >> "$WORK/allowed-dirs"
+		full="$(rp "$cur")"
+		if path_exists "$full" || [ -L "$full" ]; then
+			is_real_dir "$full" || die 4 "parent path is not a real directory: $cur"
+		else
+			printf '%s\n' "$cur" >> "$WORK/dirs"
 		fi
-		dir=$(dirname "$dir")
+		cur=${cur%/*}
 	done
-done < "$WORK/files.txt"
-# BusyBox 1.37 sort has no -o option: sort to a separate file and move it
-# back. Several payload files can share one newly created directory, so the
-# manifest must not contain duplicate created_dirs.
-sort -u "$WORK/dirs.txt" > "$WORK/dirs.sorted" || fail 3 "cannot sort created_dirs"
-mv "$WORK/dirs.sorted" "$WORK/dirs.txt" || fail 3 "cannot write created_dirs"
+done < "$WORK/plan"
+sort -u "$WORK/allowed-dirs" > "$WORK/allowed-dirs.sorted" && mv "$WORK/allowed-dirs.sorted" "$WORK/allowed-dirs"
+# Recovery keeps the created_dirs recorded by the interrupted installation,
+# but only exact payload parent directories from the allowlist are carried.
+if [ -s "$WORK/old-dirs" ]; then
+	while IFS= read -r old_dir; do
+		[ -n "$old_dir" ] || continue
+		grep -Fxq "$old_dir" "$WORK/allowed-dirs" || continue
+		printf '%s\n' "$old_dir" >> "$WORK/dirs"
+	done < "$WORK/old-dirs"
+fi
+sort -u "$WORK/dirs" > "$WORK/dirs.sorted" && mv "$WORK/dirs.sorted" "$WORK/dirs"
 
-note "Test Build: $BUILD_ID ($VERSION), build_sha256=$BUILD_SHA"
-note "Payload: $(wc -l < "$WORK/files.txt") файл(ов)"
+log "Test Build: $BUILD_ID ($VERSION), build_sha256=$BUILD_SHA"
+log "payload: $(rows "$WORK/plan") file(s)"
 while IFS='|' read -r path mode uid gid sha rel state; do
-	if [ "$state" = "installed" ]; then
-		note "  already $path"
+	if [ "$state" = installed ]; then
+		log "  already $path"
 	else
-		note "  install $path mode=$mode sha=$sha"
+		log "  install $path mode=$mode sha=$sha"
 	fi
-done < "$WORK/files.txt"
+done < "$WORK/plan"
+log "cron: exactly one owned logrotate line in /etc/crontabs/root (other lines preserved)"
+log "firewall: no fw4 reload/activation is performed; the admission rule stays inactive until an authorized reload or reboot"
 if [ "$DRY" -eq 1 ]; then
-	note "cron: $(crontab_path) получит одну строку: $VPNM_CRON_LINE"
-	note "dry-run: изменения не выполнялись"
+	log "dry-run: no changes were made"
 	exit 0
 fi
 
-MANIFEST_DIR_CREATED=0
-if [ ! -e "$MANIFEST" ]; then
-	# Remember whether this run is the one that creates the directory: only then
-	# may a failed chmod remove it again, and only while it is still empty.
-	if [ ! -e "$MANIFEST_DIR" ] && [ ! -L "$MANIFEST_DIR" ]; then
-		MANIFEST_DIR_CREATED=1
+if [ "$NOOP" -eq 1 ]; then
+	if ! ensure_logrotate_cron; then
+		die 8 "cannot verify the owned logrotate cron line"
 	fi
-	mkdir -p "$MANIFEST_DIR" || fail 3 "не создан $MANIFEST_DIR"
+	reject_rc_autostart
+	log "Test Build $BUILD_ID is already installed; no payload changes"
+	exit 0
 fi
-is_real_dir "$MANIFEST_DIR" || fail 3 "$MANIFEST_DIR не является реальным каталогом"
-# A manifest directory readable by others is a silently weakened state: stop
-# before anything is recorded, and do not leave the directory this run created.
-if ! chmod 0700 "$MANIFEST_DIR" 2>/dev/null; then
-	[ "$MANIFEST_DIR_CREATED" -eq 1 ] && rmdir "$MANIFEST_DIR" 2>/dev/null || true
-	fail 8 "cannot set mode 0700 on $MANIFEST_DIR"
+
+# ---------- mutation ----------
+if ! path_exists "$MANIFEST_DIR"; then
+	mkdir -p "$MANIFEST_DIR" || die 8 "cannot create /etc/vpnmanager-test"
 fi
-STAGE="$(staging_dir)"
-remove_tree "$STAGE" || fail 8 "не очищен staging $STAGE"
-mkdir -p "$STAGE" || fail 3 "не создан staging $STAGE"
-if ! chmod 0700 "$STAGE" 2>/dev/null; then
-	remove_tree "$STAGE" || true
-	fail 8 "cannot set mode 0700 on $STAGE"
-fi
+is_real_dir "$MANIFEST_DIR" || die 8 "/etc/vpnmanager-test is not a real directory"
+chmod 0700 "$MANIFEST_DIR" 2>/dev/null || die 8 "cannot set mode 0700 on /etc/vpnmanager-test"
 
 write_manifest() {
 	status="$1"
@@ -295,9 +324,9 @@ write_manifest() {
 	{
 		printf '{\n'
 		printf '  "manifest_version": 1,\n'
-		printf '  "build_id": "%s",\n' "$(json_escape "$BUILD_ID")"
+		printf '  "build_id": "%s",\n' "$BUILD_ID"
 		printf '  "build_sha256": "%s",\n' "$BUILD_SHA"
-		printf '  "version": "%s",\n' "$(json_escape "$VERSION")"
+		printf '  "version": "%s",\n' "$VERSION"
 		printf '  "installed_at": "%s",\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 		printf '  "status": "%s",\n' "$status"
 		printf '  "created_dirs": ['
@@ -305,66 +334,105 @@ write_manifest() {
 		while IFS= read -r d; do
 			[ -n "$d" ] || continue
 			[ "$first" -eq 1 ] || printf ', '
-			printf '"%s"' "$(json_escape "$d")"
+			printf '"%s"' "$d"
 			first=0
-		done < "$WORK/dirs.txt"
+		done < "$WORK/dirs"
 		printf '],\n  "files": [\n'
 		first=1
 		while IFS='|' read -r path mode uid gid sha rel state; do
+			[ -n "$path" ] || continue
 			[ "$first" -eq 1 ] || printf ',\n'
 			printf '    {"path": "%s", "mode": "%s", "uid": %s, "gid": %s, "sha256": "%s", "source": "%s", "state": "%s"}' \
-				"$(json_escape "$path")" "$mode" "$uid" "$gid" "$sha" "$(json_escape "$rel")" "$state"
+				"$path" "$mode" "$uid" "$gid" "$sha" "$rel" "$state"
 			first=0
-		done < "$WORK/files.txt"
+		done < "$WORK/plan"
 		printf '\n  ]\n}\n'
 	} > "$tmp" || { rm -f "$tmp"; return 1; }
-	# The manifest mode is part of the contract: never publish a manifest whose
-	# mode could not be set, and leave the previous status in place so a rerun
-	# still recognises the installation as recoverable.
-	if ! chmod 0600 "$tmp" 2>/dev/null; then
-		printf 'vpnmanager: cannot set mode 0600 on %s\n' "$tmp" >&2
+	chmod 0600 "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	is_test_root || chown 0:0 "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	sync "$tmp" 2>/dev/null || true
+	mv "$tmp" "$MANIFEST" || { rm -f "$tmp"; return 1; }
+	sync "$MANIFEST_DIR" 2>/dev/null || true
+	return 0
+}
+
+mark_installed() {
+	awk -F'|' -v p="$1" 'BEGIN{OFS="|"} $1==p {$7="installed"} {print}' "$WORK/plan" > "$WORK/plan.new" || return 1
+	mv "$WORK/plan.new" "$WORK/plan" || return 1
+	return 0
+}
+
+install_one() {
+	path="$1"; mode="$2"; sha="$3"; rel="$4"
+	target="$(rp "$path")"
+	dir=${target%/*}
+	mkdir -p "$dir" 2>/dev/null || return 1
+	is_real_dir "$dir" || return 1
+	path_parents_safe "$path" || return 1
+	if path_exists "$target" || [ -L "$target" ]; then
+		return 1
+	fi
+	tmp="$dir/.vpmtmp.$$"
+	cp "$ROOT_SRC/$rel" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	if [ "$(file_hash "$tmp" 2>/dev/null)" != "$sha" ]; then
 		rm -f "$tmp"
 		return 1
 	fi
-	mv "$tmp" "$MANIFEST" || { rm -f "$tmp"; return 1; }
+	chmod "$mode" "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	if ! is_test_root; then
+		chown 0:0 "$tmp" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	fi
+	sync "$tmp" 2>/dev/null || true
+	if path_exists "$target" || [ -L "$target" ]; then
+		rm -f "$tmp"
+		return 1
+	fi
+	mv "$tmp" "$target" 2>/dev/null || { rm -f "$tmp"; return 1; }
+	sync "$dir" 2>/dev/null || true
+	return 0
 }
 
-write_manifest installing || fail 8 "не записан manifest installing"
-rc=0
-while IFS='|' read -r path mode uid gid sha rel state; do
-	[ "$state" = "installed" ] && continue
-	source_file="$ROOT_SRC/$rel"
-	stage_file="$STAGE/$rel"
-	mkdir -p "$(dirname "$stage_file")" || { rc=8; break; }
-	cp "$source_file" "$stage_file" || { rc=8; break; }
-	[ "$(sha256_file "$stage_file")" = "$sha" ] || { rc=8; break; }
-	target="$(p "$path")"
-	dir=$(dirname "$target")
-	mkdir -p "$dir" || { rc=8; break; }
-	is_real_dir "$dir" || { rc=8; break; }
-	tmp="$dir/.vpmtmp.$$"
-	cp "$stage_file" "$tmp" || { rc=8; break; }
-	chmod "$mode" "$tmp" || { rm -f "$tmp"; rc=8; break; }
-	is_test_root || chown 0:0 "$tmp" || { rm -f "$tmp"; rc=8; break; }
-	sync "$tmp" 2>/dev/null || true
-	mv "$tmp" "$target" || { rm -f "$tmp"; rc=8; break; }
-	sync "$dir" 2>/dev/null || true
-done < "$WORK/files.txt"
-remove_tree "$STAGE" || true
-if [ "$rc" -ne 0 ]; then
-	# Состояние pending не доказывает завершение; файл мог быть создан.
-	write_manifest partial-install || true
-	fail 8 "установка прервана; manifest переведён в partial-install"
-fi
-# The rotation schedule is part of the installation contract. A failure here
-# leaves a recoverable partial-install manifest; a rerun repairs the entry.
+write_manifest installing || die 8 "cannot write manifest in installing state"
+
+install_pass() {
+	pass="$1"
+	while IFS='|' read -r path mode uid gid sha rel state; do
+		[ "$state" = installed ] && continue
+		skip=0
+		case "$pass" in
+			1)
+				case "$path" in
+					/etc/init.d/vpnmanager|/usr/sbin/vpnmand|/usr/bin/xray) skip=1 ;;
+				esac ;;
+			2)
+				[ "$path" = /etc/init.d/vpnmanager ] || skip=1 ;;
+			3)
+				case "$path" in
+					/usr/sbin/vpnmand|/usr/bin/xray) ;;
+					*) skip=1 ;;
+				esac ;;
+		esac
+		[ "$skip" -eq 1 ] && continue
+		if ! install_one "$path" "$mode" "$sha" "$rel"; then
+			write_manifest partial-install || true
+			die 8 "installation interrupted at $path; manifest is partial-install and a rerun recovers matching files"
+		fi
+		mark_installed "$path" || { write_manifest partial-install || true; die 8 "cannot update manifest state for $path"; }
+		write_manifest installing || { write_manifest partial-install || true; die 8 "cannot update manifest after installing $path"; }
+	done < "$WORK/plan"
+}
+
+install_pass 1
+install_pass 2
+install_pass 3
+
 if ! ensure_logrotate_cron; then
 	write_manifest partial-install || true
-	fail 8 "не установлена строка crontab для logrotate"
+	die 8 "cannot install the owned logrotate cron line; manifest is partial-install"
 fi
-awk -F'|' 'BEGIN{OFS="|"} {$7="installed"; print}' "$WORK/files.txt" > "$WORK/files.installed" && mv "$WORK/files.installed" "$WORK/files.txt"
-write_manifest installed || fail 8 "не записан финальный manifest"
-sync
-require_no_rc_autostart
-note "Test Build установлена; сервис не запускался и autostart не включался"
+
+write_manifest installed || die 8 "cannot write final manifest"
+sync 2>/dev/null || true
+reject_rc_autostart
+log "Test Build installed; service was not started, autostart was not enabled, firewall was not reloaded"
 exit 0
