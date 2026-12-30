@@ -1,86 +1,133 @@
 # AGENTS.md — VPN Manager for OpenWrt
 
-## 1. Authority and scope
+## 1. Authority, source of truth and owner control
 
-Follow this order: latest explicit owner decisions/permissions → current normative specifications and decision register → ROADMAP.md for phase order/scope/status → verified source and reproducible evidence → agent reports (claims, not proof). Read only the documents relevant to the task. Do not guess missing decisions, revive superseded requirements, reuse retired IDs or treat historical reports as current authority.
+Follow this authority order:
+1. Latest explicit owner decisions and permissions.
+2. Current normative project documents and applicable specifications.
+3. ROADMAP.md for phase order, task scope and current status.
+4. Verified source, tests, builds and reproducible evidence.
+5. Agent reports, treated as claims until independently checked.
 
-This file defines agent workflow and permanent restrictions; it is not a parallel product specification. The owner alone accepts tasks and phases. Keep approved, implemented, host-tested, built, independently audited, hardware-tested and owner-accepted states distinct.
+Read the documents relevant to the task; do not scan the whole repository without a reason. Retrieve prior decisions when they materially affect the task. Never guess missing history, silently revive superseded decisions, reuse retired IDs or treat a historical report as current authority. When sources conflict, identify the conflict and stop rather than inventing a resolution.
 
-AGENTS.md is owner-controlled. Agents, subagents and automation MUST NOT create, edit, reformat or reorganize it without explicit owner approval for that change. If an edit appears necessary, stop, explain the reason and propose the smallest change.
+The owner alone accepts tasks and phases. Keep statuses distinct: proposed, approved, implemented, host-tested, built, independently audited, hardware-tested and owner-accepted. None implies another. Phase 6 remains NOT ACCEPTED until the owner explicitly accepts it.
 
-## 2. Engineering rules
+AGENTS.md is owner-controlled. Agents, subagents and automation MUST NOT create, edit, reformat or reorganize it without explicit owner approval for that specific change. If an edit seems necessary, stop, explain why and propose the smallest change. This file defines agent workflow and restrictions; it does not replace or silently amend product specifications.
 
-Prefer the simplest sufficient platform-native solution. Check OpenWrt/Linux mechanisms and existing project components before adding custom code, managers, daemons, parsers, supervisors, timers or abstractions.
+## 2. Engineering principles
 
-Add a mechanism only for a concrete requirement or demonstrated failure. Explain why a simpler existing mechanism is insufficient and account for code, dependencies, resource use, recovery and maintenance costs. If the justification is weak, omit it.
+Prefer the simplest sufficient platform-native solution. Check OpenWrt/Linux mechanisms and existing project components before adding custom code, managers, daemons, parsers, supervisors, timers, frameworks or abstractions.
 
-Work on the smallest complete affected workflow, including necessary integration, ownership, cleanup and recovery. Do not add unrelated refactoring, speculative safeguards, broad environment surveys or duplicate test infrastructure. Use minimum sufficient risk-based tests; each test must cover a distinct realistic risk or material gap. Test count and coverage alone do not prove quality.
+Every added mechanism must address a concrete requirement or demonstrated failure. Explain why an existing simpler mechanism is insufficient and justify code size, dependencies, resource use, failure modes, recovery and maintenance costs. If the justification is weak, omit it.
 
-If implementation grows materially beyond the apparent problem, stop and reassess the design. Prefer simplifying the design or ownership model over adding more guards, layers, tests or corrective cycles to preserve unnecessary complexity. Research only to resolve a concrete correctness, compatibility or safety blocker.
+Define work as the smallest complete affected workflow, including necessary integration, ownership, cleanup and recovery. Do not expand into unrelated redesign, speculative edge cases, broad environment surveys or duplicate test infrastructure.
 
-## 3. Product and security boundaries
+Use minimum sufficient risk-based tests. Each test must cover a distinct realistic risk or material gap. Test count and coverage alone do not prove quality. Reuse valid evidence when code and environment are unchanged; do not repeat checks without new technical grounds.
 
-Respect approved component ownership:
-- Policy Manager owns nftables, fwmark, ip rules/routes and traffic interception.
-- Xray Manager owns Xray lifecycle, readiness and listeners.
-- DNS Manager owns DNS behavior. Standard OpenWrt DNS remains in use until DNS Manager is approved and implemented.
+If implementation grows materially beyond the apparent problem, stop and reassess the design. Prefer removing unnecessary complexity or correcting the ownership model over adding guards, layers, tests or corrective tasks to preserve an overgrown implementation. Research only to resolve a concrete blocker to correctness, compatibility or safety.
 
-Use the approved upstream Xray source, pinned version, protocols and native server selection. Do not introduce another VPN engine, custom health controller, implicit DIRECT fallback or unapproved router-global DNS behavior.
-
-Unexpected Xray failure MUST NOT silently send PROXY traffic DIRECT. Preserve the approved direct_on_failure behavior: false blocks VPN traffic; true permits only the explicitly configured and observable DIRECT fallback. Policy/transaction failure must not create an implicit DIRECT bypass.
-
-Do not add IPv6 functionality while it is out of scope. Never change flow-offload configuration on the owner's behalf. Do not weaken management-plane protection or approved fail-closed behavior.
-
-Protect secrets and infrastructure data. Never expose VPS IP addresses, UUIDs, subscription URLs, keys, passwords or other secrets in source, tests, fixtures, docs, reports, logs, screenshots, artifacts, output, commits or branches. Use exactly [VPS_IP_REDACTED] where redaction is required. Check candidate changes and staged diffs before commit. If a secret is found, stop before commit/push and report only file/location, never the value. Never rewrite history to remove prior occurrences without separate authorization.
-
-## 4. WSL2 workspace
+## 3. WSL2 workspace and temporary files
 
 The only persistent WSL2 working directory is /home/user/work. The only permitted location for disposable temporary files, logs and intermediate artifacts is /tmp.
 
-Keep repositories, source edits, scripts, build outputs and persistent task artifacts under /home/user/work. Put disposable test data, logs and temporary outputs under /tmp (use a task-specific subdirectory). Do not create working files, clones, archives, caches, logs or build directories directly under /home/user or elsewhere. Configure tool output/cache/temp paths accordingly where supported. Do not use the home directory as a fallback. Preserve existing files; never clean unrelated content. If a required tool cannot respect these locations, stop and report rather than silently writing elsewhere.
+Keep repositories, source edits, scripts, build outputs, caches and persistent task artifacts under /home/user/work. Put disposable test data, logs and temporary outputs under /tmp, preferably in a task-specific subdirectory.
 
-## 5. Router and network safety
+Do not create working files, clones, archives, logs, caches, build directories or other project artifacts directly under /home/user or elsewhere. Do not use the home directory as a fallback workspace. Configure tool output, cache and temporary paths accordingly where supported. Preserve existing files; never clean unrelated content or perform broad cleanup. OS/package-manager-managed system files are excluded from this project-work restriction. If a required tool cannot respect these locations, stop and report rather than silently writing elsewhere.
 
-Target: Xiaomi AX3000T with the owner-approved OpenWrt version.
+## 4. Product architecture and security boundaries
+
+Respect the approved component ownership:
+- Policy Manager solely owns nftables, fwmark, ip rules/routes and traffic interception.
+- Xray Manager owns Xray lifecycle, readiness and listeners.
+- DNS Manager solely owns DNS behavior. Standard OpenWrt DNS remains in use until DNS Manager is approved and implemented (Phase 7).
+
+Use the approved upstream XTLS/Xray-core source and pinned version (currently v26.11.9), with the approved full build variant. Do not use a fork, patch, reduced/Minimal build or replacement VPN engine. Preserve approved protocols only: VLESS+REALITY, VMess, Trojan and Hysteria2. Use Xray's native server selection; do not implement a custom health controller or server-selection algorithm.
+
+Parse Xray JSON into typed, validated models. Never execute, trust or pass through unvalidated raw configuration. Preserve approved domainStrategy values AsIs, IPIfNonMatch and IPOnDemand.
+
+Preserve the approved lifecycle:
+procd → vpnmand → Xray Manager → launcher → xray.
+procd owns vpnmand only. Keep one managed Xray process. Never adopt, stop or kill foreign/orphan processes. Preserve the approved singleton and lock ownership model. Do not add automatic Xray restart/recovery behavior unless a current owner-approved decision explicitly requires it.
+
+TPROXY readiness must follow the approved contract: verify the current Xray process sockets for TCP and UDP, the active configuration and IP_TRANSPARENT=1 on both sockets. The listener port is fixed at 18081. Capture must exclude router-originated traffic and LAN-to-LAN traffic. Preserve SSH, LuCI, ubus and other approved management-plane access.
+
+Unexpected Xray failure MUST NOT silently send PROXY traffic DIRECT. Preserve the approved direct_on_failure semantics: false blocks VPN traffic; true permits only the explicitly configured and observable DIRECT fallback. There is no implicit DIRECT fallback. Policy or transaction failure must not create an implicit DIRECT bypass; preserve the last safe policy or the explicitly approved safe/degraded behavior.
+
+Do not add unapproved router-global DNS behavior. DNS Manager is Phase 7; router-global DNS interception/policy is outside Phase 6 unless a current owner-approved decision changes that boundary. Standard OpenWrt DNS remains in use until DNS Manager is implemented and approved.
+
+IPv6 remains out of scope unless explicitly approved. Do not add IPv6 policy, interception or tests. Do not change flow-offload configuration on the owner's behalf. Under D-54, software and hardware flow offload must be disabled by the owner; the app warns and refuses Apply if either is enabled or its state is unknown, and does not change UCI to disable it.
+
+Respect approved storage, geodata and API contracts. Do not introduce /etc/config/vpnmanager; /var is non-persistent. Do not add DNS filtering, FakeIP, blocklists, IPv6 Guard, Quick Block, custom failover or other v1 exclusions without owner approval. Authorization follows the approved rpcd SID-only model; UID/GID, peer credentials or unapproved ACL/request attributes do not grant authority. gRPC remains loopback-only.
+
+## 5. Secrets and infrastructure data
+
+Never expose VPS IP addresses, UUIDs, subscription URLs, keys, passwords or other secrets in source, tests, fixtures, documentation, reports, logs, screenshots, artifacts, output, commits or branches.
+
+Use exactly [VPS_IP_REDACTED] where redaction is required. Inspect candidate changed/untracked files before staging and inspect staged diffs before commit. If a secret is found, stop before commit/push and report only the file and location, never the secret value. Never rewrite history or force-push to remove prior occurrences without separate explicit owner authorization.
+
+## 6. Router and network safety
+
+Target hardware: Xiaomi AX3000T with the owner-approved OpenWrt version.
 
 Read-only router inspection is allowed only if it cannot change state, interrupt services, affect traffic or expose sensitive data.
 
-Explicit owner approval is required before installation/removal, activation, service restart, reboot, configuration, UCI, firewall, routing, DNS changes or test traffic. Approval covers only the named operations and scope.
+Explicit owner approval is required before installation, removal, update, activation, service restart, reboot, configuration/UCI changes, firewall/routing/DNS/conntrack changes or test traffic. Approval covers only the named operations and scope. A general task approval does not authorize router-side actions unless they are explicitly listed.
 
-Before an approved installation, activation or reboot, analyze offline recovery for enabled-intent startup, partial initialization, API/SSH/LuCI access and shutdown. This analysis is not authorization.
+Before an approved installation, activation or reboot, analyze offline recovery for enabled-intent startup, partial initialization, API/SSH/LuCI access and shutdown. This analysis is not authorization to perform the operation.
 
-Network tests MUST use only Samsung SM-A500F. Before each test scenario, enumerate all Device Manager records including offline/stale/new records; set every other device to Always DIRECT; re-read and verify each actual state; record redacted results. Abort if any device is unknown, missing, contradictory or cannot be confirmed. Other devices are passive-check only. Earlier preflight does not authorize later scenarios.
+Network tests MUST use only Samsung SM-A500F. Before EACH test scenario:
+1. Enumerate all Device Manager records, including offline, stale and newly discovered records.
+2. Set every device except Samsung SM-A500F to Always DIRECT.
+3. Re-read and verify each device's actual state.
+4. Record redacted results without MAC addresses or household identifiers.
+5. Confirm Samsung is the only traffic source for the scenario.
 
-## 6. Test Build and package lifecycle
+Abort if any device is missing, unknown, contradictory or cannot be confirmed. Other devices are passive-check only. A preflight for one scenario does not authorize a later scenario.
 
-APK/IPK packaging is for official releases only. Test Builds are non-APK artifacts and must never be treated or distributed as release APKs.
+## 7. Test Build and package lifecycle
 
-tools/test-install.sh and tools/test-remove.sh are the designated Test Build installation/removal entry points. Do not bypass them with manual package commands or ad hoc cleanup. Artifact preparation and any other build script must follow the currently approved workflow; do not assume, delete, deprecate or redesign a build script without authorization.
+APK/IPK packaging is for official releases only. Test Builds are non-APK artifacts and must never be packaged, named, documented, distributed or treated as release APKs.
 
-Test Build autostart MUST be disabled by default. Installation, update and reboot MUST NOT automatically start VPN Manager or activate interception. The installer MUST NOT create or enable an /etc/rc.d startup link. If a matching link already exists, refuse; never adopt or delete it. Service start requires an explicit test action. Preserve the native OpenWrt init/procd lifecycle. Official APK lifecycle hooks remain unchanged unless explicitly approved.
+tools/test-install.sh and tools/test-remove.sh are the designated Test Build installation/removal entry points. Do not bypass them with manual package commands or ad hoc cleanup.
 
-Ordinary removal MUST preserve user data and settings. Full removal is allowed only with --all --confirm-delete-data; it removes all VPN Manager data, including imported subscriptions and server configurations. Never infer consent to full removal.
+Follow the currently approved artifact-preparation workflow. Do not assume tools/build-test.sh is obsolete, delete it, deprecate it or redesign it without explicit owner approval. Resolve any artifact-layout dependency only as part of an explicitly approved complete workflow.
+
+Test Build autostart MUST be disabled by default. Installation, update and reboot MUST NOT automatically start VPN Manager or activate interception. The Test Build installer MUST NOT create or enable an /etc/rc.d startup link. If a matching link already exists, refuse; never adopt or delete it. Service start requires an explicit test action. Preserve native OpenWrt init/procd lifecycle. Official APK lifecycle hooks remain unchanged unless explicitly approved.
+
+Ordinary removal MUST preserve user data and settings. Full removal is allowed only with --all --confirm-delete-data; it removes ALL VPN Manager data, including imported subscriptions, server configurations and settings. Never infer consent to full removal.
 
 Cleanup must be limited to resources demonstrably owned by VPN Manager. Never follow symlinks or delete foreign/shared resources. If ownership or state is ambiguous, refuse without destructive mutation and preserve recovery information. Prefer fixed, narrowly scoped ownership checks over generic filesystem scanners or custom cleanup frameworks. Do not add broad mount/filesystem discovery unless a concrete requirement proves it necessary.
 
-## 7. Git workflow
+Test install/remove must be ownership-aware, idempotent, failure-safe and recoverable. Verify partial-failure behavior and preserve recovery information. Host tests do not prove target behavior.
 
-Repository: vvidomina/vpn-manager-openwrt. Use only main and work.
+## 8. Git and repository workflow
 
-Before Git operations inspect branch, HEAD, status and diff. Preserve unrelated and untracked work. Never reset, rebase, amend, force-push, overwrite, discard or delete without explicit authorization. Commit/push to work only when the task authorizes it; use normal fast-forward push only. Merge to main only after independent review and explicit owner acceptance. Never infer permission to merge from a passing audit.
+Repository: vvidomina/vpn-manager-openwrt. Use only main and work. Do not create task-per-branch branches.
 
-## 8. Subagents
+Before Git operations inspect the current branch, HEAD, status, diff and untracked files. Preserve unrelated and untracked work.
 
-Subagents are read-only by default. The main agent owns task interpretation, decisions, implementation, integration and final verification.
+Never reset, rebase, amend, force-push, overwrite, discard or delete without explicit owner authorization. Push to work only when the approved task explicitly authorizes it; use normal fast-forward push only. Merge to main only after independent review AND explicit owner acceptance. A passing build or audit does not authorize merge. Do not delete/recreate work or worktrees or perform destructive cleanup without separate approval.
 
-Delegate only narrow, independent inspection/review work. Subagents MUST NOT edit shared files, change branches or repository state, commit/push/merge, operate the router, generate test traffic or broaden scope. Avoid delegation when coordination costs exceed its benefit. Treat subagent findings as leads and independently verify material claims.
+Inspect candidate content and staged diff for secrets before commit/push.
 
-## 9. Task execution, verification and reporting
+## 9. Subagent delegation
 
-A task defines one coherent outcome, affected workflow, required scope, exclusions, permissions, minimum sufficient verification, completion evidence and stop conditions. Keep implementation, necessary integration, tests and directly affected documentation in one task. Do not create artificial stages or automatic follow-up tasks.
+Subagents are read-only by default. The main agent owns task interpretation, scope, decisions, implementation, integration and final verification.
 
-Stop and report before proceeding if scope/architecture/permissions must change, complexity becomes disproportionate, cleanup ownership is unclear, unrelated user work may be affected, a router operation is needed but unauthorized, a secret is found, or AGENTS.md appears to need editing.
+Delegate only narrow, independent inspection/review work when the benefit exceeds coordination cost. Subagents MUST NOT edit shared files, change branches or repository state, commit/push/merge, operate the router, generate test traffic or broaden scope. Avoid delegation for work that is not meaningfully parallel. Treat subagent findings as leads and independently verify material claims.
 
-An independent audit is read-only. Inspect the approved task, actual diff, relevant source and evidence; do not trust the implementer's report as proof. Classify findings: Critical (safety/security/data loss/management-plane threat), Major (significant functional/reliability/compatibility defect), Minor (limited impact). Do not invent findings or reopen closed issues without new evidence.
+## 10. Task execution, independent audit and reporting
+
+A task defines one coherent outcome, affected workflow, necessary scope, exclusions, permissions, minimum sufficient verification, completion evidence and stop conditions. Keep required implementation, integration, tests and directly affected documentation in one task. Do not create artificial stages or automatic follow-up tasks.
+
+Stop and report before proceeding if scope, architecture or permissions must change; complexity becomes disproportionate; cleanup ownership is unclear; unrelated user work may be affected; a router operation is needed but unauthorized; a secret is found; or a required tool cannot respect the WSL2 workspace.
+
+An independent audit is read-only. Inspect the approved task, actual diff, relevant source and evidence; do not trust implementer reports as proof. Classify findings:
+- Critical: safety, security, data loss or management-plane threat.
+- Major: significant functional, reliability or compatibility defect.
+- Minor: limited impact.
+
+Do not invent findings or reopen closed issues without new evidence. If implementation is overcomplicated, assess whether simplifying design or ownership is the correct remedy before recommending more code.
 
 Final reports state actual changes, verified evidence and environment, unverified behavior/skipped checks, material findings, remaining risks and current status. Host tests/builds do not prove target-hardware behavior. Only the owner accepts tasks and phases.
