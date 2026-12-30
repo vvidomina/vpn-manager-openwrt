@@ -1047,7 +1047,7 @@ Do not print full `settings.json`, subscription tokens, SIDs, keys, URLs with cr
 
 | Situation | Code | Behaviour |
 |---|---|---|
-| Missing manifest | 6 | Refuse; do not guess payload; do not touch data |
+| Missing manifest | 6 (ordinary) / 0 cleanup or refusal (`--all`) | Ordinary removal refuses without guessing; confirmed `--all` uses only the six fixed managed roots and the fixed payload allowlist after safety checks (Task 230) |
 | Invalid JSON/schema/duplicates/extra fields | 6 | Refuse before changes |
 | Inconsistent manifest (`installed` + `pending`, data path, duplicate) | 6 | Refuse |
 | SHA mismatch of payload file | 8 (normal removal: preserve) / 0 after `--all` removal / 3 for build source | Do not mask; normal — `preserved`; `--all` — explicitly in dry-run |
@@ -1597,3 +1597,9 @@ Not verified by these checks: an APK build in the OpenWrt 25.12.6 SDK, hook
 order on the router, `apk add`/`apk upgrade`/`apk del`, LuCI in a browser, rpcd
 ACL enforcement for a non-root login, and sysupgrade retention. They remain
 target-router work.
+
+## Task 230 clarification (2026-12-30)
+
+- Policy inspection uses native machine-readable `nft -j` and `ip -j` output filtered by the target-present OpenWrt `jsonfilter` utility; custom text grammars and the handwritten Awk JSON parser are removed. Failed commands, malformed JSON, wrong document shape, missing tools or parser failures fail closed as UNKNOWN, never ABSENT. Valid foreign entries and extra fields are not rejected.
+- Ordinary `test-remove.sh` still requires a valid manifest and preserves user data. `--all --confirm-delete-data` supports a missing or unusable manifest using only the six managed roots and the fixed 17-path payload allowlist with safe-parent, regular-file, root-owner and non-APK checks. Unexpected object types (fifo/socket/device) are refused, symlinks are never followed, and only the exact owned cron line is removed.
+- Missing-manifest payload cleanup relies on the documented limited ownership assumption and is not proof of historical file provenance. D-58/D-59/D-60 and official APK lifecycle are unchanged. Report: `analysis/239-task230-simplified-test-build-lifecycle-report.md`.

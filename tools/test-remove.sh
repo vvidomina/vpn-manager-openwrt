@@ -1,7 +1,8 @@
 #!/bin/sh
 # Test Build remover. Совместим с BusyBox ash.
-# Обычный режим сохраняет данные; --all удаляет только шесть утверждённых
-# корней и payload из действительного manifest.
+# Обычный режим требует действительный manifest и сохраняет данные.
+# --all удаляет шесть утверждённых корней и allowlist payload; при отсутствующем
+# или повреждённом manifest используются только эти фиксированные пути.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -40,39 +41,227 @@ is_test_root || require_cmd pidof
 ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
 MANIFEST="$(manifest_path)"
 MANIFEST_DIR="$(manifest_dir)"
+INCLUDE_PATH="/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
 
-all_roots_absent() {
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/vpm-remove.XXXXXX")" || fail 3 "mktemp недоступен"
+cleanup() { rm -rf "$WORK"; }
+trap cleanup EXIT HUP INT TERM
+
+check_managed_roots() {
 	for root in $ROOTS; do
-		[ -e "$(p "$root")" ] || [ -L "$(p "$root")" ] && return 1
+		target="$(p "$root")"
+		if [ -e "$target" ] || [ -L "$target" ]; then
+			[ -L "$target" ] && fail 4 "корневой путь является symlink: $root"
+			[ -d "$target" ] || fail 4 "корневой путь не каталог: $root"
+			# Ownership is verified before any deletion. `stat` is absent on the
+			# target firmware, so the uid comes from the platform-native BusyBox
+			# `ls -n` fallback in common.sh; an unreadable owner is a refusal,
+			# never an implicit pass.
+			root_uid=$(managed_root_uid "$root") || fail 4 "cannot resolve the owner of managed root: $root"
+			[ "$root_uid" = "0" ] || fail 4 "managed root is not owned by uid 0: $root (uid $root_uid)"
+		fi
 	done
-	return 0
 }
 
-if [ ! -e "$MANIFEST" ] && [ ! -L "$MANIFEST" ]; then
-	for root in $ROOTS; do
-		[ -L "$(p "$root")" ] && fail 4 "корневой путь является symlink: $root"
-	done
-	if [ "$ALL" -eq 1 ] && all_roots_absent; then
-		# Absence of the manifest and selected directories is not proof that
-		# owned kernel/firewall resources are absent. Inspect all of them
-		# before any crontab change or clean-state report.
-		require_no_apk_package
-		require_no_rc_autostart
-		require_clean_no_manifest_removal_state
-		if [ "$DRY" -eq 1 ]; then
-			note "dry-run: изменения не выполнялись"
-			exit 0
+# Collect every object under a managed root for the --all preflight. Unexpected
+# object types (fifo/socket/device) are refused before any deletion; symlinks
+# are listed but never followed or descended.
+scan_managed_root() {
+	local root target list item
+	root="$1"
+	target="$(p "$root")"
+	find "$target" -depth -print > "$WORK/root-items.tmp" 2>/dev/null || fail 4 "cannot scan managed root: $root"
+	while IFS= read -r item; do
+		if [ ! -L "$item" ] && [ ! -d "$item" ] && [ ! -f "$item" ]; then
+			fail 4 "unexpected object type under managed root: $root"
 		fi
-		# A stale owned cron entry can outlive a lost manifest. --all removes
-		# only that exact entry and preserves every unrelated line.
-		remove_logrotate_cron
-		note "чистое состояние: удалять нечего"
+		apk_owner "$item"
+		rc=$?
+		[ "$rc" -eq 1 ] || fail 4 "APK ownership inside managed root: $root"
+	done < "$WORK/root-items.tmp"
+}
+
+# Validate the fixed allowlist payload paths without a manifest. This is a
+# limited ownership assumption, not proof of historical file provenance: an
+# allowlisted regular file with safe non-symlink parents, root owner and no APK
+# owner is eligible for --all cleanup.
+plan_missing_manifest_payload() {
+	local rel target_logical target uid
+	testbuild_sources > "$WORK/allowlist.txt"
+	while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		target_logical=$(testbuild_target_for "$rel") || fail 6 "source вне allowlist Test Build: $rel"
+		safe_abs_path "$target_logical" || fail 4 "недопустимый путь allowlist: $target_logical"
+		testbuild_parents_safe "$target_logical" || fail 4 "symlink в родительском каталоге цели: $target_logical"
+		target="$(p "$target_logical")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		[ -L "$target" ] && fail 4 "payload-путь является symlink: $target_logical"
+		[ -f "$target" ] || fail 4 "payload-путь не является обычным файлом: $target_logical"
+		uid=$(managed_root_uid "$target_logical") || fail 4 "cannot resolve the owner of payload path: $target_logical"
+		[ "$uid" = "0" ] || fail 4 "payload path is not owned by uid 0: $target_logical (uid $uid)"
+		require_not_apk_owned "$target"
+		printf '%s\n' "$target_logical" >> "$WORK/all-payload.txt"
+	done < "$WORK/allowlist.txt"
+}
+
+# Full cleanup with a missing or unusable manifest. Uses only the six fixed
+# managed roots and the fixed Test Build payload allowlist. Read-only planning
+# happens first; no service is stopped because the init script cannot be
+# verified against a manifest.
+remove_all_without_valid_manifest() {
+	local root target item include_present admission_state admission_present
+	require_no_apk_package
+	require_no_rc_autostart
+	crontab_preflight_check
+	check_managed_roots
+	process_state_check
+	verify_no_policy_residuals
+	policy_state=$?
+	[ "$policy_state" -eq 0 ] || fail 8 "owned Policy Manager resources remain or cannot be inspected without a valid manifest; removal refuses without broad cleanup"
+
+	: > "$WORK/all-plan.txt"
+	: > "$WORK/all-roots.txt"
+	: > "$WORK/all-payload.txt"
+	for root in $ROOTS; do
+		target="$(p "$root")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		printf '%s\n' "$root" >> "$WORK/all-roots.txt"
+		scan_managed_root "$root"
+		while IFS= read -r item; do
+			printf '%s\n' "$item" >> "$WORK/all-plan.txt"
+		done < "$WORK/root-items.tmp"
+	done
+	plan_missing_manifest_payload
+
+	include_present=0
+	if [ -e "$(p "$INCLUDE_PATH")" ] || [ -L "$(p "$INCLUDE_PATH")" ]; then
+		include_present=1
+	fi
+	admission_present=0
+	fw4_admission_loaded
+	admission_state=$?
+	case "$admission_state" in
+		0)
+			admission_present=1
+			if [ "$include_present" -eq 0 ]; then
+				# Without the owned include the rule may be a stale effect of a
+				# failed reload. Only a clean state (no other roots or payload)
+				# may reload and verify it away; data is never deleted first.
+				for root in /etc/vpnmanager /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager; do
+					if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
+						fail 8 "owned fw4 admission rule is loaded without an owned include or manifest; removal refuses without adopting it"
+					fi
+				done
+				[ -s "$WORK/all-payload.txt" ] && fail 8 "owned fw4 admission rule is loaded without an owned include or manifest; removal refuses without adopting it"
+			fi
+			;;
+		1) ;;
+		*) fail 8 "cannot inspect the owned fw4 admission rule without a valid manifest; removal refuses (state unknown)" ;;
+	esac
+
+	note "Режим: ПОЛНАЯ ОЧИСТКА"
+	if [ -s "$WORK/all-roots.txt" ] || [ -s "$WORK/all-payload.txt" ]; then
+		note "Будут удалены управляемые корни:"
+		while IFS= read -r root; do note "  $root"; done < "$WORK/all-roots.txt"
+		note "Будут удалены allowlist payload-файлы:"
+		while IFS= read -r item; do note "  $item"; done < "$WORK/all-payload.txt"
+	else
+		note "удалять нечего; будет удалена только строка $VPNM_CRON_MARKER, если она есть"
+	fi
+	if [ "$DRY" -eq 1 ]; then
+		note "dry-run: изменения не выполнялись"
 		exit 0
 	fi
+
+	note "ВНИМАНИЕ: /etc/vpnmanager/ будет удалён полностью, включая настройки,"
+	note "подписки, профили, устройства, audit, backup и конфигурацию Xray."
+	note "Это необратимо."
+	if [ "$CONFIRM" -eq 0 ]; then
+		[ -t 0 ] || fail 7 "--all без TTY требует --confirm-delete-data"
+		printf 'Введите фразу DELETE /etc/vpnmanager: '
+		IFS= read -r answer || fail 7 "подтверждение не получено"
+		[ "$answer" = "DELETE /etc/vpnmanager" ] || fail 7 "неверная фраза подтверждения"
+	fi
+
+	: > "$WORK/all-orphans.txt"
+	# 1. Данные, логи, staging и runtime. Каталог manifest сохраняется до конца.
+	for root in /etc/vpnmanager /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager; do
+		remove_tree "$(p "$root")" || printf '%s\n' "$root" >> "$WORK/all-orphans.txt"
+	done
+	# 2. Payload вне корней строго по allowlist.
+	while IFS= read -r item; do
+		testbuild_parents_safe "$item" || fail 4 "symlink в родительском каталоге цели: $item"
+		target="$(p "$item")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		[ -L "$target" ] && fail 4 "payload-путь стал symlink: $item"
+		[ -f "$target" ] || fail 4 "payload-путь не является обычным файлом: $item"
+		require_not_apk_owned "$target"
+		rm -f "$target" || printf '%s\n' "$item" >> "$WORK/all-orphans.txt"
+	done < "$WORK/all-payload.txt"
+	# 3. Firewall admission effect: after the allowlisted include removal, reload
+	# the native firewall and verify the exact owned admission rule is absent.
+	if [ "$include_present" -eq 1 ] || [ "$admission_present" -eq 1 ]; then
+		if ! reload_firewall; then
+			note "остаток: native firewall reload failed after include removal"
+			fail 8 "native firewall reload failed; owned admission effect may remain"
+		fi
+		fw4_admission_loaded
+		admission_state=$?
+		case "$admission_state" in
+			0)
+				note "остаток: owned fw4 admission rule is still loaded"
+				fail 8 "owned fw4 admission rule remains after reload"
+				;;
+			1) ;;
+			*)
+				note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
+				fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
+				;;
+		esac
+	fi
+	if [ -s "$WORK/all-orphans.txt" ]; then
+		while IFS= read -r item; do note "  остаток: $item"; done < "$WORK/all-orphans.txt"
+		fail 8 "полная очистка не завершена"
+	fi
+	# 4. Manifest (possibly unusable) and its directory last, only after all
+	# other cleanup and verification succeeded.
+	if [ -e "$(manifest_dir)" ] || [ -L "$(manifest_dir)" ]; then
+		remove_tree "$(manifest_dir)" || fail 8 "не удалён каталог manifest"
+	fi
+	remove_logrotate_cron
+	sync
+	for root in $ROOTS; do
+		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
+			fail 8 "после полной очистки остался корень: $root"
+		fi
+	done
+	note "полная очистка Test Build и данных завершена"
+	exit 0
+}
+
+MANIFEST_KIND=missing
+if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
+	if ! is_regular "$MANIFEST"; then
+		fail 6 "manifest не является обычным файлом: $MANIFEST"
+	fi
+	helper="$(helper_path)"
+	if [ -x "$helper" ] && "$helper" validate-manifest "$MANIFEST" >/dev/null 2>&1; then
+		MANIFEST_KIND=valid
+	else
+		if [ "$ALL" -eq 1 ]; then
+			MANIFEST_KIND=unusable
+		else
+			fail 6 "manifest некорректен: $MANIFEST"
+		fi
+	fi
+elif [ "$ALL" -eq 0 ]; then
 	fail 6 "manifest Test Build отсутствует: $MANIFEST"
 fi
-is_regular "$MANIFEST" || fail 6 "manifest не является обычным файлом"
-manifest_validate "$MANIFEST"
+
+if [ "$MANIFEST_KIND" != "valid" ]; then
+	remove_all_without_valid_manifest
+fi
+
 STATUS=$(manifest_get "$MANIFEST" status)
 case "$STATUS" in
 	installing) fail 6 "manifest в состоянии installing; сначала завершите установку" ;;
@@ -83,25 +272,11 @@ esac
 
 require_no_apk_package
 require_no_rc_autostart
+crontab_preflight_check
 
 # Проверка корней до любых удалений.
-for root in $ROOTS; do
-	target="$(p "$root")"
-	if [ -e "$target" ] || [ -L "$target" ]; then
-		[ -L "$target" ] && fail 4 "корневой путь является symlink: $root"
-		[ -d "$target" ] || fail 4 "корневой путь не каталог: $root"
-		# Ownership is verified before any deletion. `stat` is absent on the
-		# target firmware, so the uid comes from the platform-native BusyBox
-		# `ls -n` fallback in common.sh; an unreadable owner is a refusal, never
-		# an implicit pass.
-		root_uid=$(managed_root_uid "$root") || fail 4 "cannot resolve the owner of managed root: $root"
-		[ "$root_uid" = "0" ] || fail 4 "managed root is not owned by uid 0: $root (uid $root_uid)"
-	fi
-done
+check_managed_roots
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/vpm-remove.XXXXXX")" || fail 3 "mktemp недоступен"
-cleanup() { rm -rf "$WORK"; }
-trap cleanup EXIT HUP INT TERM
 : > "$WORK/plan.txt"
 : > "$WORK/payload.txt"
 : > "$WORK/preserved.txt"
@@ -153,18 +328,14 @@ if [ "$ALL" -eq 1 ]; then
 		target="$(p "$root")"
 		[ -e "$target" ] || [ -L "$target" ] || continue
 		printf '%s\n' "$root" >> "$WORK/plan.txt"
-		find "$target" -depth -print | while IFS= read -r item; do
+		scan_managed_root "$root"
+		while IFS= read -r item; do
 			[ "$item" = "$target" ] && continue
 			rel=${item#"$target"/}
 			printf '%s/%s\n' "$root" "$rel" >> "$WORK/plan.txt"
-		done
+		done < "$WORK/root-items.tmp"
 	done
-	# Проверка APK ownership всех данных внутри корней.
-	while IFS= read -r item; do
-		apk_owner "$(p "$item")"
-		rc=$?
-		[ "$rc" -eq 1 ] || fail 4 "APK ownership внутри управляемого корня: $item"
-	done < "$WORK/plan.txt"
+	# Проверка APK ownership всех данных внутри корней (scan_managed_root).
 fi
 
 # Проверка init-файла перед его исполнением.
@@ -248,8 +419,8 @@ if [ "$ALL" -eq 1 ]; then
 	# 4. Firewall admission include effect: remove the owned file first
 	# (done in step 3), then reload the native firewall and verify the
 	# owned admission rule is gone. Unrelated firewall state is untouched.
-	if [ -e "$(p /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft)" ]; then
-		printf '%s\n' '/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft' >> "$WORK/orphans.txt"
+	if [ -e "$(p "$INCLUDE_PATH")" ]; then
+		printf '%s\n' "$INCLUDE_PATH" >> "$WORK/orphans.txt"
 	fi
 	if ! reload_firewall; then
 		"$helper" set-status "$MANIFEST" partial-remove || true

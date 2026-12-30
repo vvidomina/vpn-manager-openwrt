@@ -182,10 +182,10 @@ owner_uid() {
 	printf '%s\n' "$uid"
 }
 
-# Owner uid of a managed root. An isolated test root has no meaningful real
-# owner, so VPNM_TEST_ROOT_UID injects the expected (0), unexpected (another
-# numeric uid) and unreadable (non-numeric) cases there; a real root always uses
-# the filesystem.
+# Owner uid of a managed root or allowlisted payload path. An isolated test root
+# has no meaningful real owner, so VPNM_TEST_ROOT_UID injects the expected (0),
+# unexpected (another numeric uid) and unreadable (non-numeric) cases there; a
+# real root always uses the filesystem.
 managed_root_uid() {
 	local injected
 	if is_test_root; then
@@ -321,11 +321,11 @@ require_no_rc_autostart() {
 #   2 — UNKNOWN: inspection failed, a required tool is missing, or the output
 #                could not be reliably classified. Callers must fail closed.
 #
-# Diagnostic commands are run with their status preserved and their combined
-# output captured for validation. Output is never treated as proof of absence
-# unless the command exited successfully and every non-empty line matched the
-# expected format. Diagnostic text is not printed (it is not needed and must
-# never leak sensitive data); only the resource name and state are reported.
+# Task 230 uses native machine-readable output (`nft -j`, `ip -j`) parsed by the
+# OpenWrt `jsonfilter` utility. Only the exact fields needed to prove presence or
+# absence are queried; unrelated foreign fields and entries are not validated.
+# A failed command, malformed JSON, wrong document shape or a parser failure is
+# UNKNOWN, never ABSENT. Diagnostic text is never printed.
 
 # Test-only fault injection: VPNM_TEST_POLICY_RESIDUAL lists owned resources to
 # report as PRESENT, VPNM_TEST_POLICY_UNKNOWN lists resources to report as
@@ -359,13 +359,52 @@ policy_cmd_run() {
 	command "$cmd" "$@"
 }
 
-# inet vpnmanager table: list all tables and classify the exact owned name.
-# `nft list table` returns a generic error both when the table is missing and
-# when inspection fails, so it cannot distinguish ABSENT from UNKNOWN.
-# Supported output (nftables 1.1.6 `do_list_tables`, OpenWrt 25.12.6): zero or
-# more exact lines `table <family> <name>`. Any other non-empty line is UNKNOWN.
+# In the isolated test root, VPNM_TEST_POLICY_BIN models the available native
+# tools, including jsonfilter, so a missing jsonfilter can be tested. A real
+# root always uses the platform jsonfilter from PATH.
+json_tool_available() {
+	if is_test_root && [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
+		[ -x "$VPNM_TEST_POLICY_BIN/jsonfilter" ] && [ ! -d "$VPNM_TEST_POLICY_BIN/jsonfilter" ]
+		return $?
+	fi
+	command -v jsonfilter >/dev/null 2>&1
+}
+
+json_tool_run() {
+	if is_test_root && [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
+		"$VPNM_TEST_POLICY_BIN/jsonfilter" "$@"
+	else
+		jsonfilter "$@"
+	fi
+}
+
+# Check that JSON text $1 has the expected value type at path $2. Malformed JSON
+# or a wrong shape returns non-zero (the caller maps it to UNKNOWN).
+json_shape_is() {
+	local out rc
+	out=$(printf '%s' "$1" | json_tool_run -t "$2" 2>/dev/null)
+	rc=$?
+	[ "$rc" -eq 0 ] && [ "$out" = "$3" ]
+}
+
+# Run one fixed jsonfilter equality query. rc 0 means the required object was
+# found, rc 1 means it was absent, and every other result (including malformed
+# JSON) is UNKNOWN (2).
+json_query_state() {
+	local rc
+	printf '%s' "$1" | json_tool_run -e "$2" >/dev/null 2>&1
+	rc=$?
+	case "$rc" in
+		0) return 0 ;;
+		1) return 1 ;;
+		*) return 2 ;;
+	esac
+}
+
+# inet vpnmanager table: list all tables as JSON and query the exact owned name
+# and family. Unrelated tables, sets or extra fields are ignored.
 nft_table_state() {
-	local out rc state
+	local out rc
 	if is_test_root; then
 		policy_injected_state nft-table-inet-vpnmanager
 		rc=$?
@@ -373,31 +412,18 @@ nft_table_state() {
 		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
 	fi
 	policy_cmd_available nft || return 2
-	out=$(policy_cmd_run nft list tables 2>&1)
+	json_tool_available || return 2
+	out=$(policy_cmd_run nft -j list tables 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	state=$(printf '%s\n' "$out" | awk '
-		BEGIN { found = 0; bad = 0 }
-		/^[[:space:]]*$/ { next }
-		{
-			if ($0 == "table inet vpnmanager") found = 1
-			if ($0 !~ /^table (ip|ip6|inet|arp|bridge|netdev) [A-Za-z0-9_.-]+$/) bad = 1
-		}
-		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
-	case "$state" in
-		present) return 0 ;;
-		absent) return 1 ;;
-		*) return 2 ;;
-	esac
+	json_shape_is "$out" '@' object || return 2
+	json_shape_is "$out" '@.nftables' array || return 2
+	json_query_state "$out" '@.nftables[@.table.family="inet" && @.table.name="vpnmanager"].table.name'
 }
 
 # Owned IPv4 policy rule: the rule whose lookup is routing table 1000.
-# Supported output (iproute2 6.18.0 `print_rule`, OpenWrt 25.12.6): every
-# non-empty line must be a complete rule in the emitted field order. A line is
-# only classified after the whole output has been validated; malformed or
-# truncated lines outside table 1000 still make the result UNKNOWN.
 ip_rule_table_state() {
-	local out rc state
+	local out rc
 	if is_test_root; then
 		policy_injected_state ip-rule-table-1000
 		rc=$?
@@ -405,267 +431,19 @@ ip_rule_table_state() {
 		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
 	fi
 	policy_cmd_available ip || return 2
-	out=$(policy_cmd_run ip -4 rule show 2>&1)
+	json_tool_available || return 2
+	out=$(policy_cmd_run ip -j -4 rule show 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	state=$(printf '%s\n' "$out" | awk '
-		function strip0(s) { sub(/^0+/, "", s); return s == "" ? "0" : s }
-		function dec_le(s, max,   t) {
-			if (s !~ /^[0-9]+$/) return 0
-			t = strip0(s)
-			if (length(t) != length(max)) return length(t) < length(max)
-			return (t "") <= (max "")
-		}
-		function dec_le_pair(a, b,   x, y) {
-			if (a !~ /^[0-9]+$/ || b !~ /^[0-9]+$/) return 0
-			x = strip0(a); y = strip0(b)
-			if (length(x) != length(y)) return length(x) < length(y)
-			return (x "") <= (y "")
-		}
-		function hex_val(s,   i, c, v, d) {
-			v = 0
-			for (i = 1; i <= length(s); i++) {
-				c = substr(s, i, 1)
-				d = index("0123456789abcdef", c) - 1
-				if (d < 0) return -1
-				v = v * 16 + d
-			}
-			return v
-		}
-		function valid_hex(s, max,   v) {
-			if (s == "0") return 1
-			if (s !~ /^0x[1-9a-f][0-9a-f]*$/) return 0
-			v = hex_val(substr(s, 3))
-			return v >= 0 && v <= max
-		}
-		function valid_ipv4(s,   a, n, j, o) {
-			n = split(s, a, ".")
-			if (n != 4) return 0
-			for (j = 1; j <= 4; j++) {
-				o = a[j]
-				if (o !~ /^[0-9]+$/ || length(o) > 3) return 0
-				if (length(o) > 1 && substr(o, 1, 1) == "0") return 0
-				if (o + 0 > 255) return 0
-			}
-			return 1
-		}
-		function valid_cidr(s, allow_all,   a, n) {
-			if (allow_all && s == "all") return 1
-			if (s == "0") return 1
-			n = split(s, a, "/")
-			if (n > 2) return 0
-			if (n == 1) return valid_ipv4(a[1])
-			if (a[2] !~ /^[0-9]+$/ || length(a[2]) > 2) return 0
-			if (length(a[2]) > 1 && substr(a[2], 1, 1) == "0") return 0
-			if (a[2] + 0 > 32) return 0
-			return valid_ipv4(a[1])
-		}
-		function valid_tos(s) {
-			if (s ~ /^0x[0-9a-f][0-9a-f]$/) return 1
-			return index(" default AF11 AF12 AF13 AF21 AF22 AF23 AF31 AF32 AF33 AF41 AF42 AF43 CS1 CS2 CS3 CS4 CS5 CS6 CS7 EF ", " " s " ") > 0
-		}
-		function valid_mark(s,   a, n) {
-			n = split(s, a, "/")
-			if (n < 1 || n > 2) return 0
-			if (!valid_hex(a[1], 4294967295)) return 0
-			if (n == 2 && !valid_hex(a[2], 4294967295)) return 0
-			return 1
-		}
-		function valid_ifname(s) { return length(s) >= 1 && length(s) <= 15 && s ~ /^[A-Za-z0-9_.:@+-]+$/ }
-		function valid_table(s) { return index(" unspec local main default prelocal ", " " s " ") > 0 || dec_le(s, "4294967295") }
-		function valid_port_token(s,   a, n) {
-			if (s ~ /^[0-9]+$/) return dec_le(s, "65535")
-			n = split(s, a, "-")
-			if (n == 2) return dec_le(a[1], "65535") && dec_le(a[2], "65535") && dec_le_pair(a[1], a[2])
-			n = split(s, a, "/")
-			if (n == 2) return valid_hex(a[1], 65535) && valid_hex(a[2], 65535)
-			return 0
-		}
-		function valid_proto_name(s) {
-			return index(" unspec redirect kernel boot static gated ra mrt zebra bird dnrouted xorp ntk dhcp babel keepalived bgp isis ospf rip eigrp ovn openr ", " " s " ") > 0
-		}
-		function valid_rtproto(s) { return valid_proto_name(s) || dec_le(s, "255") }
-		function valid_ipproto(s,   n) {
-			if (index(" ip icmp igmp ggp ipencap st tcp egp igp pup udp hmp xns-idp rdp iso-tp4 dccp xtp ddp idpr-cmtp ipv6 ipv6-route ipv6-frag idrp rsvp gre esp ah skip ipv6-icmp ipv6-nonxt ipv6-opts rspf vmtp eigrp ospf ax.25 ipip etherip encap pim ipcomp vrrp l2tp isis sctp fc ", " " s " ") > 0) return 1
-			if (s ~ /^ipproto-[0-9]+$/) {
-				n = substr(s, 9)
-				return dec_le(n, "255")
-			}
-			return dec_le(s, "255")
-		}
-		function valid_uidrange(s,   a, n) {
-			n = split(s, a, "-")
-			if (n != 2) return 0
-			return dec_le(a[1], "4294967295") && dec_le(a[2], "4294967295") && dec_le_pair(a[1], a[2])
-		}
-		function valid_realms(s,   a, n, j) {
-			n = split(s, a, "/")
-			if (n < 1 || n > 2) return 0
-			for (j = 1; j <= n; j++) if (!dec_le(a[j], "65535")) return 0
-			return 1
-		}
-		function valid_dscp(s,   a, n) {
-			n = split(s, a, "/")
-			if (n < 1 || n > 2) return 0
-			if (n == 2) return valid_hex(a[1], 63) && valid_hex(a[2], 63)
-			if (index(" default AF11 AF12 AF13 AF21 AF22 AF23 AF31 AF32 AF33 AF41 AF42 AF43 CS1 CS2 CS3 CS4 CS5 CS6 CS7 EF ", " " a[1] " ") > 0) return 1
-			return dec_le(a[1], "63") || valid_hex(a[1], 63)
-		}
-		function valid_flowlabel(s,   a, n) {
-			n = split(s, a, "/")
-			if (n < 1 || n > 2) return 0
-			if (!valid_hex(a[1], 1048575)) return 0
-			if (n == 2 && !valid_hex(a[2], 1048575)) return 0
-			return 1
-		}
-		{
-			line = $0
-			if (line ~ /\r/) { bad = 1; next }
-			if (line ~ /^[ \t]*$/) next
-			if (line !~ /^[0-9]+:[ \t]+/) { bad = 1; next }
-			prio = line
-			sub(/:.*/, "", prio)
-			if (!dec_le(prio, "4294967295")) { bad = 1; next }
-			sub(/^[0-9]+:[ \t]+/, "", line)
-			sub(/[ \t]+$/, "", line)
-			if (line == "") { bad = 1; next }
-			n = split(line, t, /[ \t]+/)
-			i = 1
-			if (t[i] == "not") i++
-			if (i > n || t[i] != "from") { bad = 1; next }
-			i++
-			if (i > n || !valid_cidr(t[i], 1)) { bad = 1; next }
-			i++
-			found_action = 0; found_1000 = 0
-			if (i <= n && t[i] == "to") {
-				i++
-				if (i > n || !valid_cidr(t[i], 0)) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "tos") {
-				i++
-				if (i > n || !valid_tos(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "fwmark") {
-				i++
-				if (i > n || !valid_mark(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "iif") {
-				i++
-				if (i > n || !valid_ifname(t[i])) { bad = 1; next }
-				i++
-				if (i <= n && t[i] == "[detached]") i++
-			}
-			if (i <= n && t[i] == "oif") {
-				i++
-				if (i > n || !valid_ifname(t[i])) { bad = 1; next }
-				i++
-				if (i <= n && t[i] == "[detached]") i++
-			}
-			if (i + 1 <= n && t[i] == "lookup" && t[i + 1] == "[l3mdev-table]") {
-				found_action = 1
-				i += 2
-			}
-			if (i <= n && t[i] == "uidrange") {
-				i++
-				if (i > n || !valid_uidrange(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "ipproto") {
-				i++
-				if (i > n || !valid_ipproto(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "sport") {
-				i++
-				if (i > n || !valid_port_token(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "dport") {
-				i++
-				if (i > n || !valid_port_token(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "tun_id") {
-				i++
-				if (i > n || !dec_le(t[i], "18446744073709551615")) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "lookup") {
-				i++
-				if (i > n || !valid_table(t[i])) { bad = 1; next }
-				if (t[i] == "1000") found_1000 = 1
-				found_action = 1
-				i++
-				if (i <= n && t[i] == "suppress_prefixlength") {
-					i++
-					if (i > n || !dec_le(t[i], "32")) { bad = 1; next }
-					i++
-				}
-				if (i <= n && t[i] == "suppress_ifgroup") {
-					i++
-					if (i > n || !dec_le(t[i], "2147483647")) { bad = 1; next }
-					i++
-				}
-			}
-			if (i <= n && t[i] == "realms") {
-				i++
-				if (i > n || !valid_realms(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n) {
-				if (t[i] == "map-to") {
-					i++
-					if (i > n || !valid_ipv4(t[i])) { bad = 1; next }
-					found_action = 1
-					i++
-				} else if (t[i] == "masquerade" || t[i] == "nop" || t[i] == "blackhole" || t[i] == "unreachable" || t[i] == "prohibit") {
-					found_action = 1
-					i++
-				} else if (t[i] == "goto") {
-					i++
-					if (i > n || (t[i] != "none" && !dec_le(t[i], "4294967295"))) { bad = 1; next }
-					found_action = 1
-					i++
-					if (i <= n && t[i] == "[unresolved]") i++
-				}
-			}
-			if (i <= n && t[i] == "proto") {
-				i++
-				if (i > n || !valid_rtproto(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "dscp") {
-				i++
-				if (i > n || !valid_dscp(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "flowlabel") {
-				i++
-				if (i > n || !valid_flowlabel(t[i])) { bad = 1; next }
-				i++
-			}
-			if (!found_action || i <= n) bad = 1
-			else if (found_1000) found = 1
-		}
-		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
-	case "$state" in
-		present) return 0 ;;
-		absent) return 1 ;;
-		*) return 2 ;;
-	esac
+	json_shape_is "$out" '@' array || return 2
+	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
-# Owned routing table 1000 contents. `ip -4 route show table 1000` cannot prove
-# absence on the supported iproute2 6.18.0: a missing FIB table is reported as
-# an error (and a non-zero exit) by the kernel dump, which would be UNKNOWN
-# forever. `ip -4 route show table all` exits successfully and prints the full
-# route dump; every line is validated and only an explicit `table 1000` entry
-# is classified as PRESENT.
+# Owned routing table 1000 entries. The complete `table all` dump is used because
+# iproute2 6.18.0 reports a missing FIB table as a failed dump, which would
+# remain UNKNOWN forever under the fail-closed contract.
 ip_route_table_state() {
-	local out rc state
+	local out rc
 	if is_test_root; then
 		policy_injected_state route-table-1000
 		rc=$?
@@ -673,333 +451,12 @@ ip_route_table_state() {
 		[ -n "${VPNM_TEST_POLICY_BIN:-}" ] || return 1
 	fi
 	policy_cmd_available ip || return 2
-	out=$(policy_cmd_run ip -4 route show table all 2>&1)
+	json_tool_available || return 2
+	out=$(policy_cmd_run ip -j -4 route show table all 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	state=$(printf '%s\n' "$out" | awk '
-		function strip0(s) { sub(/^0+/, "", s); return s == "" ? "0" : s }
-		function dec_le(s, max,   t) {
-			if (s !~ /^[0-9]+$/) return 0
-			t = strip0(s)
-			if (length(t) != length(max)) return length(t) < length(max)
-			return (t "") <= (max "")
-		}
-		function hex_val(s,   i, c, v, d) {
-			v = 0
-			for (i = 1; i <= length(s); i++) {
-				c = substr(s, i, 1)
-				d = index("0123456789abcdef", c) - 1
-				if (d < 0) return -1
-				v = v * 16 + d
-			}
-			return v
-		}
-		function valid_hex(s, max,   v) {
-			if (s == "0") return 1
-			if (s !~ /^0x[1-9a-f][0-9a-f]*$/) return 0
-			v = hex_val(substr(s, 3))
-			return v >= 0 && v <= max
-		}
-		function valid_ipv4(s,   a, n, j, o) {
-			n = split(s, a, ".")
-			if (n != 4) return 0
-			for (j = 1; j <= 4; j++) {
-				o = a[j]
-				if (o !~ /^[0-9]+$/ || length(o) > 3) return 0
-				if (length(o) > 1 && substr(o, 1, 1) == "0") return 0
-				if (o + 0 > 255) return 0
-			}
-			return 1
-		}
-		function valid_ipv6(s,   a, p) {
-			a = s
-			if (index(a, "%") > 0) {
-				p = index(a, "%")
-				if (!valid_ifname(substr(a, p + 1))) return 0
-				a = substr(a, 1, p - 1)
-			}
-			return a ~ /^[0-9a-fA-F:]+$/ && index(a, ":") > 0
-		}
-		function valid_dst(s,   a, n) {
-			if (s == "default") return 1
-			if (s ~ /^0\/[0-9]+$/) {
-				n = substr(s, 3)
-				return dec_le(n, "32") && n + 0 > 0
-			}
-			n = split(s, a, "/")
-			if (n > 2) return 0
-			if (n == 1) return valid_ipv4(a[1])
-			if (a[2] !~ /^[0-9]+$/ || length(a[2]) > 2) return 0
-			if (length(a[2]) > 1 && substr(a[2], 1, 1) == "0") return 0
-			if (a[2] + 0 > 32) return 0
-			return valid_ipv4(a[1])
-		}
-		function is_type(s) {
-			return index(" none unicast local broadcast anycast multicast blackhole unreachable prohibit throw nat xresolve ", " " s " ") > 0 || dec_le(s, "255")
-		}
-		function valid_scope(s) { return index(" global nowhere host link site ", " " s " ") > 0 || dec_le(s, "255") }
-		function valid_rtproto(s) {
-			return index(" unspec redirect kernel boot static gated ra mrt zebra bird dnrouted xorp ntk dhcp babel keepalived bgp isis ospf rip eigrp ovn openr ", " " s " ") > 0 || dec_le(s, "255")
-		}
-		function valid_table(s) { return index(" unspec local main default prelocal ", " " s " ") > 0 || dec_le(s, "4294967295") }
-		function valid_ifname(s) { return length(s) >= 1 && length(s) <= 15 && s ~ /^[A-Za-z0-9_.:@+-]+$/ }
-		function valid_tos(s) {
-			if (s ~ /^0x[0-9a-f][0-9a-f]$/) return 1
-			return index(" default AF11 AF12 AF13 AF21 AF22 AF23 AF31 AF32 AF33 AF41 AF42 AF43 CS1 CS2 CS3 CS4 CS5 CS6 CS7 EF ", " " s " ") > 0
-		}
-		function flag_rank(s) {
-			return index(" dead onlink pervasive offload trap notify linkdown unresolved rt_offload rt_trap rt_offload_failed ", " " s " ")
-		}
-		function valid_mark(s,   v) {
-			if (s ~ /^[0-9]+$/) return dec_le(s, "15") && s + 0 > 0
-			if (s !~ /^0x/) return 0
-			v = valid_hex(s, 4294967295) ? hex_val(substr(s, 3)) : -1
-			return v >= 16
-		}
-		function valid_realms(s, keyword,   a, n, j) {
-			n = split(s, a, "/")
-			if (n < 1 || n > 2) return 0
-			if (keyword == "realm" && n != 1) return 0
-			for (j = 1; j <= n; j++) if (!dec_le(a[j], "65535")) return 0
-			return 1
-		}
-		function metric_index(s) {
-			switch (s) {
-			case "mtu": return 2
-			case "window": return 3
-			case "rtt": return 4
-			case "rttvar": return 5
-			case "ssthresh": return 6
-			case "cwnd": return 7
-			case "advmss": return 8
-			case "reordering": return 9
-			case "hoplimit": return 10
-			case "initcwnd": return 11
-			case "features": return 12
-			case "rto_min": return 13
-			case "initrwnd": return 14
-			case "quickack": return 15
-			case "congctl": return 16
-			case "fastopen_no_cookie": return 17
-			default: return 0
-			}
-		}
-		function valid_metric(name, s) {
-			if (name == "rtt" || name == "rttvar" || name == "rto_min") {
-				return s ~ /^[0-9]+ms$/ || s ~ /^[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?s$/
-			}
-			if (name == "hoplimit") return dec_le(s, "255")
-			if (name == "quickack" || name == "fastopen_no_cookie") return s == "0" || s == "1"
-			if (name == "congctl") return s ~ /^[A-Za-z0-9_]+$/
-			return dec_le(s, "4294967295")
-		}
-		function valid_pref(s) { return s == "low" || s == "medium" || s == "high" || dec_le(s, "255") }
-		function parse_via(idx, n, arr,   fam) {
-			idx++
-			if (idx > n) return 0
-			if (arr[idx] == "inet" || arr[idx] == "inet6") {
-				fam = arr[idx]; idx++
-				if (idx > n) return 0
-				if (fam == "inet" && !valid_ipv4(arr[idx])) return 0
-				if (fam == "inet6" && !valid_ipv6(arr[idx])) return 0
-				return idx + 1
-			}
-			if (!valid_ipv4(arr[idx])) return 0
-			return idx + 1
-		}
-		{
-			line = $0
-			if (line ~ /\r/) { bad = 1; next }
-			if (line ~ /^[ \t]*$/) next
-			leading = (line ~ /^[ \t]/) ? 1 : 0
-			sub(/^[ \t]+/, "", line)
-			sub(/[ \t]+$/, "", line)
-			if (line == "") { bad = 1; next }
-			n = split(line, t, /[ \t]+/)
-			found_1000 = 0
-			i = 1
-			if (t[1] == "nexthop") {
-				if (!leading) { bad = 1; next }
-				i = 2
-				if (i <= n && t[i] == "as" && i + 1 <= n && t[i + 1] == "to") {
-					i += 2
-					if (i > n || !valid_ipv4(t[i])) { bad = 1; next }
-					i++
-				}
-				if (i <= n && t[i] == "via") {
-					j = parse_via(i, n, t)
-					if (!j) { bad = 1; next }
-					i = j
-				}
-				if (i <= n && t[i] == "realms") {
-					i++
-					if (i > n || !valid_realms(t[i], "realms")) { bad = 1; next }
-					i++
-				}
-				if (i <= n && t[i] == "dev") {
-					i++
-					if (i > n || !valid_ifname(t[i])) { bad = 1; next }
-					i++
-				}
-				if (i <= n && t[i] == "weight") {
-					i++
-					if (i > n || !dec_le(t[i], "256") || t[i] + 0 < 1) { bad = 1; next }
-					i++
-				}
-				last_rank = 0
-				while (i <= n) {
-					rank = flag_rank(t[i])
-					if (!rank || rank <= last_rank) { bad = 1; break }
-					last_rank = rank; i++
-				}
-				if (bad || i <= n) { bad = 1; next }
-				next
-			}
-			if (leading) { bad = 1; next }
-			if (is_type(t[i])) {
-				i++
-				if (i > n || !valid_dst(t[i])) { bad = 1; next }
-				i++
-			} else {
-				if (!valid_dst(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "from") {
-				i++
-				if (i > n || t[i] == "default" || !valid_dst(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "nhid") {
-				i++
-				if (i > n || !dec_le(t[i], "4294967295")) { bad = 1; next }
-				i++
-			}
-			if (i + 1 <= n && t[i] == "as" && t[i + 1] == "to") {
-				i += 2
-				if (i > n || !valid_ipv4(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "tos") {
-				i++
-				if (i > n || !valid_tos(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "via") {
-				j = parse_via(i, n, t)
-				if (!j) { bad = 1; next }
-				i = j
-			}
-			if (i <= n && t[i] == "dev") {
-				i++
-				if (i > n || !valid_ifname(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "table") {
-				i++
-				if (i > n || !valid_table(t[i])) { bad = 1; next }
-				if (t[i] == "1000") found_1000 = 1
-				i++
-			}
-			if (i <= n && t[i] == "proto") {
-				i++
-				if (i > n || !valid_rtproto(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "scope") {
-				i++
-				if (i > n || !valid_scope(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "src") {
-				i++
-				if (i > n || !valid_ipv4(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "metric") {
-				i++
-				if (i > n || !dec_le(t[i], "4294967295")) { bad = 1; next }
-				i++
-			}
-			last_rank = 0
-			while (i <= n && flag_rank(t[i])) {
-				rank = flag_rank(t[i])
-				if (rank <= last_rank) { bad = 1; break }
-				last_rank = rank; i++
-			}
-			if (bad) next
-			if (i <= n && t[i] == "mark") {
-				i++
-				if (i > n || !valid_mark(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && (t[i] == "realm" || t[i] == "realms")) {
-				keyword = t[i]; i++
-				if (i > n || !valid_realms(t[i], keyword)) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "uid") {
-				i++
-				if (i > n || !dec_le(t[i], "4294967295")) { bad = 1; next }
-				i++
-			}
-			last_metric = 0
-			while (i <= n) {
-				name = t[i]
-				if (name == "features") {
-					if (12 <= last_metric) { bad = 1; break }
-					last_metric = 12; i++
-					if (i <= n && t[i] == "lock") i++
-					saw = 0
-					while (i <= n && (t[i] == "ecn" || t[i] == "tcp_usec_ts" || t[i] ~ /^0x/)) {
-						if (t[i] ~ /^0x/ && !valid_hex(t[i], 4294967295)) { bad = 1; break }
-						saw = 1; i++
-					}
-					if (bad || !saw) { bad = 1; break }
-					continue
-				}
-				if (name == "metric") {
-					i++
-					if (i > n || !dec_le(t[i], "255") || t[i] + 0 < 1) { bad = 1; break }
-					mid = t[i] + 0
-					if (mid <= last_metric) { bad = 1; break }
-					last_metric = mid; i++
-					if (i <= n && t[i] == "lock") i++
-					if (i > n || !dec_le(t[i], "4294967295")) { bad = 1; break }
-					i++; continue
-				}
-				mid = metric_index(name)
-				if (!mid) break
-				if (mid <= last_metric) { bad = 1; break }
-				last_metric = mid; i++
-				if (i <= n && t[i] == "lock") i++
-				if (i > n || !valid_metric(name, t[i])) { bad = 1; break }
-				i++
-			}
-			if (bad) next
-			if (i <= n && t[i] == "iif") {
-				i++
-				if (i > n || !valid_ifname(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "pref") {
-				i++
-				if (i > n || !valid_pref(t[i])) { bad = 1; next }
-				i++
-			}
-			if (i <= n && t[i] == "ttl-propogate") {
-				i++
-				if (i > n || (t[i] != "enabled" && t[i] != "disabled")) { bad = 1; next }
-				i++
-			}
-			if (i <= n) { bad = 1; next }
-			if (found_1000) found = 1
-		}
-		END { if (bad) print "bad"; else if (found) print "present"; else print "absent" }')
-	case "$state" in
-		present) return 0 ;;
-		absent) return 1 ;;
-		*) return 2 ;;
-	esac
+	json_shape_is "$out" '@' array || return 2
+	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
 # Compound check over all dynamic Policy Manager resources. UNKNOWN from any
@@ -1050,16 +507,11 @@ verify_no_policy_residuals() {
 
 # Firewall4 admission rule from the owned include: 0 PRESENT, 1 ABSENT,
 # 2 UNKNOWN. OpenWrt 25.12.6 firewall4 depends on nftables-json, so
-# `nft -j list chain inet fw4 input` is the exact supported machine-readable
-# form (nftables 1.1.6 `do_list_chain_json`): one metainfo object, one complete
-# `chain` object, then zero or more complete `rule` objects, all inside the
-# top-level `nftables` array. The complete JSON document and this schema are
-# validated before classification; malformed JSON, duplicate keys, wrong order,
-# trailing data, unknown object types or unknown rule statements are UNKNOWN.
-# The owned rule is identified only by the exact rule-level `comment` field,
-# never by marker text inside an unrelated string or statement.
+# `nft -j list chain inet fw4 input` is the target-guaranteed machine-readable
+# form. Only an exact rule-level `comment` field identifies the owned rule; the
+# same text in an unrelated log string or chain comment is ignored.
 fw4_admission_loaded() {
-	local out rc valid
+	local out rc
 	if is_test_root; then
 		policy_injected_state fw4-admission-rule
 		rc=$?
@@ -1070,194 +522,13 @@ fw4_admission_loaded() {
 		fi
 	fi
 	policy_cmd_available nft || return 2
-	out=$(policy_cmd_run nft -j list chain inet fw4 input 2>&1)
+	json_tool_available || return 2
+	out=$(policy_cmd_run nft -j list chain inet fw4 input 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	valid=$(printf '%s\n' "$out" | awk '
-		BEGIN { SEP = "\034"; P = 1; L = 0; BAD = 0 }
-		function mark_bad() { BAD = 1 }
-		function skipws(   c) {
-			while (P <= L) {
-				c = substr(S, P, 1)
-				if (c == " " || c == "\t" || c == "\n" || c == "\r") P++
-				else break
-			}
-		}
-		function pstring(   c, e, h) {
-			STR = ""
-			if (substr(S, P, 1) != "\"") { mark_bad(); return }
-			P++
-			while (P <= L) {
-				c = substr(S, P, 1); P++
-				if (c == "\"") return
-				if (c == "\t" || c == "\r" || c == "\n") { mark_bad(); return }
-				if (c == "\\") {
-					if (P > L) { mark_bad(); return }
-					e = substr(S, P, 1); P++
-					if (e == "\"" || e == "\\" || e == "/" || e == "b" || e == "f" || e == "n" || e == "r" || e == "t") {
-						STR = STR "\\" e
-					} else if (e == "u") {
-						h = substr(S, P, 4)
-						if (h !~ /^[0-9a-fA-F][0-9a-fA-F][0-9a-fA-F][0-9a-fA-F]$/) { mark_bad(); return }
-						P += 4
-						STR = STR "?"
-					} else { mark_bad(); return }
-				} else {
-					STR = STR c
-				}
-			}
-			mark_bad()
-		}
-		function pnumber(   rest) {
-			rest = substr(S, P)
-			if (match(rest, /^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?/)) {
-				NUM = substr(rest, 1, RLENGTH)
-				P += RLENGTH
-			} else mark_bad()
-		}
-		function addkey(path, key) {
-			if (KCOUNT[path] == 0) KEYLIST[path] = key
-			else KEYLIST[path] = KEYLIST[path] SEP key
-			KCOUNT[path]++
-		}
-		function pvalue(path,   c, key, child, i) {
-			if (BAD) return
-			skipws()
-			if (P > L) { mark_bad(); return }
-			c = substr(S, P, 1)
-			if (c == "{") {
-				T[path] = "#obj"; P++; skipws()
-				if (substr(S, P, 1) == "}") { P++; return }
-				while (!BAD) {
-					skipws()
-					if (substr(S, P, 1) != "\"") { mark_bad(); return }
-					pstring(); if (BAD) return
-					key = STR
-					child = path SEP key
-					if (child in T) { mark_bad(); return }
-					addkey(path, key)
-					skipws()
-					if (substr(S, P, 1) != ":") { mark_bad(); return }
-					P++; skipws()
-					pvalue(child); if (BAD) return
-					skipws(); c = substr(S, P, 1)
-					if (c == ",") { P++; continue }
-					if (c == "}") { P++; return }
-					mark_bad(); return
-				}
-			} else if (c == "[") {
-				T[path] = "#arr"; P++; skipws()
-				if (substr(S, P, 1) == "]") { P++; return }
-				i = 0
-				while (!BAD) {
-					i++; child = path SEP i
-					pvalue(child); if (BAD) return
-					LEN[path] = i
-					skipws(); c = substr(S, P, 1)
-					if (c == ",") { P++; skipws(); continue }
-					if (c == "]") { P++; return }
-					mark_bad(); return
-				}
-			} else if (c == "\"") {
-				pstring(); if (BAD) return
-				T[path] = "#str"; V[path] = STR
-			} else if (substr(S, P, 4) == "true") {
-				T[path] = "#bool"; V[path] = "true"; P += 4
-			} else if (substr(S, P, 5) == "false") {
-				T[path] = "#bool"; V[path] = "false"; P += 5
-			} else if (substr(S, P, 4) == "null") {
-				T[path] = "#null"; V[path] = "null"; P += 4
-			} else {
-				pnumber(); if (BAD) return
-				T[path] = "#num"; V[path] = NUM
-			}
-		}
-		function is_int(path) { return T[path] == "#num" && V[path] ~ /^-?[0-9]+$/ }
-		function keys_allowed(path, allowed,   a, n, i) {
-			n = split(KEYLIST[path], a, SEP)
-			for (i = 1; i <= n; i++)
-				if (index(" " allowed " ", " " a[i] " ") == 0) return 0
-			return 1
-		}
-		function is_string(path, value) { return T[path] == "#str" && V[path] == value }
-		function valid_rule_array(ep,   j, e, el, k) {
-			if (T[ep] != "#arr" || LEN[ep] < 1) return 0
-			for (j = 1; j <= LEN[ep]; j++) {
-				e = ep SEP j
-				if (T[e] != "#obj" || KCOUNT[e] != 1) return 0
-				split(KEYLIST[e], k, SEP)
-				el = k[1]
-				if (index(" match accept drop continue return jump goto queue reject counter quota limit log meta ct payload ip ip6 tcp udp udp-lite icmp icmpv6 sctp dccp th vlan arp bridge ether fib rt exthdr ipsec xfrm numgen hash symhash dynset lookup map vmap set concat prefix range <= >= != == < > & | ^ << >> + - * / % not and or typeof tproxy socket osf synproxy nat dup fwd notrack flow secmark ulog inner meter connlimit ct count ct helper ct timeout ct expectation tcp option dccp option ip option ip6 option sctp chunk raw last time mangle reset complete device tc ", " " el " ") == 0) return 0
-			}
-			return 1
-		}
-		function validate(   A, n, i, ep, p, cp, rp, r, epx, dp, j, el) {
-			if (T["#"] != "#obj" || KCOUNT["#"] != 1) return 0
-			A = "#" SEP "nftables"
-			if (T[A] != "#arr" || LEN[A] < 2) return 0
-			ep = A SEP 1
-			if (T[ep] != "#obj" || KCOUNT[ep] != 1) return 0
-			p = ep SEP "metainfo"
-			if (T[p] != "#obj" || KCOUNT[p] != 3) return 0
-			if (!keys_allowed(p, "version release_name json_schema_version")) return 0
-			if (T[p SEP "version"] != "#str" || T[p SEP "release_name"] != "#str") return 0
-			if (!is_int(p SEP "json_schema_version") || V[p SEP "json_schema_version"] != "1") return 0
-			ep = A SEP 2
-			if (T[ep] != "#obj" || KCOUNT[ep] != 1) return 0
-			cp = ep SEP "chain"
-			if (T[cp] != "#obj" || KCOUNT[cp] < 8) return 0
-			if (!keys_allowed(cp, "family table name handle comment type hook prio policy dev")) return 0
-			if (!is_string(cp SEP "family", "inet") || !is_string(cp SEP "table", "fw4") || !is_string(cp SEP "name", "input")) return 0
-			if (!is_int(cp SEP "handle") || !is_int(cp SEP "prio")) return 0
-			if (!is_string(cp SEP "type", "filter") || !is_string(cp SEP "hook", "input")) return 0
-			if (!is_string(cp SEP "policy", "drop") && !is_string(cp SEP "policy", "accept")) return 0
-			if ((cp SEP "comment") in T && T[cp SEP "comment"] != "#str") return 0
-			if ((cp SEP "dev") in T) {
-				dp = cp SEP "dev"
-				if (T[dp] == "#str") { }
-				else if (T[dp] == "#arr" && LEN[dp] >= 1) {
-					for (j = 1; j <= LEN[dp]; j++) if (T[dp SEP j] != "#str") return 0
-				} else return 0
-			}
-			for (i = 3; i <= LEN[A]; i++) {
-				ep = A SEP i
-				if (T[ep] != "#obj" || KCOUNT[ep] != 1) return 0
-				rp = ep SEP "rule"
-				if (T[rp] != "#obj") return 0
-				if (!keys_allowed(rp, "family table chain handle comment expr")) return 0
-				if (!is_string(rp SEP "family", "inet") || !is_string(rp SEP "table", "fw4") || !is_string(rp SEP "chain", "input")) return 0
-				if (!is_int(rp SEP "handle")) return 0
-				if (((rp SEP "comment") in T) && T[rp SEP "comment"] != "#str") return 0
-				if (!((rp SEP "expr") in T) || !valid_rule_array(rp SEP "expr")) return 0
-			}
-			return 1
-		}
-		{
-			if (NR == 1) S = $0
-			else S = S "\n" $0
-		}
-		END {
-			L = length(S)
-			BAD = 0; P = 1
-			pvalue("#")
-			if (!BAD) {
-				skipws()
-				if (P <= L) mark_bad()
-			}
-			if (BAD || !validate()) { print "bad"; exit }
-			A = "#" SEP "nftables"
-			found = 0
-			for (i = 3; i <= LEN[A]; i++) {
-				rp = A SEP i SEP "rule"
-				if (((rp SEP "comment") in T) && V[rp SEP "comment"] == "vpnmanager:tproxy-input") found = 1
-			}
-			print found ? "present" : "absent"
-		}')
-	case "$valid" in
-		present) return 0 ;;
-		absent) return 1 ;;
-		*) return 2 ;;
-	esac
+	json_shape_is "$out" '@' object || return 2
+	json_shape_is "$out" '@.nftables' array || return 2
+	json_query_state "$out" '@.nftables[@.rule.comment="vpnmanager:tproxy-input"].rule.comment'
 }
 
 # Installer preflight contract for owned dynamic resources and fw4 admission.
@@ -1276,33 +547,6 @@ require_no_policy_resources_for_install() {
 		1) ;;
 		*) fail 8 "cannot inspect the owned fw4 admission rule; install refuses (state unknown)" ;;
 	esac
-}
-
-# Remover preflight contract when the manifest is absent and all managed roots
-# are already absent. A clean state may only be reported after every owned
-# dynamic resource, the fw4 admission rule and the owned firewall include are
-# conclusively proved absent. Behavior is read-only; callers decide whether
-# crontab cleanup or dry-run reporting follows.
-require_clean_no_manifest_removal_state() {
-	local policy_state admission_state include
-	# A missing manifest and absent managed roots are not proof that no
-	# daemon, child process, live PID or held kernel lock exists. This path is
-	# read-only: it only inspects and refuses; it never stops or kills anything.
-	process_state_check
-	verify_no_policy_residuals
-	policy_state=$?
-	[ "$policy_state" -eq 0 ] || fail 8 "owned Policy Manager resources remain or cannot be inspected without a manifest; removal refuses without broad cleanup"
-	fw4_admission_loaded
-	admission_state=$?
-	case "$admission_state" in
-		0) fail 8 "owned fw4 admission rule is loaded without a manifest; removal refuses without adopting or deleting it" ;;
-		1) ;;
-		*) fail 8 "cannot inspect the owned fw4 admission rule without a manifest; removal refuses (state unknown)" ;;
-	esac
-	include=$(p /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft)
-	if [ -e "$include" ] || [ -L "$include" ]; then
-		fail 8 "owned fw4 admission include remains without a manifest; removal refuses without adopting or deleting it"
-	fi
 }
 
 # Reload the native OpenWrt firewall after removing the owned include. In the
@@ -1324,30 +568,37 @@ reload_firewall() {
 	return 0
 }
 
-process_state_check() {
-	local rc
+# One fail-closed process/PID/lock check for every lifecycle path. Mode `all`
+# refuses a live vpnmand or unknown-owner Xray; mode `xray` is the pre-stop check
+# for a manifest-verified service, where the owned vpnmand may still be running
+# and is stopped through its verified init script. Both modes share /proc, lock
+# and PID inspection. Nothing is killed, adopted or unlinked.
+process_safety_check() {
+	local mode rc
+	mode="$1"
+	proc_inspection_ok || fail 5 "cannot inspect /proc for live processes; refusing without stopping anything"
 	if is_test_root; then
-		proc_inspection_ok || fail 5 "cannot inspect /proc for live processes; refusing without stopping anything"
 		case "${VPNM_TEST_PIDOF_STATE:-ok}" in
 			ok) ;;
 			present) fail 5 "running vpnmand or unknown-owner Xray process detected; refusing without stopping it" ;;
 			*) fail 5 "cannot inspect running processes: pidof unavailable or failed" ;;
 		esac
-		[ "${VPNM_TEST_ACTIVE:-0}" = "1" ] && fail 5 "тестовый активный процесс"
+		[ "$mode" = "all" ] && [ "${VPNM_TEST_ACTIVE:-0}" = "1" ] && fail 5 "тестовый активный процесс"
 		[ "${VPNM_TEST_ORPHAN:-0}" = "1" ] && fail 5 "тестовый осиротевший Xray"
 		lock_is_free || fail 5 "блокировка Xray удерживается или не может быть проверена"
 		pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
 		return 0
 	fi
-	proc_inspection_ok || fail 5 "cannot inspect /proc for live processes; refusing without stopping anything"
 	command -v pidof >/dev/null 2>&1 || fail 5 "cannot inspect running processes: pidof unavailable"
-	process_lookup_present vpnmand
-	rc=$?
-	case "$rc" in
-		0) fail 5 "vpnmand уже запущен" ;;
-		1) ;;
-		*) fail 5 "cannot inspect running vpnmand processes" ;;
-	esac
+	if [ "$mode" = "all" ]; then
+		process_lookup_present vpnmand
+		rc=$?
+		case "$rc" in
+			0) fail 5 "vpnmand уже запущен" ;;
+			1) ;;
+			*) fail 5 "cannot inspect running vpnmand processes" ;;
+		esac
+	fi
 	process_lookup_present xray
 	rc=$?
 	case "$rc" in
@@ -1359,6 +610,8 @@ process_state_check() {
 	lock_is_free || fail 5 "блокировка Xray удерживается или не может быть проверена"
 	pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
 }
+
+process_state_check() { process_safety_check all; }
 
 # The PID file is diagnostics only, not proof of ownership. It must never name
 # a live or ambiguous process during removal/install checks: invalid syntax,
@@ -1382,33 +635,7 @@ pidfile_state_check() {
 	[ ! -d "$proc/$pid" ]
 }
 
-orphan_state_check() {
-	local rc
-	if is_test_root; then
-		proc_inspection_ok || fail 5 "cannot inspect /proc for live processes; refusing without stopping anything"
-		case "${VPNM_TEST_PIDOF_STATE:-ok}" in
-			ok) ;;
-			present) fail 5 "running Xray process detected; refusing without stopping it" ;;
-			*) fail 5 "cannot inspect running processes: pidof unavailable or failed" ;;
-		esac
-		[ "${VPNM_TEST_ORPHAN:-0}" = "1" ] && fail 5 "тестовый осиротевший Xray"
-		lock_is_free || fail 5 "блокировка Xray удерживается или не может быть проверена"
-		pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
-		return 0
-	fi
-	proc_inspection_ok || fail 5 "cannot inspect /proc for live processes; refusing without stopping anything"
-	command -v pidof >/dev/null 2>&1 || fail 5 "cannot inspect running processes: pidof unavailable"
-	process_lookup_present xray
-	rc=$?
-	case "$rc" in
-		0) fail 5 "обнаружен Xray с неизвестным владельцем; требуется вмешательство" ;;
-		1) ;;
-		*) fail 5 "cannot inspect running Xray processes" ;;
-	esac
-	command -v flock >/dev/null 2>&1 || fail 5 "cannot inspect Xray lock: flock unavailable"
-	lock_is_free || fail 5 "блокировка Xray удерживается или не может быть проверена"
-	pidfile_state_check || fail 5 "PID-файл Xray указывает на живой или неоднозначный процесс"
-}
+orphan_state_check() { process_safety_check xray; }
 
 stop_test_service() {
 	local init i
@@ -1529,7 +756,8 @@ safe_rel_path() {
 }
 
 # Удаление строго внутри разрешённого корня без перехода по symlink.
-# Возвращает 0, если корень удалён или отсутствовал; 8 при остатках.
+# Возвращает 0, если корень удалён или отсутствовал; 8 при остатках или
+# неожиданном типе объекта (fifo/socket/device): такие объекты не удаляются.
 remove_tree() {
 	local root list rc path
 	root="$1"
@@ -1544,6 +772,12 @@ remove_tree() {
 		rm -f "$list"
 		return 8
 	}
+	while IFS= read -r path; do
+		if [ ! -L "$path" ] && [ ! -d "$path" ] && [ ! -f "$path" ]; then
+			rm -f "$list"
+			return 8
+		fi
+	done < "$list"
 	rc=0
 	while IFS= read -r path; do
 		[ "$path" = "$root" ] && continue

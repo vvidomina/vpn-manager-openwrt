@@ -807,8 +807,7 @@ assert_absent /etc/vpnmanager-test/manifest.json "inventory: manifest removed la
 # Normal removal keeps user data and removes the manifest, so a later --all
 # without a manifest must refuse (spec section 7.10). The fixture removes its
 # own data instead of expecting --all to accept an unowned directory.
-expect "inventory: --all without a manifest refuses" 6 run_remove --all --confirm-delete-data
-rm -rf "$R/etc/vpnmanager"
+expect "inventory: --all without a manifest cleans the fixed root" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after inventory regression"
 
 # M-11: test-remove shares the package removal PID-state safety check. An
@@ -918,34 +917,68 @@ expect "remove retry after firewall reload failure" 0 run_remove --all --confirm
 assert_roots_absent "after firewall reload test"
 expect "remove with firewall reload stub success" 0 run_remove --all --confirm-delete-data
 
-# 18. Task 227: tri-state diagnostics. Command stubs replace nft/ip so each
-# PRESENT / ABSENT / UNKNOWN outcome of every owned resource query is driven
-# deterministically through the complete install/remove lifecycle.
+# 18. Task 230: native JSON policy inspection (nft -j, ip -j, jsonfilter).
+# The native jsonfilter binary is required for the policy scenarios. On the
+# OpenWrt target it is /usr/bin/jsonfilter; the host test can name the verified
+# binary with VPNM_TEST_JSONFILTER or put it on PATH.
+JSONFILTER_BIN=${VPNM_TEST_JSONFILTER:-$(command -v jsonfilter 2>/dev/null || true)}
+if [ -z "$JSONFILTER_BIN" ] || [ ! -x "$JSONFILTER_BIN" ]; then
+	echo "jsonfilter is required for policy lifecycle tests (set VPNM_TEST_JSONFILTER or add jsonfilter to PATH)" >&2
+	exit 1
+fi
 PBIN="$T/policy-bin"
-mkdir -p "$PBIN" "$T/policy-bin-no-nft" "$T/policy-bin-no-ip"
+NO_NFT_BIN="$T/policy-bin-no-nft"
+NO_IP_BIN="$T/policy-bin-no-ip"
+NO_JSON_BIN="$T/policy-bin-no-json"
+mkdir -p "$PBIN" "$NO_NFT_BIN" "$NO_IP_BIN" "$NO_JSON_BIN"
 cat > "$PBIN/nft" <<'STUB'
 #!/bin/sh
 case "$*" in
-	"list tables")
+	"-j list tables")
 		case "${STUB_NFT_TABLES:-absent}" in
-			present) printf 'table inet fw4\ntable inet vpnmanager\n'; exit 0 ;;
-			absent) printf 'table inet fw4\n'; exit 0 ;;
-			empty) exit 0 ;;
-			fail) printf 'nft: unable to inspect tables\n' >&2; exit 1 ;;
-			malformed) printf 'table inet fw4\nnot an nft table line\n'; exit 0 ;;
-			truncated) printf 'table inet\n'; exit 0 ;;
-			overflow) printf 'table inet fw4\ntable inet vpnmanager extra\n'; exit 0 ;;
+			present)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"table":{"family":"inet","name":"fw4","handle":1}},{"table":{"family":"inet","name":"vpnmanager","handle":2,"flags":["dormant"],"extra":"ignored"}}]}'
+				exit 0
+				;;
+			absent)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"table":{"family":"inet","name":"fw4","handle":1}}]}'
+				exit 0
+				;;
+			empty)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}}]}'
+				exit 0
+				;;
+			foreignfamily)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"table":{"family":"ip","name":"vpnmanager","handle":3}}]}'
+				exit 0
+				;;
+			fail)
+				printf 'nft: unable to inspect tables\n' >&2
+				exit 1
+				;;
+			malformed)
+				printf '{"nftables":['
+				exit 0
+				;;
+			wrongshape)
+				printf '[]\n'
+				exit 0
+				;;
+			badshape)
+				printf '{"nftables":{}}\n'
+				exit 0
+				;;
 			*) exit 2 ;;
 		esac
 		;;
 	"-j list chain inet fw4 input")
 		case "${STUB_FW4_ADMISSION:-absent}" in
 			present)
-				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":20,"comment":"vpnmanager:tproxy-input","expr":[{"match":{"op":"==","left":{"meta":{"key":"mark"}},"right":4096}},{"accept":null}]}}]}'
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input","type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":6,"comment":"vpnmanager:tproxy-input","expr":[{"accept":null}]}}]}'
 				exit 0
 				;;
 			absent)
-				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"expr":[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":[6,17]}}},{"accept":null}]}}]}'
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":[6,17]}}},{"accept":null}]}}]}'
 				exit 0
 				;;
 			foreignset)
@@ -960,16 +993,22 @@ case "$*" in
 				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input","type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'
 				exit 0
 				;;
-			fail) printf 'nft: unable to inspect fw4 input\n' >&2; exit 1 ;;
-			malformed) printf 'garbage fw4 chain output\n'; exit 0 ;;
-			truncated) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10'; exit 0 ;;
-			unbalanced) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]]}'; exit 0 ;;
-			badinner) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"bogusstmt":null}]}}]}'; exit 0 ;;
-			malformednested) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"match":{"op":"==","left":}}]}}]}'; exit 0 ;;
-			badquote) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"log":{"prefix":"bad\q"}}]}}]}'; exit 0 ;;
-			dupkey) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
-			reordered) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"accept":null}]}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
-			trailing) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]} trailing'; exit 0 ;;
+			fail)
+				printf 'nft: unable to inspect fw4 input\n' >&2
+				exit 1
+				;;
+			malformed)
+				printf '{"nftables":['
+				exit 0
+				;;
+			wrongshape)
+				printf '[]\n'
+				exit 0
+				;;
+			badshape)
+				printf '{"nftables":{}}\n'
+				exit 0
+				;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -979,59 +1018,92 @@ STUB
 cat > "$PBIN/ip" <<'STUB'
 #!/bin/sh
 case "$*" in
-	"-4 rule show")
+	"-j -4 rule show")
 		case "${STUB_IP_RULE:-absent}" in
-			present) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup 1000\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			absent) printf '0:\tfrom all lookup local\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			foreign) printf '0:\tfrom all lookup local\n32764:\tfrom all to 10.0.0.0/24 tos 0x04 iif lo uidrange 0-0 ipproto tcp sport 80 dport 443 lookup 200 suppress_prefixlength 0\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			fail) printf 'ip: unable to inspect rules\n' >&2; exit 1 ;;
-			malformed) printf 'not an ip rule listing\n'; exit 0 ;;
-			truncated) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup\n'; exit 0 ;;
-			badline) printf '0:\tfrom all lookup local\n123:\tgarbage line here\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_tos) printf '0:\tfrom all lookup local\n123:\tfrom all tos 0xZZ lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_mark) printf '0:\tfrom all lookup local\n123:\tfrom all fwmark 0x100000000 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_cidr) printf '0:\tfrom all lookup local\n123:\tfrom 10.0.0.999 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_port) printf '0:\tfrom all lookup local\n123:\tfrom all sport 70000 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_proto) printf '0:\tfrom all lookup local\n123:\tfrom all ipproto bogus lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			bad_order) printf '0:\tfrom all lookup local\n123:\tfrom all lookup main tos 0x04\n32766:\tfrom all lookup main\n'; exit 0 ;;
-			validcomplex) printf '0:\tfrom all lookup local\n123:\tnot from 192.0.2.0/24 to 198.51.100.0/24 tos 0x04 fwmark 0x10/0xff iif br-lan [detached] oif br-lan uidrange 0-65535 ipproto tcp sport 1000-2000 dport 0x50/0xfff0 tun_id 1 lookup 200 suppress_prefixlength 24 suppress_ifgroup 3 realms 1/2 proto static dscp 0x10 flowlabel 0x12345/0xffff\n124:\tfrom all realms 1 goto 300 [unresolved] proto boot dscp default flowlabel 0x12345\n125:\tfrom all masquerade\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			present)
+				printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":1000,"src":"all","fwmark":"0x1000","table":"1000","extra":"ignored"},{"priority":32766,"src":"all","table":"main"}]'
+				exit 0
+				;;
+			absent)
+				printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":32766,"src":"all","table":"main"}]'
+				exit 0
+				;;
+			foreign)
+				printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":32764,"src":"all","dst":"10.0.0.0/24","tos":"0x04","fwmark":"0x10/0xff","iif":"lo","oif":"br-lan","uidrange":"0-0","ipproto":"tcp","sport":"80","dport":"443","table":200,"suppress_prefixlength":0,"realms":"1/2","protocol":"static","dscp":"0x10","flowlabel":"0x12345","action":"to","unrelated":{"nested":true}},{"priority":32766,"src":"all","table":"main"}]'
+				exit 0
+				;;
+			numeric)
+				printf '%s\n' '[{"priority":1000,"src":"all","table":1000}]'
+				exit 0
+				;;
+			empty)
+				printf '[]\n'
+				exit 0
+				;;
+			fail)
+				printf 'ip: unable to inspect rules\n' >&2
+				exit 1
+				;;
+			malformed)
+				printf '[{"priority":0,'
+				exit 0
+				;;
+			wrongshape)
+				printf '{"rules":[]}\n'
+				exit 0
+				;;
 			*) exit 2 ;;
 		esac
 		;;
-	"-4 route show table all")
+	"-j -4 route show table all")
 		case "${STUB_IP_ROUTE:-absent}" in
-			present) printf 'default via 10.0.0.1 dev eth0\nlocal default dev lo table 1000 scope host\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
-			absent) printf 'default via 10.0.0.1 dev eth0\n10.2.0.0/24 dev br-lan table 200 scope link\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
-			fail) printf 'ip: unable to inspect route tables\n' >&2; exit 1 ;;
-			malformed) printf 'malformed route data\n'; exit 0 ;;
-			truncated) printf '10.0.0.0/24 dev\n'; exit 0 ;;
-			badfield) printf '10.0.0.0/24 garbage\n'; exit 0 ;;
-			bad_metric) printf '10.0.0.0/24 dev br-lan metric nope\n'; exit 0 ;;
-			bad_mtu) printf '10.0.0.0/24 dev br-lan mtu nope\n'; exit 0 ;;
-			bad_addr) printf '10.0.0.999/24 dev br-lan\n'; exit 0 ;;
-			bad_prefix) printf '10.0.0.0/33 dev br-lan\n'; exit 0 ;;
-			bad_scope) printf '10.0.0.0/24 dev br-lan scope bogus\n'; exit 0 ;;
-			bad_proto) printf '10.0.0.0/24 dev br-lan proto bogus\n'; exit 0 ;;
-			bad_pref) printf '10.0.0.0/24 dev br-lan pref bogus\n'; exit 0 ;;
-			bad_mark) printf '10.0.0.0/24 dev br-lan mark 0x1\n'; exit 0 ;;
-			bad_via) printf '10.0.0.0/24 via not-an-address\n'; exit 0 ;;
-			bad_hoplimit) printf '10.0.0.0/24 dev br-lan hoplimit 300\n'; exit 0 ;;
-			bad_weight) printf '10.0.0.0/24\n\tnexthop via 10.0.0.1 dev eth0 weight 257\n'; exit 0 ;;
-			bad_order) printf '10.0.0.0/24 table 200 dev br-lan\n'; exit 0 ;;
-			bad_far_metric) printf '10.0.0.0/24 dev br-lan metric 999999999999\n'; exit 0 ;;
-			validcomplex) printf 'default via 10.0.0.1 dev eth0 proto static scope global src 10.0.0.2 metric 100 onlink mark 0x10 realms 1/2 uid 0 mtu 1500 window 100 rtt 10ms rttvar 5ms ssthresh 100 cwnd 10 advmss 1460 reordering 3 hoplimit 64 initcwnd 10 rto_min 200ms initrwnd 10 quickack 1 congctl cubic pref medium\n10.20.0.0/24 proto static scope link metric 200\n\tnexthop via 10.0.0.1 dev eth0 weight 1\n\tnexthop via 10.0.0.2 dev eth0 weight 2 onlink\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
+			present)
+				printf '%s\n' '[{"dst":"default","dev":"eth0"},{"type":"local","dst":"default","dev":"lo","table":"1000","scope":"host"},{"type":"local","dst":"127.0.0.1","dev":"lo","table":"local","protocol":"kernel","scope":"host","prefsrc":"127.0.0.1"}]'
+				exit 0
+				;;
+			absent)
+				printf '%s\n' '[{"dst":"default","dev":"eth0"},{"dst":"10.2.0.0/24","dev":"br-lan","table":"200","scope":"link"},{"type":"local","dst":"127.0.0.1","dev":"lo","table":"local","protocol":"kernel","scope":"host","prefsrc":"127.0.0.1"}]'
+				exit 0
+				;;
+			foreign)
+				printf '%s\n' '[{"dst":"default","gateway":"10.0.0.1","dev":"eth0","protocol":"static","scope":"global","prefsrc":"10.0.0.2","metric":100,"flags":["onlink"],"mtu":1500,"window":100,"unrelated":{"nested":true}},{"dst":"127.0.0.1","dev":"lo","table":"local","protocol":"kernel","scope":"host","prefsrc":"127.0.0.1"}]'
+				exit 0
+				;;
+			numeric)
+				printf '%s\n' '[{"dst":"default","dev":"lo","table":1000}]'
+				exit 0
+				;;
+			empty)
+				printf '[]\n'
+				exit 0
+				;;
+			fail)
+				printf 'ip: unable to inspect route tables\n' >&2
+				exit 1
+				;;
+			malformed)
+				printf '[{"dst":"default",'
+				exit 0
+				;;
+			wrongshape)
+				printf '{"routes":[]}\n'
+				exit 0
+				;;
 			*) exit 2 ;;
 		esac
 		;;
 	*) printf 'unexpected ip arguments: %s\n' "$*" >&2; exit 2 ;;
 esac
 STUB
-chmod 0755 "$PBIN/nft" "$PBIN/ip"
-cp "$PBIN/ip" "$T/policy-bin-no-nft/ip"
-cp "$PBIN/nft" "$T/policy-bin-no-ip/nft"
-chmod 0755 "$T/policy-bin-no-nft/ip" "$T/policy-bin-no-ip/nft"
-NO_NFT_BIN="$T/policy-bin-no-nft"
-NO_IP_BIN="$T/policy-bin-no-ip"
+cp "$JSONFILTER_BIN" "$PBIN/jsonfilter"
+cp "$JSONFILTER_BIN" "$NO_NFT_BIN/jsonfilter"
+cp "$JSONFILTER_BIN" "$NO_IP_BIN/jsonfilter"
+cp "$PBIN/nft" "$NO_IP_BIN/nft"
+cp "$PBIN/ip" "$NO_NFT_BIN/ip"
+cp "$PBIN/nft" "$NO_JSON_BIN/nft"
+cp "$PBIN/ip" "$NO_JSON_BIN/ip"
+chmod 0755 "$PBIN/nft" "$PBIN/ip" "$PBIN/jsonfilter" "$NO_NFT_BIN/ip" "$NO_NFT_BIN/jsonfilter" \
+	"$NO_IP_BIN/nft" "$NO_IP_BIN/jsonfilter" "$NO_JSON_BIN/nft" "$NO_JSON_BIN/ip"
 
 # Environment helper: one function level sets the scenario values that
 # run_install/run_remove forward to the real script process.
@@ -1119,19 +1191,36 @@ expect "stub remove with all resources conclusively absent" 0 stub_run_remove "$
 assert_roots_absent "stub clean removal"
 expect "stub repeated clean removal is idempotent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 
-# 18.2 nft table PRESENT, absent, failure, malformed, missing tool.
+# 18.2 nft table JSON: present, absent, malformed, wrong shape, failure, missing tools.
 policy_remove_refusal "nft table present" "$PBIN" present absent absent absent
+expect "install accepts empty nft tables listing (ABSENT)" 0 stub_run_install "$PBIN" empty absent absent absent
+expect "remove accepts empty nft tables listing (ABSENT)" 0 stub_run_remove "$PBIN" empty absent absent absent --all --confirm-delete-data
 policy_remove_refusal "nft table inspection failure (UNKNOWN)" "$PBIN" fail absent absent absent
-policy_remove_refusal "nft table malformed output (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_remove_refusal "nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_remove_refusal "nft table wrong root shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
+policy_remove_refusal "nft table wrong nftables shape (UNKNOWN)" "$PBIN" badshape absent absent absent
 policy_remove_refusal "nft command missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+policy_remove_refusal "jsonfilter missing for nft (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
+expect "install accepts foreign family vpnmanager table (not inet)" 0 stub_run_install "$PBIN" foreignfamily absent absent absent
+expect "remove accepts foreign family vpnmanager table" 0 stub_run_remove "$PBIN" foreignfamily absent absent absent --all --confirm-delete-data
+assert_roots_absent "foreign family table cleanup"
 
-# 18.3 fw4 admission rule PRESENT, failure, malformed, reload success+inspection failure.
+# 18.3 fw4 admission JSON: present/absent/unknown and marker isolation.
 policy_remove_admission_refusal "fw4 admission rule present" present
 policy_remove_admission_refusal "fw4 admission inspection failure after reload success (UNKNOWN)" fail
-policy_remove_admission_refusal "fw4 admission malformed output (UNKNOWN)" malformed
+policy_remove_admission_refusal "fw4 admission malformed JSON (UNKNOWN)" malformed
+policy_remove_admission_refusal "fw4 admission wrong root shape (UNKNOWN)" wrongshape
+policy_remove_admission_refusal "fw4 admission wrong nftables shape (UNKNOWN)" badshape
 policy_install_refusal "install refuses fw4 admission rule present" "$PBIN" absent present absent absent
 policy_install_refusal "install refuses fw4 admission inspection failure (UNKNOWN)" "$PBIN" absent fail absent absent
-policy_install_refusal "install refuses fw4 admission malformed output (UNKNOWN)" "$PBIN" absent malformed absent absent
+policy_install_refusal "install refuses fw4 admission malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
+policy_install_refusal "install refuses fw4 admission wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
+policy_install_refusal "install refuses fw4 admission with jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
+for fw in foreignset markerinstring chaincomment; do
+	expect "install accepts fw4 $fw (ABSENT)" 0 stub_run_install "$PBIN" absent "$fw" absent absent
+	expect "remove accepts fw4 $fw (ABSENT)" 0 stub_run_remove "$PBIN" absent "$fw" absent absent --all --confirm-delete-data
+	assert_roots_absent "fw4 $fw cleanup"
+done
 
 # 18.4 Ordinary removal admission UNKNOWN keeps user data and manifest.
 install_ok "ordinary admission unknown: install"
@@ -1144,16 +1233,32 @@ assert_present /etc/vpnmanager-test/manifest.json "ordinary admission unknown: m
 expect "ordinary admission unknown: retry --all after diagnostics restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "ordinary admission unknown: retry"
 
-# 18.5 IPv4 rule PRESENT, failure, malformed, missing tool.
+# 18.5 IPv4 rule JSON: present/absent/unknown/numeric table and foreign fields.
 policy_remove_refusal "ip rule present" "$PBIN" absent absent present absent
+policy_remove_refusal "ip rule numeric table 1000 present" "$PBIN" absent absent numeric absent
 policy_remove_refusal "ip rule inspection failure (UNKNOWN)" "$PBIN" absent absent fail absent
-policy_remove_refusal "ip rule malformed output (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_remove_refusal "ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_remove_refusal "ip rule wrong root shape (UNKNOWN)" "$PBIN" absent absent wrongshape absent
 policy_remove_refusal "ip command missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+policy_remove_refusal "jsonfilter missing for ip rule (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
+for rule in foreign empty; do
+	expect "install accepts ip rule $rule (ABSENT)" 0 stub_run_install "$PBIN" absent absent "$rule" absent
+	expect "remove accepts ip rule $rule (ABSENT)" 0 stub_run_remove "$PBIN" absent absent "$rule" absent --all --confirm-delete-data
+	assert_roots_absent "ip rule $rule cleanup"
+done
 
-# 18.6 Route table PRESENT, failure, malformed.
+# 18.6 Route table JSON: present/absent/unknown/numeric table and foreign fields.
 policy_remove_refusal "route table present" "$PBIN" absent absent absent present
+policy_remove_refusal "route numeric table 1000 present" "$PBIN" absent absent absent numeric
 policy_remove_refusal "route inspection failure (UNKNOWN)" "$PBIN" absent absent absent fail
-policy_remove_refusal "route malformed output (UNKNOWN)" "$PBIN" absent absent absent malformed
+policy_remove_refusal "route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
+policy_remove_refusal "route wrong root shape (UNKNOWN)" "$PBIN" absent absent absent wrongshape
+policy_remove_refusal "jsonfilter missing for route (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
+for route in foreign empty; do
+	expect "install accepts route $route (ABSENT)" 0 stub_run_install "$PBIN" absent absent absent "$route"
+	expect "remove accepts route $route (ABSENT)" 0 stub_run_remove "$PBIN" absent absent absent "$route" --all --confirm-delete-data
+	assert_roots_absent "route $route cleanup"
+done
 
 # 18.7 Firewall reload failure keeps recoverable manifest and retry completes.
 install_ok "stub reload failure: install"
@@ -1166,29 +1271,28 @@ assert_present /etc/vpnmanager-test/manifest.json "firewall reload failure: mani
 expect "firewall reload failure: retry" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "firewall reload failure: retry"
 
-# 18.8 Installer refuses PRESENT/UNKNOWN/foreign checks before any change.
+# 18.8 Installer refuses PRESENT/UNKNOWN before any change.
 policy_install_refusal "install refuses residual nft table" "$PBIN" present absent absent absent
 policy_install_refusal "install refuses nft table inspection failure (UNKNOWN)" "$PBIN" fail absent absent absent
-policy_install_refusal "install refuses nft table malformed output (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_install_refusal "install refuses nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
+policy_install_refusal "install refuses nft table wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
 policy_install_refusal "install refuses missing nft (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 policy_install_refusal "install refuses residual ip rule" "$PBIN" absent absent present absent
-policy_install_refusal "install refuses ip rule inspection failure (UNKNOWN)" "$PBIN" absent absent fail absent
-policy_install_refusal "install refuses ip rule malformed output (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_install_refusal "install refuses ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
 policy_install_refusal "install refuses missing ip (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
 policy_install_refusal "install refuses residual route table" "$PBIN" absent absent absent present
-policy_install_refusal "install refuses route inspection failure (UNKNOWN)" "$PBIN" absent absent absent fail
-policy_install_refusal "install refuses route malformed output (UNKNOWN)" "$PBIN" absent absent absent malformed
+policy_install_refusal "install refuses route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
+policy_install_refusal "install refuses jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 
-# 18.9 Foreign resources visible in successful listings are not treated as owned
-# (stub ABSENT lists fw4 table and local/main rules; install and remove proceed).
-expect "install proceeds with foreign resources present" 0 stub_run_install "$PBIN" absent absent absent absent
+# 18.9 Foreign resources with extra fields are not treated as owned.
+expect "install accepts valid foreign JSON resources" 0 stub_run_install "$PBIN" foreignfamily foreignset foreign foreign
 assert_present /usr/sbin/vpnmand "foreign resources: payload installed"
-expect "remove proceeds when only foreign resources remain" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+expect "remove accepts valid foreign JSON resources" 0 stub_run_remove "$PBIN" foreignfamily foreignset foreign foreign --all --confirm-delete-data
 assert_roots_absent "foreign resources: removal"
 
-# 19. Task 228 M-01: removal without a manifest must inspect every owned
-# dynamic/firewall resource before any crontab change or clean-state report.
+# 19. Missing-manifest --all: native JSON diagnostics, fixed roots/allowlist.
 OWNED_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
+INC="$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
 nom_manifest_seed_cron() {
 	mkdir -p "$R/etc/crontabs"
 	printf '# unrelated\n0 1 * * * /bin/true # keep\n%s\n' "$OWNED_CRON_LINE" > "$R/etc/crontabs/root"
@@ -1200,55 +1304,194 @@ nom_manifest_refuse() {
 	grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "$_name: unrelated cron preserved" || bad "$_name: unrelated cron lost"
 	grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "$_name: owned cron not removed before diagnostics" || bad "$_name: owned cron removed before diagnostics"
 }
-for root in $ROOTS; do rm -rf "$R$root"; done
-INC="$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
-rm -f "$INC"
+clean_missing_manifest_state() {
+	for root in $ROOTS; do rm -rf "$R$root"; done
+	rm -f "$INC" "$R/usr/sbin/vpnmand" "$R/usr/bin/xray" "$R/usr/libexec/vpnmanager/vpmtestctl" \
+		"$R/etc/init.d/vpnmanager" "$R/etc/logrotate.d/vpnmanager" \
+		"$R/usr/share/vpnmanager/defaults/settings.json" "$R/lib/upgrade/keep.d/vpnmanager" \
+		"$R/usr/share/rpcd/acl.d/luci-app-vpnmanager.json" "$R/usr/share/luci/menu.d/luci-app-vpnmanager.json"
+	for v in overview profiles subscriptions server devices logs datetime; do
+		rm -f "$R/www/luci-static/resources/view/vpnmanager/$v.js"
+	done
+	rm -f "$R/tmp/vpm-fw4-admission"
+}
+clean_missing_manifest_state
 nom_manifest_seed_cron
 _nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
 nom_manifest_refuse "no-manifest nft table present" "$PBIN" present absent absent absent
 nom_manifest_refuse "no-manifest nft table failure (UNKNOWN)" "$PBIN" fail absent absent absent
-nom_manifest_refuse "no-manifest nft table malformed (UNKNOWN)" "$PBIN" malformed absent absent absent
-nom_manifest_refuse "no-manifest nft table truncated (UNKNOWN)" "$PBIN" truncated absent absent absent
-nom_manifest_refuse "no-manifest nft table overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
+nom_manifest_refuse "no-manifest nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
+nom_manifest_refuse "no-manifest nft table wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
 nom_manifest_refuse "no-manifest nft missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
-nom_manifest_refuse "no-manifest fw4 admission present" "$PBIN" absent present absent absent
+nom_manifest_refuse "no-manifest jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
+nom_manifest_refuse "no-manifest fw4 admission present without include" "$PBIN" absent present absent absent
 nom_manifest_refuse "no-manifest fw4 admission failure (UNKNOWN)" "$PBIN" absent fail absent absent
-nom_manifest_refuse "no-manifest fw4 admission malformed (UNKNOWN)" "$PBIN" absent malformed absent absent
-nom_manifest_refuse "no-manifest fw4 admission truncated (UNKNOWN)" "$PBIN" absent truncated absent absent
-nom_manifest_refuse "no-manifest fw4 admission unbalanced (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+nom_manifest_refuse "no-manifest fw4 admission malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
+nom_manifest_refuse "no-manifest fw4 admission wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
 nom_manifest_refuse "no-manifest ip rule present" "$PBIN" absent absent present absent
 nom_manifest_refuse "no-manifest ip rule failure (UNKNOWN)" "$PBIN" absent absent fail absent
-nom_manifest_refuse "no-manifest ip rule malformed (UNKNOWN)" "$PBIN" absent absent malformed absent
-nom_manifest_refuse "no-manifest ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
-nom_manifest_refuse "no-manifest ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
+nom_manifest_refuse "no-manifest ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
+nom_manifest_refuse "no-manifest ip rule wrong shape (UNKNOWN)" "$PBIN" absent absent wrongshape absent
 nom_manifest_refuse "no-manifest ip missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
-nom_manifest_refuse "no-manifest route table present" "$PBIN" absent absent absent present
+nom_manifest_refuse "no-manifest route present" "$PBIN" absent absent absent present
 nom_manifest_refuse "no-manifest route failure (UNKNOWN)" "$PBIN" absent absent absent fail
-nom_manifest_refuse "no-manifest route malformed (UNKNOWN)" "$PBIN" absent absent absent malformed
-nom_manifest_refuse "no-manifest route truncated (UNKNOWN)" "$PBIN" absent absent absent truncated
-nom_manifest_refuse "no-manifest route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+nom_manifest_refuse "no-manifest route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
+nom_manifest_refuse "no-manifest route wrong shape (UNKNOWN)" "$PBIN" absent absent absent wrongshape
 set +e
 nom_manifest_dry_out=$(stub_run_remove "$PBIN" absent absent absent absent --all --dry-run 2>&1)
 _dry_rc=$?
 set -e
 [ "$_dry_rc" -eq 0 ] && ok "no-manifest --all dry-run succeeds after diagnostics" || bad "no-manifest --all dry-run failed ($_dry_rc)"
 case "$nom_manifest_dry_out" in
-	*"чистое состояние"*) bad "no-manifest --all dry-run reported clean state" ;;
-	*) ok "no-manifest --all dry-run does not report clean state" ;;
+	*"полная очистка Test Build и данных завершена"*) bad "no-manifest --all dry-run reported success" ;;
+	*) ok "no-manifest --all dry-run does not report success" ;;
 esac
 grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "no-manifest --all dry-run changed no crontab" || bad "no-manifest --all dry-run changed crontab"
-mkdir -p "$(dirname "$INC")"
+# An owned include with the matching loaded admission marker is removed through
+# allowlist cleanup, native reload and exact admission verification.
+mkdir -p "$(dirname "$INC")" "$R/tmp"
 printf 'meta mark 0x1000 accept comment "vpnmanager:tproxy-input"\n' > "$INC"
-nom_manifest_refuse "no-manifest owned fw4 include present" "$PBIN" absent absent absent absent
-[ -e "$INC" ] && ok "no-manifest include present: include preserved" || bad "no-manifest include present: include lost"
-rm -f "$INC"
-expect "no-manifest clean removal with all resources absent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
-[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "no-manifest clean removal removed only owned cron line" || bad "no-manifest clean removal left or duplicated owned cron line"
+: > "$R/tmp/vpm-fw4-admission"
+expect "no-manifest --all removes owned include and reloads firewall" 0 run_remove --all --confirm-delete-data
+assert_absent /usr/share/nftables/chain-pre/input/90-vpnmanager-tproxy.nft "no-manifest include removed"
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "no-manifest reload cleared admission marker" || bad "no-manifest reload left admission marker"
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" 2>/dev/null || true)" = 0 ] && ok "no-manifest clean removal removed only owned cron line" || bad "no-manifest clean removal left owned cron line"
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "no-manifest clean removal preserved unrelated cron" || bad "no-manifest clean removal lost unrelated cron"
-assert_roots_absent "no-manifest clean removal"
+assert_roots_absent "no-manifest include cleanup"
+expect "no-manifest repeated clean removal is idempotent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 
-# 20. Task 228 M-02: already-installed/same-build path must run the same
-# fail-closed diagnostics before crontab repair or success reporting.
+# Missing-manifest ordinary removal refuses; --all requires confirmation and
+# performs a read-only dry-run.
+clean_missing_manifest_state
+mkdir -p "$R/etc/vpnmanager"
+printf 'user-data\n' > "$R/etc/vpnmanager/user.json"
+nom_manifest_seed_cron
+_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+expect "ordinary removal without manifest refuses" 6 run_remove
+assert_content "$R/etc/vpnmanager/user.json" user-data "ordinary missing-manifest refusal kept data"
+expect "missing-manifest --all without confirmation noninteractive" 7 stub_run_remove "$PBIN" absent absent absent absent --all
+assert_content "$R/etc/vpnmanager/user.json" user-data "missing-manifest --all refusal kept data"
+[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_nom_cron" ] && ok "missing-manifest --all refusal kept crontab" || bad "missing-manifest --all refusal changed crontab"
+snapshot "$T/before-missing-dry-all"
+expect "missing-manifest --all dry-run" 0 stub_run_remove "$PBIN" absent absent absent absent --all --dry-run
+snapshot "$T/after-missing-dry-all"
+cmp -s "$T/before-missing-dry-all" "$T/after-missing-dry-all" && ok "missing-manifest --all dry-run changed nothing" || bad "missing-manifest --all dry-run changed root"
+expect "missing-manifest --all confirmed removes fixed root" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "missing-manifest root cleanup"
+
+# Missing-manifest --all cleans all managed roots and allowlisted payload only;
+# foreign files and unrelated crontab lines are preserved.
+install_ok "missing-manifest full cleanup setup"
+mkdir -p "$R/etc/vpnmanager/sub" "$R/var/log/vpnmanager" "$R/tmp/vpnmanager" "$R/var/run/vpn-manager"
+printf 'app\n' > "$R/etc/vpnmanager/user.json"
+printf 'log\n' > "$R/var/log/vpnmanager/vpnmanager.log"
+printf 'foreign\n' > "$R/usr/share/vpnmanager/foreign.txt"
+printf 'outside\n' > "$T/outside-missing-keep"
+rm -f "$R/etc/vpnmanager-test/manifest.json"
+expect "missing-manifest --all removes roots and allowlisted payload" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "missing-manifest full cleanup roots"
+for p in /usr/bin/xray /usr/sbin/vpnmand /usr/libexec/vpnmanager/vpmtestctl /etc/init.d/vpnmanager /etc/logrotate.d/vpnmanager /usr/share/vpnmanager/defaults/settings.json /lib/upgrade/keep.d/vpnmanager /usr/share/rpcd/acl.d/luci-app-vpnmanager.json /usr/share/luci/menu.d/luci-app-vpnmanager.json /www/luci-static/resources/view/vpnmanager/overview.js; do
+	assert_absent "$p" "missing-manifest payload removed: $p"
+done
+assert_content "$R/usr/share/vpnmanager/foreign.txt" foreign "missing-manifest preserved foreign sibling"
+assert_content "$T/outside-missing-keep" outside "missing-manifest preserved outside file"
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" 2>/dev/null || true)" = 0 ] && ok "missing-manifest full cleanup removed owned cron" || bad "missing-manifest full cleanup left owned cron"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "missing-manifest full cleanup preserved unrelated cron" || bad "missing-manifest full cleanup lost unrelated cron"
+expect "missing-manifest repeated cleanup is idempotent" 0 run_remove --all --confirm-delete-data
+
+# An unusable manifest is refused by ordinary removal and handled by --all.
+install_ok "invalid manifest setup"
+printf 'not-json\n' > "$R/etc/vpnmanager-test/manifest.json"
+expect "ordinary removal refuses invalid manifest" 6 run_remove
+assert_present /usr/sbin/vpnmand "invalid manifest ordinary refusal kept payload"
+assert_present /etc/vpnmanager-test/manifest.json "invalid manifest ordinary refusal kept manifest"
+expect "missing-manifest --all handles invalid manifest" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "invalid manifest --all cleanup"
+assert_absent /usr/sbin/vpnmand "invalid manifest --all removed payload"
+
+# APK ownership, payload owner, symlink and unexpected object refusals.
+clean_missing_manifest_state
+install_ok "missing-manifest APK refusal setup"
+mkdir -p "$R/etc/vpnmanager"
+printf 'apk\n' > "$R/etc/vpnmanager/apk-owned.bin"
+rm -f "$R/etc/vpnmanager-test/manifest.json"
+nom_manifest_seed_cron
+_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+expect "missing-manifest --all refuses APK-owned payload (mock)" 4 run_remove_mock /usr/sbin/vpnmand "" --all --confirm-delete-data
+assert_present /usr/sbin/vpnmand "APK-owned payload preserved"
+assert_content "$R/etc/vpnmanager/apk-owned.bin" apk "data root preserved after APK payload refusal"
+[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_nom_cron" ] && ok "APK payload refusal kept crontab" || bad "APK payload refusal changed crontab"
+expect "missing-manifest --all refuses APK-owned root entry (mock)" 4 run_remove_mock /etc/vpnmanager/apk-owned.bin "" --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/apk-owned.bin" apk "APK-owned root entry preserved"
+expect "missing-manifest --all unknown APK ownership refuses (mock)" 4 run_remove_mock "" /usr/sbin/vpnmand --all --confirm-delete-data
+assert_present /usr/sbin/vpnmand "unknown APK ownership payload preserved"
+expect "missing-manifest --all cleanup after APK refusal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "missing-manifest APK refusal cleanup"
+
+clean_missing_manifest_state
+mkdir -p "$R/usr/sbin"
+printf 'payload\n' > "$R/usr/sbin/vpnmand"
+install_reject_missing_uid() { uid_value=$1; shift; VPNM_TEST_ROOT_UID="$uid_value" run_remove "$@"; }
+expect "missing-manifest --all refuses payload owned by other uid" 4 install_reject_missing_uid 1000 --all --confirm-delete-data
+assert_content "$R/usr/sbin/vpnmand" payload "other-uid payload preserved"
+expect "missing-manifest --all refuses unreadable payload owner" 4 install_reject_missing_uid unknown --all --confirm-delete-data
+assert_content "$R/usr/sbin/vpnmand" payload "unreadable owner payload preserved"
+rm -f "$R/usr/sbin/vpnmand"
+
+clean_missing_manifest_state
+if [ "$SYMLINK_OK" -eq 1 ]; then
+	mkdir -p "$T/missing-ext"
+	printf 'ext-file\n' > "$T/missing-ext/control"
+	printf 'ext-dir\n' > "$T/missing-ext/keep"
+	mkdir -p "$R/usr/sbin"
+	ln -s "$T/missing-ext/control" "$R/usr/sbin/vpnmand"
+	expect "missing-manifest --all refuses symlink payload" 4 run_remove --all --confirm-delete-data
+	[ -L "$R/usr/sbin/vpnmand" ] && ok "symlink payload preserved" || bad "symlink payload changed"
+	assert_content "$T/missing-ext/control" ext-file "symlink payload target preserved"
+	rm -f "$R/usr/sbin/vpnmand"
+	mkdir -p "$R/etc"
+	ln -s "$T/missing-ext" "$R/etc/vpnmanager"
+	expect "missing-manifest --all refuses symlink root" 4 run_remove --all --confirm-delete-data
+	assert_content "$T/missing-ext/keep" ext-dir "symlink root target preserved"
+	rm -f "$R/etc/vpnmanager"
+	mkdir -p "$R/usr"
+	rm -rf "$R/usr/libexec"
+	ln -s "$T/missing-ext" "$R/usr/libexec"
+	expect "missing-manifest --all refuses symlink payload parent" 4 run_remove --all --confirm-delete-data
+	assert_content "$T/missing-ext/keep" ext-dir "symlink parent target preserved"
+	rm -f "$R/usr/libexec"
+else
+	blocked "missing-manifest symlink scenarios (no symlink support)"
+fi
+
+clean_missing_manifest_state
+mkdir -p "$R/etc/vpnmanager"
+if mkfifo "$R/etc/vpnmanager/unexpected-fifo" 2>/dev/null; then
+	expect "missing-manifest --all refuses unexpected filesystem type" 4 run_remove --all --confirm-delete-data
+	[ -p "$R/etc/vpnmanager/unexpected-fifo" ] && ok "unexpected fifo preserved" || bad "unexpected fifo removed"
+	rm -f "$R/etc/vpnmanager/unexpected-fifo"
+else
+	blocked "missing-manifest unexpected filesystem type (mkfifo unavailable)"
+fi
+rm -rf "$R/etc/vpnmanager"
+
+# Partial cleanup with an unusable manifest: firewall reload failure retains the
+# manifest, and retry completes after the reload succeeds.
+clean_missing_manifest_state
+install_ok "missing-manifest reload retry setup"
+printf 'broken manifest\n' > "$R/etc/vpnmanager-test/manifest.json"
+mkdir -p "$R/tmp"
+: > "$R/tmp/vpm-fw4-admission"
+before_manifest_sha=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+run_fail_no_success "missing-manifest firewall reload failure refuses removal" env VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" VPNM_TEST_FW4_RELOAD_FAIL=1 "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data
+[ -f "$R/etc/vpnmanager-test/manifest.json" ] && ok "missing-manifest partial failure kept unusable manifest" || bad "missing-manifest partial failure lost manifest"
+[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$before_manifest_sha" ] && ok "missing-manifest partial failure kept manifest content" || bad "missing-manifest partial failure changed manifest content"
+assert_absent /usr/sbin/vpnmand "missing-manifest partial failure removed include allowlist payload"
+expect "missing-manifest reload retry completes" 0 env VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data
+assert_roots_absent "missing-manifest reload retry"
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "missing-manifest retry cleared admission marker" || bad "missing-manifest retry left admission marker"
+
+# 20. Already-installed/same-build path runs the same fail-closed diagnostics.
 install_ok "idempotent diagnostics baseline"
 grep -v '# vpnmanager-logrotate' "$R/etc/crontabs/root" > "$R/etc/crontabs/root.tmp" && mv "$R/etc/crontabs/root.tmp" "$R/etc/crontabs/root"
 _idem_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
@@ -1264,103 +1507,24 @@ idem_refuse() {
 }
 idem_refuse "idempotent install nft present" "$PBIN" present absent absent absent
 idem_refuse "idempotent install nft failure (UNKNOWN)" "$PBIN" fail absent absent absent
-idem_refuse "idempotent install nft malformed (UNKNOWN)" "$PBIN" malformed absent absent absent
-idem_refuse "idempotent install nft truncated (UNKNOWN)" "$PBIN" truncated absent absent absent
-idem_refuse "idempotent install nft overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
-idem_refuse "idempotent install nft missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
+idem_refuse "idempotent install nft malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
+idem_refuse "idempotent install nft wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
+idem_refuse "idempotent install missing nft (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 idem_refuse "idempotent install fw4 present" "$PBIN" absent present absent absent
 idem_refuse "idempotent install fw4 failure (UNKNOWN)" "$PBIN" absent fail absent absent
-idem_refuse "idempotent install fw4 malformed (UNKNOWN)" "$PBIN" absent malformed absent absent
-idem_refuse "idempotent install fw4 truncated (UNKNOWN)" "$PBIN" absent truncated absent absent
-idem_refuse "idempotent install fw4 unbalanced (UNKNOWN)" "$PBIN" absent unbalanced absent absent
+idem_refuse "idempotent install fw4 malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
+idem_refuse "idempotent install fw4 wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
 idem_refuse "idempotent install ip rule present" "$PBIN" absent absent present absent
-idem_refuse "idempotent install ip rule failure (UNKNOWN)" "$PBIN" absent absent fail absent
-idem_refuse "idempotent install ip rule malformed (UNKNOWN)" "$PBIN" absent absent malformed absent
-idem_refuse "idempotent install ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
-idem_refuse "idempotent install ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
-idem_refuse "idempotent install ip missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
+idem_refuse "idempotent install ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
+idem_refuse "idempotent install missing ip (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
 idem_refuse "idempotent install route present" "$PBIN" absent absent absent present
-idem_refuse "idempotent install route failure (UNKNOWN)" "$PBIN" absent absent absent fail
-idem_refuse "idempotent install route malformed (UNKNOWN)" "$PBIN" absent absent absent malformed
-idem_refuse "idempotent install route truncated (UNKNOWN)" "$PBIN" absent absent absent truncated
-idem_refuse "idempotent install route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
+idem_refuse "idempotent install route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
+idem_refuse "idempotent install missing jsonfilter (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 expect "idempotent install after diagnostics restored" 0 stub_run_install "$PBIN" absent absent absent absent
 [ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 1 ] && ok "idempotent retry repairs rotation entry" || bad "idempotent retry did not repair rotation entry"
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "idempotent retry preserves unrelated cron" || bad "idempotent retry lost unrelated cron"
 expect "idempotent diagnostics cleanup" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "idempotent diagnostics cleanup"
-
-# 21. Task 228 M-03: strict output validation on normal install/remove paths.
-policy_remove_refusal "nft table truncated output (UNKNOWN)" "$PBIN" truncated absent absent absent
-policy_remove_admission_refusal "fw4 admission unbalanced chain (UNKNOWN)" unbalanced
-policy_remove_refusal "ip rule bad foreign line (UNKNOWN)" "$PBIN" absent absent badline absent
-policy_remove_refusal "route truncated line (UNKNOWN)" "$PBIN" absent absent absent truncated
-policy_remove_refusal "route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
-policy_install_refusal "install refuses nft overflow (UNKNOWN)" "$PBIN" overflow absent absent absent
-policy_install_refusal "install refuses fw4 truncated chain (UNKNOWN)" "$PBIN" absent truncated absent absent
-policy_install_refusal "install refuses ip rule truncated (UNKNOWN)" "$PBIN" absent absent truncated absent
-policy_install_refusal "install refuses route bad field (UNKNOWN)" "$PBIN" absent absent absent badfield
-expect "install accepts valid complex foreign resources" 0 stub_run_install "$PBIN" absent foreignset foreign absent
-assert_present /usr/sbin/vpnmand "valid foreign resources: payload installed"
-expect "remove accepts valid complex foreign resources" 0 stub_run_remove "$PBIN" absent foreignset foreign absent --all --confirm-delete-data
-assert_roots_absent "valid foreign resources: removal"
-
-# 22. Task 229 M-03.1: fw4 admission requires complete nft JSON and schema;
-# malformed inner/nested/duplicate/reordered/trailing output is UNKNOWN.
-nom_manifest_clean_accept() {
-	_name=$1; shift
-	nom_manifest_seed_cron
-	set +e
-	_out=$(stub_run_remove "$@" --all --confirm-delete-data 2>&1)
-	_rc=$?
-	set -e
-	[ "$_rc" -eq 0 ] && ok "$_name" || bad "$_name (ожидался 0, получен $_rc)"
-	case "$_out" in
-		*"чистое состояние"*) ok "$_name: clean state reported" ;;
-		*) bad "$_name: clean state not reported" ;;
-	esac
-	[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "$_name: owned cron removed" || bad "$_name: owned cron remains"
-	grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "$_name: unrelated cron preserved" || bad "$_name: unrelated cron lost"
-	assert_roots_absent "$_name"
-}
-for fw in badinner malformednested badquote dupkey reordered trailing; do
-	nom_manifest_seed_cron
-	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
-	nom_manifest_refuse "no-manifest fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
-	policy_install_refusal "install refuses fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
-	policy_remove_admission_refusal "fw4 strict $fw (UNKNOWN)" "$fw"
-done
-nom_manifest_seed_cron
-nom_manifest_clean_accept "no-manifest fw4 marker in unrelated log string is ABSENT" "$PBIN" absent markerinstring absent absent
-nom_manifest_clean_accept "no-manifest fw4 marker in chain comment is ABSENT" "$PBIN" absent chaincomment absent absent
-nom_manifest_clean_accept "no-manifest fw4 foreign set is ABSENT" "$PBIN" absent foreignset absent absent
-expect "install accepts fw4 marker only in unrelated log string" 0 stub_run_install "$PBIN" absent markerinstring absent absent
-expect "remove accepts fw4 marker only in unrelated log string" 0 stub_run_remove "$PBIN" absent markerinstring absent absent --all --confirm-delete-data
-assert_roots_absent "fw4 marker log string cleanup"
-expect "install accepts fw4 marker only in chain comment" 0 stub_run_install "$PBIN" absent chaincomment absent absent
-expect "remove accepts fw4 marker only in chain comment" 0 stub_run_remove "$PBIN" absent chaincomment absent absent --all --confirm-delete-data
-assert_roots_absent "fw4 chain comment cleanup"
-
-# 23. Task 229 M-03.2: typed ip rule/route fields, ranges, ordering and
-# combinations; malformed foreign lines are UNKNOWN even without table 1000.
-for rule in bad_tos bad_mark bad_cidr bad_port bad_proto bad_order; do
-	nom_manifest_seed_cron
-	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
-	nom_manifest_refuse "no-manifest ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
-	policy_install_refusal "install refuses ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
-	policy_remove_refusal "ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
-done
-for route in bad_metric bad_mtu bad_addr bad_prefix bad_scope bad_proto bad_pref bad_mark bad_via bad_hoplimit bad_weight bad_order bad_far_metric; do
-	nom_manifest_seed_cron
-	_nom_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
-	nom_manifest_refuse "no-manifest route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
-	policy_install_refusal "install refuses route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
-	policy_remove_refusal "route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
-done
-expect "install accepts valid complex foreign ip rule and route" 0 stub_run_install "$PBIN" absent absent validcomplex validcomplex
-assert_present /usr/sbin/vpnmand "valid complex rule/route: payload installed"
-expect "remove accepts valid complex foreign ip rule and route" 0 stub_run_remove "$PBIN" absent absent validcomplex validcomplex --all --confirm-delete-data
-assert_roots_absent "valid complex rule/route cleanup"
 
 # 24. Task 229 M-04: no-manifest removal runs read-only process/PID/lock
 # inspection before any crontab change or clean-state report.
@@ -1371,6 +1535,8 @@ LOCK_P="$PROC_T/state/xray.lock"
 STOP_LOG="$T/init-stop.log"
 SENT="$T/process-sentinel"
 printf 'keep\n' > "$SENT"
+clean_missing_manifest_state
+mkdir -p "$R/etc/init.d"
 cat > "$R/etc/init.d/vpnmanager" <<EOF
 #!/bin/sh
 printf '%s\\n' "\$*" >> "$STOP_LOG"

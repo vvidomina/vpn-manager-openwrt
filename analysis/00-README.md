@@ -644,7 +644,7 @@ every mandatory row (`analysis/103` §5), and the product launch path is
 implemented and verified on the target (`analysis/103` §4.3). The owner accepted
 E-05 in Task 104; the Phase 2 exit gate is met.
 
-## Current task status (2026-12-30, Task 229)
+## Current task status (2026-12-30, Task 230)
 
 - **Task 224:** accepted by the owner; merged history preserved. Phase 6 acceptance is not implied.
 - **Task 225:** target test report supplied; its three Major findings (I-1 active-VPN Apply lock conflict, I-2 explicit recovery after partial component startup, I-3 immediate Stop→Start Xray lock race) remain open until Task 226 verification. Original report status and procedure deviation preserved in `analysis/234-task225-target-findings-record.md` (not independently re-verified here).
@@ -652,4 +652,5 @@ E-05 in Task 104; the Phase 2 exit gate is met.
 - **Task 227:** fail-closed PRESENT/ABSENT/UNKNOWN resource diagnostics implemented for Test Build installer/remover, with command-stub lifecycle tests; complete on `work`, pending independent review and owner acceptance; see `analysis/236-task227-fail-closed-diagnostics-report.md`. The independent Task 227 audit confirmed three Major defects (missing-manifest removal bypass, idempotent install bypass, incomplete output validation); Task 227 history is preserved and corrected by Task 228.
 - **Task 228:** complete fail-closed diagnostics across missing-manifest removal, idempotent installation and strict nft/ip/fw4 output validation implemented on `work` with extended lifecycle scenarios 19–21; pending independent review and owner acceptance; see `analysis/237-task228-complete-fail-closed-diagnostics-report.md`.
 - **Task 229:** complete fw4 JSON/schema validation, typed ordered ip rule/route validation and no-manifest process/PID/lock preflight implemented on `work` with lifecycle scenarios 22–24; pending independent review and owner acceptance; see `analysis/238-task229-complete-fail-closed-diagnostics-and-no-manifest-removal-report.md`. Task 228 history is preserved and corrected by Task 229.
-- **Phase 6:** NOT ACCEPTED. No router operation, APK build or target traffic was performed by Task 226, Task 227, Task 228 or Task 229.
+- **Task 230:** Test Build lifecycle simplified on `work`: custom nft/ip text grammars and handwritten Awk JSON parser replaced with native `nft -j`/`ip -j` + target-present `jsonfilter` queries; process/PID/lock checks unified; missing/unusable-manifest `--all` uses fixed managed roots and payload allowlist with safety checks; lifecycle scenarios updated to focused JSON and missing-manifest coverage; pending independent review and owner acceptance; see `analysis/239-task230-simplified-test-build-lifecycle-report.md`. Task 229 history is preserved and its parser findings are eliminated by architectural replacement.
+- **Phase 6:** NOT ACCEPTED. No router operation, APK build or target traffic was performed by Task 226, Task 227, Task 228, Task 229 or Task 230. Router-side L1/L2/L3 validation remains pending.
