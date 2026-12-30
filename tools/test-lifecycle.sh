@@ -168,11 +168,45 @@ seed_cron_with_owned() {
 	printf '# unrelated\n0 1 * * * /bin/true # keep\n%s\n' "$OWNED_CRON_LINE" > "$R/etc/crontabs/root"
 }
 seed_user_data() {
-	mkdir -p "$R/etc/vpnmanager" "$R/var/log/vpnmanager"
-	printf 'settings\n' > "$R/etc/vpnmanager/settings.json"
-	printf 'subscription\n' > "$R/etc/vpnmanager/subscriptions.json"
-	printf 'server\n' > "$R/etc/vpnmanager/servers.json"
-	printf 'log\n' > "$R/var/log/vpnmanager/vpnmanager.log"
+	mkdir -p "$R/etc/vpnmanager/xray" "$R/etc/vpnmanager/backup" "$R/etc/vpnmanager/last-good" 		"$R/tmp/vpnmanager/tx" "$R/var/run/vpn-manager" "$R/var/log/vpnmanager/xray"
+	echo settings > "$R/etc/vpnmanager/settings.json"
+	echo seed > "$R/etc/vpnmanager/settings.candidate.json"
+	echo seed > "$R/etc/vpnmanager/settings.confirmed.json"
+	echo seed > "$R/etc/vpnmanager/settings.candidate.lock"
+	echo seed > "$R/etc/vpnmanager/config.json"
+	echo seed > "$R/etc/vpnmanager/devices.json"
+	echo seed > "$R/etc/vpnmanager/devices.json.pre-migration"
+	echo subscription > "$R/etc/vpnmanager/subscriptions.json"
+	echo server > "$R/etc/vpnmanager/servers.json"
+	echo seed > "$R/etc/vpnmanager/profiles.json"
+	echo seed > "$R/etc/vpnmanager/assignments.json"
+	echo seed > "$R/etc/vpnmanager/audit.jsonl"
+	echo seed > "$R/etc/vpnmanager/audit.jsonl.1"
+	echo seed > "$R/etc/vpnmanager/xray/config.json"
+	echo seed > "$R/etc/vpnmanager/backup/config.json.pre-migration"
+	echo seed > "$R/tmp/vpnmanager/runtime.json"
+	echo seed > "$R/tmp/vpnmanager/tx/journal.json"
+	echo seed > "$R/tmp/vpnmanager/tx/previous-settings.json"
+	echo seed > "$R/tmp/vpnmanager/tx/previous-xray.json"
+	echo seed > "$R/tmp/vpnmanager/tx/previous-marker.json"
+	echo seed > "$R/var/run/vpn-manager/xray.lock"
+	echo seed > "$R/var/run/vpn-manager/xray.pid"
+	echo seed > "$R/var/run/vpn-manager/subscriptions.lock"
+	echo log > "$R/var/log/vpnmanager/vpnmanager.log"
+	echo seed > "$R/var/log/vpnmanager/vpnmanager.log.1.gz"
+	echo seed > "$R/var/log/vpnmanager/xray/access.log"
+	echo seed > "$R/var/log/vpnmanager/xray/access.log.1.gz"
+	echo seed > "$R/var/log/vpnmanager/xray/error.log"
+	echo seed > "$R/var/log/vpnmanager/xray/error.log.1.gz"
+	echo seed > "$R/etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcdef.json"
+	echo seed > "$R/etc/vpnmanager/last-good/lg-1234567890123456-1767139200.json"
+}
+seed_staging_known() {
+	mkdir -p "$R/tmp/vpnmanager-test/usr/bin" "$R/tmp/vpnmanager-test/usr/sbin" 		"$R/tmp/vpnmanager-test/etc/init.d" "$R/tmp/vpnmanager-test/www/luci-static/resources/view/vpnmanager"
+	echo seed > "$R/tmp/vpnmanager-test/usr/bin/xray"
+	echo seed > "$R/tmp/vpnmanager-test/usr/sbin/vpnmand"
+	echo seed > "$R/tmp/vpnmanager-test/etc/init.d/vpnmanager"
+	echo seed > "$R/tmp/vpnmanager-test/www/luci-static/resources/view/vpnmanager/overview.js"
 }
 
 # 1. Fresh install, autostart disabled, reinstall, ordinary removal and full removal.
@@ -201,7 +235,12 @@ assert_content "$R/etc/vpnmanager/settings.json" settings "ordinary removal pres
 assert_content "$R/etc/vpnmanager/subscriptions.json" subscription "ordinary removal preserves subscriptions"
 assert_content "$R/etc/vpnmanager/servers.json" server "ordinary removal preserves servers"
 assert_content "$R/var/log/vpnmanager/vpnmanager.log" log "ordinary removal preserves logs"
+assert_content "$R/etc/vpnmanager/xray/config.json" seed "ordinary removal preserves xray config"
+assert_content "$R/etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcdef.json" seed "ordinary removal preserves snapshot"
+assert_content "$R/var/run/vpn-manager/xray.lock" seed "ordinary removal preserves runtime lock"
+assert_content "$R/var/log/vpnmanager/xray/error.log.1.gz" seed "ordinary removal preserves rotated log"
 install_ok "reinstall after ordinary removal"
+seed_staging_known
 snapshot "$T/before-no-confirm"
 expect "full removal without confirmation" 7 run_remove --all
 snapshot "$T/after-no-confirm"
@@ -257,9 +296,13 @@ if [ "$SYMLINK_OK" -eq 1 ]; then
 	install_ok "symlink inside root"
 	mkdir -p "$R/etc/vpnmanager"
 	ln -s "$T/outside/control" "$R/etc/vpnmanager/outside.link"
-	expect "all with symlink inside root" 0 run_remove --all --confirm-delete-data
-	assert_absent /etc/vpnmanager/outside.link "symlink removed"
+	run_fail_no_success "all preserves unknown symlink inside root" run_remove --all --confirm-delete-data
+	assert_present /etc/vpnmanager/outside.link "unknown symlink preserved"
 	assert_content "$T/outside/control" outside "symlink target preserved"
+	assert_present /etc/vpnmanager-test/manifest.json "symlink partial cleanup keeps manifest"
+	rm -f "$R/etc/vpnmanager/outside.link"
+	expect "cleanup after unknown symlink removed" 0 run_remove --all --confirm-delete-data
+	assert_roots_absent "after unknown symlink retry"
 
 	install_ok "symlink root refusal"
 	seed_user_data
@@ -312,15 +355,14 @@ assert_roots_absent "after changed payload removal"
 
 install_ok "APK ownership baseline"
 seed_user_data
-printf 'apk-owned\n' > "$R/etc/vpnmanager/apk-owned.bin"
-printf 'apk-unknown\n' > "$R/etc/vpnmanager/apk-unknown.bin"
-expect "all refuses APK-owned object (mock)" 4 run_remove_mock /etc/vpnmanager/apk-owned.bin "" --all --confirm-delete-data
-assert_content "$R/etc/vpnmanager/apk-owned.bin" apk-owned "APK-owned object preserved"
+expect "all refuses APK-owned known data file (mock)" 4 run_remove_mock /etc/vpnmanager/audit.jsonl "" --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/audit.jsonl" seed "APK-owned known file preserved"
 assert_content "$R/etc/vpnmanager/settings.json" settings "user data preserved on APK refusal"
 assert_present /usr/sbin/vpnmand "payload preserved on APK refusal"
-expect "all refuses unknown APK ownership (mock)" 4 run_remove_mock "" /etc/vpnmanager/apk-unknown.bin --all --confirm-delete-data
-assert_content "$R/etc/vpnmanager/apk-unknown.bin" apk-unknown "unknown-ownership object preserved"
-rm -f "$R/etc/vpnmanager/apk-owned.bin" "$R/etc/vpnmanager/apk-unknown.bin"
+assert_present /etc/vpnmanager-test/manifest.json "manifest preserved on APK refusal"
+expect "all refuses unknown APK ownership of known data (mock)" 4 run_remove_mock "" /etc/vpnmanager/settings.candidate.json --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/settings.candidate.json" seed "unknown-ownership known file preserved"
+assert_content "$R/etc/vpnmanager/settings.json" settings "data preserved on unknown APK refusal"
 expect "cleanup after APK refusals" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after APK refusals"
 
@@ -335,6 +377,56 @@ cmp -s "$T/before-owner-refusal" "$T/after-owner-refusal" && ok "owner refusal c
 assert_content "$R/etc/vpnmanager/settings.json" settings "data preserved on owner refusal"
 expect "cleanup after owner refusals" 0 run_remove --all --confirm-delete-data
 assert_roots_absent "after owner refusals"
+
+# 6b. Explicit inventory, narrow snapshot rule, unknown preservation and retry.
+install_ok "partial cleanup baseline"
+seed_user_data
+echo near > "$R/etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcde.json"
+echo near > "$R/etc/vpnmanager/last-good/lg-0123456789ABCDEF0123456789ABCDEF.json"
+echo near > "$R/etc/vpnmanager/last-good/lg-123.json"
+echo near > "$R/etc/vpnmanager/last-good/lg-0123-456-extra.json"
+mkdir -p "$R/etc/vpnmanager/last-good/lg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json"
+echo inside > "$R/etc/vpnmanager/last-good/lg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json/keep"
+ln -s "$T/outside/control" "$R/etc/vpnmanager/last-good/lg-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json"
+mkdir -p "$R/etc/vpnmanager/unknown-dir/nested"
+echo nested > "$R/etc/vpnmanager/unknown-dir/nested/file"
+echo tmp > "$R/etc/vpnmanager/.tmp-keep"
+echo tmp > "$R/tmp/vpnmanager/.xray-keep.json"
+mkdir -p "$R/tmp/vpnmanager-test"
+echo tmp > "$R/tmp/vpnmanager-test/unknown-staging"
+echo manifest-tmp > "$R/etc/vpnmanager-test/.manifest-keep"
+echo manifest-tmp > "$R/etc/vpnmanager-test/manifest.json.tmp.99"
+echo cron-tmp > "$R/etc/crontabs/.vpnmanager-cron.99"
+run_fail_no_success "incomplete full removal preserves unknown content" run_remove --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcde.json" near "near-match snapshot preserved"
+assert_content "$R/etc/vpnmanager/last-good/lg-0123456789ABCDEF0123456789ABCDEF.json" near "uppercase snapshot name preserved"
+assert_content "$R/etc/vpnmanager/last-good/lg-123.json" near "short snapshot name preserved"
+assert_content "$R/etc/vpnmanager/last-good/lg-0123-456-extra.json" near "snapshot near-match preserved"
+assert_content "$R/etc/vpnmanager/last-good/lg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json/keep" inside "directory with snapshot name not traversed"
+assert_present /etc/vpnmanager/last-good/lg-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json "symlink with snapshot name preserved"
+assert_content "$T/outside/control" outside "snapshot symlink target preserved"
+assert_content "$R/etc/vpnmanager/unknown-dir/nested/file" nested "nested unknown content preserved"
+assert_content "$R/etc/vpnmanager/.tmp-keep" tmp "storage temp file preserved"
+assert_content "$R/tmp/vpnmanager/.xray-keep.json" tmp "xray temp file preserved"
+assert_content "$R/tmp/vpnmanager-test/unknown-staging" tmp "staging unknown file preserved"
+assert_content "$R/etc/vpnmanager-test/.manifest-keep" manifest-tmp "manifest temp file preserved"
+assert_content "$R/etc/vpnmanager-test/manifest.json.tmp.99" manifest-tmp "manifest install temp preserved"
+assert_content "$R/etc/crontabs/.vpnmanager-cron.99" cron-tmp "cron temp file preserved"
+assert_absent /etc/vpnmanager/settings.json "known data sibling removed when unknown remains"
+assert_absent /etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcdef.json "generated hex snapshot removed"
+assert_absent /etc/vpnmanager/last-good/lg-1234567890123456-1767139200.json "generated fallback snapshot removed"
+assert_absent /var/run/vpn-manager/xray.lock "known runtime lock removed"
+assert_present /etc/vpnmanager "non-empty data parent retained"
+assert_present /etc/vpnmanager/last-good "non-empty snapshot parent retained"
+assert_present /etc/vpnmanager-test/manifest.json "incomplete cleanup keeps manifest"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "incomplete cleanup sets partial-remove" || bad "incomplete cleanup status not partial-remove"
+rm -f "$R/etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcde.json" 	"$R/etc/vpnmanager/last-good/lg-0123456789ABCDEF0123456789ABCDEF.json" 	"$R/etc/vpnmanager/last-good/lg-123.json" "$R/etc/vpnmanager/last-good/lg-0123-456-extra.json" 	"$R/etc/vpnmanager/last-good/lg-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.json"
+rm -rf "$R/etc/vpnmanager/last-good/lg-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.json" "$R/etc/vpnmanager/unknown-dir"
+rm -f "$R/etc/vpnmanager/.tmp-keep" "$R/tmp/vpnmanager/.xray-keep.json" "$R/tmp/vpnmanager-test/unknown-staging"
+rm -f "$R/etc/vpnmanager-test/.manifest-keep" "$R/etc/vpnmanager-test/manifest.json.tmp.99"
+expect "retry after unknown content removed" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "after incomplete cleanup retry"
+assert_content "$R/etc/crontabs/.vpnmanager-cron.99" cron-tmp "cron temp file preserved after retry"
 
 # 7. Native JSON policy inspection stubs. The native jsonfilter binary is
 # required (set VPNM_TEST_JSONFILTER or put jsonfilter on PATH).
@@ -353,6 +445,8 @@ case "$*" in
 			present) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":{"family":"inet","name":"fw4","handle":1}},{"table":{"family":"inet","name":"vpnmanager","handle":2,"extra":"ignored"}}]}' ;;
 			foreign) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":{"family":"ip","name":"vpnmanager","handle":3}}]}' ;;
 			absent) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":{"family":"inet","name":"fw4","handle":1}}]}' ;;
+				empty) echo '{"nftables":[]}' ;;
+				shape) echo '{"nftables":{}}' ;;
 			malformed) printf '{"nftables":[' ;;
 			fail) exit 1 ;;
 			*) exit 2 ;;
@@ -362,6 +456,8 @@ case "$*" in
 			present) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":6,"comment":"vpnmanager:tproxy-input","expr":[{"accept":null}]}}]}' ;;
 			foreign) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:text","expr":[{"log":{"prefix":"vpnmanager:tproxy-input"}},{"accept":null}],"extra":{"nested":true}}}]}' ;;
 			absent) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"accept":null}]}}]}' ;;
+				empty) echo '{"nftables":[]}' ;;
+				shape) echo '{"nftables":[{"rule":"bad"}]}' ;;
 			malformed) printf '{"nftables":[' ;;
 			fail) exit 1 ;;
 			*) exit 2 ;;
@@ -378,6 +474,8 @@ case "$*" in
 			numeric) printf '%s\n' '[{"priority":1000,"src":"all","table":1000}]' ;;
 			foreign) printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":32764,"src":"all","dst":"10.0.0.0/24","fwmark":"0x10/0xff","iif":"lo","oif":"br-lan","table":200,"unrelated":{"nested":true}},{"priority":32766,"src":"all","table":"main"}]' ;;
 			absent) printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":32766,"src":"all","table":"main"}]' ;;
+				empty) echo '[]' ;;
+				shape) echo '[{"table":{}}]' ;;
 			malformed) printf '[{"priority":0,' ;;
 			fail) exit 1 ;;
 			*) exit 2 ;;
@@ -388,6 +486,8 @@ case "$*" in
 			numeric) printf '%s\n' '[{"dst":"default","dev":"lo","table":1000}]' ;;
 			foreign) printf '%s\n' '[{"dst":"default","gateway":"10.0.0.1","dev":"eth0","metric":100,"unrelated":{"nested":true}},{"dst":"127.0.0.1","dev":"lo","table":"local"}]' ;;
 			absent) printf '%s\n' '[{"dst":"default","dev":"eth0"},{"dst":"127.0.0.1","dev":"lo","table":"local"}]' ;;
+				empty) echo '[]' ;;
+				shape) echo '{"table":1000}' ;;
 			malformed) printf '[{"dst":"default",' ;;
 			fail) exit 1 ;;
 			*) exit 2 ;;
@@ -402,6 +502,9 @@ chmod 0755 "$PBIN/nft" "$PBIN/ip" "$PBIN/jsonfilter" "$NO_NFT_BIN/ip" "$NO_NFT_B
 expect "stub install with resources absent" 0 stub_run_install "$PBIN" absent absent absent absent
 expect "stub remove with resources absent" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "stub clean removal"
+expect "install accepts empty collections" 0 stub_run_install "$PBIN" empty empty empty empty
+expect "remove accepts empty collections" 0 stub_run_remove "$PBIN" empty empty empty empty --all --confirm-delete-data
+assert_roots_absent "empty collections cleanup"
 
 # Present dynamic resource: install and remove refuse and preserve state.
 run_fail_no_success "install refuses residual nft table" stub_run_install "$PBIN" present absent absent absent
@@ -424,6 +527,12 @@ assert_roots_absent "after residual retry"
 # Malformed JSON, command failure and missing parser are UNKNOWN (exit 8), not ABSENT.
 install_ok "unknown refusal setup"
 seed_user_data
+manifest_before=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+run_fail_no_success "install refuses malformed nft JSON" stub_run_install "$PBIN" malformed absent absent absent
+run_fail_no_success "install refuses unexpected nft JSON shape" stub_run_install "$PBIN" shape absent absent absent
+run_fail_no_success "install refuses missing jsonfilter" stub_run_install "$NO_JSON_BIN" absent absent absent absent
+assert_content "$R/etc/vpnmanager/settings.json" settings "install UNKNOWN keeps data"
+[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$manifest_before" ] && ok "install UNKNOWN keeps manifest unchanged" || bad "install UNKNOWN changed manifest"
 run_fail_no_success "remove refuses malformed nft JSON" stub_run_remove "$PBIN" malformed absent absent absent --all --confirm-delete-data
 assert_content "$R/etc/vpnmanager/settings.json" settings "malformed JSON keeps data"
 assert_present /etc/vpnmanager-test/manifest.json "malformed JSON keeps manifest"
@@ -434,6 +543,14 @@ run_fail_no_success "remove refuses malformed fw4 JSON" stub_run_remove "$PBIN" 
 run_fail_no_success "remove refuses missing nft" stub_run_remove "$NO_NFT_BIN" absent absent absent absent --all --confirm-delete-data
 run_fail_no_success "remove refuses missing ip" stub_run_remove "$NO_IP_BIN" absent absent absent absent --all --confirm-delete-data
 run_fail_no_success "remove refuses missing jsonfilter" stub_run_remove "$NO_JSON_BIN" absent absent absent absent --all --confirm-delete-data
+run_fail_no_success "remove refuses unexpected nft table JSON shape" stub_run_remove "$PBIN" shape absent absent absent --all --confirm-delete-data
+run_fail_no_success "remove refuses unexpected fw4 JSON shape" stub_run_remove "$PBIN" absent shape absent absent --all --confirm-delete-data
+run_fail_no_success "remove refuses unexpected ip rule JSON shape" stub_run_remove "$PBIN" absent absent shape absent --all --confirm-delete-data
+run_fail_no_success "remove refuses unexpected route JSON shape" stub_run_remove "$PBIN" absent absent absent shape --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/settings.json" settings "unexpected JSON shape keeps data"
+assert_present /usr/sbin/vpnmand "unexpected JSON shape keeps payload"
+assert_present /etc/vpnmanager-test/manifest.json "unexpected JSON shape keeps manifest"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "unexpected JSON shape keeps installed status" || bad "unexpected JSON shape changed manifest status"
 expect "cleanup after unknown refusals" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "after unknown refusals"
 
@@ -457,7 +574,8 @@ seed_user_data
 run_fail_no_success "ordinary removal refuses admission UNKNOWN" stub_run_remove "$PBIN" absent fail absent absent
 assert_content "$R/etc/vpnmanager/subscriptions.json" subscription "ordinary UNKNOWN keeps subscriptions"
 assert_present /etc/vpnmanager-test/manifest.json "ordinary UNKNOWN keeps manifest"
-[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "ordinary UNKNOWN sets partial-remove" || bad "ordinary UNKNOWN status not partial-remove"
+assert_present /usr/sbin/vpnmand "ordinary UNKNOWN keeps payload"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = installed ] && ok "ordinary UNKNOWN keeps installed status" || bad "ordinary UNKNOWN changed manifest status"
 expect "retry after admission restored" 0 stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "after ordinary unknown retry"
 
@@ -488,10 +606,10 @@ clean_allowlist
 expect "ordinary removal without manifest refuses" 6 run_remove
 seed_cron_with_owned
 mkdir -p "$R/etc/vpnmanager"
-printf 'user-data\n' > "$R/etc/vpnmanager/user.json"
+echo user-data > "$R/etc/vpnmanager/settings.json"
 expect "missing-manifest all without confirmation" 7 run_remove --all
 expect "missing-manifest all dry-run" 0 run_remove --all --dry-run
-assert_content "$R/etc/vpnmanager/user.json" user-data "missing-manifest dry-run keeps data"
+assert_content "$R/etc/vpnmanager/settings.json" user-data "missing-manifest dry-run keeps data"
 seed_user_data
 mkdir -p "$R/usr/sbin" "$R/usr/libexec/vpnmanager"
 printf 'payload\n' > "$R/usr/sbin/vpnmand"
@@ -503,6 +621,18 @@ assert_absent /usr/sbin/vpnmand "missing-manifest cleanup removes allowlisted pa
 [ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" 2>/dev/null || true)" = "0" ] && ok "missing-manifest cleanup removes owned cron" || bad "missing-manifest cleanup left owned cron"
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "missing-manifest cleanup preserves unrelated cron" || bad "missing-manifest cleanup lost unrelated cron"
 assert_content "$T/foreign-keep" foreign "missing-manifest cleanup preserves unrelated file"
+# Missing manifest: unknown content preserved, known files removed, no manifest invented.
+seed_user_data
+mkdir -p "$R/etc/vpnmanager-test"
+echo unknown > "$R/etc/vpnmanager/keep.unknown"
+run_fail_no_success "missing-manifest incomplete cleanup preserves unknown" run_remove --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/keep.unknown" unknown "missing-manifest unknown preserved"
+assert_absent /etc/vpnmanager/settings.json "missing-manifest known sibling removed"
+assert_absent /etc/vpnmanager-test/manifest.json "missing-manifest cleanup invents no manifest"
+assert_present /etc/vpnmanager "missing-manifest keeps non-empty parent"
+rm -f "$R/etc/vpnmanager/keep.unknown"
+expect "missing-manifest retry after unknown removed" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "missing-manifest after retry"
 
 # Unusable manifest + cron cleanup failure keeps the manifest for retry and does
 # not report success.
@@ -526,6 +656,21 @@ grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "cron cleanup failure k
 expect "cron cleanup retry completes" 0 env VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" PATH="$T/pbin:$PATH" "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data
 assert_roots_absent "cron cleanup retry"
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "cron cleanup retry preserves unrelated cron" || bad "cron cleanup retry lost unrelated cron"
+
+# Unusable manifest + unknown content: manifest preserved as-is and retry completes.
+seed_user_data
+mkdir -p "$R/etc/vpnmanager-test"
+echo "broken manifest" > "$R/etc/vpnmanager-test/manifest.json"
+echo unknown > "$R/etc/vpnmanager/keep.unknown"
+before_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+run_fail_no_success "unusable-manifest incomplete cleanup preserves manifest" run_remove --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/keep.unknown" unknown "unusable-manifest unknown preserved"
+assert_absent /etc/vpnmanager/settings.json "unusable-manifest known sibling removed"
+[ -f "$R/etc/vpnmanager-test/manifest.json" ] && ok "unusable-manifest incomplete cleanup keeps manifest" || bad "unusable-manifest incomplete cleanup lost manifest"
+[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$before_manifest" ] && ok "unusable-manifest incomplete cleanup keeps manifest content" || bad "unusable-manifest incomplete cleanup changed manifest"
+rm -f "$R/etc/vpnmanager/keep.unknown"
+expect "unusable-manifest retry after unknown removed" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "unusable-manifest after retry"
 
 # 9. Process and lock checks refuse before mutation, including no-manifest removal.
 clean_allowlist

@@ -1,8 +1,8 @@
 #!/bin/sh
 # Test Build remover. Совместим с BusyBox ash.
 # Обычный режим требует действительный manifest и сохраняет данные.
-# --all удаляет шесть утверждённых корней и allowlist payload; при отсутствующем
-# или повреждённом manifest используются только эти фиксированные пути.
+# --all удаляет известные файлы данных и allowlist payload; неизвестные объекты
+# и symlinks сохраняются, каталоги удаляются только пустыми через rmdir.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -31,7 +31,7 @@ done
 [ "$CONFIRM" -eq 0 ] || [ "$ALL" -eq 1 ] || fail 2 "--confirm-delete-data допустим только с --all"
 
 require_root
-for cmd in cp mv rm mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls cmp; do
+for cmd in cp mv rm rmdir mkdir chmod sha256sum sync awk sed grep sort mktemp find readlink ls cmp; do
 	require_cmd "$cmd"
 done
 is_test_root || require_cmd apk
@@ -49,9 +49,10 @@ cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM
 
 confirm_delete_data() {
-	note "ВНИМАНИЕ: /etc/vpnmanager/ будет удалён полностью, включая настройки,"
-	note "подписки, профили, устройства, audit, backup и конфигурацию Xray."
-	note "Это необратимо."
+	note "ВНИМАНИЕ: известные файлы данных в /etc/vpnmanager/ будут удалены, включая"
+	note "настройки, подписки, профили, устройства, audit, backup, снимки last-good"
+	note "и конфигурацию Xray. Неизвестные объекты и symlinks сохраняются."
+	note "Если неизвестные объекты остаются, очистка завершается с кодом 8. Это необратимо."
 	if [ "$CONFIRM" -eq 0 ]; then
 		[ -t 0 ] || fail 7 "--all без TTY требует --confirm-delete-data"
 		printf 'Введите фразу DELETE /etc/vpnmanager: '
@@ -85,22 +86,196 @@ check_managed_roots() {
 	done
 }
 
-# Collect every object under a managed root for the --all preflight. Unexpected
-# object types (fifo/socket/device) are refused before any deletion; symlinks
-# are listed but never followed or descended.
-scan_managed_root() {
-	local root target item
-	root="$1"
-	target="$(p "$root")"
-	find "$target" -depth -print > "$WORK/root-items.tmp" 2>/dev/null || fail 4 "cannot scan managed root: $root"
-	while IFS= read -r item; do
-		if [ ! -L "$item" ] && [ ! -d "$item" ] && [ ! -f "$item" ]; then
-			fail 4 "unexpected object type under managed root: $root"
-		fi
-		apk_owner "$item"
+# The two ID formats produced by newSnapshotID() in internal/txn/workflow.go:
+# lg-<32 lowercase hex> and lg-<signed decimal ns>-<signed decimal s>. The broader
+# config.ValidSnapshotID() grammar is not used as a deletion rule.
+snapshot_name_owned() {
+	case "$1" in
+		*.json) ;;
+		*) return 1 ;;
+	esac
+	printf '%s\n' "$1" | grep -Eq '^lg-([0-9a-f]{32}\.json|-?(0|[1-9][0-9]*)--?(0|[1-9][0-9]*)\.json)$'
+}
+
+# Enumerate only direct regular child files of last-good/ that match the narrow
+# rule. Never recurse; symlinks, directories and near-match names are preserved.
+lastgood_snapshot_candidates() {
+	local dir item name
+	dir="$(p /etc/vpnmanager/last-good)"
+	is_real_dir "$dir" || return 0
+	for item in "$dir"/lg-*.json; do
+		[ -e "$item" ] || [ -L "$item" ] || continue
+		name=${item##*/}
+		snapshot_name_owned "$name" || continue
+		[ -L "$item" ] && continue
+		[ -f "$item" ] || continue
+		printf '/etc/vpnmanager/last-good/%s\n' "$name"
+	done
+}
+
+# Fixed persistent, runtime, log and lock files from the current storage
+# contract. schema.json is not created by the current Go storage code and is not
+# part of this inventory.
+fixed_data_files() {
+	cat <<'EOF'
+/etc/vpnmanager/settings.json
+/etc/vpnmanager/settings.candidate.json
+/etc/vpnmanager/settings.confirmed.json
+/etc/vpnmanager/settings.candidate.lock
+/etc/vpnmanager/config.json
+/etc/vpnmanager/devices.json
+/etc/vpnmanager/devices.json.pre-migration
+/etc/vpnmanager/subscriptions.json
+/etc/vpnmanager/servers.json
+/etc/vpnmanager/profiles.json
+/etc/vpnmanager/assignments.json
+/etc/vpnmanager/audit.jsonl
+/etc/vpnmanager/audit.jsonl.1
+/etc/vpnmanager/xray/config.json
+/etc/vpnmanager/backup/config.json.pre-migration
+/tmp/vpnmanager/runtime.json
+/tmp/vpnmanager/tx/journal.json
+/tmp/vpnmanager/tx/previous-settings.json
+/tmp/vpnmanager/tx/previous-xray.json
+/tmp/vpnmanager/tx/previous-marker.json
+/var/run/vpn-manager/xray.lock
+/var/run/vpn-manager/xray.pid
+/var/run/vpn-manager/subscriptions.lock
+/var/log/vpnmanager/vpnmanager.log
+/var/log/vpnmanager/vpnmanager.log.1.gz
+/var/log/vpnmanager/xray/access.log
+/var/log/vpnmanager/xray/access.log.1.gz
+/var/log/vpnmanager/xray/error.log
+/var/log/vpnmanager/xray/error.log.1.gz
+EOF
+}
+
+fixed_data_dirs() {
+	cat <<'EOF'
+/etc/vpnmanager/xray
+/etc/vpnmanager/backup
+/etc/vpnmanager/last-good
+/etc/vpnmanager
+/tmp/vpnmanager/tx
+/tmp/vpnmanager
+/var/run/vpn-manager
+/var/log/vpnmanager/xray
+/var/log/vpnmanager
+EOF
+}
+
+staging_files() {
+	testbuild_sources | while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		printf '/tmp/vpnmanager-test/%s\n' "$rel"
+	done
+}
+
+staging_dirs() {
+	testbuild_sources | while IFS= read -r rel; do
+		[ -n "$rel" ] || continue
+		d=${rel%/*}
+		while [ -n "$d" ] && [ "$d" != "$rel" ]; do
+			printf '/tmp/vpnmanager-test/%s\n' "$d"
+			[ "$d" = "${d%/*}" ] && break
+			d=${d%/*}
+		done
+	done
+	printf '%s\n' /tmp/vpnmanager-test
+}
+
+# Preflight every candidate regular file before destructive mutation: parent
+# components must not be symlinks and APK ownership must be conclusively absent.
+# Symlinks and non-regular objects are preserved and are reported as leftovers
+# by the later rmdir step.
+collect_owned_files() {
+	local raw out label logical target rc
+	raw="$1"; out="$2"; label="$3"
+	: > "$out"
+	while IFS= read -r logical; do
+		[ -n "$logical" ] || continue
+		target="$(p "$logical")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		[ -L "$target" ] && continue
+		[ -f "$target" ] || continue
+		testbuild_parents_safe "$logical" || continue
+		apk_owner "$target"
 		rc=$?
-		[ "$rc" -eq 1 ] || fail 4 "APK ownership inside managed root: $root"
-	done < "$WORK/root-items.tmp"
+		[ "$rc" -eq 1 ] || fail 4 "$label: $logical"
+		printf '%s\n' "$logical" >> "$out"
+	done < "$raw"
+}
+
+prepare_data_cleanup() {
+	: > "$WORK/data-files.raw"
+	fixed_data_files >> "$WORK/data-files.raw"
+	staging_files >> "$WORK/data-files.raw"
+	lastgood_snapshot_candidates >> "$WORK/data-files.raw"
+	collect_owned_files "$WORK/data-files.raw" "$WORK/data-files.txt" "файл данных принадлежит APK или ownership неизвестен"
+	{ fixed_data_dirs; staging_dirs; } | LC_ALL=C sort -r -u > "$WORK/data-dirs.txt"
+}
+
+prepare_staging_cleanup() {
+	staging_files > "$WORK/staging-files.raw"
+	collect_owned_files "$WORK/staging-files.raw" "$WORK/staging-files.txt" "staging-файл принадлежит APK или ownership неизвестен"
+	staging_dirs | LC_ALL=C sort -r -u > "$WORK/staging-dirs.txt"
+}
+
+remove_planned_files() {
+	local files leftovers logical target
+	files="$1"; leftovers="$2"
+	: > "$leftovers"
+	while IFS= read -r logical; do
+		[ -n "$logical" ] || continue
+		target="$(p "$logical")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		if [ -L "$target" ] || [ ! -f "$target" ] || ! testbuild_parents_safe "$logical"; then
+			printf '%s\n' "$logical" >> "$leftovers"
+			continue
+		fi
+		require_not_apk_owned "$target"
+		rm -f "$target" || printf '%s\n' "$logical" >> "$leftovers"
+	done < "$files"
+}
+
+remove_planned_dirs() {
+	local dirs leftovers logical target
+	dirs="$1"; leftovers="$2"
+	while IFS= read -r logical; do
+		[ -n "$logical" ] || continue
+		target="$(p "$logical")"
+		[ -e "$target" ] || [ -L "$target" ] || continue
+		if [ -L "$target" ] || [ ! -d "$target" ]; then
+			printf '%s\n' "$logical" >> "$leftovers"
+			continue
+		fi
+		rmdir "$target" 2>/dev/null || printf '%s\n' "$logical" >> "$leftovers"
+	done < "$dirs"
+}
+
+remove_known_data() {
+	remove_planned_files "$WORK/data-files.txt" "$WORK/data-leftovers.txt"
+	remove_planned_dirs "$WORK/data-dirs.txt" "$WORK/data-leftovers.txt"
+}
+
+remove_known_staging() {
+	remove_planned_files "$WORK/staging-files.txt" "$WORK/staging-leftovers.txt"
+	remove_planned_dirs "$WORK/staging-dirs.txt" "$WORK/staging-leftovers.txt"
+}
+
+# Direct entries of the manifest directory other than manifest.json are unknown
+# temporary artifacts and are preserved. No recursive scan is used.
+manifest_dir_has_other_entries() {
+	local dir manifest item
+	dir="$1"; manifest="$2"
+	[ -e "$dir" ] || [ -L "$dir" ] || return 1
+	is_real_dir "$dir" || return 0
+	for item in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+		[ -e "$item" ] || [ -L "$item" ] || continue
+		[ "$item" = "$manifest" ] && continue
+		return 0
+	done
+	return 1
 }
 
 # Validate the fixed allowlist payload paths without a manifest. This is a
@@ -108,7 +283,7 @@ scan_managed_root() {
 # allowlisted regular file with safe non-symlink parents, root owner and no APK
 # owner is eligible for --all cleanup.
 plan_missing_manifest_payload() {
-	local rel target_logical target uid
+	local rel t target_logical target uid
 	testbuild_sources > "$WORK/allowlist.txt"
 	while IFS= read -r rel; do
 		[ -n "$rel" ] || continue
@@ -126,16 +301,36 @@ plan_missing_manifest_payload() {
 	done < "$WORK/allowlist.txt"
 }
 
-# Full cleanup with a missing or unusable manifest. Uses only the six fixed
-# managed roots and the fixed Test Build payload allowlist. Read-only planning
-# happens first; no service is stopped because the init script cannot be
-# verified against a manifest.
+# Remove the manifest last. Unknown direct entries in its directory keep the
+# manifest (recovery information) and return exit 8. Only rmdir removes the
+# directory itself.
+remove_manifest_last() {
+	local mark_partial
+	mark_partial="$1"
+	if manifest_dir_has_other_entries "$MANIFEST_DIR" "$MANIFEST"; then
+		if [ "$mark_partial" -eq 1 ]; then
+			"$helper" set-status "$MANIFEST" partial-remove 2>/dev/null || true
+		fi
+		note "  остаток: каталог manifest содержит неизвестные объекты"
+		fail 8 "неполная очистка: каталог manifest сохранён"
+	fi
+	if [ -e "$MANIFEST" ] || [ -L "$MANIFEST" ]; then
+		rm -f "$MANIFEST" || fail 8 "не удалён manifest"
+	fi
+	if [ -e "$MANIFEST_DIR" ] || [ -L "$MANIFEST_DIR" ]; then
+		{ is_real_dir "$MANIFEST_DIR" && rmdir "$MANIFEST_DIR" 2>/dev/null; } || fail 8 "не удалён каталог manifest"
+	fi
+}
+
+# Full cleanup with a missing or unusable manifest. Uses only the explicit fixed
+# data inventory, the fixed Test Build payload allowlist and the exact cron line.
 remove_all_without_valid_manifest() {
 	local root target item include_present admission_state admission_present
 	require_no_apk_package
 	require_no_rc_autostart
 	crontab_preflight_check
 	check_managed_roots
+	prepare_data_cleanup
 	process_state_check
 	verify_no_policy_residuals
 	policy_state=$?
@@ -148,11 +343,11 @@ remove_all_without_valid_manifest() {
 		target="$(p "$root")"
 		[ -e "$target" ] || [ -L "$target" ] || continue
 		printf '%s\n' "$root" >> "$WORK/all-roots.txt"
-		scan_managed_root "$root"
-		while IFS= read -r item; do
-			printf '%s\n' "$item" >> "$WORK/all-plan.txt"
-		done < "$WORK/root-items.tmp"
 	done
+	while IFS= read -r item; do
+		[ -n "$item" ] || continue
+		printf '%s\n' "$item" >> "$WORK/all-plan.txt"
+	done < "$WORK/data-files.txt"
 	plan_missing_manifest_payload
 
 	include_present=0
@@ -183,8 +378,9 @@ remove_all_without_valid_manifest() {
 
 	note "Режим: ПОЛНАЯ ОЧИСТКА"
 	if [ -s "$WORK/all-roots.txt" ] || [ -s "$WORK/all-payload.txt" ]; then
-		note "Будут удалены управляемые корни:"
+		note "Будут удалены управляемые корни (только известные файлы; неизвестные объекты сохраняются):"
 		while IFS= read -r root; do note "  $root"; done < "$WORK/all-roots.txt"
+		while IFS= read -r item; do note "  $item"; done < "$WORK/all-plan.txt"
 		note "Будут удалены allowlist payload-файлы:"
 		while IFS= read -r item; do note "  $item"; done < "$WORK/all-payload.txt"
 	else
@@ -197,11 +393,13 @@ remove_all_without_valid_manifest() {
 
 	confirm_delete_data
 
-	: > "$WORK/all-orphans.txt"
 	# 1. Данные, логи, staging и runtime. Каталог manifest сохраняется до конца.
-	for root in $DATA_ROOTS; do
-		remove_tree "$(p "$root")" || printf '%s\n' "$root" >> "$WORK/all-orphans.txt"
-	done
+	remove_known_data
+	: > "$WORK/all-orphans.txt"
+	while IFS= read -r item; do
+		[ -n "$item" ] || continue
+		printf '%s\n' "$item" >> "$WORK/all-orphans.txt"
+	done < "$WORK/data-leftovers.txt"
 	# 2. Payload вне корней строго по allowlist.
 	while IFS= read -r item; do
 		testbuild_parents_safe "$item" || fail 4 "symlink в родительском каталоге цели: $item"
@@ -221,6 +419,9 @@ remove_all_without_valid_manifest() {
 		fi
 		admission_absent || fail 8 "owned fw4 admission rule remains or cannot be inspected after reload"
 	fi
+	if manifest_dir_has_other_entries "$MANIFEST_DIR" "$MANIFEST"; then
+		printf '%s\n' /etc/vpnmanager-test >> "$WORK/all-orphans.txt"
+	fi
 	if [ -s "$WORK/all-orphans.txt" ]; then
 		while IFS= read -r item; do note "  остаток: $item"; done < "$WORK/all-orphans.txt"
 		fail 8 "полная очистка не завершена"
@@ -239,9 +440,7 @@ remove_all_without_valid_manifest() {
 	done
 	# 6. Manifest (possibly unusable) and its directory last, only after all
 	# other cleanup and verification succeeded.
-	if [ -e "$(manifest_dir)" ] || [ -L "$(manifest_dir)" ]; then
-		remove_tree "$(manifest_dir)" || fail 8 "не удалён каталог manifest"
-	fi
+	remove_manifest_last 0
 	sync
 	for root in $ROOTS; do
 		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
@@ -337,19 +536,17 @@ while IFS='|' read -r path mode uid gid sha source state; do
 done < "$WORK/manifest-files.txt"
 
 if [ "$ALL" -eq 1 ]; then
-	for root in $ROOTS; do
-		target="$(p "$root")"
-		[ -e "$target" ] || [ -L "$target" ] || continue
-		printf '%s\n' "$root" >> "$WORK/plan.txt"
-		scan_managed_root "$root"
-		while IFS= read -r item; do
-			[ "$item" = "$target" ] && continue
-			rel=${item#"$target"/}
-			printf '%s/%s\n' "$root" "$rel" >> "$WORK/plan.txt"
-		done < "$WORK/root-items.tmp"
-	done
-	# Проверка APK ownership всех данных внутри корней (scan_managed_root).
+	prepare_data_cleanup
+	cp "$WORK/data-files.txt" "$WORK/plan.txt"
+else
+	prepare_staging_cleanup
 fi
+
+# Admission inspection is fail-closed before any destructive change. PRESENT is
+# allowed here because removal deletes the owned include and reloads fw4;
+# UNKNOWN blocks both ordinary and full removal before payload/data deletion.
+fw4_admission_loaded
+[ "$?" -eq 2 ] && fail 8 "cannot inspect the owned fw4 admission rule; removal refuses (state unknown)"
 
 # Проверка init-файла перед его исполнением.
 init_line=$(awk -F'|' '$1 == "/etc/init.d/vpnmanager" {print; exit}' "$WORK/manifest-files.txt")
@@ -363,7 +560,7 @@ orphan_state_check
 
 note "Режим: $([ "$ALL" -eq 1 ] && echo 'ПОЛНАЯ ОЧИСТКА' || echo 'обычное удаление')"
 if [ "$ALL" -eq 1 ]; then
-	note "Будут удалены корни и всё их содержимое:"
+	note "Будут удалены известные файлы данных; неизвестные объекты сохраняются:"
 	for root in $ROOTS; do
 		[ -e "$(p "$root")" ] || [ -L "$(p "$root")" ] || continue
 		note "  $root/"
@@ -404,13 +601,13 @@ if [ "$ALL" -eq 1 ]; then
 		testbuild_parents_safe "$path" || fail 4 "symlink в родительском каталоге цели: $path"
 	done < "$WORK/payload.txt"
 	"$helper" set-status "$MANIFEST" removing || fail 8 "не записан статус removing"
-	# 1. Данные приложения.
-	remove_tree "$(p /etc/vpnmanager)" || printf '%s\n' /etc/vpnmanager >> "$WORK/orphans.txt"
-	# 2. Логи, staging, runtime, locks.
-	for root in /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager; do
-		remove_tree "$(p "$root")" || printf '%s\n' "$root" >> "$WORK/orphans.txt"
-	done
-	# 3. Payload вне корней.
+	# 1. Известные данные приложения, логи, staging и runtime.
+	remove_known_data
+	while IFS= read -r x; do
+		[ -n "$x" ] || continue
+		printf '%s\n' "$x" >> "$WORK/orphans.txt"
+	done < "$WORK/data-leftovers.txt"
+	# 2. Payload вне корней.
 	while IFS='|' read -r path action; do
 		is_under_root "$path" && continue
 		# Повторная проверка непосредственно перед удалением: родитель мог
@@ -422,8 +619,8 @@ if [ "$ALL" -eq 1 ]; then
 		require_not_apk_owned "$target"
 		rm -f "$target" || printf '%s\n' "$path" >> "$WORK/orphans.txt"
 	done < "$WORK/payload.txt"
-	# 4. Firewall admission include effect: remove the owned file first
-	# (done in step 3), then reload the native firewall and verify the
+	# 3. Firewall admission include effect: remove the owned file first
+	# (done in step 2), then reload the native firewall and verify the
 	# owned admission rule is gone. Unrelated firewall state is untouched.
 	if [ -e "$(p "$INCLUDE_PATH")" ]; then
 		printf '%s\n' "$INCLUDE_PATH" >> "$WORK/orphans.txt"
@@ -437,7 +634,10 @@ if [ "$ALL" -eq 1 ]; then
 		"$helper" set-status "$MANIFEST" partial-remove || true
 		fail 8 "owned fw4 admission rule remains or cannot be inspected after reload"
 	fi
-	# 5. Manifest последним.
+	if manifest_dir_has_other_entries "$MANIFEST_DIR" "$MANIFEST"; then
+		printf '%s\n' /etc/vpnmanager-test >> "$WORK/orphans.txt"
+	fi
+	# 4. Manifest последним.
 	[ -s "$WORK/orphans.txt" ] && {
 		"$helper" set-status "$MANIFEST" partial-remove || true
 		while IFS= read -r x; do note "  остаток: $x"; done < "$WORK/orphans.txt"
@@ -452,9 +652,15 @@ if [ "$ALL" -eq 1 ]; then
 		rmdir "$(p "$d")" 2>/dev/null || true
 	done
 	remove_logrotate_cron
+	if manifest_dir_has_other_entries "$MANIFEST_DIR" "$MANIFEST"; then
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		note "  остаток: каталог manifest содержит неизвестные объекты"
+		fail 8 "полная очистка не завершена"
+	fi
 	rm -f "$MANIFEST" || fail 8 "не удалён manifest"
-	remove_tree "$MANIFEST_DIR" || true
-	remove_tree "$(staging_dir)" || true
+	if [ -e "$MANIFEST_DIR" ] || [ -L "$MANIFEST_DIR" ]; then
+		{ is_real_dir "$MANIFEST_DIR" && rmdir "$MANIFEST_DIR" 2>/dev/null; } || fail 8 "не удалён каталог manifest"
+	fi
 	sync
 	for root in $ROOTS; do
 		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
@@ -490,10 +696,18 @@ if [ -s "$WORK/preserved.txt" ]; then
 	note "manifest сохранён: изменённые файлы требуют решения владельца"
 	fail 8 "обычное удаление частично; данные не тронуты"
 fi
+remove_known_staging
+if manifest_dir_has_other_entries "$MANIFEST_DIR" "$MANIFEST"; then
+	printf '%s\n' /etc/vpnmanager-test >> "$WORK/staging-leftovers.txt"
+fi
+if [ -s "$WORK/staging-leftovers.txt" ]; then
+	while IFS= read -r path; do note "  остаток: $path"; done < "$WORK/staging-leftovers.txt"
+	"$helper" set-status "$MANIFEST" partial-remove || true
+	note "manifest сохранён: неизвестные объекты в каталогах очистки требуют решения владельца"
+	fail 8 "обычное удаление частично; данные не тронуты"
+fi
 remove_logrotate_cron
-rm -f "$MANIFEST" || fail 8 "не удалён manifest"
-remove_tree "$MANIFEST_DIR" || true
-remove_tree "$(staging_dir)" || true
+remove_manifest_last 1
 sync
 note "Test Build удалена; /etc/vpnmanager/, логи и runtime сохранены"
 note "payload keep.d удалён: sysupgrade больше не защищает данные без APK/Test Build"

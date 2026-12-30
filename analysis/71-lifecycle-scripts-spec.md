@@ -619,9 +619,9 @@ tools/test-remove.sh --all --confirm-delete-data
 |---|---|---|---|---|---|---|
 | normal | Preserved | Removed | Preserved | Not removed by script; service stopped | Removed last | Not required |
 | `--dry-run` | Shown as preserved | Shown as removable | Preserved | Not removed | Shown | Not required |
-| `--all` | **Removed entirely** | Removed | Removed | Removed after stop and lock release | Removed last | Required |
+| `--all` | Known fixed files removed; unknown content preserved | Removed | Known logs and rotated logs removed | Known runtime/locks removed after stop and lock release | Removed last when cleanup succeeds | Required |
 | `--all --dry-run` | Shown as removable | Shown | Shown | Shown | Shown | Not required; nothing removed |
-| `--all --confirm-delete-data` | Removed entirely | Removed | Removed | Removed after checks | Removed last | Explicit flag |
+| `--all --confirm-delete-data` | Known fixed files removed; unknown content preserved | Removed | Known logs and rotated logs removed | Known runtime/locks removed after checks | Removed last when cleanup succeeds | Explicit flag |
 
 Normal mode is removal of the **program**, not data. `--all` is irreversible cleanup of the **application and data**. They must not be mixed, and normal mode cannot “silently” become `--all`.
 
@@ -674,39 +674,36 @@ Normal removal deletes `/lib/upgrade/keep.d/vpnmanager` as Test Build payload. D
 
 ### 7.4. `--all`: what is deleted
 
-`--all` deletes:
+`--all` uses an explicit fixed ownership inventory derived from the current storage contract; it does not recursively delete application data directories and does not traverse unknown content. The same inventory and cleanup semantics apply with a valid, missing or unusable manifest.
 
-1. All payload files from a valid Test Build manifest, regardless of whether they changed after installation, if the file is in an allowed location and not APK-owned.
-2. All contents of `/etc/vpnmanager/`, including:
-   - `settings.json`;
-   - subscriptions, servers, profiles and device assignments;
-   - device data;
-   - audit;
-   - `last-good/`;
-   - `backup/`;
-   - `xray/config.json`;
-   - any other application files and directories.
-3. `/etc/vpnmanager-test/` (Test Build manifest and metadata) and `/tmp/vpnmanager-test/` (staging, if left after interruption).
-4. `/var/log/vpnmanager/` — application-generated logs.
-5. `/tmp/vpnmanager/` — application runtime.
-6. `/var/run/vpn-manager/` — locks and temporary state, only after confirmed process stop and lock release.
-7. rc.d autostart links, if they point exactly to Test Build init `/etc/init.d/vpnmanager`; foreign links are not deleted.
-8. Other application files outside the listed directories — only if they are in a valid manifest and Test Build ownership is confirmed.
+Known application data files removed as direct regular files (after parent-safety, real-path and APK-ownership checks):
+
+- `/etc/vpnmanager/`: `settings.json`, `settings.candidate.json`, `settings.confirmed.json`, `settings.candidate.lock`, `config.json`, `devices.json`, `devices.json.pre-migration`, `subscriptions.json`, `servers.json`, `profiles.json`, `assignments.json`, `audit.jsonl`, `audit.jsonl.1`, `xray/config.json`, `backup/config.json.pre-migration`. `schema.json` is not in the current storage contract and is not removed.
+- `/etc/vpnmanager/last-good/`: only regular direct-child files whose names match the narrow generator rule in §3.2 of the Task 234 instruction: `lg-` + exactly 32 lowercase hexadecimal characters + `.json`, or `lg-` + signed decimal Unix nanoseconds + `-` + signed decimal Unix seconds + `.json` with Go `%d` decimal form (no leading zeros except `0`). The broader `ValidSnapshotID()` grammar is not used as the deletion rule; near-match names, uppercase hex, directories and symlinks are preserved.
+- `/tmp/vpnmanager/`: `runtime.json`, `tx/journal.json`, `tx/previous-settings.json`, `tx/previous-xray.json`, `tx/previous-marker.json`.
+- `/var/run/vpn-manager/`: `xray.lock`, `xray.pid`, `subscriptions.lock` (removed after confirmed stop/lock release).
+- `/var/log/vpnmanager/`: `vpnmanager.log`, `xray/access.log`, `xray/error.log` and the corresponding rotated `.1.gz` names from the logrotate configuration.
+- `/tmp/vpnmanager-test/`: fixed staging files derived from `testbuild_sources` under the Test Build layout; unknown staging files are preserved.
+- `/etc/vpnmanager-test/manifest.json`: removed last; direct-child entries other than `manifest.json` (such as `.manifest-*` and `manifest.json.tmp.*`) are preserved as unknown content.
+- Test Build payload files from the validated manifest or the fixed payload allowlist, exact owned `rc.d` links and the exact owned cron line under `/etc/crontabs/root`.
+
+Known directories (`/etc/vpnmanager/xray`, `/etc/vpnmanager/backup`, `/etc/vpnmanager/last-good`, `/etc/vpnmanager`, `/tmp/vpnmanager/tx`, `/tmp/vpnmanager`, `/var/run/vpn-manager`, `/var/log/vpnmanager/xray`, `/var/log/vpnmanager`, `/etc/vpnmanager-test`, `/tmp/vpnmanager-test` and known staging parents) are removed only with non-recursive `rmdir`, deepest first, and only when empty.
 
 `--all` **does not** delete:
 
 - files belonging to an APK;
-- unknown files outside `/etc/vpnmanager/`, `/etc/vpnmanager-test/`, `/tmp/vpnmanager-test/`, `/var/log/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/`, if they are not in the manifest;
+- unknown files, symlinks, directories or unsupported object types, including `.tmp-*` in application storage, `.xray-*.json` under `/tmp/vpnmanager/`, `.manifest-*` and `manifest.json.tmp.*` under `/etc/vpnmanager-test/`, and `.vpnmanager-cron-*` under `/etc/crontabs/`;
+- near-match or invalid snapshot names, or matching-name symlinks/directories in `last-good/`;
 - contents of external paths pointed to by symlinks;
 - system directories, all of `/tmp`, nftables rules, network settings;
 - user data outside `/etc/vpnmanager/` (for example third-party backup copies).
 
-Inside `/etc/vpnmanager/` everything is deleted, because it is a dedicated persistent application directory. This is not a “broad mask”: the path is fixed, symlinks are not dereferenced, external directories are untouched.
+Known files are still removed when unknown siblings exist. If unknown content remains in a managed cleanup directory, cleanup is incomplete: the directory and manifest/recovery information are preserved, no success message is printed, and the script exits 8. After the unknown content is removed manually, a retry completes safely. Missing or unusable manifests never broaden cleanup and no replacement recovery marker is invented. Shared system directories such as `/etc/crontabs/` are not scanned; only the exact owned cron line is managed. No recursive deletion or traversal of application data roots and no mountpoint/mountinfo check is used.
 
 ### 7.5. `--all`: confirmation
 
 1. Before confirmation, print the full plan: each file, each directory, logs, runtime, locks, manifest; changed payload files marked separately as “changed, will be deleted in `--all`”; separately — what will be preserved (APK-owned, unknown, symlink targets).
-2. Explicitly warn: “`/etc/vpnmanager/` will be deleted entirely, including settings, subscriptions, profiles, devices, audit, backups and Xray configuration. Changed Test Build files listed in the manifest will also be deleted. This is irreversible.”
+2. Explicitly warn that known VPN Manager data files under `/etc/vpnmanager/` will be removed, including settings, subscriptions, profiles, devices, audit, backups and Xray configuration; unknown files and content are preserved; changed Test Build files listed in the manifest will also be deleted; and this is irreversible.
 3. Interactive mode (`stdin` is TTY, `--confirm-delete-data` not given): request the exact phrase `DELETE /etc/vpnmanager`. Comparison — after removing only the trailing newline; no case folding, no trimming spaces, no partial match. Wrong phrase, empty input, EOF — refusal 7, no changes. One attempt, no “try again” loop.
 4. Non-interactive mode (`stdin` not TTY) without `--confirm-delete-data` — refusal 7 before any changes. Do not read confirmation from a pipe and do not treat `yes` as confirmation.
 5. `--confirm-delete-data` — the only way to confirm non-interactively; the flag does not cancel preflight and does not allow APK-owned/unknown files.
@@ -722,21 +719,18 @@ Inside `/etc/vpnmanager/` everything is deleted, because it is a dedicated persi
 3. Write `status = "removing"` into manifest (atomically) — intent log.
 4. Stop the service per section 7.3.6. If stop fails — Refuse 5 before data deletion.
 5. Verify that Xray stopped and lock released; if not — refusal 5, do not touch data.
-6. Delete Test Build payload per section 7.3.7 (even changed ones — in `--all` they are deleted).
-7. Delete `/etc/vpnmanager/` entirely after checks:
-   - path is a real directory, not a symlink;
-   - owners of directory and all components are root:root (or an owner allowed by policy);
-   - does not go beyond `/etc/vpnmanager/`;
-   - no mount-point/external links.
-   Delete recursively only after these checks; on error — stop deletion and report the list of remaining items.
-8. Delete `/etc/vpnmanager-test/`, `/tmp/vpnmanager-test/`, `/var/log/vpnmanager/`, `/tmp/vpnmanager/`, `/var/run/vpn-manager/` with the same checks: real directory, ownership, no symlink exit.
-9. Delete rc.d autostart links, only if they point to Test Build init.
-10. Delete `created_dirs` if empty.
-11. Delete manifest last; if `/etc/vpnmanager-test/` is empty — delete it.
-12. `sync`; print full report: what deleted, what preserved, which errors.
-13. Exit 0 on full success; 8 on partial deletion; 5 on stop error; 4 on ownership/APK/symlink conflict before deletion.
-
-`--all` must not leave a manifest if application directories are deleted: manifest is deleted last so that on interruption a log remains. On interruption after data deletion but before manifest deletion — status `partial-remove`, and re-run must safely recover/complete the operation.
+6. Preflight every known candidate file before destructive mutation: parent-safety, real-path type, root ownership and APK ownership. A known path that is a symlink, non-regular object or APK-owned/unknown-owner object refuses (4) before any deletion. Unsafe parent components refuse (4).
+7. Remove known application data, log, runtime and lock files as explicit direct paths per section 7.4 (the same inventory whether the manifest is valid, missing or unusable). Never use recursive deletion, wildcard content removal, `find` over data roots or symlink following. For `last-good/`, remove only regular direct-child files matching the narrow snapshot rule in section 7.4; preserve matching-name symlinks/directories, near-match names and unknown content.
+8. Remove Test Build payload per section 7.3.7 (valid manifest) or the fixed payload allowlist (missing/unusable manifest).
+9. Remove the owned include/firewall admission effect where present, reload the native firewall, and verify the exact owned admission rule is absent.
+10. Remove known staging files under `/tmp/vpnmanager-test/`. Preserve unknown staging files and unknown entries under `/etc/vpnmanager-test/` (other than the manifest).
+11. Remove known parent directories only with non-recursive `rmdir`, deepest first, and only when empty. If unknown content or leftover known files remain in a cleanup directory, print no full-success message, retain `/etc/vpnmanager-test/manifest.json` (valid manifest gets `partial-remove`; an unusable manifest is preserved byte-for-byte; no replacement marker is invented), and exit 8. After manual removal of the unknown content, a retry completes safely.
+12. Delete exact owned rc.d autostart links only if they point to Test Build init.
+13. Delete `created_dirs` only if empty.
+14. Remove only the exact owned cron line from `/etc/crontabs/root`; shared `/etc/crontabs/` is not scanned and `.vpnmanager-cron-*` files are preserved.
+15. Delete `manifest.json` last, only when all known cleanup and verification steps succeeded; then remove `/etc/vpnmanager-test/` with `rmdir` only if empty. On cron/finalization failure the manifest is retained for retry.
+16. `sync`; print honest report: what was deleted, what was preserved, what remains, which errors. Never print a full-success message when cleanup is incomplete.
+17. Exit 0 on full success; 8 on partial deletion or incomplete cleanup; 5 on stop error; 4 on ownership/APK/symlink conflict before deletion.
 
 ### 7.7. Ownership boundaries and symlinks
 
@@ -744,7 +738,7 @@ Inside `/etc/vpnmanager/` everything is deleted, because it is a dedicated persi
 - If `apk info -W <path>` shows an owner — the file is APK-owned; do not delete it. If the utility is unavailable/does not support the syntax — `[Т]`; when in doubt — Refuse 4.
 - If `vpnmanager` is installed as an APK — Refuse 4 entirely, even if a manifest exists. One cannot safely distinguish “Test Build over APK”; first remove the APK normally.
 - If a file is in the manifest but the path is outside allowed directories and Test Build ownership is not proven — Refuse 4; do not delete “by manifest”.
-- If the target path is a symlink: do not follow it; for payload a symlink means a conflict (Refuse 4); for data inside `/etc/vpnmanager/` — delete the link itself, not its target.
+- If the target path is a symlink: do not follow it; for payload a symlink means a conflict (Refuse 4); inside application data roots and staging, symlinks are preserved as unknown content (including symlinks whose names match the snapshot rule), are never traversed and their targets are never touched.
 - If a parent directory is a symlink outside known system ones (`/var` → `/tmp`, `/var/run` → `/tmp/run`) — Refuse 4: the path may lead outside.
 - Do not use `rm -rf /etc/vpnmanager/*`, `rm -rf /tmp/*`, `find / -name 'vpn*' -delete`, `pkill -f xray`, `killall xray`. Only explicit paths from the plan.
 - An rc.d link is deleted only if `readlink` points exactly to `/etc/init.d/vpnmanager` and this init belongs to the Test Build; otherwise the link is preserved and reported.
@@ -755,7 +749,7 @@ Inside `/etc/vpnmanager/` everything is deleted, because it is a dedicated persi
 | Mode | Payload file changed | Data file changed |
 |---|---|---|
 | normal | Preserve, report, exit 8 | Do not touch (data) |
-| `--all` | Delete if in a valid manifest, path allowed, not APK-owned; show in dry-run | Delete together with all of `/etc/vpnmanager/`; show in dry-run |
+| `--all` | Delete if in a valid manifest, path allowed, not APK-owned; show in dry-run | Delete only known fixed inventory files; unknown files, symlinks and nested content are preserved; show in dry-run |
 
 “Changed” means actual SHA ≠ manifest SHA. For `--all` the change is not a prohibition, but it does not cancel the ownership check. For normal mode the change is a signal that the file may have been configured manually; automatic deletion is forbidden. Exception — a changed `/etc/init.d/vpnmanager`: it cannot be safely executed to stop the service, so the operation refuses with 4 before deletion instead of trying to delete the other files.
 
@@ -771,20 +765,22 @@ Before deletion determine:
 
 If the service is registered in procd, stopping is `/etc/init.d/vpnmanager stop` followed by process verification. A successful `stop` exit code does not prove termination: check PID/state. If the process did not terminate within 20 s — Refuse 5, delete nothing. Xray is stopped only through the confirmed application lifecycle; an orphaned Xray — Refuse 5, do not kill.
 
+Policy inspection is tri-state: PRESENT (command succeeded, valid expected structure, owned resource found), ABSENT (command succeeded, valid expected structure, owned resource absent), UNKNOWN (command failure, malformed JSON, missing tool, parser failure or unexpected JSON structure). UNKNOWN and PRESENT both block installer/remover before destructive changes and manifest changes. Structural checks use only minimal native `jsonfilter -t` checks; valid empty collections are ABSENT, valid foreign records and extra fields are accepted, and no custom parser or schema matrix is used.
+
 ### 7.10. Interruption and re-run
 
 | Moment | State | Behaviour |
 |---|---|---|
 | Before confirmation | Nothing changed | Re-run is safe |
 | After `removing`, before data deletion | Manifest `removing`; data intact | Re-run: preflight, confirmation again (for `--all`), continue per plan |
-| During data deletion | Part of `/etc/vpnmanager` deleted | Manifest `removing`/`partial-remove`; re-run deletes only allowed paths, does not follow symlinks |
+| During data deletion | Some known files deleted; unknown content preserved | Manifest `removing`/`partial-remove`; re-run deletes only explicit known paths/files, never recurses or follows symlinks; non-empty directories due to unknown content give exit 8 and can be retried after manual removal |
 | After data, before payload | Data deleted; payload intact | Re-run deletes payload and manifest |
 | After payload, before manifest | Payload deleted; manifest present | Re-run safely finishes manifest deletion |
 | `preserved` present (changed payload) | Manifest `partial-remove`; changed file in place | Re-run: do not delete `preserved`, report 8 and keep manifest; owner decides the file's fate |
 | After manifest | Application absent | Re-run: manifest absent; normal mode — no-op/refusal 6; `--all` — no-op with “clean” message (not an error) |
 | Power loss | Leftovers possible | Manifest last guarantees diagnosability; re-run must not treat partial state as full success |
 
-Re-running `--all` after successful cleanup: if manifest and data are absent, this is an idempotent no-op with exit 0 and a message that there is nothing to clean. If the manifest is absent but data exists — Refuse 6, do not delete “just in case”.
+Re-running `--all` after successful cleanup: if manifest and data are absent, this is an idempotent no-op with exit 0 and a message that there is nothing to clean. Each incomplete retry keeps the manifest/recovery information. If the manifest is absent but known data exists, normal removal refuses 6; `--all` uses the explicit fixed inventory and the same ownership, policy, confirmation and partial-cleanup rules, and does not invent a manifest.
 
 ### 7.11. Removal errors
 
@@ -1605,3 +1601,4 @@ target-router work.
 - Missing-manifest payload cleanup relies on the documented limited ownership assumption and is not proof of historical file provenance. D-58/D-59/D-60 and official APK lifecycle are unchanged. Report: `analysis/239-task230-simplified-test-build-lifecycle-report.md`.
 - **Task 230-R1 (2026-12-30):** before recursive cleanup, `/proc/self/mountinfo` is checked for a mount point at or below the cleanup root (bind mounts included); an unavailable or malformed mount table refuses before mutation. Nested JSON validation fails closed on malformed relevant objects, non-object entries and wrong required-field types while accepting valid foreign entries with extra fields. Missing/unusable-manifest cleanup removes the manifest directory only after payload/root cleanup, native firewall reload and verification, exact owned cron cleanup and final residual checks; cron cleanup failure preserves the unusable manifest for retry. Report: `analysis/240-task230-r1-cleanup-safety-and-json-classification-report.md`.
 - **Task 231 simplification (2026-12-30):** The Task 230-R1 mountinfo parser and mount guard, the nested `jsonfilter -t` schema-validation pass and the PID-file/proc-directory state matrix are removed to keep the lifecycle scripts small and maintainable. Recursive cleanup stays inside the six fixed managed roots and keeps symlink non-following, unexpected-object-type refusal, root-owner checks, APK-ownership checks and safe parent checks. Policy inspection remains native `nft -j`/`ip -j` filtered by one `jsonfilter -e` equality query per owned resource with tri-state PRESENT/ABSENT/UNKNOWN; failed commands, malformed JSON, missing tools and parser failures fail closed as UNKNOWN, and valid foreign entries and extra fields are accepted. The Task 230-R1 manifest-directory-last ordering and retry behavior are preserved. Process safety keeps the live `pidof` check for `vpnmand`/Xray and the `flock` lock check. The Task 230-R1 mount-point and nested-JSON-schema requirements are superseded for this implementation; D-58/D-59/D-60 are unchanged. Report: `analysis/241-task231-simplify-test-build-lifecycle-report.md`.
+- **Task 234 explicit ownership cleanup (2026-12-30):** Reconciles §7.4–§7.10 and supersedes the Task 231 recursive-cleanup and single-query JSON assumptions. `tools/test-remove.sh` no longer scans or recursively deletes application data, runtime, log, manifest or staging roots; `scan_managed_root()` and all `remove_tree()` calls are gone from full-removal paths (`remove_tree()` remains only in `tools/test-install.sh` for its isolated staging cleanup). Confirmed `--all` removes only the explicit fixed storage-contract inventory (including `/var/run/vpn-manager/subscriptions.lock` and active plus `.1.gz` logs; `schema.json` is excluded because current Go storage does not create it), Test Build payload from a valid manifest or fixed allowlist, exact owned rc.d links and the exact owned cron line. Last-good cleanup removes only regular direct children matching the generator formats `lg-<32 lowercase hex>.json` or `lg-<signed decimal ns>-<signed decimal s>.json`; the broader `ValidSnapshotID()` grammar is not used. Unknown files, nested directories, symlinks, matching-name snapshot directories/symlinks, and temporary patterns (`.tmp-*`, `.xray-*.json`, `.manifest-*`, `manifest.json.tmp.*`, `.vpnmanager-cron-*`) are preserved without traversal or following; known files are still removed when unknown siblings exist. Known directories are removed only with `rmdir` when empty, deepest first. Incomplete cleanup reports exit 8 with no success message and preserves the manifest/recovery information; valid manifests become `partial-remove`, unusable manifests are preserved byte-for-byte, and retry after manual removal of unknown content completes. The same semantics apply with valid, missing and unusable manifests. Policy inspection keeps native `jsonfilter` with minimal structural checks: valid empty collections are ABSENT, owned present resources are PRESENT, valid foreign records and extra fields are accepted, and unexpected top-level/record shape, malformed JSON, command failure or missing tool are UNKNOWN. UNKNOWN blocks installer and both remover modes before destructive changes or manifest changes. No mountinfo parser, mount framework, schema matrix or custom JSON parser is restored. D-58/D-59/D-60 and official APK lifecycle are unchanged; Go/package sources and `AGENTS.md` are unchanged. Host-tested only; Task 234 and Task 231 are not owner-accepted, Phase 6 is not accepted, and router/hardware validation is pending. Report: `analysis/242-task234-complete-full-removal-ownership-report.md`.

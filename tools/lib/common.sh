@@ -259,6 +259,52 @@ policy_cmd_run() {
 	command "$cmd" "$@"
 }
 
+# Structural checks use only the native jsonfilter -t type output. They accept
+# unrelated records and extra fields, and return 2 on parser failure or an
+# unexpected shape so it can never be read as ABSENT.
+json_collection_shape() {
+	local json expected_root collection types rc t
+	json="$1"; expected_root="$2"; collection="$3"
+	types=$(printf '%s' "$json" | policy_cmd_run jsonfilter -t '@' 2>/dev/null)
+	rc=$?
+	[ "$rc" -eq 0 ] && [ "$expected_root" = "$types" ] || return 2
+	types=$(printf '%s' "$json" | policy_cmd_run jsonfilter -t "$collection" 2>/dev/null)
+	rc=$?
+	[ "$rc" -eq 0 ] && [ "$types" = array ] || return 2
+	types=$(printf '%s' "$json" | policy_cmd_run jsonfilter -t "$collection[*]" 2>/dev/null)
+	rc=$?
+	case "$rc" in
+		0)
+			types=$(printf '%s' "$types" | tr '\' ' ')
+			[ -n "$types" ] || return 2
+			for t in $types; do [ "$t" = object ] || return 2; done ;;
+		1) ;;
+		*) return 2 ;;
+	esac
+	return 0
+}
+
+json_field_types() {
+	local json pattern allowed types rc t
+	json="$1"; pattern="$2"; allowed="$3"
+	types=$(printf '%s' "$json" | policy_cmd_run jsonfilter -t "$pattern" 2>/dev/null)
+	rc=$?
+	case "$rc" in
+		0)
+			types=$(printf '%s' "$types" | tr '\' ' ')
+			[ -n "$types" ] || return 2
+			for t in $types; do
+				case " $allowed " in
+					*" $t "*) ;;
+					*) return 2 ;;
+				esac
+			done ;;
+		1) ;;
+		*) return 2 ;;
+	esac
+	return 0
+}
+
 # Run one fixed native jsonfilter equality query. rc 0 means PRESENT, rc 1 means
 # ABSENT, every other result (including malformed JSON) is UNKNOWN (2).
 json_query_state() {
@@ -281,6 +327,8 @@ nft_table_state() {
 	out=$(policy_cmd_run nft -j list tables 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
+	json_collection_shape "$out" object '@.nftables' || return 2
+	json_field_types "$out" '@.nftables[*].table' 'object' || return 2
 	json_query_state "$out" '@.nftables[@.table.family="inet" && @.table.name="vpnmanager"].table.name'
 }
 
@@ -293,6 +341,8 @@ ip_rule_table_state() {
 	out=$(policy_cmd_run ip -j -4 rule show 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
+	json_collection_shape "$out" array '@' || return 2
+	json_field_types "$out" '@[*].table' 'string int' || return 2
 	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
@@ -307,6 +357,8 @@ ip_route_table_state() {
 	out=$(policy_cmd_run ip -j -4 route show table all 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
+	json_collection_shape "$out" array '@' || return 2
+	json_field_types "$out" '@[*].table' 'string int' || return 2
 	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
@@ -366,6 +418,8 @@ fw4_admission_loaded() {
 	out=$(policy_cmd_run nft -j list chain inet fw4 input 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
+	json_collection_shape "$out" object '@.nftables' || return 2
+	json_field_types "$out" '@.nftables[*].rule' 'object' || return 2
 	json_query_state "$out" '@.nftables[@.rule.comment="vpnmanager:tproxy-input"].rule.comment'
 }
 
