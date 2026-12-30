@@ -23,9 +23,13 @@ Every added mechanism must address a concrete requirement or demonstrated failur
 
 Define work as the smallest complete affected workflow, including necessary integration, ownership, cleanup and recovery. Do not expand into unrelated redesign, speculative edge cases, broad environment surveys or duplicate test infrastructure.
 
+Preserve the original approved product requirement and observable behavior, not merely the wording of an implementation task or the constraints of the available test setup. Define material semantics before implementation, including relevant states, timing, effects on existing connections/resources, transitions, failure behavior and success conditions. Do not silently weaken, defer, remove or reinterpret requirements. Technical difficulty, cost, platform limitations or test convenience do not authorize a behavior change; surface the conflict and request the owner's decision.
+
 Use minimum sufficient risk-based tests. Each test must cover a distinct realistic risk or material gap. Test count and coverage alone do not prove quality. Reuse valid evidence when code and environment are unchanged; do not repeat checks without new technical grounds.
 
-If implementation grows materially beyond the apparent problem, stop and reassess the design. Prefer removing unnecessary complexity or correcting the ownership model over adding guards, layers, tests or corrective tasks to preserve an overgrown implementation. Research only to resolve a concrete blocker to correctness, compatibility or safety.
+Before substantial research or repeated experiments, define the question, the decision it affects, minimum sufficient evidence and a stopping condition. Stop when evidence is sufficient to make the decision. If the question cannot be resolved proportionately, report established facts, unknowns, alternatives and consequences instead of expanding research or creating another work cycle.
+
+If implementation grows materially beyond the apparent problem, or successive fixes introduce new mechanisms to address problems created by the current approach, stop and reassess the approach itself, including requirements, semantics, ownership and supported states. Prefer narrowing the operation or replacing/simplifying the design over adding more guards, layers, states, parsers, tests or corrective tasks. Research only to resolve a concrete blocker to correctness, compatibility or safety.
 
 ## 3. WSL2 workspace and temporary files
 
@@ -97,9 +101,11 @@ Test Build autostart MUST be disabled by default. Installation, update and reboo
 
 Ordinary removal MUST preserve user data and settings. Full removal is allowed only with --all --confirm-delete-data; it removes ALL VPN Manager data, including imported subscriptions, server configurations and settings. Never infer consent to full removal.
 
-Cleanup must be limited to resources demonstrably owned by VPN Manager. Never follow symlinks or delete foreign/shared resources. If ownership or state is ambiguous, refuse without destructive mutation and preserve recovery information. Prefer fixed, narrowly scoped ownership checks over generic filesystem scanners or custom cleanup frameworks. Do not add broad mount/filesystem discovery unless a concrete requirement proves it necessary.
+Cleanup must be limited to resources demonstrably owned by VPN Manager. Never follow symlinks or delete foreign/shared resources. If ownership or state is ambiguous, refuse without destructive mutation and preserve recovery information. Fail-closed means refusing the operation when ownership or state is ambiguous; it does not require classifying or recovering every possible filesystem state. Inspect only the narrowly defined resources required by the supported operation. Prefer fixed, narrowly scoped ownership checks over generic filesystem scanners or custom cleanup frameworks. Do not add broad mount/filesystem discovery unless a concrete requirement proves it necessary.
 
-Test install/remove must be ownership-aware, idempotent, failure-safe and recoverable. Verify partial-failure behavior and preserve recovery information. Host tests do not prove target behavior.
+Test install/remove must be ownership-aware, idempotent, failure-safe and recoverable within the supported workflow. Verify relevant partial-failure behavior and preserve recovery information. Do not build generalized recovery for arbitrary filesystem states. Host tests do not prove target behavior.
+
+When host verification is sufficient to proceed to target-hardware verification, stop expanding host-side lifecycle or test infrastructure and assess the smallest safe end-to-end deployment using the existing approved workflow. Inspect the actual installed version, installation/resource ownership, data-preservation requirements, designated scripts and recovery path. Change scripts only to fix a demonstrated blocker to that transition. Prepare the exact operation sequence, partial-failure behavior, management safeguards and post-install checks. Obtain explicit owner permission before each router state-changing operation. Report installation, readiness, management access, traffic behavior, failure handling and phase acceptance separately.
 
 ## 8. Git and repository workflow
 
@@ -107,7 +113,7 @@ Repository: vvidomina/vpn-manager-openwrt. Use only main and work. Do not create
 
 Before Git operations inspect the current branch, HEAD, status, diff and untracked files. Preserve unrelated and untracked work.
 
-Never reset, rebase, amend, force-push, overwrite, discard or delete without explicit owner authorization. Push to work only when the approved task explicitly authorizes it; use normal fast-forward push only. Merge to main only after independent review AND explicit owner acceptance. A passing build or audit does not authorize merge. Do not delete/recreate work or worktrees or perform destructive cleanup without separate approval.
+Never reset, rebase, amend, force-push, overwrite, discard or delete without explicit owner authorization. Push completed task changes to work by default using a normal fast-forward push; a separate per-task push authorization is not required. This does not authorize changes to or pushes to main. Merge to main only after independent review AND explicit owner acceptance. A passing build or audit does not authorize merge. Do not delete/recreate work or worktrees or perform destructive cleanup without separate approval.
 
 Inspect candidate content and staged diff for secrets before commit/push.
 
@@ -120,6 +126,8 @@ Delegate only narrow, independent inspection/review work when the benefit exceed
 ## 10. Task execution, independent audit and reporting
 
 A task defines one coherent outcome, affected workflow, necessary scope, exclusions, permissions, minimum sufficient verification, completion evidence and stop conditions. Keep required implementation, integration, tests and directly affected documentation in one task. Do not create artificial stages or automatic follow-up tasks.
+
+Any requirement deferred or excluded from the current implementation must remain traceable to its original requirement and owner decision, with its rationale, user impact, unresolved issues and status. A deferral is not implementation or resolution.
 
 Stop and report before proceeding if scope, architecture or permissions must change; complexity becomes disproportionate; cleanup ownership is unclear; unrelated user work may be affected; a router operation is needed but unauthorized; a secret is found; or a required tool cannot respect the WSL2 workspace.
 
