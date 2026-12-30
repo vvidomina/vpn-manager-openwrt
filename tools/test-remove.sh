@@ -2,7 +2,9 @@
 # Test Build remover. Ordinary mode requires a valid manifest and preserves all
 # user data. --all --confirm-delete-data removes the explicit owned data
 # inventory and Test Build payload. No recursive cleanup, no symlink following,
-# no firewall reload/restart, no autostart adoption.
+# no autostart adoption. Ordinary removal never reloads the firewall; confirmed
+# full removal reloads the native firewall only when the owned include or
+# admission rule is present.
 set -u
 
 SCRIPT_DIR=$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd)
@@ -36,6 +38,7 @@ is_test_root || require_commands chown apk flock pidof sleep
 
 ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
 HELPER_LOGICAL=/usr/libexec/vpnmanager/vpmtestctl
+FIREWALL_INCLUDE=/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft
 MANIFEST="$(rp /etc/vpnmanager-test/manifest.json)"
 MANIFEST_DIR="$(rp /etc/vpnmanager-test)"
 if [ -n "${VPNM_TEST_HELPER:-}" ]; then
@@ -80,6 +83,81 @@ require_admission_absent() {
 require_policy_clean() {
 	policy_residuals_state
 	[ "$?" -eq 0 ] || die 8 "owned Policy Manager resources remain or cannot be inspected; removal refuses"
+}
+
+firewall_include_exists() {
+	_fw_include_full="$(rp "$FIREWALL_INCLUDE")"
+	path_exists "$_fw_include_full"
+}
+
+# Reload the native OpenWrt firewall after the owned include is removed. In the
+# isolated test root /etc/init.d/firewall models the native reload; on the
+# target fw4 validates and reloads the native firewall.
+reload_native_firewall() {
+	if is_test_root; then
+		_fw_init="$(rp /etc/init.d/firewall)"
+		[ -x "$_fw_init" ] && [ ! -L "$_fw_init" ] || return 1
+		"$_fw_init" reload >/dev/null 2>&1 || return 1
+		return 0
+	fi
+	command -v fw4 >/dev/null 2>&1 || return 1
+	fw4 check >/dev/null 2>&1 || return 1
+	fw4 reload >/dev/null 2>&1 || return 1
+	return 0
+}
+
+# Full-removal preflight: PRESENT and ABSENT are handled during cleanup;
+# UNKNOWN fails closed before destructive mutation.
+firewall_full_preflight() {
+	fw4_admission_state
+	_fw_rc=$?
+	case "$_fw_rc" in
+		0) VPNM_FW_ADMISSION_BEFORE=present ;;
+		1) VPNM_FW_ADMISSION_BEFORE=absent ;;
+		*) die 8 "cannot inspect the owned firewall4 admission rule; full removal refuses (state unknown)" ;;
+	esac
+}
+
+full_firewall_failure() {
+	_fw_mark="$1"
+	_fw_msg="$2"
+	if [ "$_fw_mark" -eq 1 ]; then
+		mark_partial
+	fi
+	die 8 "$_fw_msg"
+}
+
+# Confirmed full-removal firewall cleanup. The owned include was removed as
+# payload before this call. Reload only when the include was present before
+# removal or the owned admission rule is present; never treat UNKNOWN as
+# absence. $1=1 marks a valid manifest partial-remove on failure.
+cleanup_full_firewall() {
+	_fw_mark="${1:-0}"
+	if firewall_include_exists; then
+		full_firewall_failure "$_fw_mark" "owned firewall include remains after payload cleanup; native firewall reload skipped"
+	fi
+	_fw_need_reload=0
+	[ "${VPNM_FW_INCLUDE_BEFORE:-0}" -eq 1 ] && _fw_need_reload=1
+	[ "${VPNM_FW_ADMISSION_BEFORE:-absent}" = present ] && _fw_need_reload=1
+	if [ "$_fw_need_reload" -eq 0 ]; then
+		fw4_admission_state
+		_fw_rc=$?
+		case "$_fw_rc" in
+			1) log "firewall: owned include and admission rule are absent; native firewall reload not needed"; return 0 ;;
+			0) _fw_need_reload=1 ;;
+			*) full_firewall_failure "$_fw_mark" "cannot inspect the owned firewall4 admission rule; owned admission absence is not proven" ;;
+		esac
+	fi
+	if ! reload_native_firewall; then
+		full_firewall_failure "$_fw_mark" "native firewall reload failed after owned include removal; owned admission effect may remain"
+	fi
+	fw4_admission_state
+	_fw_rc=$?
+	case "$_fw_rc" in
+		1) log "firewall: native firewall reloaded; owned admission rule verified absent" ;;
+		0) full_firewall_failure "$_fw_mark" "owned firewall4 admission rule remains after native firewall reload" ;;
+		*) full_firewall_failure "$_fw_mark" "cannot verify the owned firewall4 admission rule after native firewall reload (state unknown)" ;;
+	esac
 }
 
 check_managed_roots() {
@@ -402,11 +480,13 @@ run_full_without_valid_manifest() {
 	check_managed_roots
 	require_install_inactive
 	require_policy_clean
-	require_admission_absent
+	firewall_full_preflight
 	plan_data_cleanup
 	plan_staging_cleanup
 	plan_allowlist_payload
 	prepare_dirs all
+	VPNM_FW_INCLUDE_BEFORE=0
+	firewall_include_exists && VPNM_FW_INCLUDE_BEFORE=1
 
 	: > "$WORK/leftovers"
 	log "mode: full cleanup (explicit owned inventory; no usable manifest)"
@@ -420,7 +500,7 @@ run_full_without_valid_manifest() {
 	print_data_plan "allowlisted Test Build payload that will be removed" "$WORK/allow-payload"
 	print_cron_plan all
 	log "unknown files, symlinks and symlink targets are preserved; directories are removed only with rmdir when empty"
-	log "firewall: no fw4 reload/restart is performed; the admission rule was verified absent before removal"
+	log "firewall: confirmed full removal reloads the native firewall only when the owned include or admission rule is present; /var/run/fw4.state is not edited"
 	if [ "$DRY" -eq 1 ]; then
 		log "dry-run: no changes were made"
 		exit 0
@@ -431,6 +511,7 @@ run_full_without_valid_manifest() {
 	delete_list "$WORK/data-files"
 	delete_list "$WORK/staging-files"
 	delete_list "$WORK/allow-payload"
+	cleanup_full_firewall 0
 	remove_empty_dirs "$WORK/remove-dirs"
 
 	if [ "$(leftover_count)" -ne 0 ]; then
@@ -537,13 +618,19 @@ if [ "$ALL" -eq 1 ]; then
 fi
 require_removal_ready_for_stop
 require_policy_clean
-require_admission_absent
+if [ "$ALL" -eq 1 ]; then
+	firewall_full_preflight
+else
+	require_admission_absent
+fi
 
 plan_manifest_payload
 plan_staging_cleanup
 if [ "$ALL" -eq 1 ]; then
 	plan_data_cleanup
 	prepare_dirs all
+	VPNM_FW_INCLUDE_BEFORE=0
+	firewall_include_exists && VPNM_FW_INCLUDE_BEFORE=1
 else
 	prepare_dirs staging
 fi
@@ -567,7 +654,11 @@ if [ -s "$WORK/preserved" ]; then
 	while IFS= read -r item; do [ -n "$item" ] && log "  $item"; done < "$WORK/preserved"
 fi
 log "unknown files, symlinks and symlink targets are preserved; directories are removed only with rmdir when empty"
-log "firewall: no fw4 reload/restart is performed; the admission rule was verified absent before removal"
+if [ "$ALL" -eq 1 ]; then
+	log "firewall: confirmed full removal reloads the native firewall only when the owned include or admission rule is present; /var/run/fw4.state is not edited"
+else
+	log "firewall: no fw4 reload/restart is performed; the admission rule was verified absent before removal"
+fi
 if [ "$DRY" -eq 1 ]; then
 	log "dry-run: no changes were made"
 	exit 0
@@ -615,6 +706,10 @@ if [ "$ALL" -ne 1 ] && [ -s "$WORK/preserved" ]; then
 		warn "preserved changed payload file: $path"
 	done < "$WORK/preserved"
 	die 8 "ordinary removal is partial; changed payload was preserved and data was not touched"
+fi
+
+if [ "$ALL" -eq 1 ]; then
+	cleanup_full_firewall 1
 fi
 
 # Remove owned data/staging files and empty directories.

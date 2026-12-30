@@ -41,6 +41,13 @@ assert_file_absent() { if [ ! -e "$1" ] && [ ! -L "$1" ]; then ok "$2"; else bad
 assert_roots_absent() { for root in $ROOTS; do assert_absent "$root" "$1: $root"; done; }
 assert_no_rc_link() { if [ ! -e "$R/etc/rc.d/S95vpnmanager" ] && [ ! -L "$R/etc/rc.d/S95vpnmanager" ]; then ok "$1"; else bad "$1 (autostart link exists)"; fi; }
 hash_of() { sha256sum "$1" | awk '{print $1}'; }
+reload_count() { grep -c '^firewall:reload$' "$FW4_LOG" 2>/dev/null || true; }
+assert_no_success_output() {
+	case "$out" in
+		*"full cleanup complete"*) bad "$1 (success was reported)" ;;
+		*) ok "$1" ;;
+	esac
+}
 
 ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
 OWNED_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
@@ -113,11 +120,34 @@ EOF
 chmod 0755 "$T/pbin/pidof" "$T/pbin/flock" "$T/pbin/fw4"
 CRON_LOG="$T/cron.log"
 FW4_LOG="$T/fw4.log"
-export CRON_STUB_LOG="$CRON_LOG" FW4_STUB_LOG="$FW4_LOG"
+NFT_LOG="$T/nft.log"
+export CRON_STUB_LOG="$CRON_LOG" FW4_STUB_LOG="$FW4_LOG" NFT_STUB_LOG="$NFT_LOG"
+
+write_firewall_stub() {
+	cat > "$R/etc/init.d/firewall" <<'EOF'
+#!/bin/sh
+printf 'firewall:%s\n' "$*" >> "${FW4_STUB_LOG:-/dev/null}"
+case "$1" in
+	reload)
+		root="${VPNM_TEST_ROOT:-}"
+		if [ -e "$root/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft" ]; then
+			printf 'include-present-at-reload\n' >> "${FW4_STUB_LOG:-/dev/null}"
+		else
+			printf 'include-absent-at-reload\n' >> "${FW4_STUB_LOG:-/dev/null}"
+		fi
+		rm -f "$root/tmp/vpm-fw4-admission"
+		: > "$root/tmp/vpm-fw4-reloaded"
+		exit 0
+		;;
+	*) exit 1 ;;
+esac
+EOF
+	chmod 0755 "$R/etc/init.d/firewall"
+}
 
 setup_root() {
 	rm -rf "$R"
-	mkdir -p "$R/etc/crontabs" "$R/etc/init.d" "$R/var/run"
+	mkdir -p "$R/etc/crontabs" "$R/etc/init.d" "$R/var/run" "$R/tmp"
 	printf '# unrelated\n0 1 * * * /bin/true # keep\n' > "$R/etc/crontabs/root"
 	chmod 0600 "$R/etc/crontabs/root"
 	cat > "$R/etc/init.d/cron" <<'EOF'
@@ -128,15 +158,12 @@ case "$1" in
 	*) exit 0 ;;
 esac
 EOF
-	cat > "$R/etc/init.d/firewall" <<'EOF'
-#!/bin/sh
-printf '%s\n' "$*" >> "${FW4_STUB_LOG:-/dev/null}"
-exit 0
-EOF
-	chmod 0755 "$R/etc/init.d/cron" "$R/etc/init.d/firewall"
+	chmod 0755 "$R/etc/init.d/cron"
+	write_firewall_stub
 	printf 'stale include reference to /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft\n' > "$R/var/run/fw4.state"
 	: > "$CRON_LOG"
 	: > "$FW4_LOG"
+	: > "$NFT_LOG"
 	rm -f "$T/vpnmand-run" "$T/xray-run"
 }
 
@@ -260,7 +287,7 @@ assert_content /var/log/vpnmanager/xray/error.log.1.gz "log:xray/error.log.1.gz"
 assert_content /var/run/vpn-manager/xray.lock "lock:xray.lock" "ordinary removal preserves runtime lock"
 [ "$(hash_of "$R/etc/vpnmanager/settings.json")" = "$php_before" ] && ok "ordinary removal data hash unchanged" || bad "ordinary removal changed data hash"
 [ "$(hash_of "$R/var/run/fw4.state")" = "$stale_before" ] && ok "ordinary removal leaves /var/run/fw4.state untouched" || bad "ordinary removal changed fw4.state"
-[ ! -s "$FW4_LOG" ] && ok "firewall stub never called during ordinary removal" || bad "firewall stub called during ordinary removal"
+[ ! -s "$FW4_LOG" ] && ok "ordinary removal does not invoke firewall reload" || bad "ordinary removal invoked firewall reload"
 assert_absent /etc/rc.d/S95vpnmanager "ordinary removal creates no autostart link"
 expect "ordinary removal without manifest refuses" 6 run_remove
 install_ok "reinstall after ordinary removal"
@@ -288,6 +315,9 @@ expect "--confirm-delete-data requires --all" 2 run_remove --confirm-delete-data
 expect "full dry-run" 0 run_remove --all --dry-run
 assert_content /etc/vpnmanager/settings.json "seed:settings.json" "full dry-run keeps data"
 expect_out "incomplete full removal exits 8 without success" 8 run_remove --all --confirm-delete-data
+assert_no_success_output "incomplete full removal does not report success"
+[ "$(reload_count)" = 1 ] && ok "incomplete full removal reloaded native firewall once for the owned include" || bad "incomplete full removal reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "incomplete full removal reloaded only after include removal" || bad "include was present at reload"
 assert_content /etc/vpnmanager/unknown-dir/nested "nested" "unknown content kept"
 assert_content /tmp/vpnmanager-test/unknown "unknown-stage" "unknown staging kept"
 assert_content /etc/vpnmanager/last-good/ovpnmngr_lg-123.json "near" "near-match prefixed snapshot kept"
@@ -318,8 +348,10 @@ grep -Fq "$NEAR_AUTOUPDATE_LINE" "$R/etc/crontabs/root" && ok "full removal keep
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "full removal keeps unrelated cron" || bad "full removal lost unrelated cron"
 assert_content /etc/crontabs/.vpnmanager-cron.99 "cron-tmp" "cron temporary file preserved"
 [ "$(hash_of "$R/var/run/fw4.state")" = "$stale_before" ] && ok "full removal leaves /var/run/fw4.state untouched" || bad "full removal changed fw4.state"
-[ ! -s "$FW4_LOG" ] && ok "no firewall activation during full removal" || bad "firewall stub called during full removal"
+[ "$(reload_count)" = 1 ] && ok "full-removal retry does not reload when include and admission rule are absent" || bad "full-removal retry reloaded unexpectedly: $(reload_count)"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "full removal removes owned firewall include"
 expect "repeated full removal is idempotent no-op" 0 run_remove --all --confirm-delete-data
+[ "$(reload_count)" = 1 ] && ok "clean full-removal no-op does not reload firewall" || bad "clean full-removal no-op reloaded: $(reload_count)"
 [ ! -e "$T/vpnmand-run" ] && ok "vpnmand never executed" || bad "vpnmand executed"
 [ ! -e "$T/xray-run" ] && ok "xray never executed" || bad "xray executed"
 
@@ -494,6 +526,7 @@ PBIN="$T/policy-bin"; NO_JSON_BIN="$T/policy-bin-no-json"
 mkdir -p "$PBIN" "$NO_JSON_BIN"
 cat > "$PBIN/nft" <<'STUB'
 #!/bin/sh
+printf '%s\n' "$*" >> "${NFT_STUB_LOG:-/dev/null}"
 case "$*" in
 	"-j list tables")
 		case "${STUB_NFT_TABLES:-absent}" in
@@ -509,6 +542,18 @@ case "$*" in
 	"-j list chain inet fw4 input")
 		case "${STUB_FW4_ADMISSION:-absent}" in
 			present) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":6,"comment":"vpnmanager:tproxy-input","expr":[{"accept":null}]}}]}' ;;
+			marker)
+				if [ -e "${VPNM_TEST_ROOT:-}/tmp/vpm-fw4-admission" ]; then
+					printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":6,"comment":"vpnmanager:tproxy-input","expr":[{"accept":null}]}}]}'
+				else
+					printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"accept":null}]}}]}'
+				fi ;;
+			post-unknown)
+				if [ -e "${VPNM_TEST_ROOT:-}/tmp/vpm-fw4-reloaded" ]; then
+					printf '%s\n' '{"nftables":['
+				else
+					printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"accept":null}]}}]}'
+				fi ;;
 			foreign) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:text","expr":[{"log":{"prefix":"vpnmanager:tproxy-input"}},{"accept":null}]}}]}' ;;
 			absent) printf '%s\n' '{"nftables":[{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"accept":null}]}}]}' ;;
 			empty) echo '{"nftables":[]}' ;;
@@ -573,6 +618,146 @@ expect "ordinary removal refuses malformed admission JSON" 8 run_policy_remove "
 expect "ordinary removal refuses residual nft table" 8 run_policy_remove "$PBIN" present absent absent absent --all --confirm-delete-data
 expect "full removal succeeds with policy clean" 0 run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
 assert_roots_absent "policy cleanup"
+
+# ============================================================
+# C2. Full-removal firewall admission cleanup (Task 247)
+# ============================================================
+firewall_case_install() {
+	_fw_case_name="$1"
+	setup_root
+	expect "$_fw_case_name: install" 0 run_policy_install "$PBIN" absent absent absent absent
+	[ ! -s "$FW4_LOG" ] && ok "$_fw_case_name: install does not invoke firewall reload" || bad "$_fw_case_name: install invoked firewall reload"
+	seed_user_data
+	: > "$FW4_LOG"
+	: > "$NFT_LOG"
+}
+
+# Scenario 1: owned include present, owned admission rule absent.
+firewall_case_install "firewall include-only case"
+expect "full removal reloads for include present with admission absent" 0 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "include-only: owned include removed"
+[ "$(reload_count)" = 1 ] && ok "include-only: native firewall reload called once" || bad "include-only: reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "include-only: reload ran after include removal" || bad "include-only: include present at reload"
+case "$out" in
+	*"native firewall reloaded; owned admission rule verified absent"*) ok "include-only: post-reload absence verified" ;;
+	*) bad "include-only: post-reload verification message missing" ;;
+esac
+assert_roots_absent "include-only: full cleanup"
+
+# Scenario 2: admission rule active; reload clears the simulated effect.
+firewall_case_install "firewall active-admission case"
+: > "$R/tmp/vpm-fw4-admission"
+expect "full removal reloads and verifies an active admission rule" 0 \
+	run_policy_remove "$PBIN" absent marker absent absent --all --confirm-delete-data
+[ "$(reload_count)" = 1 ] && ok "active admission: native firewall reload called once" || bad "active admission: reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "active admission: reload ran after include removal" || bad "active admission: include present at reload"
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "active admission: reload cleared the simulated rule" || bad "active admission: reload did not clear rule"
+assert_roots_absent "active admission: full cleanup"
+
+# Scenario 3: include and admission rule already absent; no reload.
+firewall_case_install "firewall already-clean case"
+rm -f "$R/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
+expect "full removal skips reload when include and admission rule are absent" 0 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+[ ! -s "$FW4_LOG" ] && ok "already-clean: no native firewall reload" || bad "already-clean: reload invoked"
+case "$out" in
+	*"owned include and admission rule are absent; native firewall reload not needed"*) ok "already-clean: clean inspection recorded" ;;
+	*) bad "already-clean: clean inspection message missing" ;;
+esac
+assert_roots_absent "already-clean: full cleanup"
+
+# Scenario 4: native reload command missing; recovery information stays.
+firewall_case_install "firewall reload-missing case"
+rm -f "$R/etc/init.d/firewall"
+expect_out "full removal fails safely when native firewall reload is unavailable" 8 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_no_success_output "reload missing: no success reported"
+assert_present /etc/vpnmanager-test/manifest.json "reload missing: manifest preserved"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "reload missing: manifest marked partial-remove" || bad "reload missing: status not partial-remove"
+assert_present /usr/libexec/vpnmanager/vpmtestctl "reload missing: manifest helper preserved"
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "reload missing: user data preserved"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "reload missing: owned include removed before reload attempt"
+[ ! -s "$FW4_LOG" ] && ok "reload missing: reload did not execute" || bad "reload missing: reload log not empty"
+write_firewall_stub
+expect "full removal retry completes after reload command is restored" 0 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_roots_absent "reload missing: retry cleanup"
+
+# Scenarios 5 and 7: reload fails, recovery preserved, retry reloads and completes.
+firewall_case_install "firewall reload-failure case"
+: > "$R/tmp/vpm-fw4-admission"
+cat > "$R/etc/init.d/firewall" <<'EOF'
+#!/bin/sh
+printf 'firewall:%s\n' "$*" >> "${FW4_STUB_LOG:-/dev/null}"
+exit 1
+EOF
+chmod 0755 "$R/etc/init.d/firewall"
+expect_out "full removal returns incomplete cleanup when native firewall reload fails" 8 \
+	run_policy_remove "$PBIN" absent marker absent absent --all --confirm-delete-data
+assert_no_success_output "reload failure: no success reported"
+[ "$(reload_count)" = 1 ] && ok "reload failure: reload was attempted once" || bad "reload failure: reload attempt count wrong: $(reload_count)"
+assert_present /etc/vpnmanager-test/manifest.json "reload failure: manifest preserved"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "reload failure: manifest marked partial-remove" || bad "reload failure: status not partial-remove"
+assert_present /usr/libexec/vpnmanager/vpmtestctl "reload failure: manifest helper preserved"
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "reload failure: user data preserved"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "reload failure: owned include removed before reload"
+[ -e "$R/tmp/vpm-fw4-admission" ] && ok "reload failure: active admission effect remains for retry" || bad "reload failure: admission marker lost"
+write_firewall_stub
+: > "$FW4_LOG"
+expect "full removal retry after failed reload reloads and completes" 0 \
+	run_policy_remove "$PBIN" absent marker absent absent --all --confirm-delete-data
+[ "$(reload_count)" = 1 ] && ok "reload retry: successful reload called once" || bad "reload retry: reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "reload retry: reload ran after include removal" || bad "reload retry: include present at reload"
+[ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "reload retry: admission rule cleared" || bad "reload retry: admission marker remains"
+assert_roots_absent "reload retry: cleanup completed"
+
+# Scenario 6: reload succeeds, post-reload inspection is UNKNOWN; retry checks state.
+firewall_case_install "firewall post-reload-unknown case"
+expect_out "full removal does not report success when post-reload inspection is UNKNOWN" 8 \
+	run_policy_remove "$PBIN" absent post-unknown absent absent --all --confirm-delete-data
+assert_no_success_output "post-reload UNKNOWN: no success reported"
+[ "$(reload_count)" = 1 ] && ok "post-reload UNKNOWN: reload succeeded once" || bad "post-reload UNKNOWN: reload count wrong: $(reload_count)"
+[ -e "$R/tmp/vpm-fw4-reloaded" ] && ok "post-reload UNKNOWN: reload effect recorded" || bad "post-reload UNKNOWN: reload marker missing"
+assert_present /etc/vpnmanager-test/manifest.json "post-reload UNKNOWN: manifest preserved"
+[ "$("$HELPER" get "$R/etc/vpnmanager-test/manifest.json" status)" = partial-remove ] && ok "post-reload UNKNOWN: manifest marked partial-remove" || bad "post-reload UNKNOWN: status not partial-remove"
+assert_present /usr/libexec/vpnmanager/vpmtestctl "post-reload UNKNOWN: manifest helper preserved"
+assert_content /etc/vpnmanager/settings.json "seed:settings.json" "post-reload UNKNOWN: user data preserved"
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "post-reload UNKNOWN: owned include removed"
+rm -f "$R/tmp/vpm-fw4-reloaded"
+: > "$FW4_LOG"
+expect "full removal retry after post-reload UNKNOWN proves clean state without reload" 0 \
+	run_policy_remove "$PBIN" absent post-unknown absent absent --all --confirm-delete-data
+[ ! -s "$FW4_LOG" ] && ok "post-reload UNKNOWN retry: no extra reload when state is proven clean" || bad "post-reload UNKNOWN retry: unexpected reload"
+assert_roots_absent "post-reload UNKNOWN retry: cleanup completed"
+
+# Scenario 10: unrelated firewall rules and shared configuration stay untouched.
+setup_root
+mkdir -p "$R/usr/share/nftables.d/chain-pre/input" "$R/etc/config"
+printf 'foreign nft rule\n' > "$R/usr/share/nftables.d/chain-pre/input/10-foreign.nft"
+printf 'shared firewall config\n' > "$R/etc/config/firewall"
+expect "firewall isolation: install baseline" 0 run_policy_install "$PBIN" absent absent absent absent
+[ ! -s "$FW4_LOG" ] && ok "firewall isolation: install does not invoke firewall reload" || bad "firewall isolation: install invoked firewall reload"
+seed_user_data
+foreign_before=$(hash_of "$R/usr/share/nftables.d/chain-pre/input/10-foreign.nft")
+shared_before=$(hash_of "$R/etc/config/firewall")
+state_before=$(hash_of "$R/var/run/fw4.state")
+: > "$FW4_LOG"
+: > "$NFT_LOG"
+expect "full removal with unrelated firewall content succeeds" 0 \
+	run_policy_remove "$PBIN" absent absent absent absent --all --confirm-delete-data
+assert_absent /usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft "firewall isolation: owned include removed"
+[ "$(hash_of "$R/usr/share/nftables.d/chain-pre/input/10-foreign.nft")" = "$foreign_before" ] && ok "firewall isolation: unrelated nft include unchanged" || bad "firewall isolation: unrelated nft include changed"
+[ "$(hash_of "$R/etc/config/firewall")" = "$shared_before" ] && ok "firewall isolation: shared firewall config unchanged" || bad "firewall isolation: shared firewall config changed"
+[ "$(hash_of "$R/var/run/fw4.state")" = "$state_before" ] && ok "firewall isolation: shared fw4.state unchanged" || bad "firewall isolation: shared fw4.state changed"
+[ "$(reload_count)" = 1 ] && ok "firewall isolation: native firewall reload called once" || bad "firewall isolation: reload count wrong: $(reload_count)"
+grep -Fxq 'include-absent-at-reload' "$FW4_LOG" && ok "firewall isolation: reload ran after include removal" || bad "firewall isolation: include present at reload"
+if [ -s "$NFT_LOG" ] && ! grep -Ev '^(-j list tables|-j list chain inet fw4 input)$' "$NFT_LOG" >/dev/null; then
+	ok "firewall isolation: nft used only for read-only inspection"
+else
+	bad "firewall isolation: unexpected nft operation"
+fi
+assert_roots_absent "firewall isolation: full cleanup"
 PBIN=""
 
 # ============================================================
