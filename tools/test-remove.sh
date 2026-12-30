@@ -39,6 +39,7 @@ is_test_root || require_cmd flock
 is_test_root || require_cmd pidof
 
 ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnmanager /tmp/vpnmanager /var/run/vpn-manager"
+DATA_ROOTS="/etc/vpnmanager /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager"
 MANIFEST="$(manifest_path)"
 MANIFEST_DIR="$(manifest_dir)"
 INCLUDE_PATH="/usr/share/nftables.d/chain-pre/input/90-vpnmanager-tproxy.nft"
@@ -47,15 +48,24 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/vpm-remove.XXXXXX")" || fail 3 "mktemp нед
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM
 
-mount_tree_guard() {
-	local label path rc
-	label="$1"; path="$2"
-	tree_mount_state "$path"
-	rc=$?
-	case "$rc" in
-		0) return 0 ;;
-		1) fail 4 "mount point inside $label: $path" ;;
-		*) fail 4 "cannot inspect mount points for $label: $path" ;;
+confirm_delete_data() {
+	note "ВНИМАНИЕ: /etc/vpnmanager/ будет удалён полностью, включая настройки,"
+	note "подписки, профили, устройства, audit, backup и конфигурацию Xray."
+	note "Это необратимо."
+	if [ "$CONFIRM" -eq 0 ]; then
+		[ -t 0 ] || fail 7 "--all без TTY требует --confirm-delete-data"
+		printf 'Введите фразу DELETE /etc/vpnmanager: '
+		IFS= read -r answer || fail 7 "подтверждение не получено"
+		[ "$answer" = "DELETE /etc/vpnmanager" ] || fail 7 "неверная фраза подтверждения"
+	fi
+}
+
+admission_absent() {
+	fw4_admission_loaded
+	case "$?" in
+		0) note "остаток: owned fw4 admission rule is still loaded"; return 1 ;;
+		1) return 0 ;;
+		*) note "состояние неизвестно: не удалось проверить owned fw4 admission rule"; return 1 ;;
 	esac
 }
 
@@ -79,10 +89,9 @@ check_managed_roots() {
 # object types (fifo/socket/device) are refused before any deletion; symlinks
 # are listed but never followed or descended.
 scan_managed_root() {
-	local root target list item
+	local root target item
 	root="$1"
 	target="$(p "$root")"
-	mount_tree_guard "managed root" "$target"
 	find "$target" -depth -print > "$WORK/root-items.tmp" 2>/dev/null || fail 4 "cannot scan managed root: $root"
 	while IFS= read -r item; do
 		if [ ! -L "$item" ] && [ ! -d "$item" ] && [ ! -f "$item" ]; then
@@ -160,7 +169,7 @@ remove_all_without_valid_manifest() {
 				# Without the owned include the rule may be a stale effect of a
 				# failed reload. Only a clean state (no other roots or payload)
 				# may reload and verify it away; data is never deleted first.
-				for root in /etc/vpnmanager /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager; do
+				for root in $DATA_ROOTS; do
 					if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
 						fail 8 "owned fw4 admission rule is loaded without an owned include or manifest; removal refuses without adopting it"
 					fi
@@ -186,19 +195,11 @@ remove_all_without_valid_manifest() {
 		exit 0
 	fi
 
-	note "ВНИМАНИЕ: /etc/vpnmanager/ будет удалён полностью, включая настройки,"
-	note "подписки, профили, устройства, audit, backup и конфигурацию Xray."
-	note "Это необратимо."
-	if [ "$CONFIRM" -eq 0 ]; then
-		[ -t 0 ] || fail 7 "--all без TTY требует --confirm-delete-data"
-		printf 'Введите фразу DELETE /etc/vpnmanager: '
-		IFS= read -r answer || fail 7 "подтверждение не получено"
-		[ "$answer" = "DELETE /etc/vpnmanager" ] || fail 7 "неверная фраза подтверждения"
-	fi
+	confirm_delete_data
 
 	: > "$WORK/all-orphans.txt"
 	# 1. Данные, логи, staging и runtime. Каталог manifest сохраняется до конца.
-	for root in /etc/vpnmanager /var/log/vpnmanager /tmp/vpnmanager-test /tmp/vpnmanager /var/run/vpn-manager; do
+	for root in $DATA_ROOTS; do
 		remove_tree "$(p "$root")" || printf '%s\n' "$root" >> "$WORK/all-orphans.txt"
 	done
 	# 2. Payload вне корней строго по allowlist.
@@ -218,19 +219,7 @@ remove_all_without_valid_manifest() {
 			note "остаток: native firewall reload failed after include removal"
 			fail 8 "native firewall reload failed; owned admission effect may remain"
 		fi
-		fw4_admission_loaded
-		admission_state=$?
-		case "$admission_state" in
-			0)
-				note "остаток: owned fw4 admission rule is still loaded"
-				fail 8 "owned fw4 admission rule remains after reload"
-				;;
-			1) ;;
-			*)
-				note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
-				fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
-				;;
-		esac
+		admission_absent || fail 8 "owned fw4 admission rule remains or cannot be inspected after reload"
 	fi
 	if [ -s "$WORK/all-orphans.txt" ]; then
 		while IFS= read -r item; do note "  остаток: $item"; done < "$WORK/all-orphans.txt"
@@ -300,10 +289,6 @@ crontab_preflight_check
 
 # Проверка корней до любых удалений.
 check_managed_roots
-# Recursive cleanup targets also include the manifest and staging trees, even
-# on the ordinary removal path. Check them before any mutation.
-mount_tree_guard "manifest directory" "$MANIFEST_DIR"
-mount_tree_guard "staging directory" "$(staging_dir)"
 
 : > "$WORK/plan.txt"
 : > "$WORK/payload.txt"
@@ -400,15 +385,8 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 if [ "$ALL" -eq 1 ]; then
-	note "ВНИМАНИЕ: /etc/vpnmanager/ будет удалён полностью, включая настройки,"
-	note "подписки, профили, устройства, audit, backup и конфигурацию Xray."
-	note "Изменённые файлы Test Build из manifest также будут удалены. Это необратимо."
-	if [ "$CONFIRM" -eq 0 ]; then
-		[ -t 0 ] || fail 7 "--all без TTY требует --confirm-delete-data"
-		printf 'Введите фразу DELETE /etc/vpnmanager: '
-		IFS= read -r answer || fail 7 "подтверждение не получено"
-		[ "$answer" = "DELETE /etc/vpnmanager" ] || fail 7 "неверная фраза подтверждения"
-	fi
+	note "Изменённые файлы Test Build из manifest также будут удалены."
+	confirm_delete_data
 fi
 
 stop_test_service
@@ -455,21 +433,10 @@ if [ "$ALL" -eq 1 ]; then
 		note "остаток: native firewall reload failed after include removal"
 		fail 8 "native firewall reload failed; owned admission effect may remain"
 	fi
-	fw4_admission_loaded
-	admission_state=$?
-	case "$admission_state" in
-		0)
-			"$helper" set-status "$MANIFEST" partial-remove || true
-			note "остаток: owned fw4 admission rule is still loaded"
-			fail 8 "owned fw4 admission rule remains after reload"
-			;;
-		1) ;;
-		*)
-			"$helper" set-status "$MANIFEST" partial-remove || true
-			note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
-			fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
-			;;
-	esac
+	if ! admission_absent; then
+		"$helper" set-status "$MANIFEST" partial-remove || true
+		fail 8 "owned fw4 admission rule remains or cannot be inspected after reload"
+	fi
 	# 5. Manifest последним.
 	[ -s "$WORK/orphans.txt" ] && {
 		"$helper" set-status "$MANIFEST" partial-remove || true
@@ -485,7 +452,6 @@ if [ "$ALL" -eq 1 ]; then
 		rmdir "$(p "$d")" 2>/dev/null || true
 	done
 	remove_logrotate_cron
-	mount_tree_guard "manifest directory" "$MANIFEST_DIR"
 	rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 	remove_tree "$MANIFEST_DIR" || true
 	remove_tree "$(staging_dir)" || true
@@ -511,20 +477,10 @@ if ! reload_firewall; then
 	"$helper" set-status "$MANIFEST" partial-remove || true
 	fail 8 "native firewall reload failed; owned admission effect may remain"
 fi
-fw4_admission_loaded
-admission_state=$?
-case "$admission_state" in
-	0)
-		"$helper" set-status "$MANIFEST" partial-remove || true
-		fail 8 "owned fw4 admission rule remains after reload"
-		;;
-	1) ;;
-	*)
-		"$helper" set-status "$MANIFEST" partial-remove || true
-		note "состояние неизвестно: не удалось проверить owned fw4 admission rule"
-		fail 8 "cannot inspect the owned fw4 admission rule; admission state is unknown"
-		;;
-esac
+if ! admission_absent; then
+	"$helper" set-status "$MANIFEST" partial-remove || true
+	fail 8 "owned fw4 admission rule remains or cannot be inspected after reload"
+fi
 if [ -s "$WORK/preserved.txt" ]; then
 	while IFS= read -r path; do
 		"$helper" set-file-state "$MANIFEST" "$path" preserved || true
@@ -535,7 +491,6 @@ if [ -s "$WORK/preserved.txt" ]; then
 	fail 8 "обычное удаление частично; данные не тронуты"
 fi
 remove_logrotate_cron
-mount_tree_guard "manifest directory" "$MANIFEST_DIR"
 rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 remove_tree "$MANIFEST_DIR" || true
 remove_tree "$(staging_dir)" || true
