@@ -938,24 +938,38 @@ case "$*" in
 			*) exit 2 ;;
 		esac
 		;;
-	"list chain inet fw4 input")
+	"-j list chain inet fw4 input")
 		case "${STUB_FW4_ADMISSION:-absent}" in
 			present)
-				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tmeta mark 0x1000 iifname "br-lan" meta l4proto { tcp, udp } accept comment "vpnmanager:tproxy-input"\n\t}\n}\n'
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":20,"comment":"vpnmanager:tproxy-input","expr":[{"match":{"op":"==","left":{"meta":{"key":"mark"}},"right":4096}},{"accept":null}]}}]}'
 				exit 0
 				;;
 			absent)
-				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n'
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"expr":[{"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":{"set":[6,17]}}},{"accept":null}]}}]}'
 				exit 0
 				;;
 			foreignset)
-				printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t\tmeta l4proto { tcp, udp } accept comment "foreign:set"\n\t}\n}\n'
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:set","expr":[{"match":{"op":"in","left":{"meta":{"key":"l4proto"}},"right":{"set":[6,17]}}},{"accept":null}]}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":6,"comment":"foreign:set","expr":[{"log":{"prefix":"foreign"}},{"accept":null}]}}]}'
+				exit 0
+				;;
+			markerinstring)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"comment":"foreign:text","expr":[{"log":{"prefix":"vpnmanager:tproxy-input"}},{"accept":null}]}}]}'
+				exit 0
+				;;
+			chaincomment)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input","type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'
 				exit 0
 				;;
 			fail) printf 'nft: unable to inspect fw4 input\n' >&2; exit 1 ;;
 			malformed) printf 'garbage fw4 chain output\n'; exit 0 ;;
-			truncated) printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n'; exit 0 ;;
-			unbalanced) printf 'table inet fw4 {\n\tchain input {\n\t\ttype filter hook input priority filter; policy drop;\n\t}\n}\n}\n'; exit 0 ;;
+			truncated) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10'; exit 0 ;;
+			unbalanced) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]]}'; exit 0 ;;
+			badinner) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"bogusstmt":null}]}}]}'; exit 0 ;;
+			malformednested) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"match":{"op":"==","left":}}]}}]}'; exit 0 ;;
+			badquote) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"log":{"prefix":"bad\\q"}}]}}]}'; exit 0 ;;
+			dupkey) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
+			reordered) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":7,"expr":[{"accept":null}]}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'; exit 0 ;;
+			trailing) printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"type":"filter","hook":"input","prio":0,"policy":"drop"}}]} trailing'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -974,6 +988,13 @@ case "$*" in
 			malformed) printf 'not an ip rule listing\n'; exit 0 ;;
 			truncated) printf '0:\tfrom all lookup local\n1000:\tfrom all fwmark 0x1000 lookup\n'; exit 0 ;;
 			badline) printf '0:\tfrom all lookup local\n123:\tgarbage line here\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_tos) printf '0:\tfrom all lookup local\n123:\tfrom all tos 0xZZ lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_mark) printf '0:\tfrom all lookup local\n123:\tfrom all fwmark 0x100000000 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_cidr) printf '0:\tfrom all lookup local\n123:\tfrom 10.0.0.999 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_port) printf '0:\tfrom all lookup local\n123:\tfrom all sport 70000 lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_proto) printf '0:\tfrom all lookup local\n123:\tfrom all ipproto bogus lookup main\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			bad_order) printf '0:\tfrom all lookup local\n123:\tfrom all lookup main tos 0x04\n32766:\tfrom all lookup main\n'; exit 0 ;;
+			validcomplex) printf '0:\tfrom all lookup local\n123:\tnot from 192.0.2.0/24 to 198.51.100.0/24 tos 0x04 fwmark 0x10/0xff iif br-lan [detached] oif br-lan uidrange 0-65535 ipproto tcp sport 1000-2000 dport 0x50/0xfff0 tun_id 1 lookup 200 suppress_prefixlength 24 suppress_ifgroup 3 realms 1/2 proto static dscp 0x10 flowlabel 0x12345/0xffff\n124:\tfrom all realms 1 goto 300 [unresolved] proto boot dscp default flowlabel 0x12345\n125:\tfrom all masquerade\n32766:\tfrom all lookup main\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -985,6 +1006,20 @@ case "$*" in
 			malformed) printf 'malformed route data\n'; exit 0 ;;
 			truncated) printf '10.0.0.0/24 dev\n'; exit 0 ;;
 			badfield) printf '10.0.0.0/24 garbage\n'; exit 0 ;;
+			bad_metric) printf '10.0.0.0/24 dev br-lan metric nope\n'; exit 0 ;;
+			bad_mtu) printf '10.0.0.0/24 dev br-lan mtu nope\n'; exit 0 ;;
+			bad_addr) printf '10.0.0.999/24 dev br-lan\n'; exit 0 ;;
+			bad_prefix) printf '10.0.0.0/33 dev br-lan\n'; exit 0 ;;
+			bad_scope) printf '10.0.0.0/24 dev br-lan scope bogus\n'; exit 0 ;;
+			bad_proto) printf '10.0.0.0/24 dev br-lan proto bogus\n'; exit 0 ;;
+			bad_pref) printf '10.0.0.0/24 dev br-lan pref bogus\n'; exit 0 ;;
+			bad_mark) printf '10.0.0.0/24 dev br-lan mark 0x1\n'; exit 0 ;;
+			bad_via) printf '10.0.0.0/24 via not-an-address\n'; exit 0 ;;
+			bad_hoplimit) printf '10.0.0.0/24 dev br-lan hoplimit 300\n'; exit 0 ;;
+			bad_weight) printf '10.0.0.0/24\n\tnexthop via 10.0.0.1 dev eth0 weight 257\n'; exit 0 ;;
+			bad_order) printf '10.0.0.0/24 table 200 dev br-lan\n'; exit 0 ;;
+			bad_far_metric) printf '10.0.0.0/24 dev br-lan metric 999999999999\n'; exit 0 ;;
+			validcomplex) printf 'default via 10.0.0.1 dev eth0 proto static scope global src 10.0.0.2 metric 100 onlink mark 0x10 realms 1/2 uid 0 mtu 1500 window 100 rtt 10ms rttvar 5ms ssthresh 100 cwnd 10 advmss 1460 reordering 3 hoplimit 64 initcwnd 10 rto_min 200ms initrwnd 10 quickack 1 congctl cubic pref medium\n10.20.0.0/24 proto static scope link metric 200\n\tnexthop via 10.0.0.1 dev eth0 weight 1\n\tnexthop via 10.0.0.2 dev eth0 weight 2 onlink\nlocal 127.0.0.1 dev lo table local proto kernel scope host src 127.0.0.1\n'; exit 0 ;;
 			*) exit 2 ;;
 		esac
 		;;
@@ -1269,6 +1304,175 @@ expect "install accepts valid complex foreign resources" 0 stub_run_install "$PB
 assert_present /usr/sbin/vpnmand "valid foreign resources: payload installed"
 expect "remove accepts valid complex foreign resources" 0 stub_run_remove "$PBIN" absent foreignset foreign absent --all --confirm-delete-data
 assert_roots_absent "valid foreign resources: removal"
+
+# 22. Task 229 M-03.1: fw4 admission requires complete nft JSON and schema;
+# malformed inner/nested/duplicate/reordered/trailing output is UNKNOWN.
+nom_manifest_clean_accept() {
+	_name=$1; shift
+	nom_manifest_seed_cron
+	set +e
+	_out=$(stub_run_remove "$@" --all --confirm-delete-data 2>&1)
+	_rc=$?
+	set -e
+	[ "$_rc" -eq 0 ] && ok "$_name" || bad "$_name (ожидался 0, получен $_rc)"
+	case "$_out" in
+		*"чистое состояние"*) ok "$_name: clean state reported" ;;
+		*) bad "$_name: clean state not reported" ;;
+	esac
+	[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "$_name: owned cron removed" || bad "$_name: owned cron remains"
+	grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "$_name: unrelated cron preserved" || bad "$_name: unrelated cron lost"
+	assert_roots_absent "$_name"
+}
+for fw in badinner malformednested badquote dupkey reordered trailing; do
+	nom_manifest_refuse "no-manifest fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
+	policy_install_refusal "install refuses fw4 strict $fw (UNKNOWN)" "$PBIN" absent "$fw" absent absent
+	policy_remove_admission_refusal "fw4 strict $fw (UNKNOWN)" "$fw"
+done
+nom_manifest_seed_cron
+nom_manifest_clean_accept "no-manifest fw4 marker in unrelated log string is ABSENT" "$PBIN" absent markerinstring absent absent
+nom_manifest_clean_accept "no-manifest fw4 marker in chain comment is ABSENT" "$PBIN" absent chaincomment absent absent
+nom_manifest_clean_accept "no-manifest fw4 foreign set is ABSENT" "$PBIN" absent foreignset absent absent
+expect "install accepts fw4 marker only in unrelated log string" 0 stub_run_install "$PBIN" absent markerinstring absent absent
+expect "remove accepts fw4 marker only in unrelated log string" 0 stub_run_remove "$PBIN" absent markerinstring absent absent --all --confirm-delete-data
+assert_roots_absent "fw4 marker log string cleanup"
+expect "install accepts fw4 marker only in chain comment" 0 stub_run_install "$PBIN" absent chaincomment absent absent
+expect "remove accepts fw4 marker only in chain comment" 0 stub_run_remove "$PBIN" absent chaincomment absent absent --all --confirm-delete-data
+assert_roots_absent "fw4 chain comment cleanup"
+
+# 23. Task 229 M-03.2: typed ip rule/route fields, ranges, ordering and
+# combinations; malformed foreign lines are UNKNOWN even without table 1000.
+for rule in bad_tos bad_mark bad_cidr bad_port bad_proto bad_order; do
+	nom_manifest_refuse "no-manifest ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
+	policy_install_refusal "install refuses ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
+	policy_remove_refusal "ip rule typed $rule (UNKNOWN)" "$PBIN" absent absent "$rule" absent
+done
+for route in bad_metric bad_mtu bad_addr bad_prefix bad_scope bad_proto bad_pref bad_mark bad_via bad_hoplimit bad_weight bad_order bad_far_metric; do
+	nom_manifest_refuse "no-manifest route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
+	policy_install_refusal "install refuses route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
+	policy_remove_refusal "route typed $route (UNKNOWN)" "$PBIN" absent absent absent "$route"
+done
+expect "install accepts valid complex foreign ip rule and route" 0 stub_run_install "$PBIN" absent absent validcomplex validcomplex
+assert_present /usr/sbin/vpnmand "valid complex rule/route: payload installed"
+expect "remove accepts valid complex foreign ip rule and route" 0 stub_run_remove "$PBIN" absent absent validcomplex validcomplex --all --confirm-delete-data
+assert_roots_absent "valid complex rule/route cleanup"
+
+# 24. Task 229 M-04: no-manifest removal runs read-only process/PID/lock
+# inspection before any crontab change or clean-state report.
+PROC_T="$T/proc-test"
+PROC_P="$PROC_T/proc"
+PID_P="$PROC_T/state/xray.pid"
+LOCK_P="$PROC_T/state/xray.lock"
+STOP_LOG="$T/init-stop.log"
+SENT="$T/process-sentinel"
+printf 'keep\n' > "$SENT"
+cat > "$R/etc/init.d/vpnmanager" <<EOF
+#!/bin/sh
+printf '%s\\n' "\$*" >> "$STOP_LOG"
+EOF
+chmod 0755 "$R/etc/init.d/vpnmanager"
+nom_process_reset() {
+	rm -f "$PID_P" "$LOCK_P" "$STOP_LOG"
+	rm -rf "$PROC_P"
+	mkdir -p "$PROC_P"
+}
+setup_none() { :; }
+setup_lock_file() { : > "$LOCK_P"; }
+setup_lock_symlink() { ln -s /dev/null "$LOCK_P"; }
+setup_lock_dir() { mkdir -p "$LOCK_P"; }
+setup_pid_symlink() { ln -s /dev/null "$PID_P"; }
+setup_pid_dir() { mkdir -p "$PID_P"; }
+setup_pid_empty() { : > "$PID_P"; }
+setup_pid_zero() { printf '0\n' > "$PID_P"; }
+setup_pid_leading_zero() { printf '0123\n' > "$PID_P"; }
+setup_pid_nonnumeric() { printf 'abc\n' > "$PID_P"; }
+setup_pid_overflow() { printf '99999999\n' > "$PID_P"; }
+setup_pid_live() { printf '1234\n' > "$PID_P"; mkdir -p "$PROC_P/1234"; }
+setup_pid_dead() { printf '9999\n' > "$PID_P"; }
+nom_process_refuse() {
+	_name=$1; _setup=$2
+	nom_manifest_seed_cron
+	nom_process_reset
+	"$_setup"
+	_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+	set +e
+	_out=$(VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
+		stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data 2>&1)
+	_rc=$?
+	set -e
+	[ "$_rc" -eq 5 ] && ok "$_name" || bad "$_name (ожидался 5, получен $_rc)"
+	case "$_out" in
+		*"полная очистка Test Build и данных завершена"*|*"Test Build удалена"*|*"чистое состояние"*)
+			bad "$_name: false success report" ;;
+		*) ok "$_name: no false success report" ;;
+	esac
+	[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_cron" ] && ok "$_name: crontab unchanged" || bad "$_name: crontab changed"
+	grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "$_name: unrelated cron preserved" || bad "$_name: unrelated cron lost"
+	grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "$_name: owned cron not removed" || bad "$_name: owned cron removed before process checks"
+	assert_roots_absent "$_name: roots absent"
+	assert_content "$SENT" keep "$_name: sentinel unchanged"
+	[ ! -e "$STOP_LOG" ] && ok "$_name: no service stop invoked" || bad "$_name: service stop invoked"
+}
+nom_manifest_seed_cron
+nom_process_refuse "no-manifest pidof present (vpnmand/Xray)" setup_none VPNM_TEST_PIDOF_STATE=present
+nom_process_refuse "no-manifest pidof missing (UNKNOWN)" setup_none VPNM_TEST_PIDOF_STATE=missing
+nom_process_refuse "no-manifest pidof error (UNKNOWN)" setup_none VPNM_TEST_PIDOF_STATE=error
+nom_process_refuse "no-manifest active hook" setup_none VPNM_TEST_ACTIVE=1
+nom_process_refuse "no-manifest orphan hook" setup_none VPNM_TEST_ORPHAN=1
+nom_process_refuse "no-manifest /proc unavailable (UNKNOWN)" setup_none VPNM_TEST_PROC_STATE=missing
+nom_process_refuse "no-manifest /proc ambiguous (UNKNOWN)" setup_none VPNM_TEST_PROC_STATE=ambiguous
+nom_process_refuse "no-manifest flock missing even without lock file" setup_none VPNM_TEST_LOCK_TOOL_MISSING=1
+nom_process_refuse "no-manifest lock state unknown" setup_none VPNM_TEST_LOCK_UNKNOWN=1
+nom_process_refuse "no-manifest lock held" setup_lock_file VPNM_TEST_LOCK_HELD=1
+nom_process_refuse "no-manifest lock symlink (UNKNOWN)" setup_lock_symlink
+nom_process_refuse "no-manifest lock directory (UNKNOWN)" setup_lock_dir
+nom_process_refuse "no-manifest PID symlink (UNKNOWN)" setup_pid_symlink
+nom_process_refuse "no-manifest PID directory (UNKNOWN)" setup_pid_dir
+nom_process_refuse "no-manifest PID empty (UNKNOWN)" setup_pid_empty
+nom_process_refuse "no-manifest PID zero (UNKNOWN)" setup_pid_zero
+nom_process_refuse "no-manifest PID leading zero (UNKNOWN)" setup_pid_leading_zero
+nom_process_refuse "no-manifest PID nonnumeric (UNKNOWN)" setup_pid_nonnumeric
+nom_process_refuse "no-manifest PID overflow (UNKNOWN)" setup_pid_overflow
+nom_process_refuse "no-manifest PID live in /proc" setup_pid_live
+nom_process_refuse "no-manifest PID with unavailable /proc" setup_pid_live VPNM_TEST_PROC_STATE=missing
+# Refusal must preserve the observed PID and lock files; nothing is adopted.
+nom_manifest_seed_cron
+nom_process_reset
+setup_pid_live
+setup_lock_file
+export STOP_LOG
+set +e
+_out=$(VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
+	stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data 2>&1)
+_rc=$?
+set -e
+[ "$_rc" -eq 5 ] && ok "no-manifest live PID+lock refusal" || bad "no-manifest live PID+lock refusal (ожидался 5, получен $_rc)"
+[ "$(cat "$PID_P")" = 1234 ] && ok "no-manifest live PID file preserved" || bad "no-manifest live PID file changed"
+[ -f "$LOCK_P" ] && ok "no-manifest lock file preserved" || bad "no-manifest lock file removed"
+assert_content "$SENT" keep "no-manifest live PID sentinel unchanged"
+# Dry-run runs the same checks and still changes nothing on refusal.
+nom_manifest_seed_cron
+_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+set +e
+_out=$(VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
+	stub_run_remove "$PBIN" absent absent absent absent --all --dry-run 2>&1)
+_rc=$?
+set -e
+[ "$_rc" -eq 5 ] && ok "no-manifest dry-run refuses live PID" || bad "no-manifest dry-run live PID (ожидался 5, получен $_rc)"
+[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_cron" ] && ok "no-manifest dry-run refusal: crontab unchanged" || bad "no-manifest dry-run refusal: crontab changed"
+# A stale PID naming a dead process does not block removal and is not deleted.
+nom_manifest_seed_cron
+nom_process_reset
+setup_pid_dead
+set +e
+_out=$(VPNM_TEST_PIDFILE_PATH="$PID_P" VPNM_TEST_LOCK_PATH="$LOCK_P" VPNM_TEST_PROC_DIR="$PROC_P" \
+	stub_run_remove "$PBIN" absent absent absent absent --all --confirm-delete-data 2>&1)
+_rc=$?
+set -e
+[ "$_rc" -eq 0 ] && ok "no-manifest stale PID allows clean removal" || bad "no-manifest stale PID (ожидался 0, получен $_rc)"
+[ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root")" = 0 ] && ok "no-manifest stale PID: only owned cron removed" || bad "no-manifest stale PID: owned cron remains"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "no-manifest stale PID: unrelated cron preserved" || bad "no-manifest stale PID: unrelated cron lost"
+assert_roots_absent "no-manifest stale PID"
+[ -f "$PID_P" ] && [ "$(cat "$PID_P")" = 9999 ] && ok "no-manifest stale PID file preserved, not adopted" || bad "no-manifest stale PID file changed"
 
 printf 'RESULT pass=%d fail=%d blocked=%d\n' "$PASS" "$FAIL" "$BLOCKED"
 [ "$FAIL" -eq 0 ]
