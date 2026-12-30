@@ -47,6 +47,18 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/vpm-remove.XXXXXX")" || fail 3 "mktemp нед
 cleanup() { rm -rf "$WORK"; }
 trap cleanup EXIT HUP INT TERM
 
+mount_tree_guard() {
+	local label path rc
+	label="$1"; path="$2"
+	tree_mount_state "$path"
+	rc=$?
+	case "$rc" in
+		0) return 0 ;;
+		1) fail 4 "mount point inside $label: $path" ;;
+		*) fail 4 "cannot inspect mount points for $label: $path" ;;
+	esac
+}
+
 check_managed_roots() {
 	for root in $ROOTS; do
 		target="$(p "$root")"
@@ -70,6 +82,7 @@ scan_managed_root() {
 	local root target list item
 	root="$1"
 	target="$(p "$root")"
+	mount_tree_guard "managed root" "$target"
 	find "$target" -depth -print > "$WORK/root-items.tmp" 2>/dev/null || fail 4 "cannot scan managed root: $root"
 	while IFS= read -r item; do
 		if [ ! -L "$item" ] && [ ! -d "$item" ] && [ ! -f "$item" ]; then
@@ -223,12 +236,23 @@ remove_all_without_valid_manifest() {
 		while IFS= read -r item; do note "  остаток: $item"; done < "$WORK/all-orphans.txt"
 		fail 8 "полная очистка не завершена"
 	fi
-	# 4. Manifest (possibly unusable) and its directory last, only after all
+	# 4. Remove only the exact owned cron line before the manifest directory is
+	# removed. Cron failure exits here and keeps the unusable manifest marker
+	# available for a safe retry.
+	remove_logrotate_cron
+	# 5. Final residual checks for every managed root except the manifest
+	# directory, which still holds the recovery marker at this point.
+	for root in $ROOTS; do
+		[ "$root" = /etc/vpnmanager-test ] && continue
+		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
+			fail 8 "после полной очистки остался корень: $root"
+		fi
+	done
+	# 6. Manifest (possibly unusable) and its directory last, only after all
 	# other cleanup and verification succeeded.
 	if [ -e "$(manifest_dir)" ] || [ -L "$(manifest_dir)" ]; then
 		remove_tree "$(manifest_dir)" || fail 8 "не удалён каталог manifest"
 	fi
-	remove_logrotate_cron
 	sync
 	for root in $ROOTS; do
 		if [ -e "$(p "$root")" ] || [ -L "$(p "$root")" ]; then
@@ -276,6 +300,10 @@ crontab_preflight_check
 
 # Проверка корней до любых удалений.
 check_managed_roots
+# Recursive cleanup targets also include the manifest and staging trees, even
+# on the ordinary removal path. Check them before any mutation.
+mount_tree_guard "manifest directory" "$MANIFEST_DIR"
+mount_tree_guard "staging directory" "$(staging_dir)"
 
 : > "$WORK/plan.txt"
 : > "$WORK/payload.txt"
@@ -457,6 +485,7 @@ if [ "$ALL" -eq 1 ]; then
 		rmdir "$(p "$d")" 2>/dev/null || true
 	done
 	remove_logrotate_cron
+	mount_tree_guard "manifest directory" "$MANIFEST_DIR"
 	rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 	remove_tree "$MANIFEST_DIR" || true
 	remove_tree "$(staging_dir)" || true
@@ -506,6 +535,7 @@ if [ -s "$WORK/preserved.txt" ]; then
 	fail 8 "обычное удаление частично; данные не тронуты"
 fi
 remove_logrotate_cron
+mount_tree_guard "manifest directory" "$MANIFEST_DIR"
 rm -f "$MANIFEST" || fail 8 "не удалён manifest"
 remove_tree "$MANIFEST_DIR" || true
 remove_tree "$(staging_dir)" || true

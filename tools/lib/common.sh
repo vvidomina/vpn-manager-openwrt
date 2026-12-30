@@ -401,10 +401,74 @@ json_query_state() {
 	esac
 }
 
+# One native jsonfilter type pass over labeled paths. $1 is JSON text and $2
+# is a newline-separated list of label|allowed-types|json-path specs. Matched
+# values must have allowed types (space-separated). Print one count per label in
+# spec order. No match is count 0. Malformed JSON, parser/tool failure, unknown
+# labels or wrong types return 2 (the caller maps it to UNKNOWN).
+json_type_pass() {
+	local _json _specs _spec _label _rest _path _out _rc
+	_json=$1
+	_specs=$2
+	shift 2
+	local _oldifs _noglob
+	_oldifs=$IFS
+	set -f
+	IFS='
+'
+	for _spec in $_specs; do
+		_label=${_spec%%|*}
+		_rest=${_spec#*|}
+		_path=${_rest#*|}
+		set -- "$@" -t "$_label=$_path"
+	done
+	IFS=$_oldifs
+	set +f
+	_out=$(printf '%s' "$_json" | json_tool_run "$@" 2>/dev/null)
+	_rc=$?
+	case "$_rc" in
+		0|1) ;;
+		*) return 2 ;;
+	esac
+	printf '%s\n' "$_out" | awk -v specs="$_specs" '
+		BEGIN {
+			ns = split(specs, sp, "\n")
+			for (i = 1; i <= ns; i++) {
+				split(sp[i], f, "|")
+				label = f[1]; order[i] = label; labels[label] = 1
+				na = split(f[2], a, " ")
+				for (j = 1; j <= na; j++) ok[label, a[j]] = 1
+			}
+		}
+		{
+			n = split($0, parts, ";")
+			for (i = 1; i <= n; i++) {
+				s = parts[i]
+				gsub(/^[ \t]+|[ \t]+$/, "", s)
+				if (s == "") continue
+				if (s !~ /^export [A-Za-z_][A-Za-z0-9_]*=/) { bad = 1; exit }
+				eq = index(s, "=")
+				label = substr(s, 8, eq - 8)
+				if (!(label in labels)) { bad = 1; exit }
+				nt = split(substr(s, eq + 1), t, /\\ /)
+				for (j = 1; j <= nt; j++) {
+					if (!((label SUBSEP t[j]) in ok)) { bad = 1; exit }
+					cnt[label]++
+				}
+			}
+		}
+		END {
+			if (bad) exit 2
+			for (i = 1; i <= ns; i++) printf "%s%s", (i > 1 ? " " : ""), cnt[order[i]] + 0
+			printf "\n"
+		}
+	'
+}
+
 # inet vpnmanager table: list all tables as JSON and query the exact owned name
 # and family. Unrelated tables, sets or extra fields are ignored.
 nft_table_state() {
-	local out rc
+	local out rc total tables family name handle specs counts
 	if is_test_root; then
 		policy_injected_state nft-table-inet-vpnmanager
 		rc=$?
@@ -416,14 +480,24 @@ nft_table_state() {
 	out=$(policy_cmd_run nft -j list tables 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	json_shape_is "$out" '@' object || return 2
-	json_shape_is "$out" '@.nftables' array || return 2
+	specs='root|object|@
+list|array|@.nftables
+total|object|@.nftables[*]
+tables|object|@.nftables[*].table
+family|string|@.nftables[*].table.family
+name|string|@.nftables[*].table.name
+handle|int|@.nftables[*].table.handle'
+	counts=$(json_type_pass "$out" "$specs") || return 2
+	set -- $counts
+	[ "$#" -eq 7 ] || return 2
+	root=$1; list=$2; total=$3; tables=$4; family=$5; name=$6; handle=$7
+	[ "$root" -eq 1 ] && [ "$list" -eq 1 ] && [ "$tables" -le "$total" ] && [ "$family" -eq "$tables" ] && [ "$name" -eq "$tables" ] && [ "$handle" -eq "$tables" ] || return 2
 	json_query_state "$out" '@.nftables[@.table.family="inet" && @.table.name="vpnmanager"].table.name'
 }
 
 # Owned IPv4 policy rule: the rule whose lookup is routing table 1000.
 ip_rule_table_state() {
-	local out rc
+	local out rc total priority src tables specs counts
 	if is_test_root; then
 		policy_injected_state ip-rule-table-1000
 		rc=$?
@@ -435,7 +509,16 @@ ip_rule_table_state() {
 	out=$(policy_cmd_run ip -j -4 rule show 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	json_shape_is "$out" '@' array || return 2
+	specs='root|array|@
+total|object|@[*]
+priority|int|@[*].priority
+src|string|@[*].src
+tables|string int|@[*].table'
+	counts=$(json_type_pass "$out" "$specs") || return 2
+	set -- $counts
+	[ "$#" -eq 5 ] || return 2
+	root=$1; total=$2; priority=$3; src=$4; tables=$5
+	[ "$root" -eq 1 ] && [ "$priority" -eq "$total" ] && [ "$src" -eq "$total" ] && [ "$tables" -le "$total" ] || return 2
 	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
@@ -443,7 +526,7 @@ ip_rule_table_state() {
 # iproute2 6.18.0 reports a missing FIB table as a failed dump, which would
 # remain UNKNOWN forever under the fail-closed contract.
 ip_route_table_state() {
-	local out rc
+	local out rc total dst tables specs counts
 	if is_test_root; then
 		policy_injected_state route-table-1000
 		rc=$?
@@ -455,7 +538,15 @@ ip_route_table_state() {
 	out=$(policy_cmd_run ip -j -4 route show table all 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	json_shape_is "$out" '@' array || return 2
+	specs='root|array|@
+total|object|@[*]
+dst|string|@[*].dst
+tables|string int|@[*].table'
+	counts=$(json_type_pass "$out" "$specs") || return 2
+	set -- $counts
+	[ "$#" -eq 4 ] || return 2
+	root=$1; total=$2; dst=$3; tables=$4
+	[ "$root" -eq 1 ] && [ "$dst" -eq "$total" ] && [ "$tables" -le "$total" ] || return 2
 	json_query_state "$out" '@[@.table="1000" || @.table=1000]'
 }
 
@@ -511,7 +602,7 @@ verify_no_policy_residuals() {
 # form. Only an exact rule-level `comment` field identifies the owned rule; the
 # same text in an unrelated log string or chain comment is ignored.
 fw4_admission_loaded() {
-	local out rc
+	local out rc total chains chain_family chain_table chain_name chain_handle rules rule_family rule_table rule_chain rule_handle comments exprs specs counts
 	if is_test_root; then
 		policy_injected_state fw4-admission-rule
 		rc=$?
@@ -526,8 +617,31 @@ fw4_admission_loaded() {
 	out=$(policy_cmd_run nft -j list chain inet fw4 input 2>/dev/null)
 	rc=$?
 	[ "$rc" -eq 0 ] || return 2
-	json_shape_is "$out" '@' object || return 2
-	json_shape_is "$out" '@.nftables' array || return 2
+	specs='root|object|@
+list|array|@.nftables
+total|object|@.nftables[*]
+chains|object|@.nftables[*].chain
+chain_family|string|@.nftables[*].chain.family
+chain_table|string|@.nftables[*].chain.table
+chain_name|string|@.nftables[*].chain.name
+chain_handle|int|@.nftables[*].chain.handle
+rules|object|@.nftables[*].rule
+rule_family|string|@.nftables[*].rule.family
+rule_table|string|@.nftables[*].rule.table
+rule_chain|string|@.nftables[*].rule.chain
+rule_handle|int|@.nftables[*].rule.handle
+exprs|array|@.nftables[*].rule.expr
+expr_items|object|@.nftables[*].rule.expr[*]
+comments|string|@.nftables[*].rule.comment'
+	counts=$(json_type_pass "$out" "$specs") || return 2
+	set -- $counts
+	[ "$#" -eq 16 ] || return 2
+	root=$1; list=$2; total=$3; chains=$4
+	chain_family=$5; chain_table=$6; chain_name=$7; chain_handle=$8
+	rules=$9; shift 9
+	rule_family=$1; rule_table=$2; rule_chain=$3; rule_handle=$4
+	exprs=$5; expr_items=$6; comments=$7
+	[ "$root" -eq 1 ] && [ "$list" -eq 1 ] && [ "$chains" -le "$total" ] && [ "$rules" -le "$total" ] && [ "$chain_family" -eq "$chains" ] && [ "$chain_table" -eq "$chains" ] && [ "$chain_name" -eq "$chains" ] && [ "$chain_handle" -eq "$chains" ] && [ "$rule_family" -eq "$rules" ] && [ "$rule_table" -eq "$rules" ] && [ "$rule_chain" -eq "$rules" ] && [ "$rule_handle" -eq "$rules" ] && [ "$exprs" -eq "$rules" ] && [ "$comments" -le "$rules" ] || return 2
 	json_query_state "$out" '@.nftables[@.rule.comment="vpnmanager:tproxy-input"].rule.comment'
 }
 
@@ -755,11 +869,69 @@ safe_rel_path() {
 	return 0
 }
 
+# Path of the kernel mount table. The isolated test root may point at a fixture
+# to model the target /proc/self/mountinfo entry format without real mounts.
+mountinfo_path() {
+	if is_test_root && [ -n "${VPNM_TEST_MOUNTINFO:-}" ]; then
+		printf '%s' "$VPNM_TEST_MOUNTINFO"
+	else
+		printf '%s' /proc/self/mountinfo
+	fi
+}
+
+# 0 — no mount point at or below $1; 1 — a mount point is present; 2 — cannot
+# inspect. Bind mounts appear as separate mountinfo entries, so this check does
+# not depend on device numbers or `find -xdev`. The mount point is field 5;
+# octal escapes are decoded with POSIX printf %b. A malformed or unavailable
+# mount table is UNKNOWN and must stop recursive cleanup.
+tree_mount_state() {
+	local root mi points mp decoded
+	root="$1"
+	case "$root" in
+		/*) ;;
+		*) return 2 ;;
+	esac
+	[ "$root" != "/" ] || return 1
+	mi="$(mountinfo_path)"
+	[ -r "$mi" ] || return 2
+	points=$(awk '
+		BEGIN { bad = 0 }
+		NF < 10 || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+:[0-9]+$/ || substr($4, 1, 1) != "/" || substr($5, 1, 1) != "/" { bad = 1; next }
+		{
+			sep = 0
+			for (i = 7; i <= NF; i++) if ($i == "-") { sep = i; break }
+			if (!sep || sep == NF) { bad = 1; next }
+			print $5
+		}
+		END { if (bad) exit 2 }
+	' "$mi") || return 2
+	printf '%s\n' "$points" | {
+		while IFS= read -r mp; do
+			[ -n "$mp" ] || continue
+			decoded=$(printf '%b' "$mp") || exit 2
+			if [ "$decoded" = "$root" ]; then
+				exit 1
+			fi
+			case "$decoded" in
+				"$root"/*) exit 1 ;;
+			esac
+		done
+		exit 0
+	}
+	rc=$?
+	case "$rc" in
+		0) return 0 ;;
+		1) return 1 ;;
+		*) return 2 ;;
+	esac
+}
+
 # Удаление строго внутри разрешённого корня без перехода по symlink.
-# Возвращает 0, если корень удалён или отсутствовал; 8 при остатках или
-# неожиданном типе объекта (fifo/socket/device): такие объекты не удаляются.
+# Возвращает 0, если корень удалён или отсутствовал; 8 при остатках,
+# неожиданном типе объекта (fifo/socket/device) или mount point в дереве:
+# такие объекты и смонтированные файловые системы не удаляются.
 remove_tree() {
-	local root list rc path
+	local root list rc path mount_state
 	root="$1"
 	[ -e "$root" ] || [ -L "$root" ] || return 0
 	if [ -L "$root" ]; then
@@ -767,6 +939,13 @@ remove_tree() {
 		return 0
 	fi
 	[ -d "$root" ] || return 8
+	tree_mount_state "$root"
+	mount_state=$?
+	case "$mount_state" in
+		0) ;;
+		1) printf 'vpnmanager: mount point at or below %s; refusing recursive cleanup\n' "$root" >&2; return 8 ;;
+		*) printf 'vpnmanager: cannot inspect mount points for %s; refusing recursive cleanup\n' "$root" >&2; return 8 ;;
+	esac
 	list="$(mktemp "${TMPDIR:-/tmp}/vpm-rm.XXXXXX")" || return 8
 	find "$root" -depth -print > "$list" 2>/dev/null || {
 		rm -f "$list"
@@ -887,6 +1066,9 @@ remove_logrotate_cron() {
 	[ -L "$path" ] && fail 4 "crontab path is a symlink: $path"
 	[ -f "$path" ] || fail 4 "crontab path is not a regular file: $path"
 	dir=$(dirname "$path")
+	if is_test_root && [ "${VPNM_TEST_CRON_REMOVE_FAIL:-0}" = 1 ]; then
+		fail 8 "injected crontab cleanup failure"
+	fi
 	tmp="$dir/.vpnmanager-cron.$$"
 	: > "$tmp" || fail 8 "cannot create temporary crontab: $tmp"
 	found=0

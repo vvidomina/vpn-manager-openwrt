@@ -79,11 +79,11 @@ EOF
 chmod 0755 "$R/etc/init.d/cron"
 
 P_BIN=""; P_NT=absent; P_FW=absent; P_IR=absent; P_RT=absent; P_FWFAIL=0
-run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" "$SHELL_BIN" tools/test-install.sh "$@"; }
+run_install() { VPNM_TEST_ROOT="$R" VPNM_TEST_SRC="$SRC" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" VPNM_TEST_MOUNTINFO="${VPNM_TEST_MOUNTINFO:-}" VPNM_TEST_CRON_REMOVE_FAIL="${VPNM_TEST_CRON_REMOVE_FAIL:-0}" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" "$SHELL_BIN" tools/test-install.sh "$@"; }
 run_remove() {
 	_reload_fail="${VPNM_TEST_FW4_RELOAD_FAIL:-0}"
 	[ "$P_FWFAIL" = 1 ] && _reload_fail=1
-	VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" VPNM_TEST_FW4_RELOAD_FAIL="$_reload_fail" "$SHELL_BIN" tools/test-remove.sh "$@"
+	VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" CRON_STUB_RUNNING="${CRON_STUB_RUNNING:-1}" CRON_STUB_RELOAD_FAIL="${CRON_STUB_RELOAD_FAIL:-0}" VPNM_TEST_POLICY_RESIDUAL="${VPNM_TEST_POLICY_RESIDUAL:-}" VPNM_TEST_POLICY_UNKNOWN="${VPNM_TEST_POLICY_UNKNOWN:-}" VPNM_TEST_POLICY_BIN="$P_BIN" VPNM_TEST_MOUNTINFO="${VPNM_TEST_MOUNTINFO:-}" VPNM_TEST_CRON_REMOVE_FAIL="${VPNM_TEST_CRON_REMOVE_FAIL:-0}" STUB_NFT_TABLES="$P_NT" STUB_FW4_ADMISSION="$P_FW" STUB_IP_RULE="$P_IR" STUB_IP_ROUTE="$P_RT" VPNM_TEST_FW4_RELOAD_FAIL="$_reload_fail" "$SHELL_BIN" tools/test-remove.sh "$@"
 }
 run_remove_residual() { residual=$1; shift; VPNM_TEST_POLICY_RESIDUAL="$residual" run_remove "$@"; }
 run_remove_fwfail() { VPNM_TEST_FW4_RELOAD_FAIL=1 run_remove "$@"; }
@@ -952,6 +952,22 @@ case "$*" in
 				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"table":{"family":"ip","name":"vpnmanager","handle":3}}]}'
 				exit 0
 				;;
+			badentry)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":"oops"},{"table":{"family":"inet","name":"fw4","handle":1}}]}'
+				exit 0
+				;;
+			badfield)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":{"family":42,"name":"vpnmanager","handle":1}}]}'
+				exit 0
+				;;
+			missingfield)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"table":{"family":"inet","name":"fw4"}}]}'
+				exit 0
+				;;
+			nonobject)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},7,{"table":{"family":"inet","name":"fw4","handle":1}}]}'
+				exit 0
+				;;
 			fail)
 				printf 'nft: unable to inspect tables\n' >&2
 				exit 1
@@ -991,6 +1007,26 @@ case "$*" in
 				;;
 			chaincomment)
 				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6","release_name":"test","json_schema_version":1}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"comment":"vpnmanager:tproxy-input","type":"filter","hook":"input","prio":0,"policy":"drop"}}]}'
+				exit 0
+				;;
+			foreignextra)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10,"extra":"ignored"}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[{"accept":null}],"extra":{"nested":true}}}]}'
+				exit 0
+				;;
+			badrule)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":"oops"}]}'
+				exit 0
+				;;
+			badcomment)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":7,"expr":[{"accept":null}]}}]}'
+				exit 0
+				;;
+			badexpr)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"chain":{"family":"inet","table":"fw4","name":"input","handle":10}},{"rule":{"family":"inet","table":"fw4","chain":"input","handle":5,"comment":"foreign:x","expr":[5]}}]}'
+				exit 0
+				;;
+			badchain)
+				printf '%s\n' '{"nftables":[{"metainfo":{"version":"1.1.6"}},{"chain":"oops"}]}'
 				exit 0
 				;;
 			fail)
@@ -1036,6 +1072,22 @@ case "$*" in
 				printf '%s\n' '[{"priority":1000,"src":"all","table":1000}]'
 				exit 0
 				;;
+			badentry)
+				printf '%s\n' '[{"priority":0,"src":"all","table":"local"},{"priority":32766,"table":"main"}]'
+				exit 0
+				;;
+			badtable)
+				printf '%s\n' '[{"priority":0,"src":"all","table":{"x":1}}]'
+				exit 0
+				;;
+			badpriority)
+				printf '%s\n' '[{"priority":"0","src":"all","table":"local"}]'
+				exit 0
+				;;
+			nonobject)
+				printf '%s\n' '[{"priority":0,"src":"all","table":"main"},7]'
+				exit 0
+				;;
 			empty)
 				printf '[]\n'
 				exit 0
@@ -1071,6 +1123,18 @@ case "$*" in
 				;;
 			numeric)
 				printf '%s\n' '[{"dst":"default","dev":"lo","table":1000}]'
+				exit 0
+				;;
+			badentry)
+				printf '%s\n' '[{"dst":"default","dev":"eth0"},{"dst":"local","table":{"x":1}}]'
+				exit 0
+				;;
+			baddst)
+				printf '%s\n' '[{"dst":42,"table":"main"}]'
+				exit 0
+				;;
+			nonobject)
+				printf '%s\n' '[{"dst":"default","dev":"eth0"},7]'
 				exit 0
 				;;
 			empty)
@@ -1199,6 +1263,10 @@ policy_remove_refusal "nft table inspection failure (UNKNOWN)" "$PBIN" fail abse
 policy_remove_refusal "nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
 policy_remove_refusal "nft table wrong root shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
 policy_remove_refusal "nft table wrong nftables shape (UNKNOWN)" "$PBIN" badshape absent absent absent
+policy_remove_refusal "nft table malformed nested table entry (UNKNOWN)" "$PBIN" badentry absent absent absent
+policy_remove_refusal "nft table required family wrong type (UNKNOWN)" "$PBIN" badfield absent absent absent
+policy_remove_refusal "nft table missing required handle (UNKNOWN)" "$PBIN" missingfield absent absent absent
+policy_remove_refusal "nft table non-object array entry (UNKNOWN)" "$PBIN" nonobject absent absent absent
 policy_remove_refusal "nft command missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 policy_remove_refusal "jsonfilter missing for nft (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 expect "install accepts foreign family vpnmanager table (not inet)" 0 stub_run_install "$PBIN" foreignfamily absent absent absent
@@ -1211,12 +1279,18 @@ policy_remove_admission_refusal "fw4 admission inspection failure after reload s
 policy_remove_admission_refusal "fw4 admission malformed JSON (UNKNOWN)" malformed
 policy_remove_admission_refusal "fw4 admission wrong root shape (UNKNOWN)" wrongshape
 policy_remove_admission_refusal "fw4 admission wrong nftables shape (UNKNOWN)" badshape
+policy_remove_admission_refusal "fw4 admission malformed rule object (UNKNOWN)" badrule
+policy_remove_admission_refusal "fw4 admission rule comment wrong type (UNKNOWN)" badcomment
+policy_remove_admission_refusal "fw4 admission malformed rule expr entry (UNKNOWN)" badexpr
+policy_remove_admission_refusal "fw4 admission malformed chain object (UNKNOWN)" badchain
 policy_install_refusal "install refuses fw4 admission rule present" "$PBIN" absent present absent absent
 policy_install_refusal "install refuses fw4 admission inspection failure (UNKNOWN)" "$PBIN" absent fail absent absent
 policy_install_refusal "install refuses fw4 admission malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
 policy_install_refusal "install refuses fw4 admission wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
 policy_install_refusal "install refuses fw4 admission with jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
-for fw in foreignset markerinstring chaincomment; do
+policy_install_refusal "install refuses fw4 malformed rule object (UNKNOWN)" "$PBIN" absent badrule absent absent
+policy_install_refusal "install refuses fw4 rule comment wrong type (UNKNOWN)" "$PBIN" absent badcomment absent absent
+for fw in foreignset markerinstring chaincomment foreignextra; do
 	expect "install accepts fw4 $fw (ABSENT)" 0 stub_run_install "$PBIN" absent "$fw" absent absent
 	expect "remove accepts fw4 $fw (ABSENT)" 0 stub_run_remove "$PBIN" absent "$fw" absent absent --all --confirm-delete-data
 	assert_roots_absent "fw4 $fw cleanup"
@@ -1239,6 +1313,10 @@ policy_remove_refusal "ip rule numeric table 1000 present" "$PBIN" absent absent
 policy_remove_refusal "ip rule inspection failure (UNKNOWN)" "$PBIN" absent absent fail absent
 policy_remove_refusal "ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
 policy_remove_refusal "ip rule wrong root shape (UNKNOWN)" "$PBIN" absent absent wrongshape absent
+policy_remove_refusal "ip rule malformed object missing src (UNKNOWN)" "$PBIN" absent absent badentry absent
+policy_remove_refusal "ip rule table wrong type (UNKNOWN)" "$PBIN" absent absent badtable absent
+policy_remove_refusal "ip rule priority wrong type (UNKNOWN)" "$PBIN" absent absent badpriority absent
+policy_remove_refusal "ip rule non-object array entry (UNKNOWN)" "$PBIN" absent absent nonobject absent
 policy_remove_refusal "ip command missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
 policy_remove_refusal "jsonfilter missing for ip rule (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 for rule in foreign empty; do
@@ -1253,6 +1331,9 @@ policy_remove_refusal "route numeric table 1000 present" "$PBIN" absent absent a
 policy_remove_refusal "route inspection failure (UNKNOWN)" "$PBIN" absent absent absent fail
 policy_remove_refusal "route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
 policy_remove_refusal "route wrong root shape (UNKNOWN)" "$PBIN" absent absent absent wrongshape
+policy_remove_refusal "route malformed object table wrong type (UNKNOWN)" "$PBIN" absent absent absent badentry
+policy_remove_refusal "route required dst wrong type (UNKNOWN)" "$PBIN" absent absent absent baddst
+policy_remove_refusal "route non-object array entry (UNKNOWN)" "$PBIN" absent absent absent nonobject
 policy_remove_refusal "jsonfilter missing for route (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 for route in foreign empty; do
 	expect "install accepts route $route (ABSENT)" 0 stub_run_install "$PBIN" absent absent absent "$route"
@@ -1274,14 +1355,20 @@ assert_roots_absent "firewall reload failure: retry"
 # 18.8 Installer refuses PRESENT/UNKNOWN before any change.
 policy_install_refusal "install refuses residual nft table" "$PBIN" present absent absent absent
 policy_install_refusal "install refuses nft table inspection failure (UNKNOWN)" "$PBIN" fail absent absent absent
+policy_install_refusal "install refuses nft table malformed nested entry (UNKNOWN)" "$PBIN" badentry absent absent absent
+policy_install_refusal "install refuses nft table family wrong type (UNKNOWN)" "$PBIN" badfield absent absent absent
 policy_install_refusal "install refuses nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
 policy_install_refusal "install refuses nft table wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
 policy_install_refusal "install refuses missing nft (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 policy_install_refusal "install refuses residual ip rule" "$PBIN" absent absent present absent
 policy_install_refusal "install refuses ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
+policy_install_refusal "install refuses ip rule table wrong type (UNKNOWN)" "$PBIN" absent absent badtable absent
+policy_install_refusal "install refuses ip rule malformed object (UNKNOWN)" "$PBIN" absent absent badentry absent
 policy_install_refusal "install refuses missing ip (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
 policy_install_refusal "install refuses residual route table" "$PBIN" absent absent absent present
 policy_install_refusal "install refuses route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
+policy_install_refusal "install refuses route malformed object (UNKNOWN)" "$PBIN" absent absent absent badentry
+policy_install_refusal "install refuses route dst wrong type (UNKNOWN)" "$PBIN" absent absent absent baddst
 policy_install_refusal "install refuses jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 
 # 18.9 Foreign resources with extra fields are not treated as owned.
@@ -1322,21 +1409,28 @@ nom_manifest_refuse "no-manifest nft table present" "$PBIN" present absent absen
 nom_manifest_refuse "no-manifest nft table failure (UNKNOWN)" "$PBIN" fail absent absent absent
 nom_manifest_refuse "no-manifest nft table malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
 nom_manifest_refuse "no-manifest nft table wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
+nom_manifest_refuse "no-manifest nft table malformed nested entry (UNKNOWN)" "$PBIN" badentry absent absent absent
+nom_manifest_refuse "no-manifest nft table family wrong type (UNKNOWN)" "$PBIN" badfield absent absent absent
 nom_manifest_refuse "no-manifest nft missing (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 nom_manifest_refuse "no-manifest jsonfilter missing (UNKNOWN)" "$NO_JSON_BIN" absent absent absent absent
 nom_manifest_refuse "no-manifest fw4 admission present without include" "$PBIN" absent present absent absent
 nom_manifest_refuse "no-manifest fw4 admission failure (UNKNOWN)" "$PBIN" absent fail absent absent
 nom_manifest_refuse "no-manifest fw4 admission malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
 nom_manifest_refuse "no-manifest fw4 admission wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
+nom_manifest_refuse "no-manifest fw4 malformed rule object (UNKNOWN)" "$PBIN" absent badrule absent absent
+nom_manifest_refuse "no-manifest fw4 rule comment wrong type (UNKNOWN)" "$PBIN" absent badcomment absent absent
 nom_manifest_refuse "no-manifest ip rule present" "$PBIN" absent absent present absent
 nom_manifest_refuse "no-manifest ip rule failure (UNKNOWN)" "$PBIN" absent absent fail absent
 nom_manifest_refuse "no-manifest ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
 nom_manifest_refuse "no-manifest ip rule wrong shape (UNKNOWN)" "$PBIN" absent absent wrongshape absent
+nom_manifest_refuse "no-manifest ip rule table wrong type (UNKNOWN)" "$PBIN" absent absent badtable absent
 nom_manifest_refuse "no-manifest ip missing (UNKNOWN)" "$NO_IP_BIN" absent absent absent absent
 nom_manifest_refuse "no-manifest route present" "$PBIN" absent absent absent present
 nom_manifest_refuse "no-manifest route failure (UNKNOWN)" "$PBIN" absent absent absent fail
 nom_manifest_refuse "no-manifest route malformed JSON (UNKNOWN)" "$PBIN" absent absent absent malformed
 nom_manifest_refuse "no-manifest route wrong shape (UNKNOWN)" "$PBIN" absent absent absent wrongshape
+nom_manifest_refuse "no-manifest route malformed object (UNKNOWN)" "$PBIN" absent absent absent badentry
+nom_manifest_refuse "no-manifest route dst wrong type (UNKNOWN)" "$PBIN" absent absent absent baddst
 set +e
 nom_manifest_dry_out=$(stub_run_remove "$PBIN" absent absent absent absent --all --dry-run 2>&1)
 _dry_rc=$?
@@ -1491,6 +1585,124 @@ expect "missing-manifest reload retry completes" 0 env VPNM_TEST_ROOT="$R" VPNM_
 assert_roots_absent "missing-manifest reload retry"
 [ ! -e "$R/tmp/vpm-fw4-admission" ] && ok "missing-manifest retry cleared admission marker" || bad "missing-manifest retry left admission marker"
 
+# 19b. Task 230-R1: mount-point guard, real bind-mount check and cron failure
+# retaining the manifest until the final cleanup step succeeds.
+clean_missing_manifest_state
+install_ok "mount protection setup"
+mkdir -p "$R/etc/vpnmanager/sub/mnt" "$R/etc/vpnmanager/bind"
+printf 'user-data\n' > "$R/etc/vpnmanager/user.json"
+printf 'nested-data\n' > "$R/etc/vpnmanager/sub/nested.json"
+nom_manifest_seed_cron
+_mount_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+mount_fixture() {
+	_mi=$1; shift
+	printf '36 35 98:0 / / rw,relatime - ext4 /dev/root rw\n' > "$_mi"
+	for _mp in "$@"; do
+		printf '37 35 0:50 / %s rw,relatime - tmpfs tmpfs rw\n' "$_mp" >> "$_mi"
+	done
+}
+mount_bind_fixture() {
+	_mi=$1; _mp=$2
+	printf '36 35 98:0 / / rw,relatime - ext4 /dev/root rw\n37 35 98:0 /etc %s rw,relatime - ext4 /dev/root rw\n' "$_mp" > "$_mi"
+}
+mount_check_unchanged() {
+	_name=$1
+	assert_content "$R/etc/vpnmanager/user.json" user-data "$_name: data root preserved"
+	assert_content "$R/etc/vpnmanager/sub/nested.json" nested-data "$_name: nested data preserved"
+	assert_present /usr/sbin/vpnmand "$_name: payload preserved"
+	assert_present /etc/vpnmanager-test/manifest.json "$_name: manifest preserved"
+	[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_mount_cron" ] && ok "$_name: crontab unchanged" || bad "$_name: crontab changed"
+}
+run_remove_mountinfo() {
+	_mi=$1; shift
+	VPNM_TEST_MOUNTINFO="$_mi" run_remove "$@"
+}
+mount_fixture "$T/mount-root.mi" "$R/etc/vpnmanager"
+expect "managed root itself as mount point refuses --all" 4 run_remove_mountinfo "$T/mount-root.mi" --all --confirm-delete-data
+mount_check_unchanged "root mount"
+mount_fixture "$T/mount-nested.mi" "$R/etc/vpnmanager/sub/mnt"
+expect "nested mount point refuses --all" 4 run_remove_mountinfo "$T/mount-nested.mi" --all --confirm-delete-data
+mount_check_unchanged "nested mount"
+mount_bind_fixture "$T/mount-bind.mi" "$R/etc/vpnmanager/bind"
+expect "bind-mount entry in mountinfo refuses --all" 4 run_remove_mountinfo "$T/mount-bind.mi" --all --confirm-delete-data
+mount_check_unchanged "bind mount"
+expect "unavailable mount table refuses --all" 4 run_remove_mountinfo "$T/no-such-mountinfo" --all --confirm-delete-data
+mount_check_unchanged "missing mount table"
+printf 'malformed mountinfo\n' > "$T/mount-bad.mi"
+expect "malformed mount table refuses --all" 4 run_remove_mountinfo "$T/mount-bad.mi" --all --confirm-delete-data
+mount_check_unchanged "malformed mount table"
+mount_fixture "$T/mount-manifest.mi" "$R/etc/vpnmanager-test"
+expect "mount point in manifest directory refuses ordinary removal" 4 run_remove_mountinfo "$T/mount-manifest.mi"
+mount_check_unchanged "manifest directory mount"
+# Missing-manifest --all performs the same mount guard before mutation.
+rm -f "$R/etc/vpnmanager-test/manifest.json"
+mount_fixture "$T/mount-missing.mi" "$R/etc/vpnmanager"
+expect "missing-manifest --all refuses managed root mount point" 4 run_remove_mountinfo "$T/mount-missing.mi" --all --confirm-delete-data
+assert_content "$R/etc/vpnmanager/user.json" user-data "missing-manifest mount refusal kept data"
+[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_mount_cron" ] && ok "missing-manifest mount refusal kept crontab" || bad "missing-manifest mount refusal changed crontab"
+expect "cleanup after mount refusal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "mount refusal cleanup"
+
+# Real bind mount in an unprivileged mount namespace, where supported. The
+# production remove_tree helper must refuse before deleting normal root files or
+# the bind-mounted source content.
+BIND_ROOT="$T/bind-cleanup-root"
+BIND_SRC="$T/bind-source"
+mkdir -p "$BIND_ROOT/bind" "$BIND_SRC"
+printf 'root-file\n' > "$BIND_ROOT/ordinary"
+printf 'bind-source\n' > "$BIND_SRC/sentinel"
+cat > "$T/bind-check.sh" <<'SCRIPT'
+#!/bin/sh
+src=$1; dst=$2; root=$3; work=$4; testroot=$5
+mount --bind "$src" "$dst" || exit 77
+cd "$work" || exit 76
+VPNM_TEST_ROOT="$testroot" . tools/lib/common.sh
+remove_tree "$root"
+printf 'remove_tree_rc=%s\n' "$?"
+exit 0
+SCRIPT
+if command -v unshare >/dev/null 2>&1 && unshare -Ur -m true >/dev/null 2>&1; then
+	set +e
+	_bind_out=$(VPNM_TEST_MOUNTINFO="" unshare -Ur -m sh "$T/bind-check.sh" "$BIND_SRC" "$BIND_ROOT/bind" "$BIND_ROOT" "$ROOT_DIR" "$R" 2>&1)
+	_bind_rc=$?
+	set -e
+	if [ "$_bind_rc" -eq 77 ]; then
+		blocked "real bind-mount test: mount --bind unavailable in user namespace"
+	else
+		case "$_bind_out" in
+			*"remove_tree_rc=8"*) ok "real bind mount refused by remove_tree" ;;
+			*) bad "real bind mount was not refused (rc=$_bind_rc, $_bind_out)" ;;
+		esac
+		assert_content "$BIND_ROOT/ordinary" root-file "real bind mount preserved ordinary root file"
+		assert_content "$BIND_SRC/sentinel" bind-source "real bind mount preserved source content"
+	fi
+else
+	blocked "real bind-mount test: unprivileged user+mount namespace unavailable"
+fi
+
+# Cron cleanup failure keeps the unusable manifest and recovery state; a retry
+# without the injected failure completes cleanup and removes the manifest last.
+clean_missing_manifest_state
+install_ok "cron failure manifest-order setup"
+printf 'broken manifest\n' > "$R/etc/vpnmanager-test/manifest.json"
+mkdir -p "$R/etc/vpnmanager"
+printf 'user-data\n' > "$R/etc/vpnmanager/user.json"
+nom_manifest_seed_cron
+_before_manifest=$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')
+_before_cron=$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')
+set +e
+_cron_fail_out=$(VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" VPNM_TEST_CRON_REMOVE_FAIL=1 "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data 2>&1)
+_cron_fail_rc=$?
+set -e
+[ "$_cron_fail_rc" -eq 8 ] && ok "cron cleanup failure returns 8" || bad "cron cleanup failure (ожидался 8, получен $_cron_fail_rc)"
+[ -f "$R/etc/vpnmanager-test/manifest.json" ] && ok "cron cleanup failure kept unusable manifest" || bad "cron cleanup failure lost manifest"
+[ "$(sha256sum "$R/etc/vpnmanager-test/manifest.json" | awk '{print $1}')" = "$_before_manifest" ] && ok "cron cleanup failure kept manifest content" || bad "cron cleanup failure changed manifest"
+[ "$(sha256sum "$R/etc/crontabs/root" | awk '{print $1}')" = "$_before_cron" ] && ok "cron cleanup failure left crontab untouched" || bad "cron cleanup failure changed crontab"
+grep -Fq "$OWNED_CRON_LINE" "$R/etc/crontabs/root" && ok "cron cleanup failure kept owned cron line for retry" || bad "cron cleanup failure removed owned cron line"
+expect "cron cleanup retry completes and removes manifest last" 0 env VPNM_TEST_ROOT="$R" VPNM_TEST_HELPER="$HELPER" "$SHELL_BIN" tools/test-remove.sh --all --confirm-delete-data
+assert_roots_absent "cron cleanup retry"
+grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "cron cleanup retry preserved unrelated cron" || bad "cron cleanup retry lost unrelated cron"
+
 # 20. Already-installed/same-build path runs the same fail-closed diagnostics.
 install_ok "idempotent diagnostics baseline"
 grep -v '# vpnmanager-logrotate' "$R/etc/crontabs/root" > "$R/etc/crontabs/root.tmp" && mv "$R/etc/crontabs/root.tmp" "$R/etc/crontabs/root"
@@ -1508,11 +1720,13 @@ idem_refuse() {
 idem_refuse "idempotent install nft present" "$PBIN" present absent absent absent
 idem_refuse "idempotent install nft failure (UNKNOWN)" "$PBIN" fail absent absent absent
 idem_refuse "idempotent install nft malformed JSON (UNKNOWN)" "$PBIN" malformed absent absent absent
+idem_refuse "idempotent install nft malformed nested entry (UNKNOWN)" "$PBIN" badentry absent absent absent
 idem_refuse "idempotent install nft wrong shape (UNKNOWN)" "$PBIN" wrongshape absent absent absent
 idem_refuse "idempotent install missing nft (UNKNOWN)" "$NO_NFT_BIN" absent absent absent absent
 idem_refuse "idempotent install fw4 present" "$PBIN" absent present absent absent
 idem_refuse "idempotent install fw4 failure (UNKNOWN)" "$PBIN" absent fail absent absent
 idem_refuse "idempotent install fw4 malformed JSON (UNKNOWN)" "$PBIN" absent malformed absent absent
+idem_refuse "idempotent install fw4 malformed rule (UNKNOWN)" "$PBIN" absent badrule absent absent
 idem_refuse "idempotent install fw4 wrong shape (UNKNOWN)" "$PBIN" absent wrongshape absent absent
 idem_refuse "idempotent install ip rule present" "$PBIN" absent absent present absent
 idem_refuse "idempotent install ip rule malformed JSON (UNKNOWN)" "$PBIN" absent absent malformed absent
