@@ -3,9 +3,11 @@
 package happ
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/netip"
 	"sort"
 	"strings"
@@ -15,7 +17,10 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
-const maxLinkLength = 64 * 1024
+const (
+	maxLinkLength         = 64 * 1024
+	maxProviderJSONLength = 1024 * 1024
+)
 
 // FieldReport classifies every top-level HAPP field seen in the payload.
 type FieldReport struct {
@@ -51,6 +56,9 @@ type Report struct {
 	NeedsRouteOrder      bool             `json:"needs_route_order"`
 	NeedsURLConfirmation bool             `json:"needs_url_confirmation"`
 	LastUpdated          string           `json:"last_updated,omitempty"`
+	InputFormat          string           `json:"input_format"`
+	DeferredPhase7       []string         `json:"deferred_phase7"`
+	Complete             bool             `json:"complete"`
 }
 
 type ParseOptions struct {
@@ -74,6 +82,24 @@ var knownFields = map[string]bool{
 	"DnsHosts": true, "FakeDNS": true, "UseChunkFiles": true,
 }
 
+func decodeJSONObject(data []byte, scope string) (rawProfile, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var obj map[string]json.RawMessage
+	if err := dec.Decode(&obj); err != nil || obj == nil {
+		return rawProfile{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", scope+" must be a JSON object")
+	}
+	var extra any
+	if err := dec.Decode(&extra); err != io.EOF {
+		return rawProfile{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", scope+" has trailing or malformed JSON data")
+	}
+	rp := rawProfile{fields: obj}
+	for k := range obj {
+		rp.names = append(rp.names, k)
+	}
+	return rp, nil
+}
+
 func parseLinkPayload(raw string) (rawProfile, error) {
 	raw = strings.TrimSpace(raw)
 	if raw == "" || len(raw) > maxLinkLength {
@@ -91,21 +117,7 @@ func parseLinkPayload(raw string) (rawProfile, error) {
 	if err != nil {
 		return rawProfile{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "HAPP routing payload is not Base64")
 	}
-	dec := json.NewDecoder(strings.NewReader(string(data)))
-	dec.UseNumber()
-	var obj map[string]json.RawMessage
-	if err := dec.Decode(&obj); err != nil || obj == nil {
-		return rawProfile{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "HAPP routing payload must be a JSON object")
-	}
-	var extra any
-	if err := dec.Decode(&extra); err == nil {
-		return rawProfile{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "HAPP routing payload has trailing data")
-	}
-	rp := rawProfile{fields: obj}
-	for k := range obj {
-		rp.names = append(rp.names, k)
-	}
-	return rp, nil
+	return decodeJSONObject(data, "HAPP routing payload")
 }
 
 func decodeBase64Lenient(value string) ([]byte, error) {
@@ -151,13 +163,17 @@ func normalizeRouteOrder(raw string) ([]string, bool) {
 	return order, true
 }
 
+func rawIsNull(raw json.RawMessage) bool {
+	return bytes.Equal(bytes.TrimSpace(raw), []byte("null"))
+}
+
 func rawString(rp rawProfile, key string) (string, bool, error) {
 	raw, ok := rp.fields[key]
 	if !ok {
 		return "", false, nil
 	}
 	var s string
-	if err := json.Unmarshal(raw, &s); err != nil {
+	if rawIsNull(raw) || json.Unmarshal(raw, &s) != nil {
 		return "", true, fmt.Errorf("%s must be a string", key)
 	}
 	return s, true, nil
@@ -169,7 +185,7 @@ func rawStringList(rp rawProfile, key string) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	var list []string
-	if err := json.Unmarshal(raw, &list); err != nil {
+	if rawIsNull(raw) || json.Unmarshal(raw, &list) != nil {
 		return nil, true, fmt.Errorf("%s must be an array of strings", key)
 	}
 	out := make([]string, 0, len(list))
@@ -187,6 +203,9 @@ func parseGlobalProxy(rp rawProfile) (val bool, present bool, err error) {
 	raw, ok := rp.fields["GlobalProxy"]
 	if !ok {
 		return false, false, nil
+	}
+	if rawIsNull(raw) {
+		return false, true, fmt.Errorf("GlobalProxy must be a boolean or \"true\"/\"false\"")
 	}
 	var b bool
 	if err := json.Unmarshal(raw, &b); err == nil {
@@ -301,10 +320,30 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 	if err != nil {
 		return Report{}, err
 	}
+	return parseReport(rp, opts, "happ_link")
+}
+
+// ParseJSON converts one raw provider routing JSON object (the schema used by
+// RoscomVPN DEFAULT.JSON) through the same normalized path as ParseLink. It
+// never downloads source URLs and rejects wrong types and trailing JSON.
+func ParseJSON(raw string, opts ParseOptions) (Report, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || len(raw) > maxProviderJSONLength {
+		return Report{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "provider JSON is empty or too long")
+	}
+	rp, err := decodeJSONObject([]byte(raw), "provider JSON")
+	if err != nil {
+		return Report{}, err
+	}
+	return parseReport(rp, opts, "provider_json")
+}
+
+func parseReport(rp rawProfile, opts ParseOptions, inputFormat string) (Report, error) {
 	report := Report{
 		Profile: profiles.Profile{Rules: []profiles.Rule{}}, Fields: []FieldReport{},
 		Imported: []string{}, Unsupported: []string{}, Attention: []string{},
 		SemanticDifferences: []string{}, Sources: []Source{}, RouteOrder: []string{},
+		DeferredPhase7: []string{}, InputFormat: inputFormat,
 	}
 	actionForGroup := map[string]profiles.Action{
 		"direct": profiles.ActionDirect, "proxy": profiles.ActionProxy, "block": profiles.ActionBlock,
@@ -318,7 +357,7 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 	}
 	payloadOrderRaw, routePresent, err := rawString(rp, "RouteOrder")
 	if err != nil {
-		payloadOrderRaw = ""
+		return Report{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", err.Error())
 	}
 	payloadOrder, payloadOrderOK := normalizeRouteOrder(payloadOrderRaw)
 	order := []string(nil)
@@ -341,7 +380,10 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		name = "HAPP import"
-		report.Attention = append(report.Attention, "Name is missing or empty; normalized profile name defaulted to HAPP import")
+		if inputFormat == "provider_json" {
+			name = "Provider JSON import"
+		}
+		report.Attention = append(report.Attention, "Name is missing or empty; normalized profile name defaulted to "+name)
 	}
 	globalProxy, gpPresent, err := parseGlobalProxy(rp)
 	if err != nil {
@@ -508,6 +550,9 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 			}
 		case "LastUpdated":
 			if raw, ok := rp.fields[key]; ok {
+				if rawIsNull(raw) {
+					return Report{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "LastUpdated must be a string or number")
+				}
 				var s string
 				if err := json.Unmarshal(raw, &s); err == nil {
 					lastUpdated = s
@@ -515,6 +560,8 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 					var n json.Number
 					if err := json.Unmarshal(raw, &n); err == nil {
 						lastUpdated = n.String()
+					} else {
+						return Report{}, vmerrors.New(vmerrors.CodeValidation, "happ.parse", "LastUpdated must be a string or number")
 					}
 				}
 			}
@@ -525,6 +572,9 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 				report.Fields = append(report.Fields, FieldReport{Field: key, Category: cat, Message: msg})
 				if cat == "unsupported" {
 					report.Unsupported = append(report.Unsupported, key+": "+msg)
+				}
+				if cat == "deferred_phase7" {
+					report.DeferredPhase7 = append(report.DeferredPhase7, key)
 				}
 				continue
 			}
@@ -551,13 +601,14 @@ func ParseLink(raw string, opts ParseOptions) (Report, error) {
 			continue
 		}
 		report.Attention = append(report.Attention,
-			fmt.Sprintf("%s source %s is registered only as URL metadata, not downloaded; a local .dat import is required before the dataset is available", src.Kind, src.URL))
+			fmt.Sprintf("%s source %s requires explicit confirmation before URL registration; it is not downloaded during preview or import. Press Download in the Builder to install the local .dat.", src.Kind, src.URL))
 	}
 	if len(report.Sources) > 0 {
 		report.SemanticDifferences = append(report.SemanticDifferences,
-			"GeoData source URLs from HAPP are represented in the shared library as URL metadata; VPN Manager neither downloads them nor guarantees category compatibility with the local .dat.")
+			"GeoData source URLs are represented in the shared library as URL metadata after explicit confirmation; explicit user-triggered Download installs the validated local .dat, and category compatibility is checked on use.")
 	}
 	report.LastUpdated = lastUpdated
+	report.Complete = len(report.Unsupported) == 0 && len(report.DeferredPhase7) == 0 && !report.NeedsRouteOrder
 	report.Profile.Normalize()
 	if err := report.Profile.Validate(); err != nil {
 		return Report{}, vmerrors.New(vmerrors.CodeValidation, "happ.validate", err.Error())

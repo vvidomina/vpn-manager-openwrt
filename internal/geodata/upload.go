@@ -189,23 +189,36 @@ func (l *Library) CancelUpload(ctx context.Context, id string) error {
 	return nil
 }
 
-func decompressAndParse(kind Kind, data []byte) ([]string, error) {
+// normalizeGeoData applies the shared validation and decompression path. It
+// returns the raw .dat bytes that Xray can actually read; .dat.gz input is
+// decompressed before atomic publication.
+func normalizeGeoData(kind Kind, data []byte) ([]byte, []string, error) {
+	raw := data
 	if len(data) >= 2 && data[0] == 0x1f && data[1] == 0x8b {
 		zr, err := gzip.NewReader(bytes.NewReader(data))
 		if err != nil {
-			return nil, fmt.Errorf("invalid gzip data: %w", err)
+			return nil, nil, fmt.Errorf("invalid gzip data: %w", err)
 		}
 		defer zr.Close()
-		raw, err := io.ReadAll(io.LimitReader(zr, 128*1024*1024+1))
+		decompressed, err := io.ReadAll(io.LimitReader(zr, 128*1024*1024+1))
 		if err != nil {
-			return nil, fmt.Errorf("invalid gzip data: %w", err)
+			return nil, nil, fmt.Errorf("invalid gzip data: %w", err)
 		}
-		if len(raw) > 128*1024*1024 {
-			return nil, fmt.Errorf("decompressed geodata exceeds 128 MiB")
+		if len(decompressed) > 128*1024*1024 {
+			return nil, nil, fmt.Errorf("decompressed geodata exceeds 128 MiB")
 		}
-		data = raw
+		raw = decompressed
 	}
-	return parseCategories(kind, data)
+	cats, err := parseCategories(kind, raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return raw, cats, nil
+}
+
+func decompressAndParse(kind Kind, data []byte) ([]string, error) {
+	_, cats, err := normalizeGeoData(kind, data)
+	return cats, err
 }
 
 // FinishUpload validates the completed .dat (including .dat.gz) and commits the
@@ -229,14 +242,31 @@ func (l *Library) FinishUpload(ctx context.Context, id string) (View, error) {
 		removeTemp()
 		return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
 	}
-	if _, err := decompressAndParse(up.Kind, data); err != nil {
+	raw, _, err := normalizeGeoData(up.Kind, data)
+	if err != nil {
 		removeTemp()
 		return View{}, vmerrors.New(vmerrors.CodeValidation, "geodata.upload", err.Error())
 	}
-	items, err := l.allDatasetsLocked()
+	if err := os.WriteFile(up.TempPath, raw, 0o600); err != nil {
+		removeTemp()
+		return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
+	}
+	ds, err := l.publishUploadLocked(up)
 	if err != nil {
 		removeTemp()
 		return View{}, err
+	}
+	delete(l.uploads, id)
+	return l.viewLocked(ds), nil
+}
+
+// publishUploadLocked atomically replaces or creates the dataset file after its
+// raw content was validated. On any failure the previous file and registry
+// remain in place.
+func (l *Library) publishUploadLocked(up *upload) (Dataset, error) {
+	items, err := l.allDatasetsLocked()
+	if err != nil {
+		return Dataset{}, err
 	}
 	var existing *Dataset
 	user := make([]Dataset, 0, len(items)+1)
@@ -253,8 +283,7 @@ func (l *Library) FinishUpload(ctx context.Context, id string) (View, error) {
 	var ds Dataset
 	if existing != nil {
 		if existing.System {
-			removeTemp()
-			return View{}, vmerrors.New(vmerrors.CodeForbidden, "geodata.upload", "system-owned datasets cannot be replaced by local import")
+			return Dataset{}, vmerrors.New(vmerrors.CodeForbidden, "geodata.upload", "system-owned datasets cannot be replaced by local import")
 		}
 		ds = *existing
 		if up.Name != "" {
@@ -268,52 +297,45 @@ func (l *Library) FinishUpload(ctx context.Context, id string) (View, error) {
 		}
 		for _, d := range items {
 			if d.File == ds.File {
-				removeTemp()
-				return View{}, vmerrors.New(vmerrors.CodeConflict, "geodata.upload", "dataset file name is already in use")
+				return Dataset{}, vmerrors.New(vmerrors.CodeConflict, "geodata.upload", "dataset file name is already in use")
 			}
 		}
 	}
 	if err := validateDataset(ds); err != nil {
-		removeTemp()
-		return View{}, err
+		return Dataset{}, err
 	}
 	user = append(user, ds)
 	target := l.pathForLocked(ds)
 	backup := ""
 	if st, statErr := os.Lstat(target); statErr == nil {
 		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-			removeTemp()
-			return View{}, vmerrors.New(vmerrors.CodeForbidden, "geodata.upload", "target asset is not a regular file")
+			return Dataset{}, vmerrors.New(vmerrors.CodeForbidden, "geodata.upload", "target asset is not a regular file")
 		}
 		backup = target + ".previous"
 		_ = os.Remove(backup)
 		if err := os.Rename(target, backup); err != nil {
-			removeTemp()
-			return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
+			return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
 		}
 	} else if existing != nil && !os.IsNotExist(statErr) {
-		removeTemp()
-		return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", statErr)
+		return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", statErr)
 	}
 	if err := os.Rename(up.TempPath, target); err != nil {
 		if backup != "" {
 			_ = os.Rename(backup, target)
 		}
-		removeTemp()
-		return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
+		return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
 	}
 	if err := l.saveRegistryLocked(user); err != nil {
 		_ = os.Remove(target)
 		if backup != "" {
 			_ = os.Rename(backup, target)
 		}
-		delete(l.uploads, id)
-		return View{}, err
+		return Dataset{}, err
 	}
 	if backup != "" {
 		_ = os.Remove(backup)
 	}
-	delete(l.uploads, id)
 	delete(l.catCache, target)
-	return l.viewLocked(ds), nil
+	delete(l.geoCache, target)
+	return ds, nil
 }

@@ -182,12 +182,28 @@ func (l *Library) viewLocked(ds Dataset) View {
 		PinnedCommit: ds.PinnedCommit, License: ds.License, InitialSHA256: ds.InitialSHA256,
 		ImportedFilename: ds.ImportedFilename, Categories: []string{},
 	}
+	if dl, ok := l.downloads[ds.ID]; ok {
+		switch dl.State {
+		case "downloading":
+			v.DownloadState = "downloading"
+		case "failed":
+			v.DownloadState = "failed"
+			v.DownloadError = dl.Error
+		}
+	}
 	path := l.pathForLocked(ds)
 	st, err := os.Lstat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
+			if v.DownloadState == "" {
+				if ds.SourceURL != "" {
+					v.DownloadState = "url_registered"
+				} else {
+					v.DownloadState = "unavailable"
+				}
+			}
 			if ds.SourceURL != "" {
-				v.Limitation = "Registered URL only: Xray's native updater updates existing files and does not bootstrap a missing .dat. Import a matching local .dat file first."
+				v.Limitation = "Registered URL only: press Download in the Builder or import a matching local .dat. Xray's native updater updates existing files and does not bootstrap a missing .dat."
 			} else {
 				v.Limitation = "No local .dat file is available."
 			}
@@ -229,10 +245,19 @@ func (l *Library) viewLocked(ds Dataset) View {
 	if v.Available {
 		v.Size = st.Size()
 		v.ModifiedAt = st.ModTime().UTC().Format("2006-01-02T15:04:05Z07:00")
+		if v.DownloadState == "" {
+			v.DownloadState = "ready"
+		}
+	} else if v.DownloadState == "" {
+		if ds.SourceURL != "" {
+			v.DownloadState = "url_registered"
+		} else {
+			v.DownloadState = "unavailable"
+		}
 	}
 	v.UpdateConfigured = ds.SourceURL != "" && v.Available
 	if ds.SourceURL != "" && v.Available {
-		v.Limitation = "Updates run only through Xray's native geodata updater on its configured cron (initial " + DefaultCron + "). There is no immediate-update trigger, checksum check or update-status API."
+		v.Limitation = "Scheduled updates run through Xray's native geodata updater on its configured cron (initial " + DefaultCron + "). Explicit Download in the Builder can (re)install this file from the registered URL. There is no immediate-update trigger from the library, checksum check or update-status API."
 	} else if ds.Origin == OriginHAPP && ds.SourceURL == "" {
 		v.Limitation = "HAPP declared no supported HTTPS GeoData source URL; keep a local import for this dataset."
 	}
@@ -422,6 +447,9 @@ func (l *Library) Delete(ctx context.Context, id string, profilesList []profiles
 	if _, ok := l.uploads[id]; ok {
 		return vmerrors.New(vmerrors.CodeConflict, "geodata.delete", "dataset has an import in progress")
 	}
+	if dl, ok := l.downloads[id]; ok && dl.State == "downloading" {
+		return vmerrors.New(vmerrors.CodeConflict, "geodata.delete", "dataset has a download in progress")
+	}
 	items, err := l.allDatasetsLocked()
 	if err != nil {
 		return err
@@ -470,5 +498,7 @@ func (l *Library) Delete(ctx context.Context, id string, profilesList []profiles
 		_ = os.Remove(backup)
 	}
 	delete(l.catCache, path)
+	delete(l.geoCache, path)
+	delete(l.downloads, id)
 	return nil
 }

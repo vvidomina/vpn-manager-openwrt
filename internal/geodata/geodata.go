@@ -4,6 +4,7 @@ package geodata
 
 import (
 	"context"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -74,6 +75,8 @@ type View struct {
 	Categories       []string `json:"categories"`
 	CategoryError    string   `json:"category_error,omitempty"`
 	UpdateConfigured bool     `json:"update_configured"`
+	DownloadState    string   `json:"download_state,omitempty"`
+	DownloadError    string   `json:"download_error,omitempty"`
 	Limitation       string   `json:"limitation,omitempty"`
 }
 
@@ -95,12 +98,14 @@ type registry struct {
 }
 
 type Options struct {
-	Store        *storage.Store
-	Root         string
-	AssetsDir    string
-	SeedEmbedded bool
-	Logger       logging.Logger
-	Now          func() time.Time
+	Store           *storage.Store
+	Root            string
+	AssetsDir       string
+	SeedEmbedded    bool
+	Logger          logging.Logger
+	Now             func() time.Time
+	HTTPTransport   http.RoundTripper
+	DownloadTimeout time.Duration
 }
 
 type Library struct {
@@ -111,9 +116,13 @@ type Library struct {
 	log       logging.Logger
 	now       func() time.Time
 
-	mu       sync.Mutex
-	uploads  map[string]*upload
-	catCache map[string]categoryCache
+	mu            sync.Mutex
+	uploads       map[string]*upload
+	catCache      map[string]categoryCache
+	geoCache      map[string]geoFileCache
+	downloads     map[string]*downloadStatus
+	httpTransport http.RoundTripper
+	downloadTime  time.Duration
 }
 
 type categoryCache struct {
@@ -157,6 +166,8 @@ func New(opts Options) (*Library, error) {
 		store: opts.Store, root: root, assetsDir: assetsDir, seed: opts.SeedEmbedded,
 		log: opts.Logger, now: now,
 		uploads: map[string]*upload{}, catCache: map[string]categoryCache{},
+		geoCache: map[string]geoFileCache{}, downloads: map[string]*downloadStatus{},
+		httpTransport: opts.HTTPTransport, downloadTime: opts.DownloadTimeout,
 	}, nil
 }
 
@@ -178,6 +189,12 @@ func (l *Library) Stop(ctx context.Context) error {
 	for id, up := range l.uploads {
 		_ = os.Remove(up.TempPath)
 		delete(l.uploads, id)
+	}
+	for id, st := range l.downloads {
+		if st.TempPath != "" {
+			_ = os.Remove(st.TempPath)
+		}
+		delete(l.downloads, id)
 	}
 	return nil
 }

@@ -74,20 +74,20 @@ func buildSource(kind geodata.Kind, rawURL string) (profiles.GeoRef, Source, *Fi
 		src.Name = "HAPP " + label + " source"
 		src.Message = "Source cannot be registered for Xray's native HTTPS updater: " + err.Error()
 		return profiles.GeoRef{DatasetID: id}, src, &FieldReport{
-			Field: field, Category: "unsupported", Message: src.Message,
+			Field: field, Category: "unsupported", Message: src.URL + ": " + src.Message,
 		}
 	}
 	src.Canonical = isCanonicalRoscomSource(kind, rawURL)
+	src.RequiresConfirmation = true
 	if src.Canonical {
 		src.Name, src.SourceName = canonicalName, "RoscomVPN"
-		src.Message = "Recognized canonical RoscomVPN source; may be registered automatically as URL metadata (not downloaded)."
+		src.Message = "Recognized canonical RoscomVPN source; explicit user confirmation is required before URL registration. No download occurs automatically."
 	} else {
 		src.Name = "HAPP " + label + " (" + host + ")"
 		src.SourceName = host
-		src.RequiresConfirmation = true
-		src.Message = "Unknown third-party source; explicit user confirmation is required before registration, and it will not be downloaded by VPN Manager."
+		src.Message = "Unknown third-party source; explicit user confirmation is required before registration. No download occurs automatically."
 	}
 	return profiles.GeoRef{DatasetID: id}, src, &FieldReport{
-		Field: field, Category: "source", Message: src.Message,
+		Field: field, Category: "source", Message: src.URL + ": " + src.Message,
 	}
 }

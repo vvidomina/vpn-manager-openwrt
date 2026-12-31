@@ -211,10 +211,14 @@ func registrySource() []Object {
 			}},
 			{Name: "happ_preview", Access: AccessRead, Args: []Arg{
 				{Name: "link", Type: TypeString},
+				{Name: "provider_json", Type: TypeString},
+				{Name: "json", Type: TypeString},
 				{Name: "route_order", Type: TypeString},
 			}},
 			{Name: "happ_import", Access: AccessControl, Args: []Arg{
 				{Name: "link", Type: TypeString},
+				{Name: "provider_json", Type: TypeString},
+				{Name: "json", Type: TypeString},
 				{Name: "route_order", Type: TypeString},
 				{Name: "confirm_urls", Type: TypeBool},
 			}},
@@ -230,6 +234,9 @@ func registrySource() []Object {
 				{Name: "kind", Type: TypeString},
 				{Name: "source_name", Type: TypeString},
 				{Name: "source_url", Type: TypeString},
+			}},
+			{Name: "geodata_download", Access: AccessControl, Args: []Arg{
+				{Name: "id", Type: TypeString},
 			}},
 			{Name: "geodata_delete", Access: AccessControl, Args: []Arg{
 				{Name: "id", Type: TypeString},

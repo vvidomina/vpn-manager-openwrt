@@ -29,6 +29,7 @@ type Manager struct {
 	mu  sync.Mutex
 
 	validate func(context.Context, Profile) error
+	resolver GeoDataResolver
 }
 
 // SetValidator installs the shared GeoData reference validator used before a
@@ -37,6 +38,15 @@ func (m *Manager) SetValidator(v func(context.Context, Profile) error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.validate = v
+}
+
+// SetGeoResolver installs the shared GeoData category resolver used by Compile
+// for exact cross-family AND intersections. It must not call back into the
+// Profile Manager.
+func (m *Manager) SetGeoResolver(r GeoDataResolver) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.resolver = r
 }
 
 // New creates the manager. No file is written until a mutating call runs.
@@ -360,7 +370,10 @@ func (m *Manager) Compile(ctx context.Context, id string) (Ruleset, error) {
 	if err != nil {
 		return Ruleset{}, err
 	}
-	return p.Compile()
+	m.mu.Lock()
+	resolver := m.resolver
+	m.mu.Unlock()
+	return p.CompileWith(ctx, resolver)
 }
 
 // SetPending marks a profile as pending_reconnect after a saved change while

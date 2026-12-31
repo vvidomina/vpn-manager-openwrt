@@ -31,7 +31,7 @@ func (e *Engine) PrepareCandidate(ctx context.Context, cfg config.Config) (Prepa
 	if err != nil {
 		return PreparedCandidate{}, err
 	}
-	ruleset, err := profile.Compile()
+	ruleset, err := e.compileProfile(ctx, profile)
 	if err != nil {
 		return PreparedCandidate{}, err
 	}

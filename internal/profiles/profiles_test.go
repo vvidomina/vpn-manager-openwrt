@@ -265,3 +265,149 @@ func TestLegacyV1ProfilesMigrateDeterministically(t *testing.T) {
 		t.Fatalf("round trip: %+v err=%v", got, err)
 	}
 }
+
+type testGeoResolver struct {
+	sites map[string][]GeoSiteEntry
+	ips   map[string]GeoIPSet
+}
+
+func (r testGeoResolver) GeoSiteEntries(_ context.Context, ref GeoRef) ([]GeoSiteEntry, error) {
+	entries, ok := r.sites[ref.Category]
+	if !ok {
+		return nil, errors.New("category not found")
+	}
+	return entries, nil
+}
+
+func (r testGeoResolver) GeoIPPrefixes(_ context.Context, ref GeoRef) (GeoIPSet, error) {
+	set, ok := r.ips[ref.Category]
+	if !ok {
+		return GeoIPSet{}, errors.New("category not found")
+	}
+	return set, nil
+}
+
+func TestCompileWithResolverExactIntersections(t *testing.T) {
+	ctx := context.Background()
+	resolver := testGeoResolver{
+		sites: map[string][]GeoSiteEntry{
+			"mixed": {
+				{Type: "full", Value: "exact.example"},
+				{Type: "domain", Value: "example.org"},
+				{Type: "regex", Value: `^regex[0-9]+\.test$`},
+				{Type: "substr", Value: "needle"},
+			},
+			"pure": {
+				{Type: "domain", Value: "0x0.st"},
+				{Type: "full", Value: "chinapower.csis.org"},
+				{Type: "domain", Value: "sub.example.com"},
+			},
+			"regex-only": {
+				{Type: "domain", Value: "example.net"},
+				{Type: "regex", Value: `^ads[0-9]*\.example\.net$`},
+			},
+			"substr-only": {
+				{Type: "substr", Value: "tracker"},
+			},
+		},
+		ips: map[string]GeoIPSet{
+			"private": {Prefixes: []string{"10.0.0.0/8", "192.168.0.0/16", "127.0.0.0/8", "2001:db8::/32"}},
+			"reverse": {Prefixes: []string{"10.0.0.0/8"}, Reverse: true},
+		},
+	}
+
+	base := Profile{Name: "Intersections", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyIPIfNonMatch}
+	p := base
+	p.Rules = []Rule{
+		{ID: "exact-geosite", Action: ActionProxy,
+			ExactDomains: []string{"exact.example", "sub.example.org", "regex42.test", "has-needle.test", "not.example"},
+			GeoSite:      &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "mixed"},
+			Ports:        []PortRange{{From: 443, To: 443}}},
+		{ID: "suffix-geosite", Action: ActionBlock,
+			DomainSuffixes: []string{"0x0.st", "example.com"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "pure"},
+			Ports:          []PortRange{{From: 80, To: 80}}},
+		{ID: "suffix-full", Action: ActionProxy,
+			DomainSuffixes: []string{"csis.org"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "pure"}},
+		{ID: "suffix-more-specific-than-category", Action: ActionProxy,
+			DomainSuffixes: []string{"sub.0x0.st"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "pure"}},
+		{ID: "exact-suffix-geosite", Action: ActionProxy,
+			ExactDomains: []string{"www.0x0.st", "0x0.st", "other.example"}, DomainSuffixes: []string{"0x0.st"},
+			GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "pure"}},
+		{ID: "ip-geoip", Action: ActionBlock,
+			IPs:   []string{"10.1.0.0/16", "192.168.1.0/24", "10.0.0.0/7", "8.8.8.8/32"},
+			GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"},
+			Ports: []PortRange{{From: 1000, To: 2000}}},
+		{ID: "empty-exact-geosite", Action: ActionBlock,
+			ExactDomains: []string{"none.example"}, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "mixed"}},
+		{ID: "empty-suffix-geosite", Action: ActionBlock,
+			DomainSuffixes: []string{"unrelated.test"}, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "pure"}},
+		{ID: "empty-ip-geoip", Action: ActionBlock,
+			IPs: []string{"198.51.100.0/24"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"}},
+		{ID: "tail", Action: ActionDirect, ExactDomains: []string{"tail.example"}},
+	}
+	set, err := p.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("CompileWith: %v", err)
+	}
+	if len(set.Rules) != 7 {
+		t.Fatalf("empty intersections must be omitted and order preserved, got %d rules: %+v", len(set.Rules), set.Rules)
+	}
+	if set.Rules[0].ID != "exact-geosite" || len(set.Rules[0].ExactDomains) != 4 ||
+		set.Rules[0].GeoSite != nil || len(set.Rules[0].Ports) != 1 || set.Rules[0].Ports[0].From != 443 || set.Rules[0].Action != ActionProxy {
+		t.Fatalf("exact+GeoSite = %+v", set.Rules[0])
+	}
+	wantExact := []string{"exact.example", "sub.example.org", "regex42.test", "has-needle.test"}
+	for i, want := range wantExact {
+		if set.Rules[0].ExactDomains[i] != want {
+			t.Fatalf("exact+GeoSite exact[%d] = %q, want %q", i, set.Rules[0].ExactDomains[i], want)
+		}
+	}
+	if set.Rules[1].ID != "suffix-geosite" || len(set.Rules[1].DomainSuffixes) != 2 ||
+		set.Rules[1].DomainSuffixes[0] != "0x0.st" || set.Rules[1].DomainSuffixes[1] != "sub.example.com" ||
+		len(set.Rules[1].ExactDomains) != 0 || set.Rules[1].GeoSite != nil || set.Rules[1].Ports[0].From != 80 {
+		t.Fatalf("suffix+GeoSite = %+v", set.Rules[1])
+	}
+	if set.Rules[2].ID != "suffix-full" || len(set.Rules[2].ExactDomains) != 1 || set.Rules[2].ExactDomains[0] != "chinapower.csis.org" || len(set.Rules[2].DomainSuffixes) != 0 || set.Rules[2].GeoSite != nil {
+		t.Fatalf("suffix+full = %+v", set.Rules[2])
+	}
+	if set.Rules[3].ID != "suffix-more-specific-than-category" || len(set.Rules[3].DomainSuffixes) != 1 || set.Rules[3].DomainSuffixes[0] != "sub.0x0.st" || len(set.Rules[3].ExactDomains) != 0 {
+		t.Fatalf("suffix more specific than category = %+v", set.Rules[3])
+	}
+	if set.Rules[4].ID != "exact-suffix-geosite" || len(set.Rules[4].ExactDomains) != 2 || len(set.Rules[4].DomainSuffixes) != 0 || set.Rules[4].GeoSite != nil {
+		t.Fatalf("exact+suffix+GeoSite = %+v", set.Rules[4])
+	}
+	if set.Rules[5].ID != "ip-geoip" || set.Rules[5].GeoIP != nil || len(set.Rules[5].IPs) != 3 ||
+		set.Rules[5].IPs[0] != "10.0.0.0/8" || set.Rules[5].IPs[1] != "10.1.0.0/16" || set.Rules[5].IPs[2] != "192.168.1.0/24" ||
+		len(set.Rules[5].Ports) != 1 || set.Rules[5].Ports[0] != (PortRange{From: 1000, To: 2000}) {
+		t.Fatalf("IP+GeoIP = %+v", set.Rules[5])
+	}
+	if set.Rules[6].ID != "tail" || set.Rules[6].Action != ActionDirect {
+		t.Fatalf("tail rule order changed: %+v", set.Rules[6])
+	}
+
+	// Unrepresentable suffix+GeoSite categories with regex/substr entries and
+	// reverse GeoIP categories fail loudly instead of broadening the match set.
+	for _, tc := range []struct {
+		id     string
+		cat    string
+		suffix bool
+		geoIP  bool
+	}{
+		{"regex", "regex-only", true, false},
+		{"substr", "substr-only", true, false},
+		{"reverse", "reverse", false, true},
+	} {
+		bad := base
+		if tc.suffix {
+			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, DomainSuffixes: []string{"example.net"}, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: tc.cat}}}
+		} else if tc.geoIP {
+			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, IPs: []string{"10.0.0.0/8"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: tc.cat}}}
+		}
+		if _, err := bad.CompileWith(ctx, resolver); !vmerrors.Is(err, vmerrors.CodeValidation) {
+			t.Fatalf("%s: expected validation rejection, got %v", tc.id, err)
+		}
+	}
+}

@@ -29,6 +29,9 @@ func (l *Library) RegisterURL(ctx context.Context, id, name string, kind Kind, s
 	if origin != OriginUser && origin != OriginHAPP && origin != OriginSystem {
 		return View{}, vmerrors.New(vmerrors.CodeValidation, "geodata.register", "invalid dataset origin")
 	}
+	if dl, ok := l.downloads[id]; ok && dl.State == "downloading" {
+		return View{}, vmerrors.New(vmerrors.CodeConflict, "geodata.register", "dataset has a download in progress")
+	}
 	items, err := l.allDatasetsLocked()
 	if err != nil {
 		return View{}, err
@@ -99,6 +102,7 @@ func (l *Library) RegisterURL(ctx context.Context, id, name string, kind Kind, s
 	if err := l.saveRegistryLocked(user); err != nil {
 		return View{}, err
 	}
+	delete(l.downloads, id)
 	return l.viewLocked(ds), nil
 }
 

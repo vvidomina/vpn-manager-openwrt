@@ -200,6 +200,7 @@ func New(opts Options) (*Engine, error) {
 		}
 	}
 	opts.Profiles.SetValidator(geoLib.ValidateProfileReferencesForSave)
+	opts.Profiles.SetGeoResolver(geoLib)
 	candidates := opts.Candidates
 	if candidates == nil {
 		candidates = config.NewCandidateStore(opts.Store, opts.Store.Root())
@@ -231,6 +232,13 @@ func (e *Engine) Profiles() *profiles.Manager { return e.profiles }
 // GeoData exposes the shared GeoData library to the API.
 func (e *Engine) GeoData() *geodata.Library { return e.geodata }
 
+func (e *Engine) compileProfile(ctx context.Context, p profiles.Profile) (profiles.Ruleset, error) {
+	if e.geodata == nil {
+		return p.CompileWith(ctx, nil)
+	}
+	return p.CompileWith(ctx, e.geodata)
+}
+
 // Enable compiles the servers assigned to one profile, validates the
 // configuration with the pinned Xray binary, starts the owned process and only
 // then publishes the same bytes as the persistent configuration.
@@ -254,7 +262,7 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 	if err != nil {
 		return xray.Status{}, err
 	}
-	ruleset, err := profile.Compile()
+	ruleset, err := e.compileProfile(ctx, profile)
 	if err != nil {
 		return xray.Status{}, err
 	}
@@ -764,7 +772,7 @@ func (e *Engine) applicationState(ctx context.Context, cfg config.Config, applie
 		// the configuration the child accepted.
 		return ApplicationPending
 	}
-	ruleset, err := profile.Compile()
+	ruleset, err := e.compileProfile(ctx, profile)
 	if err != nil {
 		return ApplicationPending
 	}
@@ -1123,7 +1131,7 @@ func (e *Engine) MissingGeoAssets(ctx context.Context, profileID string) ([]stri
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.Compile(); err != nil {
+	if _, err := e.compileProfile(ctx, p); err != nil {
 		return nil, err
 	}
 	if e.geodata == nil {

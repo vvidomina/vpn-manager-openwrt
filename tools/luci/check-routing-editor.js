@@ -112,7 +112,8 @@ async function main() {
 				categories: ['youtube', 'category-ads-all'], pinned_revision: '20261230232635', pinned_commit: '0f8082e3b11bbe8ee65f26de86cbd2e0d510c983',
 				license: 'GeoSite MIT', update_configured: true },
 			{ id: 'user_site', kind: 'geosite', name: 'User Site', origin: 'user', system: false, available: false,
-				categories: [], limitation: 'Registered URL only', update_configured: false }
+				source_name: 'thirdparty.example', source_url: 'https://thirdparty.example/geosite.dat',
+				download_state: 'url_registered', categories: [], limitation: 'Registered URL only', update_configured: false }
 		],
 		references: { system_geosite: [{ profile_id: 'prf_work', profile_name: 'Work', rule_id: 'rule_2', field: 'geosite', category: 'youtube' }] },
 		updater: { cron: '@every 24h', outbound: 'direct', assets: [], limitations: ['Native updater limitation text'] },
@@ -151,10 +152,11 @@ async function main() {
 		'vpnmanager.profiles.happ_import': {
 			id: 'prf_happ', revision: 1, profile: Object.assign({}, work, { id: 'prf_happ', name: 'HAPP imported' }),
 			geodata_ready: false,
-			geodata_pending: [{ dataset_id: 'happ_geosite_x', reason: 'Required local .dat is missing', next_action: 'Import a matching local .dat through GeoData' }]
+			geodata_pending: [{ dataset_id: 'happ_geosite_x', reason: 'Required local .dat is missing', next_action: 'Press Download in the Builder for this dataset or import a matching local .dat' }]
 		},
 		'vpnmanager.profiles.apply': { op_id: 'op_1' },
 		'vpnmanager.profiles.geodata_register_url': { dataset: geodata.datasets[2] },
+		'vpnmanager.profiles.geodata_download': { dataset: Object.assign({}, geodata.datasets[2], { available: true, download_state: 'ready', categories: ['custom'] }) },
 		'vpnmanager.profiles.geodata_delete': { ok: true }
 	};
 	const rpc = {
@@ -269,25 +271,33 @@ async function main() {
 	assert.ok(applyCall, 'Apply must call vpnmanager.profiles.apply');
 	assert.deepStrictEqual(applyCall.args, ['prf_work', 7]);
 
-	// HAPP preview/import pass explicit RouteOrder and third-party confirmation.
+	// HAPP and provider JSON preview/import use the same normalized import path
+	// and pass explicit RouteOrder and URL confirmation.
 	const happLink = findById(tree, 'vpnmanager-happ-link');
 	const happOrder = findById(tree, 'vpnmanager-happ-order');
 	const happConfirm = findById(tree, 'vpnmanager-happ-confirm');
-	assert.ok(happLink && happOrder && happConfirm, 'HAPP controls are required');
+	assert.ok(happLink && happOrder && happConfirm, 'HAPP/JSON import controls are required');
+	assert.ok(text(tree).indexOf('RoscomVPN DEFAULT.JSON') >= 0, 'provider JSON input must be described');
 	happLink.value = 'happ://routing/onadd/AAA';
 	happOrder.value = 'proxy-direct-block';
-	button(tree, 'Разобрать HAPP').attrs.click();
+	button(tree, 'Предпросмотр импорта').attrs.click();
 	await tick();
-	const previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
-	assert.deepStrictEqual(previewCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block']);
-	assert.ok(button(tree, 'Импортировать HAPP'), 'HAPP import button is required');
+	let previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
+	assert.deepStrictEqual(previewCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', '']);
+	assert.ok(button(tree, 'Импортировать профиль'), 'import button is required');
 	assert.ok(collect(tree, (n) => text(n).indexOf('FakeDNS is deferred') >= 0).length > 0,
-		'HAPP diagnostics must be shown');
+		'import diagnostics must be shown');
+	happLink.value = '{"Name":"Provider JSON"}';
+	button(tree, 'Предпросмотр импорта').attrs.click();
+	await tick();
+	previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
+	assert.deepStrictEqual(previewCall.args, ['', 'proxy-direct-block', '{"Name":"Provider JSON"}']);
+	happLink.value = 'happ://routing/onadd/AAA';
 	happConfirm.checked = true;
-	button(tree, 'Импортировать HAPP').attrs.click();
+	button(tree, 'Импортировать профиль').attrs.click();
 	await tick();
 	const importCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').pop();
-	assert.deepStrictEqual(importCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', true]);
+	assert.deepStrictEqual(importCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', true, '']);
 	assert.ok(notifications.some((n) => n.kind === 'warning' && n.text.indexOf('GeoData') >= 0),
 		'HAPP import with missing GeoData must warn instead of reporting plain success');
 	assert.ok(collect(tree, (n) => text(n).indexOf('PENDING GeoData') >= 0).length > 0,
@@ -302,6 +312,13 @@ async function main() {
 	assert.ok(sysRow && !button(sysRow, 'Удалить'), 'system dataset must have no delete action');
 	const userRow = collect(tree, (n) => n.tag === 'tr' && text(n).indexOf('User Site (user_site)') >= 0)[0];
 	assert.ok(userRow && button(userRow, 'Удалить'), 'user dataset must offer deletion');
+	assert.ok(button(userRow, 'Скачать'), 'URL-backed user dataset must offer explicit Download');
+	button(userRow, 'Скачать').attrs.click();
+	await tick();
+	const downloadCall = calls.filter((c) => c.key === 'vpnmanager.profiles.geodata_download').pop();
+	assert.deepStrictEqual(downloadCall.args, ['user_site']);
+	assert.ok(notifications.some((n) => n.text.indexOf('загружен и опубликован') >= 0),
+		'Download success must be reported explicitly');
 	button(userRow, 'Удалить').attrs.click();
 	await tick();
 	const deleteCall = calls.filter((c) => c.key === 'vpnmanager.profiles.geodata_delete').pop();

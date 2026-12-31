@@ -293,7 +293,7 @@ func TestHAPPImportCanonicalSourceReportsPendingGeoDataUntilLocalImport(t *testi
 		"DomainStrategy": "AsIs", "DirectIp": []any{"geoip:private"},
 		"Geoipurl": "https://raw.githubusercontent.com/hydraponique/roscomvpn-geoip/main/geoip.dat",
 	})
-	imported, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link})
+	imported, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link, "confirm_urls": true})
 	if err != nil {
 		t.Fatalf("canonical HAPP import: %v", err)
 	}
@@ -333,7 +333,7 @@ func TestHAPPImportCanonicalSourceReportsPendingGeoDataUntilLocalImport(t *testi
 	}
 	// Re-importing the same link now reports GeoData ready because the local
 	// dataset exists; the URL registration metadata was preserved.
-	again, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link})
+	again, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link, "confirm_urls": true})
 	if err != nil {
 		t.Fatalf("HAPP re-import after local GeoData: %v", err)
 	}

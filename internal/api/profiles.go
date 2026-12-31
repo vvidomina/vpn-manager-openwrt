@@ -367,10 +367,10 @@ func (s *Service) profileApply(ctx context.Context, args map[string]any) (map[st
 	if err != nil {
 		return nil, err
 	}
-	if _, err := p.Compile(); err != nil {
-		return nil, err
-	}
 	if s.geodata != nil {
+		if _, err := p.CompileWith(ctx, s.geodata); err != nil {
+			return nil, err
+		}
 		if err := s.geodata.ValidateProfileReferences(ctx, p); err != nil {
 			return nil, vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.apply", err.Error())
 		}
@@ -502,10 +502,24 @@ func combineProfileApplyErrors(primary, restore error) error {
 
 func (s *Service) profileHAPP(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
 	link := strArg(args, "link")
-	if link == "" {
-		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles."+method, "link is required")
+	providerJSON := strArg(args, "provider_json")
+	if providerJSON == "" {
+		providerJSON = strArg(args, "json")
 	}
-	report, err := happ.ParseLink(link, happ.ParseOptions{RouteOrder: strArg(args, "route_order")})
+	if link != "" && providerJSON != "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles."+method, "provide either link or provider_json, not both")
+	}
+	if link == "" && providerJSON == "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles."+method, "link or provider_json is required")
+	}
+	opts := happ.ParseOptions{RouteOrder: strArg(args, "route_order")}
+	var report happ.Report
+	var err error
+	if providerJSON != "" {
+		report, err = happ.ParseJSON(providerJSON, opts)
+	} else {
+		report, err = happ.ParseLink(link, opts)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -513,6 +527,8 @@ func (s *Service) profileHAPP(ctx context.Context, method string, args map[strin
 		"report":                 happReportMap(report),
 		"needs_route_order":      report.NeedsRouteOrder,
 		"needs_url_confirmation": report.NeedsURLConfirmation,
+		"complete":               report.Complete,
+		"input_format":           report.InputFormat,
 	}
 	if method == "happ_preview" {
 		return out, nil
@@ -587,7 +603,7 @@ func (s *Service) happPendingGeoData(ctx context.Context, p profiles.Profile) ([
 			"dataset_id": v.ID, "kind": string(v.Kind), "name": v.Name, "source_url": v.SourceURL,
 			"available":   false,
 			"reason":      "Required local .dat is missing; URL registration is metadata only and Xray's native updater updates existing files only",
-			"next_action": "Import a matching local .dat through GeoData before applying this profile",
+			"next_action": "Press Download in the Builder for this dataset or import a matching local .dat before applying this profile",
 			"limitation":  v.Limitation,
 		})
 	}
@@ -605,6 +621,7 @@ func geodataViewMap(v geodata.View) map[string]any {
 		"size": v.Size, "modified_at": v.ModifiedAt,
 		"categories":     stringSliceNonNil(v.Categories),
 		"category_error": v.CategoryError, "update_configured": v.UpdateConfigured,
+		"download_state": v.DownloadState, "download_error": v.DownloadError,
 		"limitation": v.Limitation,
 	}
 }
@@ -676,6 +693,16 @@ func (s *Service) geodataCall(ctx context.Context, method string, args map[strin
 		name := strArg(args, "name")
 		kind := geodata.Kind(strArg(args, "kind"))
 		v, err := s.geodata.RegisterURL(ctx, id, name, kind, strArg(args, "source_name"), strArg(args, "source_url"), geodata.OriginUser)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"dataset": geodataViewMap(v)}, nil
+	case "geodata_download":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_download", "id is required")
+		}
+		v, err := s.geodata.Download(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -811,6 +838,9 @@ func happReportMap(r happ.Report) map[string]any {
 		"needs_route_order":      r.NeedsRouteOrder,
 		"needs_url_confirmation": r.NeedsURLConfirmation,
 		"last_updated":           r.LastUpdated,
+		"input_format":           r.InputFormat,
+		"deferred_phase7":        stringSlice(r.DeferredPhase7),
+		"complete":               r.Complete,
 	}
 }
 

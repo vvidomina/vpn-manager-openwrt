@@ -39,12 +39,12 @@ var callApply = rpc.declare({
 var callHappPreview = rpc.declare({
 	object: 'vpnmanager.profiles',
 	method: 'happ_preview',
-	params: [ 'link', 'route_order' ]
+	params: [ 'link', 'route_order', 'provider_json' ]
 });
 var callHappImport = rpc.declare({
 	object: 'vpnmanager.profiles',
 	method: 'happ_import',
-	params: [ 'link', 'route_order', 'confirm_urls' ]
+	params: [ 'link', 'route_order', 'confirm_urls', 'provider_json' ]
 });
 var callGeoList = rpc.declare({
 	object: 'vpnmanager.profiles',
@@ -55,6 +55,11 @@ var callGeoRegister = rpc.declare({
 	object: 'vpnmanager.profiles',
 	method: 'geodata_register_url',
 	params: [ 'id', 'name', 'kind', 'source_name', 'source_url' ]
+});
+var callGeoDownload = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'geodata_download',
+	params: [ 'id' ]
 });
 var callGeoDelete = rpc.declare({
 	object: 'vpnmanager.profiles',
@@ -767,8 +772,8 @@ return view.extend({
 				_('Демон вернул неизвестное состояние применения.'));
 		}
 
-		/* HAPP import: preview diagnostics, explicit RouteOrder, URL confirmation. */
-		var happLinkArea = E('textarea', { 'class': 'cbi-input-textarea', 'id': 'vpnmanager-happ-link', 'rows': '4', 'placeholder': 'happ://routing/onadd/...' });
+		/* HAPP/provider JSON import: preview diagnostics, explicit RouteOrder, URL confirmation. */
+		var happLinkArea = E('textarea', { 'class': 'cbi-input-textarea', 'id': 'vpnmanager-happ-link', 'rows': '6', 'placeholder': 'happ://routing/onadd/... или JSON провайдера (RoscomVPN DEFAULT.JSON)' });
 		var happOrderSelect = E('select', { 'class': 'cbi-input-select', 'id': 'vpnmanager-happ-order' });
 		setSelectOptions(happOrderSelect, [
 			_('Из ссылки (если есть)'), 'block → proxy → direct', 'block → direct → proxy',
@@ -782,6 +787,15 @@ return view.extend({
 			return happOrderSelect.value || '';
 		}
 
+		function importInput() {
+			var value = happLinkArea.value.trim();
+			if (!value)
+				return null;
+			if (value.indexOf('happ://') === 0)
+				return { link: value, provider_json: '' };
+			return { link: '', provider_json: value };
+		}
+
 		function renderHappReport(report, pending) {
 			clearNode(happReportHost);
 			if (!report && !(pending && pending.length))
@@ -792,6 +806,8 @@ return view.extend({
 				lines.push(f.field + ' [' + f.category + ']: ' + f.message);
 			});
 			(report.unsupported || []).forEach(function(item) { lines.push('UNSUPPORTED: ' + item); });
+			if ((report.deferred_phase7 || []).length)
+				lines.push('DEFERRED PHASE 7: ' + report.deferred_phase7.join(', '));
 			(report.attention || []).forEach(function(item) { lines.push('ATTENTION: ' + item); });
 			(report.semantic_differences || []).forEach(function(item) { lines.push('DIFF: ' + item); });
 			(report.sources || []).forEach(function(s) {
@@ -800,49 +816,53 @@ return view.extend({
 			(pending || []).forEach(function(p) {
 				lines.push('PENDING GeoData ' + (p.dataset_id || '') + ': ' + (p.reason || '') + ' — ' + (p.next_action || ''));
 			});
-			happReportHost.appendChild(E('h4', {}, _('Диагностика HAPP')));
+			happReportHost.appendChild(E('h4', {}, _('Диагностика импорта HAPP / JSON')));
 			if (report.needs_route_order)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('В ссылке нет понятного RouteOrder: выберите явный порядок групп.')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('В данных нет понятного RouteOrder: выберите явный порядок групп.')));
 			if (report.needs_url_confirmation)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Ссылка содержит сторонние URL GeoData: подтвердите регистрацию источников (загрузка VPN Manager не выполняется).')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('GeoData URL требуют явного подтверждения регистрации; загрузка выполняется только кнопкой Download в разделе GeoData.')));
+			if (report.complete === false)
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Импорт неполный: часть полей не применена (см. UNSUPPORTED / DEFERRED PHASE 7 / ATTENTION).')));
 			if (pending && pending.length)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Профиль сохранён, но GeoData не готова к применению: импортируйте локальные .dat в разделе GeoData.')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Профиль сохранён, но GeoData не готова к применению: нажмите Download для набора в разделе GeoData или импортируйте локальный .dat.')));
 			happReportHost.appendChild(E('pre', { 'style': 'white-space: pre-wrap' }, lines.join('\n')));
 		}
 
 		function happPreview() {
-			var link = happLinkArea.value.trim();
-			if (!link) {
-				ui.addNotification(null, E('p', {}, _('Вставьте ссылку happ://routing/onadd/...')), 'warning');
+			var input = importInput();
+			if (!input) {
+				ui.addNotification(null, E('p', {}, _('Вставьте ссылку happ://routing/onadd/... или JSON провайдера.')), 'warning');
 				return;
 			}
-			checked(callHappPreview(link, happOrder())).then(function(res) {
+			checked(callHappPreview(input.link, happOrder(), input.provider_json)).then(function(res) {
 				happPreviewData = res || {};
 				renderHappReport(happPreviewData.report);
 			}).catch(notifyError);
 		}
 
 		function happImport() {
-			var link = happLinkArea.value.trim();
-			if (!link) {
-				ui.addNotification(null, E('p', {}, _('Вставьте ссылку happ://routing/onadd/...')), 'warning');
+			var input = importInput();
+			if (!input) {
+				ui.addNotification(null, E('p', {}, _('Вставьте ссылку happ://routing/onadd/... или JSON провайдера.')), 'warning');
 				return;
 			}
-			checked(callHappImport(link, happOrder(), !!happConfirm.checked)).then(function(res) {
+			checked(callHappImport(input.link, happOrder(), !!happConfirm.checked, input.provider_json)).then(function(res) {
 				if (res && res.requires_route_order) {
 					ui.addNotification(null, E('p', {}, _('Выберите явный порядок групп RouteOrder.')), 'warning');
 					return;
 				}
 				if (res && res.requires_confirmation) {
-					ui.addNotification(null, E('p', {}, _('Подтвердите регистрацию сторонних GeoData URL.')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Подтвердите регистрацию GeoData URL перед импортом.')), 'warning');
 					renderHappReport(res.report);
 					return;
 				}
 				renderHappReport(res && res.report, res && res.geodata_pending);
 				if (res && res.geodata_pending && res.geodata_pending.length) {
-					ui.addNotification(null, E('p', {}, _('HAPP профиль сохранён, но GeoData не готова: импортируйте локальные .dat в разделе GeoData. Применение профиля заблокировано до импорта.')), 'warning');
+					ui.addNotification(null, E('p', {}, _('Профиль сохранён, но GeoData не готова: нажмите Download для набора в разделе GeoData или импортируйте локальный .dat. Применение заблокировано до установки GeoData.')), 'warning');
+				} else if (res && res.complete === false) {
+					ui.addNotification(null, E('p', {}, _('Профиль импортирован и сохранён с замечаниями: проверьте отчёт о неприменённых полях.')), 'warning');
 				} else {
-					ui.addNotification(null, E('p', {}, _('HAPP профиль импортирован и сохранён.')), 'info');
+					ui.addNotification(null, E('p', {}, _('Профиль импортирован и сохранён.')), 'info');
 				}
 				if (res && res.profile)
 					edit(res.profile);
@@ -886,6 +906,20 @@ return view.extend({
 			}).catch(notifyError);
 		}
 
+		function downloadGeoDataset(ds) {
+			if (!ds.source_url || ds.download_state === 'downloading')
+				return;
+			ui.addNotification(null, E('p', {}, _('Загрузка GeoData «%s» началась. Профили не применяются и Xray не перезапускается.').format(ds.name)), 'info');
+			checked(callGeoDownload(ds.id)).then(function(res) {
+				var view = (res && res.dataset) || {};
+				ui.addNotification(null, E('p', {}, _('GeoData «%s» загружен и опубликован в общей библиотеке.').format(view.name || ds.name)), 'info');
+				window.setTimeout(function() { window.location.reload(); }, 600);
+			}).catch(function(err) {
+				notifyError(err);
+				window.setTimeout(function() { window.location.reload(); }, 900);
+			});
+		}
+
 		function renderGeoDatasets() {
 			clearNode(geoListHost);
 			if (!geodataResult.ok) {
@@ -919,6 +953,12 @@ return view.extend({
 			list.forEach(function(ds) {
 				var origin = ds.system ? _('системный') : (ds.origin || _('пользовательский'));
 				var avail = ds.available ? _('доступен') : _('недоступен');
+				if (ds.download_state === 'downloading')
+					avail += _(' (идёт загрузка)');
+				else if (ds.download_state === 'failed')
+					avail += _(' (последняя загрузка не удалась)');
+				else if (ds.download_state === 'url_registered')
+					avail += _(' (только URL зарегистрирован)');
 				var cats = ds.categories || [];
 				var catText = cats.length ? (cats.length + ': ' + cats.slice(0, 8).join(', ') + (cats.length > 8 ? '…' : '')) : (ds.category_error || '—');
 				var source = ds.source_url ? ds.source_url : _('локальный импорт');
@@ -930,10 +970,23 @@ return view.extend({
 					notes.push('license: ' + ds.license);
 				if (ds.modified_at)
 					notes.push(_('файл изменён: %s').format(ds.modified_at));
+				if (ds.download_state === 'failed' && ds.download_error)
+					notes.push(_('ошибка загрузки: %s').format(ds.download_error));
 				if (ds.limitation)
 					notes.push(ds.limitation);
-				var action = ds.system ? E('span', { 'class': 'cbi-value-description' }, _('системный набор защищён'))
-					: E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { deleteGeoDataset(ds); } }, _('Удалить'));
+				var action;
+				if (ds.system) {
+					action = E('td', { 'class': 'td' }, E('span', { 'class': 'cbi-value-description' }, _('системный набор защищён')));
+				} else {
+					action = E('td', { 'class': 'td' }, []);
+					if (ds.source_url) {
+						var dl = ds.download_state === 'downloading' ? E('span', { 'class': 'cbi-value-description' }, _('Загрузка…'))
+							: E('button', { 'class': 'btn cbi-button cbi-button-action', 'click': function() { downloadGeoDataset(ds); } }, ds.download_state === 'failed' ? _('Повторить загрузку') : _('Скачать'));
+						action.appendChild(dl);
+						action.appendChild(E('span', {}, ' '));
+					}
+					action.appendChild(E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { deleteGeoDataset(ds); } }, _('Удалить')));
+				}
 				table.appendChild(E('tr', { 'class': 'tr' }, [
 					cell(ds.name + ' (' + ds.id + ')'),
 					cell(ds.kind),
@@ -942,7 +995,7 @@ return view.extend({
 					cell(catText),
 					cell(source + ' — ' + upd),
 					cell(notes.join(' | ')),
-					E('td', { 'class': 'td' }, action)
+					action
 				]));
 			});
 			geoListHost.appendChild(table);
@@ -980,7 +1033,7 @@ return view.extend({
 				return;
 			}
 			checked(callGeoRegister(geoID.value.trim(), name, geoKind.value, geoSourceName.value.trim(), url)).then(function() {
-				ui.addNotification(null, E('p', {}, _('Источник GeoData зарегистрирован. VPN Manager не загружает URL; локальный .dat нужен для доступности.')), 'info');
+				ui.addNotification(null, E('p', {}, _('URL GeoData зарегистрирован как метаданные. Автоматической загрузки нет; нажмите «Скачать» для установки .dat в общую библиотеку.')), 'info');
 				window.setTimeout(function() { window.location.reload(); }, 600);
 			}).catch(notifyError);
 		}
@@ -1061,16 +1114,16 @@ return view.extend({
 		]);
 
 		var happSection = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Импорт HAPP')),
+			E('h3', {}, _('Импорт HAPP / JSON (RoscomVPN DEFAULT.JSON)')),
 			E('p', { 'class': 'cbi-section-descr' },
-				_('Вставьте ссылку happ://routing/onadd/.... Импорт сохраняет порядок правил, регистрирует источники GeoData и явно сообщает о неподдерживаемых полях. DNS, FakeDNS и UseChunkFiles относятся к Phase 7/не поддерживаются и не импортируются.')),
+				_('Вставьте ссылку happ://routing/onadd/... или сырой JSON провайдера (RoscomVPN DEFAULT.JSON). Оба формата приводятся к одной нормализованной модели профиля; предпросмотр выполняется до сохранения. Импорт сохраняет порядок правил, RouteOrder, DomainStrategy и URL GeoData, регистрирует источники только после явного подтверждения и показывает неподдерживаемые/отложенные поля. DNS, DnsHosts и FakeDNS отложены до Phase 7; UseChunkFiles не поддерживается. Автоматической загрузки GeoData нет.')),
 			happLinkArea,
 			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Порядок групп RouteOrder')), happOrderSelect ]),
-			E('label', { 'class': 'cbi-value-title' }, [ happConfirm, ' ', _('Подтверждаю регистрацию сторонних GeoData URL (без загрузки)') ]),
+			E('label', { 'class': 'cbi-value-title' }, [ happConfirm, ' ', _('Подтверждаю регистрацию GeoData URL из импорта (без автоматической загрузки)') ]),
 			E('p', {}, [
-				E('button', { 'class': 'btn cbi-button', 'click': happPreview }, _('Разобрать HAPP')),
+				E('button', { 'class': 'btn cbi-button', 'click': happPreview }, _('Предпросмотр импорта')),
 				' ',
-				E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': happImport }, _('Импортировать HAPP'))
+				E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': happImport }, _('Импортировать профиль'))
 			]),
 			happReportHost
 		]);
@@ -1098,7 +1151,7 @@ return view.extend({
 		var geoSection = E('div', { 'class': 'cbi-section' }, [
 			E('h3', {}, _('Библиотека GeoData')),
 			E('p', { 'class': 'cbi-section-descr' },
-				_('Наборы принадлежат общей библиотеке, а не отдельному профилю. URL-источник регистрируется как метаданные и не скачивается VPN Manager; для доступности импортируйте локальный .dat. Системные и используемые наборы удалить нельзя.'))
+				_('Наборы принадлежат общей библиотеке, а не отдельному профилю. URL-источник регистрируется как метаданные; загрузка выполняется только явной кнопкой «Скачать» непосредственно на роутер, с проверкой формата и атомарной публикацией в общую библиотеку. Импорт, предпросмотр и Apply ничего не скачивают. Системные и используемые наборы удалить нельзя.'))
 		].concat(geoInfo).concat([
 			E('h4', {}, _('Доступные наборы')),
 			geoSearch,
