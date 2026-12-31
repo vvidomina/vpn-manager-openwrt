@@ -104,11 +104,14 @@ type Config struct {
 	Strategy       Strategy      `json:"strategy"`
 	SelectionMode  SelectionMode `json:"selection_mode"`
 	ManualServerID *string       `json:"manual_server_id"`
-	DirectOnFail   bool          `json:"direct_on_failure"`
-	Subscription   Subscription  `json:"subscription"`
-	UDP            UDP           `json:"udp"`
-	UI             UI            `json:"ui"`
-	Logs           *Logs         `json:"logs,omitempty"`
+	// ActiveProfileID selects the single active normalized Routing Profile.
+	// Empty keeps the legacy server-assignment resolution for upgrades.
+	ActiveProfileID string       `json:"active_profile_id,omitempty"`
+	DirectOnFail    bool         `json:"direct_on_failure"`
+	Subscription    Subscription `json:"subscription"`
+	UDP             UDP          `json:"udp"`
+	UI              UI           `json:"ui"`
+	Logs            *Logs        `json:"logs,omitempty"`
 }
 
 // Log levels accepted by the optional logs block.
@@ -179,6 +182,17 @@ func (c Config) Validate() error {
 		if r.From < 1 || r.To > 65535 || r.From > r.To {
 			return vmerrors.New(vmerrors.CodeValidation, "config.validate",
 				fmt.Sprintf("invalid UDP port range at index %d: %d-%d", i, r.From, r.To))
+		}
+	}
+	if c.ActiveProfileID != "" {
+		if len(c.ActiveProfileID) > 64 {
+			return vmerrors.New(vmerrors.CodeValidation, "config.validate", "active_profile_id is too long")
+		}
+		for _, r := range c.ActiveProfileID {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' {
+				continue
+			}
+			return vmerrors.New(vmerrors.CodeValidation, "config.validate", "active_profile_id has invalid characters")
 		}
 	}
 	if c.Logs != nil && c.Logs.Level != "" {

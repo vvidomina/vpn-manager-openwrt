@@ -149,52 +149,72 @@ func CheckInvariants(cfg *Config, in BuildInput) error {
 		return invariant("balancer candidates do not match the server outbound set")
 	}
 
-	// G2: the final rule is a catch-all. G3: VPN-intended traffic never turns
-	// into DIRECT unless a profile direct rule says so.
-	matchAuthored := 0
-	for _, r := range in.Ruleset.Rules {
-		if r.Outbound == "direct" || r.Outbound == "proxy" {
-			matchAuthored++
-		}
-	}
-	if len(cfg.Routing.Rules) != matchAuthored+1 {
+	// G2: the final rule is an explicit catch-all. G3: BLOCK maps to blackhole
+	// and PROXY traffic never turns into DIRECT through a rule or catch-all.
+	if len(cfg.Routing.Rules) != len(in.Ruleset.Rules)+1 {
 		return invariant("routing rules do not match the compiled profile rules plus one catch-all")
 	}
 	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
-	if in.Ruleset.GlobalProxy {
+	switch in.Ruleset.DefaultAction {
+	case "proxy":
 		if last.BalancerTag != BalancerTag || last.OutboundTag != "" {
 			return invariant("catch-all does not lead to the balancer")
 		}
-	} else if last.OutboundTag != DirectTag || last.BalancerTag != "" {
-		return invariant("catch-all does not follow global_proxy behavior")
-	}
-	directRules := 0
-	proxyRules := 0
-	for _, r := range cfg.Routing.Rules[:len(cfg.Routing.Rules)-1] {
-		switch {
-		case r.OutboundTag == DirectTag:
-			directRules++
-		case r.BalancerTag == BalancerTag:
-			proxyRules++
-		case r.OutboundTag != "":
-			return invariant("a routing rule leads to an unexpected outbound")
+	case "direct":
+		if last.OutboundTag != DirectTag || last.BalancerTag != "" {
+			return invariant("catch-all does not follow the explicit direct default")
 		}
+	default:
+		return invariant("compiled profile has an unsupported default action")
 	}
-	wantDirect, wantProxy := 0, 0
-	for _, r := range in.Ruleset.Rules {
-		if r.Outbound == "direct" {
-			wantDirect++
-		} else {
-			wantProxy++
+	for i, r := range cfg.Routing.Rules[:len(cfg.Routing.Rules)-1] {
+		switch in.Ruleset.Rules[i].Action {
+		case "direct":
+			if r.OutboundTag != DirectTag || r.BalancerTag != "" {
+				return invariant("direct rule does not lead to direct outbound")
+			}
+		case "proxy":
+			if r.BalancerTag != BalancerTag || r.OutboundTag != "" {
+				return invariant("proxy rule does not lead to the balancer")
+			}
+		case "block":
+			if r.OutboundTag != BlackholeTag || r.BalancerTag != "" {
+				return invariant("block rule does not lead to blackhole")
+			}
+		default:
+			return invariant("a routing rule has an unsupported action")
 		}
-	}
-	if directRules != wantDirect || proxyRules != wantProxy {
-		return invariant("routing rule targets differ from the compiled profile")
 	}
 
-	// domainStrategy is the approved profile value.
+	// domainStrategy is preserved verbatim from the normalized profile.
 	if cfg.Routing.DomainStrategy != in.Ruleset.DomainStrategy {
 		return invariant("routing domainStrategy differs from the profile")
+	}
+	if err := invariantGeoData(cfg); err != nil {
+		return err
+	}
+	return nil
+}
+
+func invariantGeoData(cfg *Config) error {
+	if cfg.GeoData == nil {
+		return nil
+	}
+	if cfg.GeoData.Cron == "" || cfg.GeoData.Outbound == "" {
+		return invariant("geodata block has empty cron or outbound")
+	}
+	if len(cfg.GeoData.Assets) > 100 {
+		return invariant("geodata block has more than 100 assets")
+	}
+	seen := map[string]bool{}
+	for _, a := range cfg.GeoData.Assets {
+		if !strings.HasPrefix(a.URL, "https://") {
+			return invariant("geodata asset is not HTTPS")
+		}
+		if !validGeoFileName(a.File) || seen[a.File] {
+			return invariant("geodata asset file is invalid or duplicated")
+		}
+		seen[a.File] = true
 	}
 	return nil
 }
@@ -264,8 +284,8 @@ func invariantAPI(cfg *Config) error {
 	if err := checkAPIListen(cfg.API.Listen); err != nil {
 		return invariant("api.listen is not an approved loopback listener")
 	}
-	if len(cfg.API.Services) != 1 || cfg.API.Services[0] != ObservatoryService {
-		return invariant("api.services must contain exactly ObservatoryService")
+	if len(cfg.API.Services) != 2 || cfg.API.Services[0] != ObservatoryService || cfg.API.Services[1] != RoutingService {
+		return invariant("api.services must contain exactly ObservatoryService and RoutingService")
 	}
 	return nil
 }

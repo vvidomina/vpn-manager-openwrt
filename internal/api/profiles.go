@@ -2,13 +2,19 @@ package api
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"math"
 	"strconv"
+	"strings"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/happ"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
 
@@ -38,59 +44,33 @@ type profileAdapter struct{ m *profiles.Manager }
 func (a profileAdapter) ListProfiles(ctx context.Context) ([]profiles.Profile, error) {
 	return a.m.List(ctx)
 }
-
 func (a profileAdapter) GetProfile(ctx context.Context, id string) (profiles.Profile, error) {
 	return a.m.Get(ctx, id)
 }
-
 func (a profileAdapter) SaveProfile(ctx context.Context, p profiles.Profile, rev int) (profiles.Profile, error) {
 	return a.m.Save(ctx, p, rev)
 }
-
 func (a profileAdapter) RemoveProfile(ctx context.Context, id string) error {
 	return a.m.Remove(ctx, id)
 }
-
 func (a profileAdapter) AssignProfile(ctx context.Context, serverID, profileID string) error {
 	return a.m.Assign(ctx, serverID, profileID)
 }
-
 func (a profileAdapter) ListAssignments(ctx context.Context) ([]profiles.Assignment, error) {
 	return a.m.Assignments(ctx)
 }
 
 func (s *Service) profileCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	if method == "geodata_list" || method == "geodata_updater_info" {
+		return s.geodataCall(ctx, method, args)
+	}
 	if s.profiles == nil {
 		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles."+method,
 			"profile storage is not available")
 	}
 	switch method {
 	case "list":
-		items, err := s.profiles.ListProfiles(ctx)
-		if err != nil {
-			return nil, err
-		}
-		// Saved server-to-profile assignments are part of the profile view:
-		// the UI must show which profile each server uses. A failed read is
-		// propagated: an empty list would claim that no assignment exists.
-		list, err := s.profiles.ListAssignments(ctx)
-		if err != nil {
-			return nil, assignmentReadError("vpnmanager.profiles.list", err)
-		}
-		assignments := make([]any, 0, len(list))
-		for _, a := range list {
-			assignments = append(assignments, map[string]any{
-				"server_id":  a.ServerID,
-				"profile_id": a.ProfileID,
-			})
-		}
-		view := s.selectionView(ctx)
-		out := make([]any, 0, len(items))
-		for _, p := range items {
-			out = append(out, s.profileMap(ctx, p, view))
-		}
-		return map[string]any{"items": out, "assignments": assignments}, nil
-
+		return s.profilesList(ctx)
 	case "get":
 		id := strArg(args, "id")
 		if id == "" {
@@ -101,7 +81,6 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 			return nil, err
 		}
 		return map[string]any{"profile": s.profileMap(ctx, p, s.selectionView(ctx))}, nil
-
 	case "save":
 		p, err := parseProfile(args["profile"])
 		if err != nil {
@@ -115,8 +94,10 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"id": saved.ID, "revision": int64(saved.Revision)}, nil
-
+		return map[string]any{
+			"id": saved.ID, "revision": int64(saved.Revision),
+			"profile": s.profileMap(ctx, saved, s.selectionView(ctx)),
+		}, nil
 	case "remove":
 		id := strArg(args, "id")
 		if id == "" {
@@ -125,11 +106,13 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		if !boolArg(args, "confirm") {
 			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.remove", "confirm is required")
 		}
+		if err := s.refuseActiveProfileRemoval(ctx, id); err != nil {
+			return nil, err
+		}
 		if err := s.profiles.RemoveProfile(ctx, id); err != nil {
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
-
 	case "assign":
 		serverID := strArg(args, "server_id")
 		profileID := strArg(args, "profile_id")
@@ -151,46 +134,106 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 			return nil, err
 		}
 		return map[string]any{"ok": true}, nil
+	case "apply":
+		return s.profileApply(ctx, args)
+	case "happ_preview", "happ_import":
+		return s.profileHAPP(ctx, method, args)
+	}
+	if strings.HasPrefix(method, "geodata_") || strings.HasPrefix(method, "upload_") {
+		return s.geodataCall(ctx, method, args)
 	}
 	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles."+method,
 		"method is not implemented in this phase")
 }
 
-// geoAssetChecker is implemented by the engine. It lets the profile view mark
-// a profile invalid when a required geo asset is absent, without making the API
-// read the filesystem itself.
-type geoAssetChecker interface {
-	MissingGeoAssets(ctx context.Context, profileID string) ([]string, error)
+func (s *Service) profilesList(ctx context.Context) (map[string]any, error) {
+	items, err := s.profiles.ListProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.profiles.ListAssignments(ctx)
+	if err != nil {
+		return nil, assignmentReadError("vpnmanager.profiles.list", err)
+	}
+	assignments := make([]any, 0, len(list))
+	for _, a := range list {
+		assignments = append(assignments, map[string]any{"server_id": a.ServerID, "profile_id": a.ProfileID})
+	}
+	view := s.selectionView(ctx)
+	configured := ""
+	configRev := int64(0)
+	if viewCfg, ok := s.configView(ctx); ok {
+		configured = viewCfg.ConfirmedSettings.ActiveProfileID
+		configRev = viewCfg.CandidateRevision
+	}
+	applied := ""
+	if view != nil && view.Applied != nil {
+		applied = view.Applied.ProfileID
+	}
+	out := make([]any, 0, len(items))
+	for _, p := range items {
+		out = append(out, s.profileMap(ctx, p, view))
+	}
+	res := map[string]any{
+		"items": out, "assignments": assignments,
+		"active_profile_id": configured, "applied_profile_id": applied,
+		"config_revision": configRev,
+	}
+	if s.geodata != nil {
+		res["references"] = geodataRefsMap(s.geodata.ReferenceMap(items))
+	} else {
+		res["references"] = map[string]any{}
+	}
+	return res, nil
 }
 
 func (s *Service) profileMap(ctx context.Context, p profiles.Profile, view *engine.SelectionView) map[string]any {
 	state := presentedProfileState(p, view)
-	if state != profiles.StateApplied && state != profiles.StatePendingReconnect {
-		if checker, ok := s.runtime.(geoAssetChecker); ok {
-			if missing, err := checker.MissingGeoAssets(ctx, p.ID); err == nil && len(missing) > 0 {
-				state = profiles.StateInvalid
-			}
+	if state != profiles.StateApplied && state != profiles.StatePendingReconnect && s.geodata != nil {
+		if err := s.geodata.ValidateProfileReferences(ctx, p); err != nil {
+			state = profiles.StateInvalid
 		}
 	}
+	rules := make([]any, 0, len(p.Rules))
+	for _, r := range p.Rules {
+		rules = append(rules, ruleMap(r))
+	}
 	return map[string]any{
-		"id":          p.ID,
-		"name":        p.Name,
-		"route_order": stringSlice(p.RouteOrder),
-		"lists": map[string]any{
-			"direct": ruleList(p.Lists.Direct),
-			"proxy":  ruleList(p.Lists.Proxy),
-		},
+		"id": p.ID, "name": p.Name, "mode": string(p.Mode),
+		"rules": rules, "default_action": string(p.DefaultAction),
 		"domain_strategy": p.DomainStrategy,
-		"global_proxy":    p.GlobalProxy,
-		"revision":        int64(p.Revision),
-		"state":           state,
-		"restricted":      p.Restricted,
-		"builtin":         p.Builtin,
+		"revision":        int64(p.Revision), "state": state,
+		"restricted": p.Restricted, "builtin": p.Builtin,
 	}
 }
 
-// selectionView reads the application state once per request. A nil view means
-// the engine cannot confirm anything, and no profile state is claimed.
+func ruleMap(r profiles.Rule) map[string]any {
+	m := map[string]any{"id": r.ID, "action": string(r.Action)}
+	if len(r.ExactDomains) > 0 {
+		m["exact_domains"] = stringSlice(r.ExactDomains)
+	}
+	if len(r.DomainSuffixes) > 0 {
+		m["domain_suffixes"] = stringSlice(r.DomainSuffixes)
+	}
+	if len(r.IPs) > 0 {
+		m["ips"] = stringSlice(r.IPs)
+	}
+	if r.GeoIP != nil {
+		m["geoip"] = map[string]any{"dataset_id": r.GeoIP.DatasetID, "category": r.GeoIP.Category}
+	}
+	if r.GeoSite != nil {
+		m["geosite"] = map[string]any{"dataset_id": r.GeoSite.DatasetID, "category": r.GeoSite.Category}
+	}
+	if len(r.Ports) > 0 {
+		ports := make([]any, 0, len(r.Ports))
+		for _, pr := range r.Ports {
+			ports = append(ports, map[string]any{"from": int64(pr.From), "to": int64(pr.To)})
+		}
+		m["ports"] = ports
+	}
+	return m
+}
+
 func (s *Service) selectionView(ctx context.Context) *engine.SelectionView {
 	if s.runtime == nil {
 		return nil
@@ -202,10 +245,18 @@ func (s *Service) selectionView(ctx context.Context) *engine.SelectionView {
 	return &view
 }
 
-// presentedProfileState reports the profile state for the API without a false
-// claim. The active profile is "applied" only when the running child confirms
-// its exact inputs, and "pending_reconnect" when the saved inputs differ. A
-// persisted "applied" state is otherwise downgraded to "saved".
+func (s *Service) configView(ctx context.Context) (engine.ConfigView, bool) {
+	cr, ok := s.runtime.(ConfigRuntime)
+	if !ok || s.runtime == nil {
+		return engine.ConfigView{}, false
+	}
+	view, err := cr.GetConfig(ctx)
+	if err != nil {
+		return engine.ConfigView{}, false
+	}
+	return view, true
+}
+
 func presentedProfileState(p profiles.Profile, view *engine.SelectionView) string {
 	if view != nil && view.Applied != nil && view.Applied.ProfileID == p.ID {
 		switch view.ApplicationState {
@@ -221,26 +272,24 @@ func presentedProfileState(p profiles.Profile, view *engine.SelectionView) strin
 	return p.State
 }
 
-// assignmentReadError keeps the code of a failed assignment read and removes
-// storage paths and internal detail from the public message.
+func (s *Service) refuseActiveProfileRemoval(ctx context.Context, id string) error {
+	if viewCfg, ok := s.configView(ctx); ok && viewCfg.Settings.ActiveProfileID == id {
+		return vmerrors.New(vmerrors.CodeConflict, "vpnmanager.profiles.remove",
+			"cannot remove the active profile; activate another profile first")
+	}
+	if view := s.selectionView(ctx); view != nil && view.Applied != nil && view.Applied.ProfileID == id {
+		return vmerrors.New(vmerrors.CodeConflict, "vpnmanager.profiles.remove",
+			"cannot remove the profile used by the running configuration")
+	}
+	return nil
+}
+
 func assignmentReadError(method string, err error) error {
 	code := vmerrors.CodeOf(err)
 	if code == "" {
 		code = vmerrors.CodeStorage
 	}
 	return vmerrors.New(code, method, "saved assignments cannot be read")
-}
-
-func ruleList(items []profiles.Rule) []any {
-	out := make([]any, 0, len(items))
-	for _, r := range items {
-		m := map[string]any{"type": r.Type, "value": r.Value}
-		if r.Type == profiles.RulePort {
-			m["port"] = int64(r.Port)
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 func stringSlice(items []string) []any {
@@ -251,13 +300,6 @@ func stringSlice(items []string) []any {
 	return out
 }
 
-func profileValidationErr(format string, args ...any) error {
-	return vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.save",
-		fmt.Sprintf(format, args...))
-}
-
-// strictInt accepts only integral numeric values. Strings, booleans and
-// fractional numbers are rejected instead of being silently truncated.
 func strictInt(raw any) (int, bool) {
 	switch v := raw.(type) {
 	case int:
@@ -294,147 +336,425 @@ func optionalRevision(args map[string]any) (int, error) {
 	return n, nil
 }
 
-// parseProfile rejects missing, wrongly typed and invalid fields instead of
-// substituting zero values. Defaults remain only where the API contract
-// defines them: id is optional on create and profile normalization fills
-// nothing that the caller omitted.
 func parseProfile(raw any) (profiles.Profile, error) {
-	obj, ok := raw.(map[string]any)
-	if !ok || obj == nil {
-		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save",
-			"profile is required")
+	if raw == nil {
+		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save", "profile is required")
 	}
-	p := profiles.Profile{}
-	if rawID, exists := obj["id"]; exists {
-		id, ok := rawID.(string)
-		if !ok {
-			return profiles.Profile{}, profileValidationErr("profile field \"id\" must be a string")
+	body, err := json.Marshal(raw)
+	if err != nil {
+		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save", "profile must be an object")
+	}
+	p, err := profiles.ParseProfileJSON(body)
+	if err != nil {
+		code := vmerrors.CodeOf(err)
+		if code == "" {
+			code = vmerrors.CodeValidation
 		}
-		p.ID = id
-	}
-	name, err := requiredString(obj, "name")
-	if err != nil {
-		return profiles.Profile{}, err
-	}
-	p.Name = name
-	domainStrategy, err := requiredString(obj, "domain_strategy")
-	if err != nil {
-		return profiles.Profile{}, err
-	}
-	p.DomainStrategy = domainStrategy
-	globalProxy, err := requiredBool(obj, "global_proxy")
-	if err != nil {
-		return profiles.Profile{}, err
-	}
-	p.GlobalProxy = globalProxy
-	orderRaw, exists := obj["route_order"]
-	if !exists {
-		return profiles.Profile{}, profileValidationErr("profile field \"route_order\" is required")
-	}
-	order, ok := orderRaw.([]any)
-	if !ok {
-		return profiles.Profile{}, profileValidationErr("profile field \"route_order\" must be an array")
-	}
-	p.RouteOrder = make([]string, 0, len(order))
-	for i, item := range order {
-		category, ok := item.(string)
-		if !ok {
-			return profiles.Profile{}, profileValidationErr("profile field \"route_order\" element %d must be a string", i)
-		}
-		p.RouteOrder = append(p.RouteOrder, category)
-	}
-	listsRaw, exists := obj["lists"]
-	if !exists {
-		return profiles.Profile{}, profileValidationErr("profile field \"lists\" is required")
-	}
-	lists, ok := listsRaw.(map[string]any)
-	if !ok || lists == nil {
-		return profiles.Profile{}, profileValidationErr("profile field \"lists\" must be an object")
-	}
-	directRaw, exists := lists["direct"]
-	if !exists {
-		return profiles.Profile{}, profileValidationErr("profile field \"lists.direct\" is required")
-	}
-	proxyRaw, exists := lists["proxy"]
-	if !exists {
-		return profiles.Profile{}, profileValidationErr("profile field \"lists.proxy\" is required")
-	}
-	if p.Lists.Direct, err = parseRules(directRaw); err != nil {
-		return profiles.Profile{}, err
-	}
-	if p.Lists.Proxy, err = parseRules(proxyRaw); err != nil {
-		return profiles.Profile{}, err
-	}
-	if err := p.Validate(); err != nil {
-		return profiles.Profile{}, err
+		return profiles.Profile{}, vmerrors.New(code, "vpnmanager.profiles.save", err.Error())
 	}
 	return p, nil
 }
 
-func requiredString(obj map[string]any, key string) (string, error) {
-	raw, exists := obj[key]
-	if !exists {
-		return "", profileValidationErr("profile field %q is required", key)
+var _ = base64.StdEncoding
+var _ = fmt.Sprintf
+
+func (s *Service) profileApply(ctx context.Context, args map[string]any) (map[string]any, error) {
+	id := strArg(args, "id")
+	if id == "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.apply", "id is required")
 	}
-	value, ok := raw.(string)
-	if !ok {
-		return "", profileValidationErr("profile field %q must be a string", key)
+	p, err := s.profiles.GetProfile(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-	return value, nil
+	if _, err := p.Compile(); err != nil {
+		return nil, err
+	}
+	if s.geodata != nil {
+		if err := s.geodata.ValidateProfileReferences(ctx, p); err != nil {
+			return nil, vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.apply", err.Error())
+		}
+	}
+	if s.transactions == nil || s.core == nil {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.profiles.apply", "transaction manager is not available")
+	}
+	cr, ok := s.runtime.(ConfigRuntime)
+	if !ok || s.runtime == nil {
+		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles.apply", "engine is not available")
+	}
+	view, err := cr.GetConfig(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if raw, exists := args["expected_revision"]; exists {
+		expected, ok := strictInt(raw)
+		if !ok || expected < 0 {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.apply",
+				"expected_revision must be a non-negative integer")
+		}
+		if int64(expected) != view.CandidateRevision {
+			return nil, vmerrors.New(vmerrors.CodeConflict, "vpnmanager.profiles.apply",
+				"expected_revision does not match the current candidate revision")
+		}
+	}
+	if view.Settings.Intent != config.IntentEnabled {
+		return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.profiles.apply",
+			"runtime intent is disabled; profile Apply requires enabled runtime intent")
+	}
+	previous := view.Settings
+	cfg := previous
+	cfg.ActiveProfileID = id
+	saved, err := cr.SaveCandidateConfig(ctx, cfg, view.CandidateRevision)
+	if err != nil {
+		return nil, err
+	}
+	newRev := saved.CandidateRevision
+	token := strArg(args, "client_token")
+	opID, started, err := s.core.SubmitOperation("vpnmanager.profiles.apply", token)
+	if err != nil {
+		// The operation was refused. Do not leave the candidate pointing at a
+		// profile that no transaction will ever publish.
+		if rerr := restoreStagedProfileCandidate(context.Background(), cr, previous, newRev, id); rerr != nil {
+			return nil, combineProfileApplyErrors(err, rerr)
+		}
+		return nil, err
+	}
+	if !started {
+		return map[string]any{"op_id": opID}, nil
+	}
+	base := s.baseCtx
+	if base == nil {
+		base = context.Background()
+	}
+	_ = s.core.SetOperationProgress(opID, string(txn.PhasePrepare), 5)
+	go func() {
+		req := txn.Request{
+			OpID: opID, Reason: "profiles.apply", ExpectedRevision: newRev, RevisionSet: true,
+			ClientToken: token,
+			OnPhase: func(phase txn.Phase) {
+				_ = s.core.SetOperationProgress(opID, string(phase), phaseProgress(phase))
+			},
+		}
+		op, applyErr := s.transactions.Begin(base, req)
+		if applyErr == nil && op.State == txn.StateCommitted {
+			if latest, verr := cr.GetConfig(base); verr == nil {
+				_ = s.core.SetIntent(base, latest.ConfirmedSettings.Intent == config.IntentEnabled)
+			}
+		} else {
+			if applyErr == nil {
+				applyErr = vmerrors.New(vmerrors.CodeRolledBack, "vpnmanager.profiles.apply",
+					"routing profile transaction did not commit")
+			}
+			if rerr := restoreStagedProfileCandidate(base, cr, previous, newRev, id); rerr != nil {
+				applyErr = combineProfileApplyErrors(applyErr, rerr)
+			}
+		}
+		_ = s.core.FinishOperation(opID, applyErr)
+	}()
+	return map[string]any{"op_id": opID, "expected_revision": newRev}, nil
 }
 
-func requiredBool(obj map[string]any, key string) (bool, error) {
-	raw, exists := obj[key]
-	if !exists {
-		return false, profileValidationErr("profile field %q is required", key)
+// restoreStagedProfileCandidate removes the staged ActiveProfileID only when
+// the candidate is still exactly the document this Apply wrote. A concurrent
+// candidate edit is never overwritten. Confirmed settings are restored by the
+// Transaction Manager rollback; this closes the candidate half of a failed
+// profile Apply so a later unrelated Apply cannot publish the rejected profile.
+func restoreStagedProfileCandidate(ctx context.Context, cr ConfigRuntime, previous config.Config, stagedRev int64, profileID string) error {
+	current, err := cr.GetConfig(ctx)
+	if err != nil {
+		return err
 	}
-	value, ok := raw.(bool)
-	if !ok {
-		return false, profileValidationErr("profile field %q must be a boolean", key)
+	if current.CandidateRevision != stagedRev || current.Settings.ActiveProfileID != profileID {
+		return nil
 	}
-	return value, nil
+	_, err = cr.SaveCandidateConfig(ctx, previous, stagedRev)
+	return err
 }
 
-func parseRules(raw any) ([]profiles.Rule, error) {
-	if raw == nil {
-		return nil, profileValidationErr("profile rule list is required")
+func combineProfileApplyErrors(primary, restore error) error {
+	if restore == nil {
+		return primary
 	}
-	arr, ok := raw.([]any)
-	if !ok {
-		return nil, profileValidationErr("profile rule list must be an array")
-	}
-	out := make([]profiles.Rule, 0, len(arr))
-	for i, item := range arr {
-		obj, ok := item.(map[string]any)
-		if !ok || obj == nil {
-			return nil, profileValidationErr("profile rule %d must be an object", i)
+	code := vmerrors.CodeInternal
+	if primary != nil {
+		if c := vmerrors.CodeOf(primary); c != "" {
+			code = c
 		}
-		ruleType, err := requiredString(obj, "type")
+	}
+	if primary == nil {
+		return vmerrors.Wrap(code, "vpnmanager.profiles.apply", fmt.Errorf("candidate restore failed: %w", restore))
+	}
+	return vmerrors.Wrap(code, "vpnmanager.profiles.apply", fmt.Errorf("%v; candidate restore failed: %w", primary, restore))
+}
+
+func (s *Service) profileHAPP(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	link := strArg(args, "link")
+	if link == "" {
+		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles."+method, "link is required")
+	}
+	report, err := happ.ParseLink(link, happ.ParseOptions{RouteOrder: strArg(args, "route_order")})
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]any{
+		"report":                 happReportMap(report),
+		"needs_route_order":      report.NeedsRouteOrder,
+		"needs_url_confirmation": report.NeedsURLConfirmation,
+	}
+	if method == "happ_preview" {
+		return out, nil
+	}
+	if report.NeedsRouteOrder {
+		out["requires_route_order"] = true
+		return out, nil
+	}
+	if report.NeedsURLConfirmation && !boolArg(args, "confirm_urls") {
+		out["requires_confirmation"] = true
+		return out, nil
+	}
+	registered := make([]any, 0, len(report.Sources))
+	for _, src := range report.Sources {
+		if !src.Supported {
+			return nil, vmerrors.New(vmerrors.CodeValidation, "vpnmanager.profiles.happ_import", src.Message)
+		}
+		if s.geodata == nil {
+			return nil, vmerrors.New(vmerrors.CodeInvalidState, "vpnmanager.profiles.happ_import", "GeoData library is not available")
+		}
+		v, err := s.geodata.RegisterURL(ctx, src.DatasetID, src.Name, geodata.Kind(src.Kind), src.SourceName, src.URL, geodata.OriginHAPP)
 		if err != nil {
-			return nil, profileValidationErr("profile rule %d field \"type\" is required and must be a string", i)
+			return nil, err
 		}
-		if ruleType == "" {
-			return nil, profileValidationErr("profile rule %d field \"type\" must not be empty", i)
-		}
-		value, err := requiredString(obj, "value")
-		if err != nil {
-			return nil, profileValidationErr("profile rule %d field \"value\" is required and must be a string", i)
-		}
-		r := profiles.Rule{Type: ruleType, Value: value}
-		if ruleType == profiles.RulePort {
-			portRaw, exists := obj["port"]
-			if !exists {
-				return nil, profileValidationErr("profile rule %d port is required for port rules", i)
-			}
-			port, ok := strictInt(portRaw)
-			if !ok {
-				return nil, profileValidationErr("profile rule %d field \"port\" must be an integer", i)
-			}
-			r.Port = port
-		} else if _, exists := obj["port"]; exists {
-			return nil, profileValidationErr("profile rule %d field \"port\" is only valid for port rules", i)
-		}
-		out = append(out, r)
+		registered = append(registered, geodataViewMap(v))
 	}
+	saved, err := s.profiles.SaveProfile(ctx, report.Profile, 0)
+	if err != nil {
+		return nil, err
+	}
+	out["id"] = saved.ID
+	out["revision"] = int64(saved.Revision)
+	out["profile"] = s.profileMap(ctx, saved, s.selectionView(ctx))
+	out["sources_registered"] = registered
 	return out, nil
 }
+
+func geodataViewMap(v geodata.View) map[string]any {
+	return map[string]any{
+		"id": v.ID, "kind": string(v.Kind), "name": v.Name, "file": v.File,
+		"origin": v.Origin, "system": v.System, "source_name": v.SourceName,
+		"source_url": v.SourceURL, "provenance_url": v.ProvenanceURL,
+		"pinned_revision": v.PinnedRevision, "pinned_commit": v.PinnedCommit,
+		"license": v.License, "initial_sha256": v.InitialSHA256,
+		"imported_filename": v.ImportedFilename, "available": v.Available,
+		"size": v.Size, "modified_at": v.ModifiedAt,
+		"categories":     stringSliceNonNil(v.Categories),
+		"category_error": v.CategoryError, "update_configured": v.UpdateConfigured,
+		"limitation": v.Limitation,
+	}
+}
+
+func stringSliceNonNil(items []string) []any {
+	if items == nil {
+		return []any{}
+	}
+	return stringSlice(items)
+}
+
+func geodataRefsMap(refs map[string][]geodata.RefUse) map[string]any {
+	out := map[string]any{}
+	for id, uses := range refs {
+		arr := make([]any, 0, len(uses))
+		for _, u := range uses {
+			arr = append(arr, map[string]any{
+				"profile_id": u.ProfileID, "profile_name": u.ProfileName,
+				"rule_index": int64(u.RuleIndex), "rule_id": u.RuleID,
+				"field": u.Field, "category": u.Category,
+			})
+		}
+		out[id] = arr
+	}
+	return out
+}
+
+func (s *Service) geodataCall(ctx context.Context, method string, args map[string]any) (map[string]any, error) {
+	if s.geodata == nil {
+		return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles."+method, "GeoData library is not available")
+	}
+	switch method {
+	case "geodata_list":
+		views, err := s.geodata.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		info, err := s.geodata.UpdaterInfo(ctx)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]any, 0, len(views))
+		for _, v := range views {
+			items = append(items, geodataViewMap(v))
+		}
+		refs := map[string]any{}
+		if s.profiles != nil {
+			if ps, perr := s.profiles.ListProfiles(ctx); perr == nil {
+				refs = geodataRefsMap(s.geodata.ReferenceMap(ps))
+			}
+		}
+		return map[string]any{
+			"datasets": items, "references": refs,
+			"updater": geodataUpdaterMap(info),
+			"upstream": map[string]any{
+				"repository": geodata.UpstreamRepository, "release": geodata.PinnedRelease,
+				"commit": geodata.PinnedCommit,
+			},
+			"notices": stringSlice(geodata.NoticeFiles()),
+		}, nil
+	case "geodata_updater_info":
+		info, err := s.geodata.UpdaterInfo(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return geodataUpdaterMap(info), nil
+	case "geodata_register_url":
+		id := strArg(args, "id")
+		name := strArg(args, "name")
+		kind := geodata.Kind(strArg(args, "kind"))
+		v, err := s.geodata.RegisterURL(ctx, id, name, kind, strArg(args, "source_name"), strArg(args, "source_url"), geodata.OriginUser)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"dataset": geodataViewMap(v)}, nil
+	case "geodata_delete":
+		id := strArg(args, "id")
+		if id == "" {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_delete", "id is required")
+		}
+		if !boolArg(args, "confirm") {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_delete", "confirm is required")
+		}
+		var ps []profiles.Profile
+		if s.profiles != nil {
+			var err error
+			ps, err = s.profiles.ListProfiles(ctx)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err := s.geodata.Delete(ctx, id, ps); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	case "geodata_upload_begin":
+		total, ok := strictInt(args["total_bytes"])
+		if !ok || total <= 0 {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_upload_begin", "total_bytes must be a positive integer")
+		}
+		sess, err := s.geodata.BeginUpload(ctx, geodata.Kind(strArg(args, "kind")), strArg(args, "name"), strArg(args, "dataset_id"), strArg(args, "origin"), strArg(args, "filename"), int64(total))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{
+			"upload_id": sess.ID, "kind": string(sess.Kind), "name": sess.Name,
+			"dataset_id": sess.DatasetID, "filename": sess.Filename,
+			"total_bytes": sess.TotalBytes, "max_chunk_bytes": int64(sess.MaxChunkBytes),
+		}, nil
+	case "geodata_upload_chunk":
+		id := strArg(args, "upload_id")
+		offset, ok := strictInt(args["offset"])
+		if !ok || offset < 0 {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_upload_chunk", "offset must be a non-negative integer")
+		}
+		data, err := base64.StdEncoding.DecodeString(strArg(args, "data"))
+		if err != nil {
+			return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.geodata_upload_chunk", "data must be base64")
+		}
+		if err := s.geodata.AppendUpload(ctx, id, int64(offset), data); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	case "geodata_upload_finish":
+		v, err := s.geodata.FinishUpload(ctx, strArg(args, "upload_id"))
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"dataset": geodataViewMap(v)}, nil
+	case "geodata_upload_cancel":
+		if err := s.geodata.CancelUpload(ctx, strArg(args, "upload_id")); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+	case "geodata_categories":
+		kind := strArg(args, "kind")
+		query := strings.ToLower(strings.TrimSpace(strArg(args, "query")))
+		views, err := s.geodata.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		items := make([]any, 0)
+		for _, v := range views {
+			if kind != "" && string(v.Kind) != kind {
+				continue
+			}
+			for _, cat := range v.Categories {
+				if query != "" && !strings.Contains(strings.ToLower(cat), query) && !strings.Contains(strings.ToLower(v.Name), query) {
+					continue
+				}
+				items = append(items, map[string]any{
+					"dataset_id": v.ID, "dataset_name": v.Name, "kind": string(v.Kind),
+					"available": v.Available, "category": cat,
+				})
+			}
+		}
+		return map[string]any{"items": items}, nil
+	}
+	return nil, vmerrors.New(vmerrors.CodeUnsupported, "vpnmanager.profiles."+method, "method is not implemented in this phase")
+}
+
+func geodataUpdaterMap(info geodata.UpdaterInfo) map[string]any {
+	assets := make([]any, 0, len(info.Assets))
+	for _, a := range info.Assets {
+		assets = append(assets, map[string]any{"url": a.URL, "file": a.File})
+	}
+	return map[string]any{
+		"cron": info.Cron, "outbound": info.Outbound, "assets": assets,
+		"limitations": stringSlice(info.Limitations),
+	}
+}
+
+func happReportMap(r happ.Report) map[string]any {
+	fields := make([]any, 0, len(r.Fields))
+	for _, f := range r.Fields {
+		fields = append(fields, map[string]any{"field": f.Field, "category": f.Category, "message": f.Message})
+	}
+	sources := make([]any, 0, len(r.Sources))
+	for _, s := range r.Sources {
+		sources = append(sources, map[string]any{
+			"kind": s.Kind, "url": s.URL, "dataset_id": s.DatasetID, "name": s.Name,
+			"source_name": s.SourceName, "canonical": s.Canonical,
+			"requires_confirmation": s.RequiresConfirmation,
+			"supported":             s.Supported, "message": s.Message,
+		})
+	}
+	rules := make([]any, 0, len(r.Profile.Rules))
+	for _, rule := range r.Profile.Rules {
+		rules = append(rules, ruleMap(rule))
+	}
+	profile := map[string]any{
+		"id": r.Profile.ID, "name": r.Profile.Name, "mode": string(r.Profile.Mode),
+		"rules": rules, "default_action": string(r.Profile.DefaultAction),
+		"domain_strategy": r.Profile.DomainStrategy,
+		"revision":        int64(r.Profile.Revision), "state": r.Profile.State,
+		"restricted": r.Profile.Restricted, "builtin": r.Profile.Builtin,
+	}
+	return map[string]any{
+		"profile": profile, "fields": fields,
+		"imported": stringSlice(r.Imported), "unsupported": stringSlice(r.Unsupported),
+		"attention": stringSlice(r.Attention), "semantic_differences": stringSlice(r.SemanticDifferences),
+		"sources": sources, "route_order": stringSlice(r.RouteOrder),
+		"route_order_source":     r.RouteOrderSource,
+		"needs_route_order":      r.NeedsRouteOrder,
+		"needs_url_confirmation": r.NeedsURLConfirmation,
+		"last_updated":           r.LastUpdated,
+	}
+}
+
+var _ = fmt.Sprintf

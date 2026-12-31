@@ -274,8 +274,8 @@ func compileAndWrite(id string, servers []subscriptions.Server, dir string) resu
 		Servers: specs, Strategy: "random", DirectOnFailure: true,
 		APIListen: xray.DefaultAPIListen,
 		Ruleset: profiles.Ruleset{
-			ProfileID: "prf_default", RouteOrder: []string{"direct", "proxy"},
-			DomainStrategy: profiles.StrategyIPIfNonMac, GlobalProxy: true,
+			ProfileID: "prf_default", Mode: profiles.ModeGlobalProxy,
+			DomainStrategy: profiles.StrategyIPIfNonMac, DefaultAction: profiles.ActionProxy,
 		},
 	}
 	cfg, err := xray.NewCompiler().BuildConfig(in)

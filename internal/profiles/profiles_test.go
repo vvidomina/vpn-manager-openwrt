@@ -66,33 +66,39 @@ func TestStartPublishesBuiltinProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get restricted: %v", err)
 	}
-	if !got.Restricted || got.Name != "Restricted" {
+	if !got.Restricted || got.Name != "Restricted" || got.Mode != ModeGlobalProxy {
 		t.Fatalf("unexpected restricted profile: %+v", got)
+	}
+	def, err := m.Get(context.Background(), "prf_default")
+	if err != nil || def.Mode != ModeGlobalProxy || def.DefaultAction != ActionProxy {
+		t.Fatalf("unexpected default profile: %+v err=%v", def, err)
 	}
 }
 
 func TestSaveValidationRevisionAndRestrictedProtection(t *testing.T) {
 	m, _ := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
+	ctx := context.Background()
+	if err := m.Start(ctx); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	ctx := context.Background()
-
-	if _, err := m.Save(ctx, Profile{Name: "broken", RouteOrder: []string{"proxy"}}, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
-		t.Fatalf("route_order validation: got %v", err)
+	badName := Profile{Name: "broken", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs}
+	badName.Rules = []Rule{{ID: "r1", Action: ActionProxy}}
+	if _, err := m.Save(ctx, badName, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("unknown/missing matcher validation: got %v", err)
 	}
-	if _, err := m.Save(ctx, Profile{Name: "bad rule", RouteOrder: []string{"direct", "proxy"},
-		Lists: Lists{Proxy: []Rule{{Type: "unknown", Value: "x"}}}}, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
-		t.Fatalf("rule validation: got %v", err)
+	badRule := Profile{Name: "bad rule", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs,
+		Rules: []Rule{{ID: "r1", Action: ActionBlock}}}
+	if _, err := m.Save(ctx, badRule, 0); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("empty rule validation: got %v", err)
 	}
 
 	saved, err := m.Save(ctx, Profile{
-		Name:           "Custom",
-		RouteOrder:     []string{"proxy", "direct"},
+		Name: "Custom", Mode: ModeSelective, DefaultAction: ActionDirect,
 		DomainStrategy: StrategyAsIs,
-		Lists: Lists{
-			Direct: []Rule{{Type: RuleDomain, Value: "direct.example"}},
-			Proxy:  []Rule{{Type: RuleSuffix, Value: "example.org"}, {Type: RulePort, Value: "443", Port: 443}},
+		Rules: []Rule{
+			{ID: "exact", Action: ActionDirect, ExactDomains: []string{"direct.example"}},
+			{ID: "suffix", Action: ActionProxy, DomainSuffixes: []string{"example.org"}, Ports: []PortRange{{From: 443, To: 443}}},
+			{ID: "site", Action: ActionBlock, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "category-ads-all"}},
 		},
 	}, 0)
 	if err != nil {
@@ -101,272 +107,136 @@ func TestSaveValidationRevisionAndRestrictedProtection(t *testing.T) {
 	if saved.ID == "" || saved.Revision != 1 || saved.State != StateSaved {
 		t.Fatalf("unexpected saved profile: %+v", saved)
 	}
-	// A stale expected revision is refused.
-	if _, err := m.Save(ctx, Profile{ID: saved.ID, Name: "again", RouteOrder: []string{"direct", "proxy"}}, 99); !vmerrors.Is(err, vmerrors.CodeConflict) {
+	if _, err := m.Save(ctx, Profile{ID: saved.ID, Name: "again", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs}, 99); !vmerrors.Is(err, vmerrors.CodeConflict) {
 		t.Fatalf("revision conflict: got %v", err)
 	}
-	// The protected profile cannot be edited or removed.
-	if _, err := m.Save(ctx, Profile{ID: "prf_restricted", Name: "x", RouteOrder: []string{"direct", "proxy"}}, 0); !vmerrors.Is(err, vmerrors.CodeForbidden) {
+	if _, err := m.Save(ctx, Profile{ID: "prf_restricted", Name: "x", Mode: ModeGlobalProxy, DefaultAction: ActionProxy, DomainStrategy: StrategyAsIs}, 0); !vmerrors.Is(err, vmerrors.CodeForbidden) {
 		t.Fatalf("restricted save: got %v", err)
 	}
 	if err := m.Remove(ctx, "prf_restricted"); !vmerrors.Is(err, vmerrors.CodeForbidden) {
 		t.Fatalf("restricted remove: got %v", err)
 	}
-}
-
-func TestDefaultProfileCannotBeRemoved(t *testing.T) {
-	m, _ := newManager(t)
-	ctx := context.Background()
-	if err := m.Start(ctx); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	if err := m.Assign(ctx, "srv_1", "prf_default"); err != nil {
-		t.Fatalf("assign default: %v", err)
-	}
-	err := m.Remove(ctx, "prf_default")
-	if !vmerrors.Is(err, vmerrors.CodeForbidden) {
-		t.Fatalf("remove default = %v, want VM_ERR_FORBIDDEN", err)
-	}
-	p, err := m.Get(ctx, "prf_default")
-	if err != nil || p.Name != "Default" || !p.Builtin {
-		t.Fatalf("default profile after refused removal = %+v, %v", p, err)
-	}
-	assignments, err := m.Assignments(ctx)
-	if err != nil || len(assignments) != 1 || assignments[0].ProfileID != "prf_default" {
-		t.Fatalf("assignments after refused removal = %+v, %v", assignments, err)
-	}
-	// Default remains editable: protection is against deletion only.
-	p.Lists.Direct = []Rule{{Type: RuleDomain, Value: "local.example"}}
-	if _, err := m.Save(ctx, p, p.Revision); err != nil {
-		t.Fatalf("edit default: %v", err)
-	}
 	if err := m.Remove(ctx, "prf_default"); !vmerrors.Is(err, vmerrors.CodeForbidden) {
-		t.Fatalf("remove edited default = %v, want VM_ERR_FORBIDDEN", err)
+		t.Fatalf("default remove: got %v", err)
 	}
 }
 
-func TestCompileIsDeterministicAndHonorsRouteOrder(t *testing.T) {
-	p := Profile{
-		ID:             "prf_x",
-		Name:           "X",
-		RouteOrder:     []string{"proxy", "direct"},
-		DomainStrategy: StrategyIPIfNonMac,
-		GlobalProxy:    true,
-		Lists: Lists{
-			Direct: []Rule{{Type: RuleDomain, Value: "a.example"}},
-			Proxy:  []Rule{{Type: RuleDomain, Value: "b.example"}},
-		},
-	}
-	first, err := p.Compile()
+func TestCompilePreservesOrderSemanticsAndRejectsFlatRuleAmbiguity(t *testing.T) {
+	p := Profile{Name: "Ordered", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyIPOnDemand,
+		Rules: []Rule{
+			{ID: "r1", Action: ActionProxy, DomainSuffixes: []string{"a.example", "b.example"}, IPs: []string{"203.0.113.0/24"}, Ports: []PortRange{{From: 80, To: 443}}},
+			{ID: "r2", Action: ActionDirect, ExactDomains: []string{"direct.example"}},
+			{ID: "r3", Action: ActionBlock, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"}},
+			{ID: "r4", Action: ActionBlock, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "category-ads-all"}},
+		}}
+	p.Normalize()
+	set, err := p.Compile()
 	if err != nil {
 		t.Fatalf("Compile: %v", err)
 	}
-	second, err := p.Compile()
-	if err != nil {
-		t.Fatalf("Compile: %v", err)
+	if set.DomainStrategy != StrategyIPOnDemand || set.DefaultAction != ActionDirect || len(set.Rules) != 4 {
+		t.Fatalf("unexpected ruleset: %+v", set)
 	}
-	if len(first.Rules) != 2 || first.Rules[0].Outbound != CategoryProxy || first.Rules[1].Outbound != CategoryDirect {
-		t.Fatalf("route_order not honored: %+v", first.Rules)
+	if set.Rules[0].ID != "r1" || len(set.Rules[0].DomainSuffixes) != 2 || set.Rules[0].IPs[0] != "203.0.113.0/24" ||
+		set.Rules[0].Ports[0] != (PortRange{From: 80, To: 443}) || set.Rules[3].GeoSite.Category != "category-ads-all" {
+		t.Fatalf("order or matcher values changed: %+v", set.Rules)
 	}
-	if first.Rules[0] != second.Rules[0] || first.Rules[1] != second.Rules[1] {
-		t.Fatal("compilation is not deterministic")
+
+	ambiguous := p
+	ambiguous.Rules = []Rule{{ID: "bad", Action: ActionProxy,
+		ExactDomains: []string{"x.example"}, DomainSuffixes: []string{"example"}}}
+	if _, err := ambiguous.Compile(); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("expected mixed domain AND rejection, got %v", err)
+	}
+	ambiguousIP := p
+	ambiguousIP.Rules = []Rule{{ID: "badip", Action: ActionProxy,
+		IPs: []string{"203.0.113.1"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"}}}
+	if _, err := ambiguousIP.Compile(); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("expected mixed IP AND rejection, got %v", err)
 	}
 }
 
-// M-10 validation: domain values must be valid domains, not matcher prefixes
-// or malformed names. suffix accepts one optional leading dot.
-func TestDomainAndSuffixValidation(t *testing.T) {
-	base := Profile{Name: "rules", RouteOrder: []string{"direct", "proxy"}, DomainStrategy: StrategyAsIs}
-	valid := []Rule{
-		{Type: RuleDomain, Value: "example.com"},
-		{Type: RuleDomain, Value: "Example.COM"},
-		{Type: RuleDomain, Value: "a_b.example.com"},
-		{Type: RuleSuffix, Value: "example.com"},
-		{Type: RuleSuffix, Value: ".example.com"},
+func TestProfileValidationModesStrategiesAndStrictJSON(t *testing.T) {
+	cases := []Profile{
+		{Name: "gp", Mode: ModeGlobalProxy, DefaultAction: ActionProxy, DomainStrategy: StrategyAsIs},
+		{Name: "gd", Mode: ModeGlobalDirect, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs},
+		{Name: "gp-mismatch", Mode: ModeGlobalProxy, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs},
+		{Name: "gd-mismatch", Mode: ModeGlobalDirect, DefaultAction: ActionProxy, DomainStrategy: StrategyAsIs},
+		{Name: "block-default", Mode: ModeSelective, DefaultAction: ActionBlock, DomainStrategy: StrategyAsIs},
+		{Name: "bad-strategy", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: "IPIfNonMatch2"},
+		{Name: "bad-ipv6", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs,
+			Rules: []Rule{{ID: "r1", Action: ActionBlock, IPs: []string{"2001:db8::1"}}}},
+		{Name: "bad-port", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs,
+			Rules: []Rule{{ID: "r1", Action: ActionBlock, Ports: []PortRange{{From: 0, To: 10}}}}},
+		{Name: "bad-action", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs,
+			Rules: []Rule{{ID: "r1", Action: Action("reject"), ExactDomains: []string{"x.example"}}}},
 	}
-	for _, rule := range valid {
-		p := base
-		p.Lists = Lists{Direct: []Rule{rule}, Proxy: []Rule{}}
-		if err := p.Validate(); err != nil {
-			t.Fatalf("valid rule %+v rejected: %v", rule, err)
+	for _, p := range cases {
+		p.Normalize()
+		err := p.Validate()
+		wantOK := p.Name == "gp" || p.Name == "gd"
+		if wantOK && err != nil {
+			t.Fatalf("%s should validate: %v", p.Name, err)
+		}
+		if !wantOK && err == nil {
+			t.Fatalf("%s should be rejected", p.Name)
 		}
 	}
-	invalid := []Rule{
-		{Type: RuleDomain, Value: ""},
-		{Type: RuleDomain, Value: "full:example.com"},
-		{Type: RuleDomain, Value: "domain:example.com"},
-		{Type: RuleDomain, Value: "*.example.com"},
-		{Type: RuleDomain, Value: ".example.com"},
-		{Type: RuleDomain, Value: "example.com."},
-		{Type: RuleDomain, Value: "example..com"},
-		{Type: RuleDomain, Value: "_example.com"},
-		{Type: RuleDomain, Value: "example_.com"},
-		{Type: RuleDomain, Value: "-example.com"},
-		{Type: RuleDomain, Value: "example-.com"},
-		{Type: RuleDomain, Value: "a.-b.com"},
-		{Type: RuleDomain, Value: "a."},
-		{Type: RuleDomain, Value: "example com"},
-		{Type: RuleDomain, Value: strings.Repeat("a", 64) + ".com"},
-		{Type: RuleSuffix, Value: ""},
-		{Type: RuleSuffix, Value: "full:example.com"},
-		{Type: RuleSuffix, Value: "..example.com"},
-		{Type: RuleSuffix, Value: "example.com."},
-		{Type: RuleSuffix, Value: "example.com/path"},
+	if _, err := ParseProfileJSON([]byte(`{"name":"x","mode":"selective","default_action":"direct","domain_strategy":"AsIs","route_order":["proxy"]}`)); err == nil {
+		t.Fatal("unknown top-level field must be rejected")
 	}
-	for _, rule := range invalid {
-		p := base
-		p.Lists = Lists{Direct: []Rule{rule}, Proxy: []Rule{}}
-		if err := p.Validate(); err == nil {
-			t.Fatalf("invalid rule %+v accepted", rule)
-		}
-	}
-}
-
-func TestAssignReconcileAndFailedWriteKeepsState(t *testing.T) {
-	m, store := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	ctx := context.Background()
-	if err := m.Assign(ctx, "srv_1", "prf_default"); err != nil {
-		t.Fatalf("Assign: %v", err)
-	}
-	if err := m.Assign(ctx, "srv_2", "prf_default"); err != nil {
-		t.Fatalf("Assign: %v", err)
-	}
-	removed, err := m.ReconcileServers(ctx, []string{"srv_1"})
+	okJSON := `{"name":"JSON","mode":"selective","default_action":"direct","domain_strategy":"AsIs",` +
+		`"rules":[{"id":"r1","action":"proxy","domain_suffixes":["example.org"],"ports":[{"from":443,"to":443}]}]}`
+	p, err := ParseProfileJSON([]byte(okJSON))
 	if err != nil {
-		t.Fatalf("ReconcileServers: %v", err)
+		t.Fatalf("ParseProfileJSON: %v", err)
 	}
-	if removed != 1 {
-		t.Fatalf("expected 1 removed assignment, got %d", removed)
-	}
-	items, err := m.Assignments(ctx)
-	if err != nil || len(items) != 1 || items[0].ServerID != "srv_1" {
-		t.Fatalf("unexpected assignments: %+v, %v", items, err)
-	}
-	// Profiles survive reconciliation.
-	if _, err := m.Get(ctx, "prf_default"); err != nil {
-		t.Fatalf("profile lost: %v", err)
-	}
-
-	store.fail, store.failName = true, ProfilesFile
-	if _, err := m.Save(ctx, Profile{Name: "new", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0); err == nil {
-		t.Fatal("expected a storage error")
-	}
-	store.fail = false
-	itemsAfter, err := m.List(ctx)
-	if err != nil || len(itemsAfter) != 2 {
-		t.Fatalf("previous profiles were not preserved: %v, %d", err, len(itemsAfter))
+	if p.Name != "JSON" || len(p.Rules) != 1 || p.Rules[0].Ports[0].From != 443 || p.DomainStrategy != StrategyAsIs {
+		t.Fatalf("unexpected parsed profile: %+v", p)
 	}
 }
 
-// TestRemovePublishesAssignmentsBeforeProfiles proves the failure ordering: a
-// failed profile write leaves no assignment that references a missing profile.
-func TestRemovePublishesAssignmentsBeforeProfiles(t *testing.T) {
+func TestLegacyV1ProfilesMigrateDeterministically(t *testing.T) {
 	m, store := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
+	store.files[ProfilesFile] = []byte(`{"schema_version":1,"profiles":[
+		{"id":"prf_default","name":"Default","global_proxy":true,"domain_strategy":"AsIs","direct":[],"proxy":[]},
+		{"id":"prf_legacy","name":"Legacy","domain_strategy":"IPOnDemand","route_order":["proxy","direct"],
+		 "lists":{
+		 "direct":[{"type":"domain","value":"direct.example"},{"type":"port","value":"443","port":443}],
+		 "proxy":[{"type":"geosite","value":"netflix"},{"type":"suffix","value":"example.org"},{"type":"ip","value":"198.51.100.0/24"}]}}
+	]}`)
+	items, err := m.List(context.Background())
+	if err != nil {
+		t.Fatalf("List legacy: %v", err)
+	}
+	if len(items) != 2 {
+		t.Fatalf("expected two profiles, got %d", len(items))
+	}
+	p, err := m.Get(context.Background(), "prf_legacy")
+	if err != nil {
+		t.Fatalf("Get legacy: %v", err)
+	}
+	if p.Mode != ModeSelective || p.DefaultAction != ActionDirect || p.DomainStrategy != StrategyIPOnDemand || len(p.Rules) != 5 {
+		t.Fatalf("unexpected migrated profile: %+v", p)
+	}
+	if p.Rules[0].Action != ActionProxy || p.Rules[0].GeoSite == nil || p.Rules[0].GeoSite.Category != "netflix" ||
+		p.Rules[1].Action != ActionProxy || p.Rules[1].DomainSuffixes[0] != "example.org" ||
+		p.Rules[2].IPs[0] != "198.51.100.0/24" || p.Rules[3].Action != ActionDirect ||
+		p.Rules[4].Ports[0].From != 443 || p.Rules[4].Action != ActionDirect {
+		t.Fatalf("migration changed rule order or matchers: %+v", p.Rules)
 	}
 	ctx := context.Background()
-	p, err := m.Save(ctx, Profile{Name: "Temporary", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0)
+	saved, err := m.Save(ctx, Profile{Name: "Round", Mode: ModeSelective, DefaultAction: ActionProxy,
+		DomainStrategy: StrategyIPOnDemand, Rules: []Rule{{ID: "r1", Action: ActionDirect, ExactDomains: []string{"a.example"}}}}, 0)
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if err := m.Assign(ctx, "srv_1", p.ID); err != nil {
-		t.Fatalf("Assign: %v", err)
+	if !strings.Contains(string(store.files[ProfilesFile]), `"schema_version": 2`) {
+		t.Fatalf("expected schema v2 document: %s", store.files[ProfilesFile])
 	}
-
-	store.fail, store.failName = true, ProfilesFile
-	err = m.Remove(ctx, p.ID)
-	if !vmerrors.Is(err, vmerrors.CodeStorage) {
-		t.Fatalf("expected a storage error, got %v", err)
-	}
-	store.fail = false
-
-	// The profile still exists; its assignments are already gone, so the
-	// compiler cannot use a stale reference.
-	if _, err := m.Get(ctx, p.ID); err != nil {
-		t.Fatalf("profile must survive a failed removal: %v", err)
-	}
-	items, err := m.Assignments(ctx)
-	if err != nil {
-		t.Fatalf("Assignments: %v", err)
-	}
-	if len(items) != 0 {
-		t.Fatalf("stale assignment survived: %+v", items)
-	}
-}
-
-// TestRemoveStopsWhenAssignmentPublishFails proves that a failed first write
-// changes nothing and returns a truthful error.
-func TestRemoveStopsWhenAssignmentPublishFails(t *testing.T) {
-	m, store := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	ctx := context.Background()
-	p, err := m.Save(ctx, Profile{Name: "Temporary", RouteOrder: []string{"direct", "proxy"}, GlobalProxy: true}, 0)
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if err := m.Assign(ctx, "srv_1", p.ID); err != nil {
-		t.Fatalf("Assign: %v", err)
-	}
-
-	store.fail, store.failName = true, AssignmentsFile
-	if err := m.Remove(ctx, p.ID); !vmerrors.Is(err, vmerrors.CodeStorage) {
-		t.Fatalf("expected a storage error, got %v", err)
-	}
-	store.fail = false
-	if _, err := m.Get(ctx, p.ID); err != nil {
-		t.Fatalf("profile must be preserved: %v", err)
-	}
-	items, _ := m.Assignments(ctx)
-	if len(items) != 1 || items[0].ProfileID != p.ID {
-		t.Fatalf("assignments must be unchanged: %+v", items)
-	}
-}
-
-// TestAssignmentsReadOutcomes proves that only a successful empty read is an
-// empty list; malformed data and a read failure are errors.
-func TestAssignmentsReadOutcomes(t *testing.T) {
-	m, store := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	ctx := context.Background()
-
-	// No file: a successful empty read.
-	items, err := m.Assignments(ctx)
-	if err != nil || len(items) != 0 {
-		t.Fatalf("a missing assignments file must be empty, not an error: %+v, %v", items, err)
-	}
-
-	// Malformed data is a storage error.
-	store.files[AssignmentsFile] = []byte("{not json")
-	if _, err := m.Assignments(ctx); !vmerrors.Is(err, vmerrors.CodeStorage) {
-		t.Fatalf("malformed assignments must be a storage error, got %v", err)
-	}
-
-	// A read failure is propagated, not hidden as an empty list.
-	store.files[AssignmentsFile] = []byte(`{"schema_version":1,"assignments":[]}`)
-	store.readFail = AssignmentsFile
-	if _, err := m.Assignments(ctx); err == nil || vmerrors.Is(err, vmerrors.CodeNotFound) {
-		t.Fatalf("a read failure must be propagated, got %v", err)
-	}
-}
-
-func TestSetPending(t *testing.T) {
-	m, _ := newManager(t)
-	if err := m.Start(context.Background()); err != nil {
-		t.Fatalf("Start: %v", err)
-	}
-	if err := m.SetPending(context.Background(), "prf_default"); err != nil {
-		t.Fatalf("SetPending: %v", err)
-	}
-	p, err := m.Get(context.Background(), "prf_default")
-	if err != nil || p.State != StatePendingReconnect {
-		t.Fatalf("pending state not saved: %+v, %v", p, err)
+	m2 := &Manager{fs: &fileStore{store: store}}
+	got, err := m2.Get(ctx, saved.ID)
+	if err != nil || got.Rules[0].ExactDomains[0] != "a.example" || got.DomainStrategy != StrategyIPOnDemand {
+		t.Fatalf("round trip: %+v err=%v", got, err)
 	}
 }

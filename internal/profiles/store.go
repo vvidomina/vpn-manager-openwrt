@@ -17,6 +17,8 @@ type storedProfiles struct {
 	Profiles      []Profile `json:"profiles"`
 }
 
+const assignmentsSchemaVersion = 1
+
 type storedAssignments struct {
 	SchemaVersion int          `json:"schema_version"`
 	Assignments   []Assignment `json:"assignments"`
@@ -56,22 +58,45 @@ type fileStore struct {
 }
 
 func (f *fileStore) loadProfiles() ([]Profile, error) {
-	var doc storedProfiles
-	ok, err := f.load(ProfilesFile, &doc)
+	data, err := f.store.Read(ProfilesFile)
 	if err != nil {
+		if vmerrors.Is(err, vmerrors.CodeNotFound) {
+			return []Profile{}, nil
+		}
 		return nil, err
 	}
-	if !ok {
-		return []Profile{}, nil
+	var doc struct {
+		SchemaVersion int               `json:"schema_version"`
+		Profiles      []json.RawMessage `json:"profiles"`
 	}
-	if doc.SchemaVersion != SchemaVersion {
+	if err := json.Unmarshal(data, &doc); err != nil {
+		return nil, vmerrors.Wrap(vmerrors.CodeStorage, "profiles.parse", err)
+	}
+	if doc.SchemaVersion != 1 && doc.SchemaVersion != SchemaVersion {
 		return nil, vmerrors.New(vmerrors.CodeValidation, "profiles.load",
 			"unsupported profiles schema_version")
 	}
-	if doc.Profiles == nil {
-		doc.Profiles = []Profile{}
+	out := make([]Profile, 0, len(doc.Profiles))
+	for _, raw := range doc.Profiles {
+		if doc.SchemaVersion == 1 {
+			var lp legacyProfile
+			if err := json.Unmarshal(raw, &lp); err != nil {
+				return nil, vmerrors.Wrap(vmerrors.CodeStorage, "profiles.parse", err)
+			}
+			migrated, err := migrateLegacyProfile(lp)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, migrated)
+			continue
+		}
+		p, err := decodeNormalizedProfile(raw)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, p)
 	}
-	return doc.Profiles, nil
+	return out, nil
 }
 
 func (f *fileStore) saveProfiles(items []Profile) fileWrite {
@@ -90,7 +115,7 @@ func (f *fileStore) loadAssignments() ([]Assignment, error) {
 	if !ok {
 		return []Assignment{}, nil
 	}
-	if doc.SchemaVersion != SchemaVersion {
+	if doc.SchemaVersion != assignmentsSchemaVersion && doc.SchemaVersion != SchemaVersion {
 		return nil, vmerrors.New(vmerrors.CodeValidation, "profiles.assignments.load",
 			"unsupported assignments schema_version")
 	}
@@ -105,7 +130,7 @@ func (f *fileStore) saveAssignments(items []Assignment) fileWrite {
 		items = []Assignment{}
 	}
 	SortAssignments(items)
-	return f.save(AssignmentsFile, storedAssignments{SchemaVersion: SchemaVersion, Assignments: items})
+	return f.save(AssignmentsFile, storedAssignments{SchemaVersion: assignmentsSchemaVersion, Assignments: items})
 }
 
 func (f *fileStore) load(name string, out any) (bool, error) {

@@ -19,7 +19,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -27,6 +26,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
@@ -78,6 +78,7 @@ type Options struct {
 	Servers     ServerSource
 	Process     ProcessRunner
 	Observatory ObservationSource
+	GeoData     *geodata.Library
 	Log         logging.Logger
 	Now         func() time.Time
 
@@ -157,6 +158,7 @@ type Engine struct {
 	servers     ServerSource
 	process     ProcessRunner
 	observatory ObservationSource
+	geodata     *geodata.Library
 	log         logging.Logger
 	now         func() time.Time
 
@@ -184,17 +186,20 @@ func New(opts Options) (*Engine, error) {
 	if now == nil {
 		now = time.Now
 	}
-	assetsDir := firstNonEmpty(opts.AssetsDir, DefaultAssetsDir)
+	assetsDir := strings.TrimSpace(opts.AssetsDir)
+	if assetsDir == "" {
+		assetsDir = filepath.Join(opts.Store.Root(), "geodata")
+	}
 	assetDirs := []string{assetsDir}
-	if strings.TrimSpace(opts.AssetsDir) == "" {
-		// Mirror the pinned Xray v26.11.9 lookup order (common/platform
-		// others.go): the executable directory, then the fixed FHS paths. The
-		// approved path remains /usr/share/xray and is reported in diagnostics.
-		assetDirs = []string{"/usr/bin", "/usr/local/share/xray", "/usr/share/xray", "/opt/share/xray"}
-		if env := strings.TrimSpace(os.Getenv("XRAY_LOCATION_ASSET")); env != "" {
-			assetDirs = append([]string{env}, assetDirs...)
+	geoLib := opts.GeoData
+	if geoLib == nil {
+		var err error
+		geoLib, err = geodata.New(geodata.Options{Store: opts.Store, Root: opts.Store.Root(), AssetsDir: assetsDir, SeedEmbedded: true, Logger: opts.Log})
+		if err != nil {
+			return nil, err
 		}
 	}
+	opts.Profiles.SetValidator(geoLib.ValidateProfileReferencesForSave)
 	candidates := opts.Candidates
 	if candidates == nil {
 		candidates = config.NewCandidateStore(opts.Store, opts.Store.Root())
@@ -206,6 +211,7 @@ func New(opts Options) (*Engine, error) {
 		servers:       opts.Servers,
 		process:       opts.Process,
 		observatory:   opts.Observatory,
+		geodata:       geoLib,
 		log:           opts.Log,
 		now:           now,
 		apiListen:     opts.APIListen,
@@ -221,6 +227,9 @@ func New(opts Options) (*Engine, error) {
 
 // Profiles exposes the profile manager to the API.
 func (e *Engine) Profiles() *profiles.Manager { return e.profiles }
+
+// GeoData exposes the shared GeoData library to the API.
+func (e *Engine) GeoData() *geodata.Library { return e.geodata }
 
 // Enable compiles the servers assigned to one profile, validates the
 // configuration with the pinned Xray binary, starts the owned process and only
@@ -249,7 +258,7 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 	if err != nil {
 		return xray.Status{}, err
 	}
-	if err := e.checkGeoAssets(ruleset); err != nil {
+	if err := e.checkGeoAssets(ctx, ruleset); err != nil {
 		return xray.Status{}, err
 	}
 
@@ -263,7 +272,10 @@ func (e *Engine) Enable(ctx context.Context, serverID, profileID string) (xray.S
 		pin = *cfg.ManualServerID
 	}
 
-	in := e.buildInput(cfg, ruleset, scoped, pin)
+	in, err := e.buildInput(ctx, cfg, ruleset, scoped, pin)
+	if err != nil {
+		return xray.Status{}, err
+	}
 	inputsDigest, err := digestInput(in)
 	if err != nil {
 		return xray.Status{}, vmerrors.Wrap(vmerrors.CodeInternal, "engine.digest", err)
@@ -760,7 +772,11 @@ func (e *Engine) applicationState(ctx context.Context, cfg config.Config, applie
 	if pin == "" && cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
 		pin = *cfg.ManualServerID
 	}
-	digest, err := digestInput(e.buildInput(cfg, ruleset, scoped, pin))
+	in, err := e.buildInput(ctx, cfg, ruleset, scoped, pin)
+	if err != nil {
+		return ApplicationUnknown
+	}
+	digest, err := digestInput(in)
 	if err != nil {
 		return ApplicationUnknown
 	}
@@ -772,12 +788,17 @@ func (e *Engine) applicationState(ctx context.Context, cfg config.Config, applie
 
 // buildInput is the single place that turns saved state into compiler input.
 // Enable compiles it; Selection fingerprints it, so both use the same rules.
-func (e *Engine) buildInput(cfg config.Config, ruleset profiles.Ruleset, scoped []subscriptions.Server, pin string) xray.BuildInput {
+func (e *Engine) buildInput(ctx context.Context, cfg config.Config, ruleset profiles.Ruleset, scoped []subscriptions.Server, pin string) (xray.BuildInput, error) {
+	geoInput, err := e.geoDataInput(ctx, ruleset)
+	if err != nil {
+		return xray.BuildInput{}, err
+	}
 	return xray.BuildInput{
 		Servers:         specs(scoped),
 		Strategy:        string(cfg.Strategy),
 		DirectOnFailure: cfg.DirectOnFail,
 		Ruleset:         ruleset,
+		GeoData:         geoInput,
 		APIListen:       e.apiListen,
 		ProbeURL:        e.probeURL,
 		ProbeInterval:   e.probeInterval,
@@ -785,7 +806,45 @@ func (e *Engine) buildInput(cfg config.Config, ruleset profiles.Ruleset, scoped 
 		AccessLog:       e.accessLog,
 		ErrorLog:        e.errorLog,
 		ManualServerID:  pin,
+	}, nil
+}
+
+// geoDataInput maps the shared GeoData library into compiler input. The native
+// updater block is only emitted when assets or GeoData rules need it.
+func (e *Engine) geoDataInput(ctx context.Context, ruleset profiles.Ruleset) (*xray.GeoDataInput, error) {
+	if e.geodata == nil {
+		return nil, nil
 	}
+	views, err := e.geodata.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files := make(map[string]string, len(views))
+	for _, v := range views {
+		files[v.ID] = v.File
+	}
+	assets, err := e.geodata.UpdaterAssets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	hasRefs := false
+	for _, r := range ruleset.Rules {
+		if r.GeoIP != nil || r.GeoSite != nil {
+			hasRefs = true
+			break
+		}
+	}
+	if len(assets) == 0 && !hasRefs {
+		return nil, nil
+	}
+	out := make([]xray.GeoDataAsset, 0, len(assets))
+	for _, a := range assets {
+		out = append(out, xray.GeoDataAsset{URL: a.URL, File: a.File})
+	}
+	return &xray.GeoDataInput{
+		Files: files, Assets: out,
+		Cron: geodata.DefaultCron, Outbound: geodata.DefaultOutbound,
+	}, nil
 }
 
 // digestInput is the deterministic fingerprint of one compiler input.
@@ -808,6 +867,56 @@ func (e *Engine) resolve(ctx context.Context, cfg config.Config, servers []subsc
 	items, err := e.profiles.List(ctx)
 	if err != nil {
 		return profiles.Profile{}, nil, subscriptions.Server{}, err
+	}
+	activeID := strings.TrimSpace(requestedProfile)
+	if activeID == "" {
+		activeID = strings.TrimSpace(cfg.ActiveProfileID)
+	}
+	if activeID != "" {
+		var selected *profiles.Profile
+		for i := range items {
+			if items[i].ID == activeID {
+				p := items[i]
+				selected = &p
+				break
+			}
+		}
+		if selected == nil {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeNotFound,
+				"engine.enable", "active profile not found")
+		}
+		scoped := make([]subscriptions.Server, 0, len(servers))
+		for _, s := range servers {
+			if !s.Enabled {
+				continue
+			}
+			if s.Restricted == selected.Restricted {
+				scoped = append(scoped, s)
+			}
+		}
+		if len(scoped) == 0 {
+			return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+				"engine.enable", "no enabled server is compatible with the active profile")
+		}
+		if id := strings.TrimSpace(requested); id != "" {
+			if _, ok := findByID(scoped, id); !ok {
+				return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+					"engine.enable", "the selected server is not compatible with the active profile")
+			}
+		}
+		if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+			if _, ok := findByID(scoped, *cfg.ManualServerID); !ok {
+				return profiles.Profile{}, nil, subscriptions.Server{}, vmerrors.New(vmerrors.CodeConflict,
+					"engine.enable", "the manually selected server is not compatible with the active profile")
+			}
+		}
+		chosen := scoped[0]
+		if id := strings.TrimSpace(requested); id != "" {
+			chosen, _ = findByID(scoped, id)
+		} else if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
+			chosen, _ = findByID(scoped, *cfg.ManualServerID)
+		}
+		return *selected, scoped, chosen, nil
 	}
 	known := make(map[string]bool, len(items))
 	for _, p := range items {
@@ -983,72 +1092,57 @@ func (e *Engine) saveSettings(cfg config.Config) error {
 	return nil
 }
 
-// checkGeoAssets refuses a profile that needs geoip.dat or geosite.dat when
-// the asset is missing. A missing asset never reaches validation, start or
-// publication, so the last-known-good configuration stays in place. The error
-// is distinct from invalid rule syntax or an invalid geo code: those are
-// rejected by Profile.Validate with VM_ERR_VALIDATION before this check.
-func (e *Engine) checkGeoAssets(set profiles.Ruleset) error {
-	missing := e.missingGeoAssets(set)
-	if len(missing) == 0 {
+// checkGeoAssets refuses a profile when any referenced shared GeoData dataset
+// or category is unavailable. Validation happens before Xray validation, start
+// and publication, so the last-known-good configuration stays in place.
+func (e *Engine) checkGeoAssets(ctx context.Context, set profiles.Ruleset) error {
+	if e.geodata == nil {
 		return nil
 	}
-	name := missing[0]
-	return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
-		fmt.Sprintf("geo asset missing: %s (expected at %s)", name, filepath.Join(e.assetsDir, name)))
+	for _, r := range set.Rules {
+		if r.GeoIP != nil {
+			if err := e.geodata.ValidateReference(ctx, geodata.KindGeoIP, *r.GeoIP); err != nil {
+				return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
+					fmt.Sprintf("geo asset unavailable for %s:%s: %v", r.GeoIP.DatasetID, r.GeoIP.Category, err))
+			}
+		}
+		if r.GeoSite != nil {
+			if err := e.geodata.ValidateReference(ctx, geodata.KindGeoSite, *r.GeoSite); err != nil {
+				return vmerrors.New(vmerrors.CodeNotFound, "engine.assets",
+					fmt.Sprintf("geo asset unavailable for %s:%s: %v", r.GeoSite.DatasetID, r.GeoSite.Category, err))
+			}
+		}
+	}
+	return nil
 }
 
-// MissingGeoAssets reports the geo assets a stored profile needs but cannot
-// find. The API uses it to present a profile as invalid without claiming that
-// activation succeeded. A profile without geo rules returns an empty list.
+// MissingGeoAssets reports missing dataset/category references of a stored
+// profile. A profile without geo rules returns an empty list.
 func (e *Engine) MissingGeoAssets(ctx context.Context, profileID string) ([]string, error) {
 	p, err := e.profiles.Get(ctx, profileID)
 	if err != nil {
 		return nil, err
 	}
-	set, err := p.Compile()
-	if err != nil {
+	if _, err := p.Compile(); err != nil {
 		return nil, err
 	}
-	return e.missingGeoAssets(set), nil
-}
-
-// missingGeoAssets checks the same asset locations the pinned Xray binary
-// searches. A regular file in any of them is usable; a directory is not.
-func (e *Engine) missingGeoAssets(set profiles.Ruleset) []string {
-	need := map[string]bool{}
-	for _, r := range set.Rules {
-		switch r.Type {
-		case profiles.RuleGeoIP:
-			need["geoip.dat"] = true
-		case profiles.RuleGeoSite:
-			need["geosite.dat"] = true
-		}
+	if e.geodata == nil {
+		return []string{}, nil
 	}
-	missing := make([]string, 0, len(need))
-	for _, name := range sortedKeys(need) {
-		found := false
-		for _, dir := range e.assetDirs {
-			info, err := os.Stat(filepath.Join(dir, name))
-			if err == nil && !info.IsDir() {
-				found = true
-				break
+	missing := make([]string, 0)
+	for _, r := range p.Rules {
+		if r.GeoIP != nil {
+			if err := e.geodata.ValidateReference(ctx, geodata.KindGeoIP, *r.GeoIP); err != nil {
+				missing = append(missing, r.GeoIP.DatasetID+":"+r.GeoIP.Category)
 			}
 		}
-		if !found {
-			missing = append(missing, name)
+		if r.GeoSite != nil {
+			if err := e.geodata.ValidateReference(ctx, geodata.KindGeoSite, *r.GeoSite); err != nil {
+				missing = append(missing, r.GeoSite.DatasetID+":"+r.GeoSite.Category)
+			}
 		}
 	}
-	return missing
-}
-
-func sortedKeys(set map[string]bool) []string {
-	keys := make([]string, 0, len(set))
-	for key := range set {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	return keys
+	return missing, nil
 }
 
 func firstNonEmpty(values ...string) string {

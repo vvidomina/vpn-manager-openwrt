@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
+	"path/filepath"
 	"strings"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
@@ -29,6 +31,9 @@ const (
 	DefaultProbeInterval = "300s"
 	DefaultAPIListen     = "127.0.0.1:18085"
 	ObservatoryService   = "ObservatoryService"
+	RoutingService       = "RoutingService"
+	DefaultGeoDataCron   = "@every 24h"
+	DefaultGeoDataOut    = "direct"
 )
 
 // ServerSpec is one validated server of the current set, mapped from the
@@ -69,6 +74,15 @@ type ServerSpec struct {
 	Enabled              bool
 }
 
+// GeoDataInput maps shared GeoData dataset IDs to local .dat files and carries
+// the native Xray updater assets. The engine builds it from the GeoData library.
+type GeoDataInput struct {
+	Files    map[string]string `json:"files,omitempty"`
+	Assets   []GeoDataAsset    `json:"assets,omitempty"`
+	Cron     string            `json:"cron,omitempty"`
+	Outbound string            `json:"outbound,omitempty"`
+}
+
 // BuildInput is everything the compiler needs. It is assembled by the engine
 // from settings.json, servers.json and the selected profile.
 type BuildInput struct {
@@ -77,6 +91,7 @@ type BuildInput struct {
 	ManualServerID  string
 	DirectOnFailure bool
 	Ruleset         profiles.Ruleset
+	GeoData         *GeoDataInput
 
 	APITag        string
 	APIListen     string
@@ -111,7 +126,7 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 		API: &APIConfig{
 			Tag:      firstNonEmpty(in.APITag, APITag),
 			Listen:   in.APIListen,
-			Services: []string{ObservatoryService},
+			Services: []string{ObservatoryService, RoutingService},
 		},
 		Observatory: &ObservatoryConfig{
 			SubjectSelector:   []string{ServerTagPfx},
@@ -165,14 +180,31 @@ func (*Compiler) BuildConfig(in BuildInput) (*Config, error) {
 		FallbackTag: fallback,
 	})
 
-	cfg.Routing.Rules = append(cfg.Routing.Rules, buildRules(in.Ruleset)...)
-	// Final catch-all (G2). With global_proxy false the unmatched traffic is
-	// not intended for the tunnel, so the catch-all is DIRECT by the approved
-	// profile behavior.
-	if in.Ruleset.GlobalProxy {
+	files := defaultGeoDataFiles()
+	if in.GeoData != nil {
+		for id, file := range in.GeoData.Files {
+			files[id] = file
+		}
+		cfg.GeoData = &GeoDataConfig{
+			Cron:     firstNonEmpty(in.GeoData.Cron, DefaultGeoDataCron),
+			Outbound: firstNonEmpty(in.GeoData.Outbound, DefaultGeoDataOut),
+			Assets:   append([]GeoDataAsset(nil), in.GeoData.Assets...),
+		}
+	}
+	authored, err := buildRules(in.Ruleset, files)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Routing.Rules = append(cfg.Routing.Rules, authored...)
+	// Explicit catch-all from the normalized profile. PROXY default never turns
+	// into DIRECT on failure; the balancer fallbackTag handles server failure.
+	switch in.Ruleset.DefaultAction {
+	case profiles.ActionProxy:
 		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{Network: "tcp,udp", BalancerTag: BalancerTag})
-	} else {
+	case profiles.ActionDirect:
 		cfg.Routing.Rules = append(cfg.Routing.Rules, Rule{Network: "tcp,udp", OutboundTag: DirectTag})
+	default:
+		return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build", "unsupported default action")
 	}
 
 	if err := CheckInvariants(cfg, in); err != nil {
@@ -256,6 +288,14 @@ func validateInput(in BuildInput) error {
 	case profiles.StrategyAsIs, profiles.StrategyIPIfNonMac, profiles.StrategyIPOnDemand:
 	default:
 		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "unsupported domain strategy")
+	}
+	switch in.Ruleset.DefaultAction {
+	case profiles.ActionDirect, profiles.ActionProxy:
+	default:
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "unsupported default action")
+	}
+	if err := validateGeoDataInput(in.GeoData); err != nil {
+		return err
 	}
 	return nil
 }
@@ -549,39 +589,141 @@ func validVLESSEncryption(value string) bool {
 	return keys > 0
 }
 
-func buildRules(set profiles.Ruleset) []Rule {
+func buildRules(set profiles.Ruleset, files map[string]string) ([]Rule, error) {
 	rules := make([]Rule, 0, len(set.Rules)+1)
 	for _, r := range set.Rules {
 		target := Rule{}
-		if r.Outbound == profiles.CategoryProxy {
-			target.BalancerTag = BalancerTag
-		} else {
+		switch r.Action {
+		case profiles.ActionDirect:
 			target.OutboundTag = DirectTag
-		}
-		switch r.Type {
-		case profiles.RuleDomain:
-			// M-10: exact domain only. Xray full: matches the exact domain.
-			target.Domain = []string{"full:" + r.Value}
-		case profiles.RuleSuffix:
-			// M-10: the domain and all its subdomains. An optional leading dot
-			// is accepted by validation and removed before compilation.
-			target.Domain = []string{"domain:" + strings.TrimPrefix(r.Value, ".")}
-		case profiles.RuleGeoSite:
-			target.Domain = []string{"geosite:" + r.Value}
-		case profiles.RuleIP:
-			target.IP = []string{r.Value}
-		case profiles.RuleGeoIP:
-			target.IP = []string{"geoip:" + r.Value}
-		case profiles.RulePort:
-			target.Port = fmt.Sprintf("%d", r.Port)
+		case profiles.ActionProxy:
+			target.BalancerTag = BalancerTag
+		case profiles.ActionBlock:
+			target.OutboundTag = BlackholeTag
 		default:
-			continue
+			return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build", "unsupported rule action")
+		}
+		for _, v := range r.ExactDomains {
+			target.Domain = append(target.Domain, "full:"+v)
+		}
+		for _, v := range r.DomainSuffixes {
+			target.Domain = append(target.Domain, "domain:"+strings.TrimPrefix(v, "."))
+		}
+		if r.GeoSite != nil {
+			file := files[r.GeoSite.DatasetID]
+			if file == "" {
+				return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build",
+					fmt.Sprintf("geosite dataset %q has no local file mapping", r.GeoSite.DatasetID))
+			}
+			if file == profiles.DefaultGeoSiteDatasetID || file == "geosite.dat" {
+				target.Domain = append(target.Domain, "geosite:"+r.GeoSite.Category)
+			} else {
+				target.Domain = append(target.Domain, "ext:"+file+":"+r.GeoSite.Category)
+			}
+		}
+		for _, v := range r.IPs {
+			target.IP = append(target.IP, v)
+		}
+		if r.GeoIP != nil {
+			file := files[r.GeoIP.DatasetID]
+			if file == "" {
+				return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build",
+					fmt.Sprintf("geoip dataset %q has no local file mapping", r.GeoIP.DatasetID))
+			}
+			if file == "geoip.dat" {
+				target.IP = append(target.IP, "geoip:"+r.GeoIP.Category)
+			} else {
+				target.IP = append(target.IP, "ext:"+file+":"+r.GeoIP.Category)
+			}
+		}
+		for _, pr := range r.Ports {
+			part := fmt.Sprintf("%d", pr.From)
+			if pr.To != pr.From {
+				part = fmt.Sprintf("%d-%d", pr.From, pr.To)
+			}
+			if target.Port == "" {
+				target.Port = part
+			} else {
+				target.Port += "," + part
+			}
+		}
+		if len(target.Domain) == 0 && len(target.IP) == 0 && target.Port == "" {
+			return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build",
+				fmt.Sprintf("rule %s has no Xray matcher condition", r.ID))
 		}
 		rules = append(rules, target)
 	}
-	return rules
+	return rules, nil
 }
 
+func defaultGeoDataFiles() map[string]string {
+	return map[string]string{
+		profiles.DefaultGeoIPDatasetID:   "geoip.dat",
+		profiles.DefaultGeoSiteDatasetID: "geosite.dat",
+	}
+}
+
+func validGeoFileName(file string) bool {
+	if file == "" || len(file) > 100 || !strings.HasSuffix(file, ".dat") || strings.Contains(file, "..") {
+		return false
+	}
+	if filepath.Base(file) != file || strings.ContainsAny(file, `/\ `) {
+		return false
+	}
+	for _, r := range file {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_' || r == '-' || r == '.' {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func hasControl(v string) bool {
+	for _, r := range v {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
+}
+
+func validateGeoDataInput(g *GeoDataInput) error {
+	if g == nil {
+		return nil
+	}
+	for id, file := range g.Files {
+		if strings.TrimSpace(id) == "" || !validGeoFileName(file) {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "invalid geodata dataset file mapping")
+		}
+	}
+	if len(g.Assets) > 100 {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "Xray native geodata updater supports at most 100 assets")
+	}
+	cron := firstNonEmpty(g.Cron, DefaultGeoDataCron)
+	if len(cron) > 128 || hasControl(cron) {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "invalid geodata cron")
+	}
+	outbound := firstNonEmpty(g.Outbound, DefaultGeoDataOut)
+	if len(outbound) > 64 || strings.ContainsRune(outbound, ' ') || hasControl(outbound) {
+		return vmerrors.New(vmerrors.CodeValidation, "xray.build", "invalid geodata outbound")
+	}
+	seenFile := map[string]bool{}
+	for _, a := range g.Assets {
+		if !validGeoFileName(a.File) {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "invalid geodata asset file name")
+		}
+		if seenFile[a.File] {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "duplicate geodata asset file")
+		}
+		seenFile[a.File] = true
+		u, err := url.Parse(a.URL)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return vmerrors.New(vmerrors.CodeValidation, "xray.build", "geodata asset URLs must be HTTPS URLs")
+		}
+	}
+	return nil
+}
 func normalTransport(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "", "tcp":

@@ -56,6 +56,7 @@ func (m *ProcessManager) Validate(ctx context.Context, configJSON []byte) error 
 	vctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(vctx, m.binary, "run", "-test", "-config", name)
+	cmd.Env = m.commandEnv()
 	cmd.Stdout = nil
 	cmd.Stderr = nil
 	runErr := cmd.Run()

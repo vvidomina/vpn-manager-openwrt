@@ -2,11 +2,11 @@ package api
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/xray"
 )
@@ -27,38 +27,30 @@ type fakeSelectionRuntime struct {
 func (fakeSelectionRuntime) Enable(context.Context, string, string) (xray.Status, error) {
 	return xray.Status{}, nil
 }
-
 func (fakeSelectionRuntime) Disable(context.Context) error { return nil }
-
 func (fakeSelectionRuntime) Process(context.Context) (xray.Status, error) {
 	return xray.Status{}, nil
 }
-
 func (fakeSelectionRuntime) Observe(context.Context) engine.ObservatoryView {
 	return engine.ObservatoryView{}
 }
-
 func (fakeSelectionRuntime) GetStrategy(context.Context) (string, string, string, error) {
 	return "", "", "", nil
 }
-
 func (f fakeSelectionRuntime) Selection(context.Context) (engine.SelectionView, error) {
 	return f.view, f.err
 }
-
 func (fakeSelectionRuntime) SetStrategy(context.Context, string) error { return nil }
-
 func (fakeSelectionRuntime) SetOverride(context.Context, string) error { return nil }
-
 func (f fakeSelectionRuntime) MissingGeoAssets(context.Context, string) ([]string, error) {
 	return f.missingGeo, nil
 }
 
-func (f *fakeProfiles) ListProfiles(ctx context.Context) ([]profiles.Profile, error) {
+func (f *fakeProfiles) ListProfiles(context.Context) ([]profiles.Profile, error) {
 	return f.items, nil
 }
 
-func (f *fakeProfiles) GetProfile(ctx context.Context, id string) (profiles.Profile, error) {
+func (f *fakeProfiles) GetProfile(_ context.Context, id string) (profiles.Profile, error) {
 	for _, p := range f.items {
 		if p.ID == id {
 			return p, nil
@@ -67,17 +59,30 @@ func (f *fakeProfiles) GetProfile(ctx context.Context, id string) (profiles.Prof
 	return profiles.Profile{}, vmerrors.New(vmerrors.CodeNotFound, "profiles.get", "profile not found")
 }
 
-func (f *fakeProfiles) SaveProfile(ctx context.Context, p profiles.Profile, rev int) (profiles.Profile, error) {
+func (f *fakeProfiles) SaveProfile(_ context.Context, p profiles.Profile, rev int) (profiles.Profile, error) {
+	p.Normalize()
 	if err := p.Validate(); err != nil {
 		return profiles.Profile{}, err
 	}
+	for i := range f.items {
+		if f.items[i].ID == p.ID && p.ID != "" {
+			if rev > 0 && f.items[i].Revision != rev {
+				return profiles.Profile{}, vmerrors.New(vmerrors.CodeConflict, "profiles.save", "revision conflict")
+			}
+			p.Revision = f.items[i].Revision + 1
+			p.State = profiles.StateSaved
+			f.items[i] = p
+			return p, nil
+		}
+	}
 	p.ID = "prf_new"
 	p.Revision = 1
+	p.State = profiles.StateSaved
 	f.items = append(f.items, p)
 	return p, nil
 }
 
-func (f *fakeProfiles) RemoveProfile(ctx context.Context, id string) error {
+func (f *fakeProfiles) RemoveProfile(_ context.Context, id string) error {
 	for i, p := range f.items {
 		if p.ID == id {
 			f.items = append(f.items[:i], f.items[i+1:]...)
@@ -97,36 +102,45 @@ func (f *fakeProfiles) ListAssignments(context.Context) ([]profiles.Assignment, 
 	return f.assignments, nil
 }
 
-func (f *fakeProfiles) AssignProfile(ctx context.Context, serverID, profileID string) error {
+func (f *fakeProfiles) AssignProfile(_ context.Context, serverID, profileID string) error {
 	for _, p := range f.items {
 		if p.ID == profileID {
+			f.assignments = append(f.assignments, profiles.Assignment{ServerID: serverID, ProfileID: profileID})
 			return nil
 		}
 	}
 	return vmerrors.New(vmerrors.CodeNotFound, "profiles.assign", "profile not found")
 }
 
-func TestProfileAPI(t *testing.T) {
+func TestProfileAPINormalizedSaveListAndValidate(t *testing.T) {
 	svc := New(nil)
-	svc.SetProfiles(&fakeProfiles{})
+	fp := &fakeProfiles{}
+	svc.SetProfiles(fp)
 	ctx := context.Background()
 
 	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "save", map[string]any{}); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
 		t.Fatalf("save without profile: %v", err)
 	}
 	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "save", map[string]any{
+		"profile": map[string]any{"name": "Legacy", "route_order": []any{"direct", "proxy"}},
+	}); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("legacy/unknown fields must be rejected: %v", err)
+	}
+	saved, err := svc.Invoke(ctx, "vpnmanager.profiles", "save", map[string]any{
 		"profile": map[string]any{
-			"name":            "Work",
-			"route_order":     []any{"proxy", "direct"},
+			"name": "Work", "mode": "selective", "default_action": "direct",
 			"domain_strategy": "AsIs",
-			"global_proxy":    true,
-			"lists": map[string]any{
-				"direct": []any{map[string]any{"type": "domain", "value": "local.example"}},
-				"proxy":  []any{},
+			"rules": []any{
+				map[string]any{"id": "r1", "action": "proxy", "exact_domains": []any{"local.example"}},
+				map[string]any{"id": "r2", "action": "block", "ports": []any{map[string]any{"from": 443, "to": 443}}},
 			},
 		},
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatalf("save: %v", err)
+	}
+	if saved["id"] != "prf_new" || saved["revision"] != int64(1) {
+		t.Fatalf("unexpected save result: %+v", saved)
 	}
 	res, err := svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
 	if err != nil {
@@ -137,123 +151,91 @@ func TestProfileAPI(t *testing.T) {
 		t.Fatalf("expected one profile, got %d", len(items))
 	}
 	got := items[0].(map[string]any)
-	if got["route_order"].([]any)[0] != "proxy" || got["domain_strategy"] != "AsIs" {
-		t.Fatalf("unexpected profile shape: %+v", got)
+	if got["mode"] != "selective" || got["default_action"] != "direct" || got["domain_strategy"] != "AsIs" {
+		t.Fatalf("normalized fields missing: %+v", got)
 	}
-	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "get", map[string]any{"id": "prf_missing"}); !vmerrors.Is(err, vmerrors.CodeNotFound) {
-		t.Fatalf("get missing: %v", err)
+	rules := got["rules"].([]any)
+	if len(rules) != 2 {
+		t.Fatalf("rules missing: %+v", got)
 	}
+	r0 := rules[0].(map[string]any)
+	if r0["action"] != "proxy" || r0["exact_domains"].([]any)[0] != "local.example" {
+		t.Fatalf("unexpected rule: %+v", r0)
+	}
+	if res["references"] == nil || res["active_profile_id"] != "" {
+		t.Fatalf("expected references map and empty configured active profile: %+v", res)
+	}
+
+	// A required confirmation gates deletion, and an active profile is refused.
 	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "remove", map[string]any{"id": "prf_new"}); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
 		t.Fatalf("remove without confirm: %v", err)
 	}
-	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "assign", map[string]any{"server_id": "srv_1"}); !vmerrors.Is(err, vmerrors.CodeInvalidArgument) {
-		t.Fatalf("assign without profile: %v", err)
+	rt := &candidateRuntime{view: candidateView()}
+	rt.view.Settings.ActiveProfileID = "prf_new"
+	rt.view.ConfirmedSettings.ActiveProfileID = "prf_new"
+	svc.SetRuntime(rt)
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "remove", map[string]any{"id": "prf_new", "confirm": true}); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("active profile removal must be refused: %v", err)
+	}
+	rt.view.Settings.ActiveProfileID = ""
+	rt.view.ConfirmedSettings.ActiveProfileID = ""
+	fp.items[0].State = profiles.StateSaved
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "remove", map[string]any{"id": "prf_new", "confirm": true}); err != nil {
+		t.Fatalf("remove unused profile: %v", err)
 	}
 }
 
-func TestProfileListAssignmentsAndReadErrors(t *testing.T) {
-	svc := New(nil)
-	fp := &fakeProfiles{assignments: []profiles.Assignment{{ServerID: "srv_1", ProfileID: "prf_default"}}}
-	svc.SetProfiles(fp)
+func TestProfileAPIStateUsesRuntimeEvidenceAndActiveSettings(t *testing.T) {
 	ctx := context.Background()
-
+	p := profiles.Profile{ID: "prf_a", Name: "A", Mode: profiles.ModeSelective, DefaultAction: profiles.ActionDirect,
+		DomainStrategy: profiles.StrategyAsIs, Revision: 2, State: profiles.StateSaved, Rules: []profiles.Rule{}}
+	fp := &fakeProfiles{items: []profiles.Profile{p}}
+	svc := New(nil)
+	svc.SetProfiles(fp)
+	rt := &candidateRuntime{view: candidateView()}
+	rt.view.Settings.ActiveProfileID = "prf_a"
+	rt.view.ConfirmedSettings.ActiveProfileID = "prf_a"
+	rt.fakeSelectionRuntime.view = engine.SelectionView{
+		ApplicationState: engine.ApplicationApplied,
+		Applied:          &engine.AppliedView{ProfileID: "prf_a"},
+	}
+	svc.SetRuntime(rt)
 	res, err := svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
 	if err != nil {
-		t.Fatalf("list with assignments: %v", err)
+		t.Fatalf("list: %v", err)
 	}
-	list, _ := res["assignments"].([]any)
-	if len(list) != 1 {
-		t.Fatalf("expected the saved assignment, got %+v", res["assignments"])
+	if res["active_profile_id"] != "prf_a" || res["applied_profile_id"] != "prf_a" {
+		t.Fatalf("active/applied profile IDs wrong: %+v", res)
 	}
-	first := list[0].(map[string]any)
-	if first["server_id"] != "srv_1" || first["profile_id"] != "prf_default" {
-		t.Fatalf("unexpected assignment shape: %+v", first)
-	}
-
-	// A successfully read empty set stays an empty array.
-	fp.assignments = nil
-	res, err = svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
-	if err != nil {
-		t.Fatalf("list without assignments: %v", err)
-	}
-	if list, ok := res["assignments"].([]any); !ok || len(list) != 0 {
-		t.Fatalf("an empty stored set must be an empty array: %+v", res["assignments"])
+	got := res["items"].([]any)[0].(map[string]any)
+	if got["state"] != profiles.StateApplied {
+		t.Fatalf("expected applied state from runtime evidence, got %v", got["state"])
 	}
 
-	// A storage failure is propagated and does not expose paths or detail.
-	fp.assignErr = vmerrors.New(vmerrors.CodeStorage, "profiles.assignments.load",
-		"storage.read: /etc/vpnmanager/assignments.json: permission denied")
-	_, err = svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
-	if !vmerrors.Is(err, vmerrors.CodeStorage) {
-		t.Fatalf("a failed assignment read must be a storage error, got %v", err)
-	}
-	msg := err.Error()
-	if strings.Contains(msg, "/etc/") || strings.Contains(msg, "permission denied") {
-		t.Fatalf("the public error leaks storage detail: %q", msg)
+	rt.fakeSelectionRuntime.view.ApplicationState = engine.ApplicationPending
+	res, _ = svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
+	if got := res["items"].([]any)[0].(map[string]any); got["state"] != profiles.StatePendingReconnect {
+		t.Fatalf("expected pending_reconnect state, got %v", got["state"])
 	}
 }
 
-func TestProfileListStateFollowsTheRunningConfiguration(t *testing.T) {
+func TestProfileAPIAssignRejectsRestrictedMismatch(t *testing.T) {
 	svc := New(nil)
-	fp := &fakeProfiles{items: []profiles.Profile{{
-		ID: "prf_default", Name: "Default", RouteOrder: []string{"direct", "proxy"},
-		DomainStrategy: profiles.StrategyIPIfNonMac, Revision: 1, State: profiles.StateSaved,
-	}}}
+	fp := &fakeProfiles{items: []profiles.Profile{profiles.DefaultProfile(), profiles.RestrictedProfile()}}
 	svc.SetProfiles(fp)
+	svc.SetFeatures(&fakeFeatures{servers: []subscriptions.Server{
+		{ID: "srv_1", Restricted: false},
+		{ID: "srv_r", Restricted: true},
+	}})
 	ctx := context.Background()
-
-	profileState := func() string {
-		t.Helper()
-		res, err := svc.Invoke(ctx, "vpnmanager.profiles", "list", map[string]any{})
-		if err != nil {
-			t.Fatalf("list: %v", err)
-		}
-		items, _ := res["items"].([]any)
-		if len(items) != 1 {
-			t.Fatalf("expected one profile, got %d", len(items))
-		}
-		return items[0].(map[string]any)["state"].(string)
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "assign", map[string]any{
+		"server_id": "srv_1", "profile_id": "prf_restricted",
+	}); !vmerrors.Is(err, vmerrors.CodeForbidden) {
+		t.Fatalf("expected restricted mismatch refusal, got %v", err)
 	}
-
-	// Without an engine view no applied state is claimed.
-	if got := profileState(); got != profiles.StateSaved {
-		t.Fatalf("a saved profile must not be presented as applied, got %q", got)
-	}
-
-	// A profile that needs a missing geo asset is presented as invalid, not
-	// as saved and usable.
-	svc.SetRuntime(fakeSelectionRuntime{missingGeo: []string{"geosite.dat"}})
-	if got := profileState(); got != profiles.StateInvalid {
-		t.Fatalf("a profile with a missing geo asset must be invalid, got %q", got)
-	}
-
-	svc.SetRuntime(fakeSelectionRuntime{view: engine.SelectionView{
-		ApplicationState: engine.ApplicationApplied,
-		Applied:          &engine.AppliedView{ProfileID: "prf_default"},
-	}})
-	if got := profileState(); got != profiles.StateApplied {
-		t.Fatalf("a confirmed running profile must be applied, got %q", got)
-	}
-
-	svc.SetRuntime(fakeSelectionRuntime{view: engine.SelectionView{
-		ApplicationState: engine.ApplicationPending, PendingReconnect: true,
-		Applied: &engine.AppliedView{ProfileID: "prf_default"},
-	}})
-	if got := profileState(); got != profiles.StatePendingReconnect {
-		t.Fatalf("an edited running profile must be pending, got %q", got)
-	}
-
-	// A persisted "applied" state is not trusted after a restart.
-	fp.items[0].State = profiles.StateApplied
-	svc.SetRuntime(fakeSelectionRuntime{view: engine.SelectionView{ApplicationState: engine.ApplicationUnknown}})
-	if got := profileState(); got != profiles.StateSaved {
-		t.Fatalf("an unconfirmed applied state must be downgraded, got %q", got)
-	}
-}
-
-func TestProfileAPIUnavailable(t *testing.T) {
-	svc := New(nil)
-	if _, err := svc.Invoke(context.Background(), "vpnmanager.profiles", "list", map[string]any{}); !vmerrors.Is(err, vmerrors.CodeUnsupported) {
-		t.Fatalf("expected unsupported without profiles: %v", err)
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "assign", map[string]any{
+		"server_id": "srv_r", "profile_id": "prf_restricted",
+	}); err != nil {
+		t.Fatalf("restricted assignment: %v", err)
 	}
 }

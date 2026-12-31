@@ -29,8 +29,12 @@ type RuntimeConfigState struct {
 // candidate document, its revision, the confirmed-baseline state and the
 // independently observed runtime state.
 type ConfigView struct {
-	Revision          int64
-	Settings          config.Config
+	Revision int64
+	Settings config.Config
+	// ConfirmedSettings is the authoritative settings.json document. Settings
+	// remains the editable candidate; callers that publish "active"/committed
+	// state must use ConfirmedSettings rather than the staged candidate.
+	ConfirmedSettings config.Config
 	ConfigState       string
 	CandidateRevision int64
 	CandidateState    string
@@ -111,6 +115,7 @@ func (e *Engine) configViewLocked(ctx context.Context) (ConfigView, error) {
 	return ConfigView{
 		Revision:          candRev,
 		Settings:          candidate,
+		ConfirmedSettings: confirmed,
 		ConfigState:       candidateState,
 		CandidateRevision: candRev,
 		CandidateState:    candidateState,

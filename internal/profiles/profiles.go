@@ -27,6 +27,16 @@ type Manager struct {
 	fs  *fileStore
 	log logging.Logger
 	mu  sync.Mutex
+
+	validate func(context.Context, Profile) error
+}
+
+// SetValidator installs the shared GeoData reference validator used before a
+// profile is persisted. It must not call back into the Profile Manager.
+func (m *Manager) SetValidator(v func(context.Context, Profile) error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.validate = v
 }
 
 // New creates the manager. No file is written until a mutating call runs.
@@ -139,6 +149,11 @@ func (m *Manager) Save(ctx context.Context, p Profile, expectedRevision int) (Pr
 	}
 	if err := p.Validate(); err != nil {
 		return Profile{}, err
+	}
+	if m.validate != nil {
+		if err := m.validate(ctx, p); err != nil {
+			return Profile{}, err
+		}
 	}
 
 	items, err := m.fs.loadProfiles()

@@ -204,6 +204,56 @@ func registrySource() []Object {
 				{Name: "server_id", Type: TypeString},
 				{Name: "profile_id", Type: TypeString},
 			}},
+			{Name: "apply", Access: AccessControl, Args: []Arg{
+				{Name: "id", Type: TypeString},
+				{Name: "expected_revision", Type: TypeInt32},
+				{Name: "client_token", Type: TypeString},
+			}},
+			{Name: "happ_preview", Access: AccessRead, Args: []Arg{
+				{Name: "link", Type: TypeString},
+				{Name: "route_order", Type: TypeString},
+			}},
+			{Name: "happ_import", Access: AccessControl, Args: []Arg{
+				{Name: "link", Type: TypeString},
+				{Name: "route_order", Type: TypeString},
+				{Name: "confirm_urls", Type: TypeBool},
+			}},
+			{Name: "geodata_list", Access: AccessRead},
+			{Name: "geodata_updater_info", Access: AccessRead},
+			{Name: "geodata_categories", Access: AccessRead, Args: []Arg{
+				{Name: "kind", Type: TypeString},
+				{Name: "query", Type: TypeString},
+			}},
+			{Name: "geodata_register_url", Access: AccessControl, Args: []Arg{
+				{Name: "id", Type: TypeString},
+				{Name: "name", Type: TypeString},
+				{Name: "kind", Type: TypeString},
+				{Name: "source_name", Type: TypeString},
+				{Name: "source_url", Type: TypeString},
+			}},
+			{Name: "geodata_delete", Access: AccessControl, Args: []Arg{
+				{Name: "id", Type: TypeString},
+				{Name: "confirm", Type: TypeBool},
+			}},
+			{Name: "geodata_upload_begin", Access: AccessControl, Args: []Arg{
+				{Name: "kind", Type: TypeString},
+				{Name: "name", Type: TypeString},
+				{Name: "dataset_id", Type: TypeString},
+				{Name: "origin", Type: TypeString},
+				{Name: "filename", Type: TypeString},
+				{Name: "total_bytes", Type: TypeInt32},
+			}},
+			{Name: "geodata_upload_chunk", Access: AccessControl, Args: []Arg{
+				{Name: "upload_id", Type: TypeString},
+				{Name: "offset", Type: TypeInt32},
+				{Name: "data", Type: TypeString},
+			}},
+			{Name: "geodata_upload_finish", Access: AccessControl, Args: []Arg{
+				{Name: "upload_id", Type: TypeString},
+			}},
+			{Name: "geodata_upload_cancel", Access: AccessControl, Args: []Arg{
+				{Name: "upload_id", Type: TypeString},
+			}},
 		}},
 		{Name: "vpnmanager.devices", Methods: []Method{
 			{Name: "list", Access: AccessRead},

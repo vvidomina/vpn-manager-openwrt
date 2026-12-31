@@ -19,9 +19,9 @@ func scenarios() map[string]xray.BuildInput {
 	ruleset, _ := profiles.Profile{
 		ID:             "prf_default",
 		Name:           "Default",
-		RouteOrder:     []string{"direct", "proxy"},
+		Mode:           profiles.ModeGlobalProxy,
+		DefaultAction:  profiles.ActionProxy,
 		DomainStrategy: profiles.StrategyIPIfNonMac,
-		GlobalProxy:    true,
 	}.Compile()
 	base := xray.BuildInput{
 		Strategy:        "random",

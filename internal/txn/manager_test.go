@@ -69,8 +69,8 @@ func (e *fakeEngine) PrepareCandidate(ctx context.Context, cfg config.Config) (A
 	}
 	// Deterministic valid JSON artifact derived only from confirmed editable
 	// settings; secrets are never logged or exposed by tests.
-	body := []byte(fmt.Sprintf("{\"outbounds\":[{\"tag\":\"srv_test\",\"protocol\":\"vless\"}],\"direct_on_failure\":%t,\"udp_ranges\":%d}\n",
-		cfg.DirectOnFail, len(cfg.UDP.Allowlist)))
+	body := []byte(fmt.Sprintf("{\"outbounds\":[{\"tag\":\"srv_test\",\"protocol\":\"vless\"}],\"direct_on_failure\":%t,\"udp_ranges\":%d,\"active_profile_id\":%q}\n",
+		cfg.DirectOnFail, len(cfg.UDP.Allowlist), cfg.ActiveProfileID))
 	sum := sha256.Sum256(body)
 	return Artifact{
 		ConfigJSON:    body,
@@ -78,7 +78,7 @@ func (e *fakeEngine) PrepareCandidate(ctx context.Context, cfg config.Config) (A
 		InputsSHA256:  hex.EncodeToString(sum[:]),
 		Strategy:      string(cfg.Strategy),
 		SelectionMode: string(cfg.SelectionMode),
-		ProfileID:     "prf_default",
+		ProfileID:     activeProfileOr(cfg.ActiveProfileID),
 		ServerIDs:     []string{"srv_1"},
 		AppliedAt:     time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC),
 	}, nil
@@ -1956,4 +1956,11 @@ func TestPolicyMutationBoundaryHeldFromPreparationThroughStaging(t *testing.T) {
 		t.Fatalf("mutation boundary not released after commit: %v", err)
 	}
 	unlock()
+}
+
+func activeProfileOr(id string) string {
+	if id != "" {
+		return id
+	}
+	return "prf_default"
 }

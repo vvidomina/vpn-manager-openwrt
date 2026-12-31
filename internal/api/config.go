@@ -281,6 +281,7 @@ func settingsMap(cfg config.Config) map[string]any {
 		"strategy":          string(cfg.Strategy),
 		"selection_mode":    string(cfg.SelectionMode),
 		"manual_server_id":  nil,
+		"active_profile_id": cfg.ActiveProfileID,
 		"direct_on_failure": cfg.DirectOnFail,
 		"subscription": map[string]any{
 			"autoupdate": map[string]any{

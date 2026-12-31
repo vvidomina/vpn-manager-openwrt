@@ -82,14 +82,16 @@ async function main() {
 	const responses = {
 		'vpnmanager.profiles.list': {
 			items: [
-				{ id: 'prf_default', name: 'Default', route_order: ['direct', 'proxy'], lists: { direct: [], proxy: [] }, revision: 1, state: 'applied', restricted: false },
-				{ id: 'prf_work', name: 'Work', route_order: ['proxy', 'direct'], lists: { direct: [], proxy: [] }, revision: 1, state: 'saved', restricted: false },
-				{ id: 'prf_restricted', name: 'Restricted', route_order: ['direct', 'proxy'], lists: { direct: [], proxy: [] }, revision: 1, state: 'applied', restricted: true }
+				{ id: 'prf_default', name: 'Default', mode: 'global_proxy', rules: [], default_action: 'proxy', domain_strategy: 'IPIfNonMatch', revision: 1, state: 'applied', restricted: false },
+				{ id: 'prf_work', name: 'Work', mode: 'selective', rules: [{ id: 'rule_1', action: 'proxy', domain_suffixes: ['example.org'] }], default_action: 'direct', domain_strategy: 'AsIs', revision: 2, state: 'saved', restricted: false },
+				{ id: 'prf_restricted', name: 'Restricted', mode: 'global_proxy', rules: [], default_action: 'proxy', domain_strategy: 'IPIfNonMatch', revision: 1, state: 'applied', restricted: true }
 			],
 			assignments: [
 				{ server_id: 'srv_1', profile_id: 'prf_default' },
 				{ server_id: 'srv_gone', profile_id: 'prf_work' }
-			]
+			],
+			active_profile_id: 'prf_default',
+			config_revision: 5
 		},
 		'vpnmanager.servers.list': {
 			total: 2,
@@ -144,6 +146,11 @@ async function main() {
 		console
 	};
 	sandbox.global = sandbox;
+	vm.runInNewContext(
+		'String.prototype.format = function() { var args = arguments, i = 0; ' +
+		'return String(this).replace(/%s/g, function() { var next = args[i++]; ' +
+		'return next === undefined ? "" : String(next); }); };',
+		sandbox);
 
 	const wrapped = '(function(view, rpc, ui, E, _, L, window) {\n' + src + '\n})';
 	const factory = vm.runInNewContext(wrapped, sandbox, { filename: srcPath });

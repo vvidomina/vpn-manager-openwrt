@@ -68,6 +68,7 @@ func candidateView() engine.ConfigView {
 		Revision:          56,
 		CandidateRevision: 56,
 		Settings:          cfg,
+		ConfirmedSettings: cfg,
 		ConfigState:       engine.CandidateStateModified,
 		CandidateState:    engine.CandidateStateModified,
 		ConfirmedRevision: &confirmedRev,

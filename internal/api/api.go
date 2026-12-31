@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
@@ -114,6 +115,7 @@ type Service struct {
 	transactions txn.Transactions
 	flowOffload  FlowOffloadProvider
 	policy       PolicyStatusProvider
+	geodata      *geodata.Library
 	baseCtx      context.Context
 }
 
@@ -130,6 +132,9 @@ func (s *Service) SetFlowOffload(p FlowOffloadProvider) { s.flowOffload = p }
 
 // SetPolicy registers the Policy Manager status and recovery surface.
 func (s *Service) SetPolicy(p PolicyStatusProvider) { s.policy = p }
+
+// SetGeoData registers the shared GeoData library surface.
+func (s *Service) SetGeoData(lib *geodata.Library) { s.geodata = lib }
 
 // SetTransactions registers the single production Transaction Manager used by
 // every Apply entry point (LuCI, ubus and CLI).

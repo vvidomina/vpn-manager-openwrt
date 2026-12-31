@@ -29,12 +29,12 @@ func baseInput() BuildInput {
 		DirectOnFailure: true,
 		Ruleset: profiles.Ruleset{
 			ProfileID:      "prf_default",
-			RouteOrder:     []string{"direct", "proxy"},
+			Mode:           profiles.ModeGlobalProxy,
 			DomainStrategy: profiles.StrategyIPIfNonMac,
-			GlobalProxy:    true,
+			DefaultAction:  profiles.ActionProxy,
 			Rules: []profiles.CompiledRule{
-				{Outbound: "direct", Type: "domain", Value: "direct.example"},
-				{Outbound: "proxy", Type: "geosite", Value: "netflix"},
+				{ID: "r1", Action: profiles.ActionDirect, ExactDomains: []string{"direct.example"}},
+				{ID: "r2", Action: profiles.ActionProxy, GeoSite: &profiles.GeoRef{DatasetID: profiles.DefaultGeoSiteDatasetID, Category: "netflix"}},
 			},
 		},
 	}
@@ -78,9 +78,8 @@ func TestBuildCompleteConfigForAllProtocols(t *testing.T) {
 func TestDomainAndSuffixCompileToDistinctXrayMatchers(t *testing.T) {
 	in := baseInput()
 	in.Ruleset.Rules = []profiles.CompiledRule{
-		{Outbound: "direct", Type: profiles.RuleDomain, Value: "example.org"},
-		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: ".example.net"},
-		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: "Example.COM"},
+		{ID: "d1", Action: profiles.ActionDirect, ExactDomains: []string{"example.org"}},
+		{ID: "d2", Action: profiles.ActionProxy, DomainSuffixes: []string{".example.net", "Example.COM"}},
 	}
 	cfg, err := NewCompiler().BuildConfig(in)
 	if err != nil {
@@ -155,9 +154,10 @@ func TestManualOverridePrefixCollisionRejected(t *testing.T) {
 	}
 }
 
-func TestGlobalProxyFalseMakesCatchAllDirect(t *testing.T) {
+func TestGlobalDirectMakesCatchAllDirect(t *testing.T) {
 	in := baseInput()
-	in.Ruleset.GlobalProxy = false
+	in.Ruleset.Mode = profiles.ModeGlobalDirect
+	in.Ruleset.DefaultAction = profiles.ActionDirect
 	in.Ruleset.Rules = nil
 	cfg, err := NewCompiler().BuildConfig(in)
 	if err != nil {
@@ -251,14 +251,13 @@ func TestGeneratedJSONShape(t *testing.T) {
 
 func TestTask214RoutingConditionMatrixOrderAndDefaults(t *testing.T) {
 	in := baseInput()
-	in.Ruleset.GlobalProxy = true
 	in.Ruleset.Rules = []profiles.CompiledRule{
-		{Outbound: "direct", Type: profiles.RuleDomain, Value: "exact.example"},
-		{Outbound: "proxy", Type: profiles.RuleSuffix, Value: ".suffix.example"},
-		{Outbound: "direct", Type: profiles.RuleIP, Value: "203.0.113.0/24"},
-		{Outbound: "proxy", Type: profiles.RuleGeoIP, Value: "ru"},
-		{Outbound: "direct", Type: profiles.RuleGeoSite, Value: "category-ru"},
-		{Outbound: "proxy", Type: profiles.RulePort, Port: 8443},
+		{ID: "r1", Action: profiles.ActionDirect, ExactDomains: []string{"exact.example"}},
+		{ID: "r2", Action: profiles.ActionProxy, DomainSuffixes: []string{".suffix.example"}},
+		{ID: "r3", Action: profiles.ActionDirect, IPs: []string{"203.0.113.0/24"}},
+		{ID: "r4", Action: profiles.ActionProxy, GeoIP: &profiles.GeoRef{DatasetID: profiles.DefaultGeoIPDatasetID, Category: "ru"}},
+		{ID: "r5", Action: profiles.ActionDirect, GeoSite: &profiles.GeoRef{DatasetID: profiles.DefaultGeoSiteDatasetID, Category: "category-ru"}},
+		{ID: "r6", Action: profiles.ActionProxy, Ports: []profiles.PortRange{{From: 8443, To: 8443}}},
 	}
 	cfg, err := NewCompiler().BuildConfig(in)
 	if err != nil {
@@ -306,14 +305,14 @@ func TestTask214RoutingConditionMatrixOrderAndDefaults(t *testing.T) {
 		t.Fatalf("routing.domainStrategy missing or wrong: %+v", doc["routing"])
 	}
 
-	in.Ruleset.GlobalProxy = false
+	in.Ruleset.DefaultAction = profiles.ActionDirect
 	cfg, err = NewCompiler().BuildConfig(in)
 	if err != nil {
 		t.Fatalf("BuildConfig global_proxy=false: %v", err)
 	}
 	last := cfg.Routing.Rules[len(cfg.Routing.Rules)-1]
 	if last.OutboundTag != DirectTag || last.BalancerTag != "" {
-		t.Fatalf("global_proxy=false must emit an explicit DIRECT catch-all, got %+v", last)
+		t.Fatalf("default_action=direct must emit an explicit DIRECT catch-all, got %+v", last)
 	}
 }
 
@@ -377,5 +376,36 @@ func TestValidateRunsPinnedBinaryArguments(t *testing.T) {
 	m := NewProcessManager(ProcessOptions{BinaryPath: script})
 	if err := m.Validate(context.Background(), []byte(`{"outbounds":[]}`)); err != nil {
 		t.Fatalf("Validate with the expected arguments: %v", err)
+	}
+}
+
+func TestGeoDataNativeBlockAndExternalDatasetPrefix(t *testing.T) {
+	in := baseInput()
+	in.Ruleset.Rules = []profiles.CompiledRule{
+		{ID: "site", Action: profiles.ActionProxy, GeoSite: &profiles.GeoRef{DatasetID: "user_site", Category: "youtube"}},
+		{ID: "ip", Action: profiles.ActionDirect, GeoIP: &profiles.GeoRef{DatasetID: "system_geoip", Category: "private"}},
+	}
+	in.GeoData = &GeoDataInput{
+		Files:  map[string]string{"user_site": "user_site.dat"},
+		Assets: []GeoDataAsset{{URL: "https://example.invalid/user_site.dat.gz", File: "user_site.dat"}},
+	}
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if len(cfg.Routing.Rules) != 3 || cfg.Routing.Rules[0].Domain[0] != "ext:user_site.dat:youtube" ||
+		cfg.Routing.Rules[1].IP[0] != "geoip:private" {
+		t.Fatalf("unexpected rules: %+v", cfg.Routing.Rules)
+	}
+	if cfg.GeoData == nil || cfg.GeoData.Cron != DefaultGeoDataCron || cfg.GeoData.Outbound != DefaultGeoDataOut ||
+		len(cfg.GeoData.Assets) != 1 || cfg.GeoData.Assets[0].File != "user_site.dat" {
+		t.Fatalf("unexpected geodata block: %+v", cfg.GeoData)
+	}
+
+	bad := baseInput()
+	bad.Ruleset.Rules = []profiles.CompiledRule{{ID: "x", Action: profiles.ActionProxy,
+		GeoSite: &profiles.GeoRef{DatasetID: "missing", Category: "youtube"}}}
+	if _, err := NewCompiler().BuildConfig(bad); err == nil {
+		t.Fatal("unknown geodata dataset must fail compilation")
 	}
 }

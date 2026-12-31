@@ -75,6 +75,9 @@ type ExitInfo struct {
 // the daemon uses the approved lock directory and the runtime directory.
 type ProcessOptions struct {
 	BinaryPath string
+	// AssetsDir is passed as XRAY_LOCATION_ASSET to validation and runtime
+	// commands so the managed Xray resolves shared GeoData files consistently.
+	AssetsDir string
 	// ConfigPath is the persistent configuration the component starts the child
 	// from. It is read, never written, by this package.
 	ConfigPath  string
@@ -97,6 +100,7 @@ type ProcessOptions struct {
 // `xray run -test` validation (Validate) belong to a later task.
 type ProcessManager struct {
 	binary      string
+	assetsDir   string
 	configPath  string
 	runtimeDir  string
 	lockPath    string
@@ -141,6 +145,7 @@ type ProcessManager struct {
 func NewProcessManager(opts ProcessOptions) *ProcessManager {
 	m := &ProcessManager{
 		binary:      opts.BinaryPath,
+		assetsDir:   opts.AssetsDir,
 		configPath:  opts.ConfigPath,
 		runtimeDir:  opts.RuntimeDir,
 		lockPath:    opts.LockPath,
@@ -234,6 +239,7 @@ func (m *ProcessManager) Start(ctx context.Context, configJSON []byte) (Status, 
 	}
 
 	cmd := exec.Command(m.binary, "run", "-config", cfgPath)
+	cmd.Env = m.commandEnv()
 	cmd.Stdout = m.output
 	cmd.Stderr = m.output
 	// ExtraFiles maps the lock to the child's own descriptor. The parent's
@@ -364,6 +370,23 @@ func (m *ProcessManager) verifyLockReleased(pid int) error {
 			fmt.Sprintf("xray (pid %d) exited but the singleton lock %s is still held", pid, m.lockPath))
 	}
 	return nil
+}
+
+// commandEnv builds the child environment with XRAY_LOCATION_ASSET pointing at
+// the VPN Manager-owned geodata directory when configured.
+func (m *ProcessManager) commandEnv() []string {
+	env := os.Environ()
+	if strings.TrimSpace(m.assetsDir) == "" {
+		return env
+	}
+	out := make([]string, 0, len(env)+1)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "XRAY_LOCATION_ASSET=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "XRAY_LOCATION_ASSET="+m.assetsDir)
 }
 
 // Status reports the observed child, not an assumption: Running is true only

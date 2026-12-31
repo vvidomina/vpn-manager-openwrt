@@ -26,6 +26,7 @@ import (
 	"github.com/vvidomina/vpn-manager-openwrt/internal/core"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/devices"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logging"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/logs"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
@@ -258,6 +259,23 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		}
 	}
 
+	// Shared GeoData library: one library for every routing profile. Packaged
+	// XTLS/Xray-rules-dat assets are materialized on first use; the native Xray
+	// updater owns later refreshes of registered URL sources.
+	var geoLib *geodata.Library
+	if persistent != nil {
+		gl, gErr := geodata.New(geodata.Options{
+			Store: persistent.Store, Root: persistent.Store.Root(),
+			AssetsDir:    filepath.Join(persistent.Store.Root(), "geodata"),
+			SeedEmbedded: true, Logger: log,
+		})
+		if gErr != nil {
+			log.Error("GeoData library not created", "error", gErr)
+		} else {
+			geoLib = gl
+		}
+	}
+
 	// Subscription import and the server registry use the persistent store as
 	// the only writer. Without persistent storage the diagnostic stub keeps
 	// every feature method unsupported.
@@ -327,6 +345,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	// The lock and the PID file live in the resolved lock directory, and nothing
 	// starts Xray except the manager's launcher.
 	procOpts := processOptions(env, cfgDir, *runtimeDir, *xrayBinary)
+	if geoLib != nil {
+		procOpts.AssetsDir = geoLib.AssetsDir()
+	}
 	procOpts.Output = os.Stderr
 	procOpts.Log = log
 	xrayMgr := xray.NewProcessManager(procOpts)
@@ -340,6 +361,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 			Candidates:    candidateStore,
 			Profiles:      profileMgr,
 			Servers:       subMgr,
+			GeoData:       geoLib,
 			Process:       xrayMgr,
 			Observatory:   xray.NewObservatory(xray.DefaultAPIListen),
 			Log:           log,
@@ -495,6 +517,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	if profileMgr != nil {
 		components = append(components, profileMgr)
 	}
+	if geoLib != nil {
+		components = append(components, geoLib)
+	}
 	if txnMgr != nil {
 		components = append(components, txnMgr)
 	}
@@ -534,6 +559,9 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	}
 	if profileMgr != nil {
 		svc.SetProfiles(api.NewProfileFeatures(profileMgr))
+	}
+	if geoLib != nil {
+		svc.SetGeoData(geoLib)
 	}
 	if logSvc, lErr := logs.New(logs.Options{LogDir: env.logDir}); lErr != nil {
 		log.Error("logs API not created", "error", lErr)

@@ -17,6 +17,7 @@ type Config struct {
 	Log         *LogConfig         `json:"log,omitempty"`
 	API         *APIConfig         `json:"api,omitempty"`
 	Observatory *ObservatoryConfig `json:"observatory,omitempty"`
+	GeoData     *GeoDataConfig     `json:"geodata,omitempty"`
 	Inbounds    []Inbound          `json:"inbounds"`
 	Outbounds   []Outbound         `json:"outbounds"`
 	Routing     *Routing           `json:"routing,omitempty"`
@@ -29,7 +30,7 @@ type LogConfig struct {
 	LogLevel string `json:"loglevel,omitempty"`
 }
 
-// APIConfig is the local gRPC API. Only ObservatoryService is enabled.
+// APIConfig is the local gRPC API. ObservatoryService and RoutingService are enabled.
 type APIConfig struct {
 	Tag      string   `json:"tag"`
 	Listen   string   `json:"listen"`
@@ -42,6 +43,20 @@ type ObservatoryConfig struct {
 	ProbeURL          string   `json:"probeURL"`
 	ProbeInterval     string   `json:"probeInterval"`
 	EnableConcurrency bool     `json:"enableConcurrency"`
+}
+
+// GeoDataConfig is the pinned Xray Core native geodata updater block. VPN
+// Manager only configures it; Xray performs scheduled updates and reloads.
+type GeoDataConfig struct {
+	Cron     string         `json:"cron,omitempty"`
+	Outbound string         `json:"outbound,omitempty"`
+	Assets   []GeoDataAsset `json:"assets,omitempty"`
+}
+
+// GeoDataAsset is one URL-backed local .dat file watched by the native updater.
+type GeoDataAsset struct {
+	URL  string `json:"url"`
+	File string `json:"file"`
 }
 
 // Inbound is one Xray inbound.

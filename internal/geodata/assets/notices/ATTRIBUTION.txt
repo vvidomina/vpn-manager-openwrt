@@ -1,0 +1,48 @@
+VPN Manager bundled GeoData attribution and provenance
+======================================================
+
+Upstream project: XTLS/Xray-rules-dat
+Repository: https://github.com/XTLS/Xray-rules-dat
+Pinned release: 20261230232635
+Pinned commit: 0f8082e3b11bbe8ee65f26de86cbd2e0d510c983
+Provenance URL: https://github.com/XTLS/Xray-rules-dat/releases/tag/20261230232635
+
+Packaged artifacts (gzip embedded in vpnmand and materialized under the
+persistent store's geodata directory on first start):
+- geoip-lite.dat.gz -> geoip.dat
+  SHA-256 (uncompressed): f8a878c3a74a6331f1887f4fa96cd0743ba1e94452453683a1cb1df9bd8545a3
+- geosite.dat.gz -> geosite.dat
+  SHA-256 (uncompressed): e7008b1fbbda6005716429556c9331afa119d282af093b4bc906c8666ca6ae46
+
+License notices
+---------------
+XTLS/Xray-rules-dat is distributed under GPL-3.0. The full license text is
+included as GPL-3.0.txt (repository path: licenses/XTLS-Xray-rules-dat-GPL-3.0.txt).
+
+The GeoSite encoder/exporter utility is separately provided under the MIT
+license, and inherited encoder terms are MIT:
+- GeoSite-MIT.txt (licenses/XTLS-Xray-rules-dat-GeoSite-MIT.txt)
+- GeoSite-inherit-MIT.txt (licenses/XTLS-Xray-rules-dat-GeoSite-inherit-MIT.txt)
+GeoSite standard data is based on v2fly/domain-list-community and supplemental
+lists listed in the upstream geosite README (including GFWList,
+Chocolate4U/Iran-v2ray-rules, Antifilter, Re:filter, Loyalsoldier/cn-blocked-domain,
+runetfreedom/russia-domains-list and related projects).
+
+IPinfo Lite attribution (CC BY-SA 4.0)
+--------------------------------------
+XTLS/Xray-rules-dat GeoIP data is built from IPinfo Lite. IPinfo Lite data is
+licensed under Creative Commons Attribution-ShareAlike 4.0 International
+(https://creativecommons.org/licenses/by-sa/4.0/).
+
+Attribution: IP address data is powered by IPinfo (https://ipinfo.io).
+
+The geoip-lite.dat regional sets also incorporate upstream sources acknowledged
+by XTLS/Xray-rules-dat's geoip branch (including misakaio/chnroutes2,
+gaoyifan/china-operator-ip, bgptools/anycast-prefixes,
+Chocolate4U/Iran-v2ray-rules, runetfreedom/russia-blocked-geoip, Antifilter and
+1andrevich/Re-filter-lists) and lineage from Meo597/geoip and Loyalsoldier/geoip
+as documented in https://github.com/XTLS/Xray-rules-dat/blob/geoip/README.md.
+
+Xray's native geodata updater may replace these files after installation using
+the canonical upstream release URLs. VPN Manager does not add a separate
+GeoData downloader, scheduler or updater.

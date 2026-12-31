@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/storage"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
@@ -149,12 +149,11 @@ func server(id string, restricted bool) subscriptions.Server {
 	}
 }
 
-func customProfile(t *testing.T, h *harness, name string, direct ...profiles.Rule) profiles.Profile {
+func customProfile(t *testing.T, h *harness, name string, rules ...profiles.Rule) profiles.Profile {
 	t.Helper()
 	p, err := h.mgrs.Save(context.Background(), profiles.Profile{
-		Name: name, RouteOrder: []string{"direct", "proxy"},
-		DomainStrategy: profiles.StrategyIPIfNonMac, GlobalProxy: true,
-		Lists: profiles.Lists{Direct: direct, Proxy: []profiles.Rule{}},
+		Name: name, Mode: profiles.ModeSelective, DefaultAction: profiles.ActionDirect,
+		DomainStrategy: profiles.StrategyIPIfNonMac, Rules: rules,
 	}, 0)
 	if err != nil {
 		t.Fatalf("save profile: %v", err)
@@ -184,7 +183,7 @@ func outboundTags(t *testing.T, body []byte) []string {
 
 func TestEnableUsesOnlyServersAssignedToTheActiveProfile(t *testing.T) {
 	h := newHarness(t, server("srv_1", false), server("srv_2", false), server("srv_3", false))
-	p := customProfile(t, h, "Strict", profiles.Rule{Type: profiles.RuleDomain, Value: "blocked.example"})
+	p := customProfile(t, h, "Strict", profiles.Rule{ID: "r1", Action: profiles.ActionBlock, ExactDomains: []string{"blocked.example"}})
 	ctx := context.Background()
 	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
 		t.Fatalf("assign srv_1: %v", err)
@@ -197,8 +196,8 @@ func TestEnableUsesOnlyServersAssignedToTheActiveProfile(t *testing.T) {
 		t.Fatalf("Enable: %v", err)
 	}
 	tags := outboundTags(t, h.runner.lastJSON)
-	if len(tags) != 2 || tags[0] != xray.ServerTag("srv_1") || tags[1] != xray.ServerTag("srv_2") {
-		t.Fatalf("balancer must contain only the profile's servers, got %v", tags)
+	if len(tags) != 3 || tags[0] != xray.ServerTag("srv_1") || tags[1] != xray.ServerTag("srv_2") || tags[2] != xray.ServerTag("srv_3") {
+		t.Fatalf("an explicit profile must compile every compatible enabled server, got %v", tags)
 	}
 	if h.runner.lastInput.Ruleset.ProfileID != p.ID {
 		t.Fatalf("ruleset belongs to another profile: %s", h.runner.lastInput.Ruleset.ProfileID)
@@ -250,18 +249,21 @@ func TestEnableStaleAssignmentIsRefused(t *testing.T) {
 	}
 }
 
-func TestEnableManualServerOfAnotherProfileIsRefused(t *testing.T) {
-	h := newHarness(t, server("srv_1", false), server("srv_2", false))
-	p := customProfile(t, h, "Other")
+func TestEnableManualServerOfIncompatibleScopeIsRefused(t *testing.T) {
+	h := newHarness(t, server("srv_1", false), server("srv_r", true))
 	ctx := context.Background()
-	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
-		t.Fatalf("assign: %v", err)
+	// A provider-limited server selects the built-in restricted profile.
+	if _, err := h.engine.Enable(ctx, "srv_r", ""); err != nil {
+		t.Fatalf("Enable restricted server: %v", err)
 	}
-	if _, err := h.engine.Enable(ctx, "srv_2", ""); err != nil {
-		t.Fatalf("Enable with the server's own profile: %v", err)
+	if err := h.engine.Disable(ctx); err != nil {
+		t.Fatalf("Disable: %v", err)
 	}
-	if _, err := h.engine.Enable(ctx, "srv_2", "prf_default"); !vmerrors.Is(err, vmerrors.CodeConflict) {
-		t.Fatalf("expected a conflict for a server of another profile, got %v", err)
+	if _, err := h.engine.Enable(ctx, "srv_1", ""); err != nil {
+		t.Fatalf("Enable normal server: %v", err)
+	}
+	if _, err := h.engine.Enable(ctx, "srv_r", "prf_default"); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("expected a conflict for a server outside the active profile scope, got %v", err)
 	}
 }
 
@@ -457,7 +459,7 @@ func TestProfileEditWhileRunningIsPending(t *testing.T) {
 	}
 
 	// The running child keeps its configuration; the saved profile changed.
-	p.Lists.Proxy = []profiles.Rule{{Type: profiles.RuleDomain, Value: "proxy.example"}}
+	p.Rules = append(p.Rules, profiles.Rule{ID: "proxy1", Action: profiles.ActionProxy, DomainSuffixes: []string{"proxy.example"}})
 	if _, err := h.mgrs.Save(ctx, p, p.Revision); err != nil {
 		t.Fatalf("save edited profile: %v", err)
 	}
@@ -492,7 +494,7 @@ func TestAssignmentChangeWhileRunningIsPending(t *testing.T) {
 	if err := h.mgrs.Assign(ctx, "srv_2", p.ID); err != nil {
 		t.Fatalf("assign srv_2: %v", err)
 	}
-	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
+	if _, err := h.engine.Enable(ctx, "", ""); err != nil {
 		t.Fatalf("Enable: %v", err)
 	}
 	view, _ := h.engine.Selection(ctx)
@@ -500,7 +502,7 @@ func TestAssignmentChangeWhileRunningIsPending(t *testing.T) {
 		t.Fatalf("expected the applied state: %+v", view)
 	}
 
-	// Moving a server out of the running profile changes the balancer.
+	// Moving a server out of the running legacy-assigned profile changes resolution.
 	if err := h.mgrs.Assign(ctx, "srv_2", DefaultProfileID); err != nil {
 		t.Fatalf("reassign srv_2: %v", err)
 	}
@@ -516,8 +518,8 @@ func TestAssignmentChangeWhileRunningIsPending(t *testing.T) {
 		t.Fatalf("Enable: %v", err)
 	}
 	view, _ = h.engine.Selection(ctx)
-	if view.ApplicationState != ApplicationApplied || view.Applied.Servers != 1 {
-		t.Fatalf("the moved assignment must be applied after enable: %+v", view)
+	if view.ApplicationState != ApplicationApplied || view.Applied.Servers != 2 {
+		t.Fatalf("the explicit active profile must apply all compatible servers: %+v", view)
 	}
 }
 
@@ -533,7 +535,7 @@ func TestUnrelatedChangesDoNotCreatePendingState(t *testing.T) {
 
 	// Editing a profile that is not in the running configuration changes no
 	// compiled input.
-	unused.Lists.Direct = []profiles.Rule{{Type: profiles.RuleDomain, Value: "local.example"}}
+	unused.Rules = []profiles.Rule{{ID: "local", Action: profiles.ActionDirect, ExactDomains: []string{"local.example"}}}
 	if _, err := h.mgrs.Save(ctx, unused, unused.Revision); err != nil {
 		t.Fatalf("save unused profile: %v", err)
 	}
@@ -560,7 +562,7 @@ func TestFailedEnableDoesNotAdvanceAppliedState(t *testing.T) {
 	}
 	before, _ := h.engine.Selection(ctx)
 
-	p.Lists.Proxy = []profiles.Rule{{Type: profiles.RuleDomain, Value: "proxy.example"}}
+	p.Rules = append(p.Rules, profiles.Rule{ID: "proxy1", Action: profiles.ActionProxy, DomainSuffixes: []string{"proxy.example"}})
 	if _, err := h.mgrs.Save(ctx, p, p.Revision); err != nil {
 		t.Fatalf("save edited profile: %v", err)
 	}
@@ -609,25 +611,41 @@ func TestDaemonRestartDoesNotClaimApplied(t *testing.T) {
 
 func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 	h := newHarness(t, server("srv_1", false))
-	p := customProfile(t, h, "Geo", profiles.Rule{Type: profiles.RuleGeoSite, Value: "netflix"})
 	ctx := context.Background()
+	lib := h.engine.GeoData()
+	if lib == nil {
+		t.Fatal("engine has no shared GeoData library")
+	}
+	if _, err := lib.RegisterURL(ctx, "user_site", "User Site", geodata.KindGeoSite,
+		"test source", "https://example.invalid/user_site.dat.gz", geodata.OriginUser); err != nil {
+		t.Fatalf("RegisterURL: %v", err)
+	}
+	views, err := lib.List(ctx)
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	category := ""
+	for _, v := range views {
+		if v.ID == profiles.DefaultGeoSiteDatasetID && len(v.Categories) > 0 {
+			category = v.Categories[0]
+		}
+	}
+	if category == "" {
+		t.Fatal("packaged geosite dataset has no categories")
+	}
+	p := customProfile(t, h, "Geo", profiles.Rule{ID: "geo", Action: profiles.ActionProxy,
+		GeoSite: &profiles.GeoRef{DatasetID: "user_site", Category: category}})
 	if err := h.mgrs.Assign(ctx, "srv_1", p.ID); err != nil {
 		t.Fatalf("assign: %v", err)
 	}
 
-	// The default asset directory of this host does not hold the test asset.
-	h.engine.assetsDir = t.TempDir()
-	h.engine.assetDirs = []string{h.engine.assetsDir}
-	_, err := h.engine.Enable(ctx, "", p.ID)
-	if !vmerrors.Is(err, vmerrors.CodeNotFound) {
-		t.Fatalf("expected a missing-asset error, got %v", err)
-	}
-	wantPath := filepath.Join(h.engine.assetsDir, "geosite.dat")
-	if !strings.Contains(err.Error(), "geosite.dat") || !strings.Contains(err.Error(), wantPath) {
-		t.Fatalf("missing-asset diagnostic must name the asset and its expected path, got %v", err)
+	// A URL-registered dataset is not available until a local file exists.
+	_, err = h.engine.Enable(ctx, "", p.ID)
+	if err == nil {
+		t.Fatal("expected activation to fail when the referenced dataset is not available")
 	}
 	missing, missingErr := h.engine.MissingGeoAssets(ctx, p.ID)
-	if missingErr != nil || len(missing) != 1 || missing[0] != "geosite.dat" {
+	if missingErr != nil || len(missing) != 1 || missing[0] != "user_site:"+category {
 		t.Fatalf("MissingGeoAssets = %v, %v", missing, missingErr)
 	}
 	if h.runner.started != 0 {
@@ -637,12 +655,20 @@ func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 		t.Fatal("a configuration without its geo asset must not be published")
 	}
 
-	// With the asset present the same profile is accepted.
-	if err := os.WriteFile(filepath.Join(h.engine.assetsDir, "geosite.dat"), []byte("test"), 0o600); err != nil {
-		t.Fatalf("write asset: %v", err)
+	// Import the packaged geosite file as the local asset; activation then works.
+	if _, err := lib.List(ctx); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), "geosite.dat"))
+	if err != nil {
+		t.Fatalf("read packaged geosite: %v", err)
+	}
+	if _, err := lib.ImportLocal(ctx, geodata.KindGeoSite, "User Site", "user_site",
+		geodata.OriginUser, "user_site.dat", raw); err != nil {
+		t.Fatalf("ImportLocal: %v", err)
 	}
 	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
-		t.Fatalf("Enable with asset: %v", err)
+		t.Fatalf("Enable with imported asset: %v", err)
 	}
 }
 

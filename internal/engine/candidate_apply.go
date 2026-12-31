@@ -35,14 +35,17 @@ func (e *Engine) PrepareCandidate(ctx context.Context, cfg config.Config) (Prepa
 	if err != nil {
 		return PreparedCandidate{}, err
 	}
-	if err := e.checkGeoAssets(ruleset); err != nil {
+	if err := e.checkGeoAssets(ctx, ruleset); err != nil {
 		return PreparedCandidate{}, err
 	}
 	pin := ""
 	if cfg.SelectionMode == config.SelectionManual && cfg.ManualServerID != nil {
 		pin = strings.TrimSpace(*cfg.ManualServerID)
 	}
-	in := e.buildInput(cfg, ruleset, scoped, pin)
+	in, err := e.buildInput(ctx, cfg, ruleset, scoped, pin)
+	if err != nil {
+		return PreparedCandidate{}, err
+	}
 	inputsDigest, err := digestInput(in)
 	if err != nil {
 		return PreparedCandidate{}, vmerrors.Wrap(vmerrors.CodeInternal, "engine.digest", err)
