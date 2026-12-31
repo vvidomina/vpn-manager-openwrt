@@ -3,6 +3,7 @@ package geodata
 import (
 	"context"
 	"net/url"
+	"os"
 	"strings"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
@@ -91,6 +92,11 @@ func (l *Library) RegisterURL(ctx context.Context, id, name string, kind Kind, s
 			if d.File == ds.File {
 				return View{}, vmerrors.New(vmerrors.CodeConflict, "geodata.register", "dataset file name is already in use")
 			}
+		}
+		if _, statErr := os.Lstat(l.pathForLocked(ds)); statErr == nil {
+			return View{}, vmerrors.New(vmerrors.CodeConflict, "geodata.register", "dataset file name already has an unregistered file; refusing to adopt it")
+		} else if !os.IsNotExist(statErr) {
+			return View{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.register", statErr)
 		}
 	}
 	ds.SourceName = sourceName

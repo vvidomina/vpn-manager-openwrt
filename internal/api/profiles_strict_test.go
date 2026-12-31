@@ -24,8 +24,17 @@ func realProfileService(t *testing.T) (*Service, *profiles.Manager, *storage.Sto
 	if err := store.EnsureRoot(storage.DirMode); err != nil {
 		t.Fatalf("EnsureRoot: %v", err)
 	}
-	lib, err := geodata.New(geodata.Options{Store: store, Root: store.Root(),
-		AssetsDir: store.Root() + "/geodata", SeedEmbedded: true})
+	assetsDir := filepath.Join(store.Root(), "usr", "share", "xray")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatalf("create shared asset dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID)), testGeoDat("private"), 0o644); err != nil {
+		t.Fatalf("write GeoIP test asset: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(assetsDir, geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID)), testGeoDat("youtube"), 0o644); err != nil {
+		t.Fatalf("write GeoSite test asset: %v", err)
+	}
+	lib, err := geodata.New(geodata.Options{Store: store, Root: store.Root(), AssetsDir: assetsDir})
 	if err != nil {
 		t.Fatalf("geodata.New: %v", err)
 	}
@@ -395,7 +404,7 @@ func TestGeoDataAPILifecycleReferencesAndDeletionGuards(t *testing.T) {
 	}
 	datasets := list["datasets"].([]any)
 	if len(datasets) != 2 {
-		t.Fatalf("expected packaged GeoIP and GeoSite, got %d", len(datasets))
+		t.Fatalf("expected GeoIP and GeoSite system datasets, got %d", len(datasets))
 	}
 	updater := list["updater"].(map[string]any)
 	if updater["cron"] != geodata.DefaultCron || len(updater["limitations"].([]any)) == 0 {
@@ -435,7 +444,7 @@ func TestGeoDataAPILifecycleReferencesAndDeletionGuards(t *testing.T) {
 	}
 	info, err := svc.Invoke(ctx, "vpnmanager.profiles", "geodata_updater_info", map[string]any{})
 	if err != nil || len(info["assets"].([]any)) != 2 {
-		t.Fatalf("native updater must list only existing local assets (two packaged): %+v err=%v", info, err)
+		t.Fatalf("native updater must list only existing local assets (two system): %+v err=%v", info, err)
 	}
 
 	// Import a local .dat file in chunks through the API.
@@ -473,7 +482,7 @@ func TestGeoDataAPILifecycleReferencesAndDeletionGuards(t *testing.T) {
 	}
 	info, err = svc.Invoke(ctx, "vpnmanager.profiles", "geodata_updater_info", map[string]any{})
 	if err != nil || len(info["assets"].([]any)) != 3 {
-		t.Fatalf("native updater must list packaged plus existing local URL-backed dataset: %+v err=%v", info, err)
+		t.Fatalf("native updater must list system plus existing local URL-backed dataset: %+v err=%v", info, err)
 	}
 	category := ds["categories"].([]any)[0].(string)
 	cats, err := svc.Invoke(ctx, "vpnmanager.profiles", "geodata_categories", map[string]any{"kind": "geoip"})

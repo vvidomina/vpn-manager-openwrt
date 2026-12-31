@@ -259,15 +259,16 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 		}
 	}
 
-	// Shared GeoData library: one library for every routing profile. Packaged
-	// XTLS/Xray-rules-dat assets are materialized on first use; the native Xray
-	// updater owns later refreshes of registered URL sources.
+	// Shared GeoData library: one library for every routing profile. The
+	// registry stays at /etc/vpnmanager/geodata.json; owned assets are published
+	// directly into the shared Xray resource directory /usr/share/xray. No
+	// initial .dat is embedded or materialized; Xray's native updater owns
+	// scheduled refreshes of existing registered URL sources.
 	var geoLib *geodata.Library
 	if persistent != nil {
 		gl, gErr := geodata.New(geodata.Options{
 			Store: persistent.Store, Root: persistent.Store.Root(),
-			AssetsDir:    filepath.Join(persistent.Store.Root(), "geodata"),
-			SeedEmbedded: true, Logger: log,
+			AssetsDir: geodata.DefaultAssetsDir, Logger: log,
 		})
 		if gErr != nil {
 			log.Error("GeoData library not created", "error", gErr)

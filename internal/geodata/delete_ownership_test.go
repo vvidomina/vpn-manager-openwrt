@@ -12,7 +12,7 @@ import (
 
 func setupDeleteDataset(t *testing.T) (*Library, string, string, []byte) {
 	t.Helper()
-	lib, root := newTestLibrary(t, false)
+	lib, root, assetsDir := newTestLibrary(t)
 	if err := lib.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func setupDeleteDataset(t *testing.T) (*Library, string, string, []byte) {
 	if _, err := lib.ImportLocal(context.Background(), KindGeoIP, "User delete", "user_del", OriginUser, "geoip.dat", previous); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(root, "geodata", OwnedFileName(KindGeoIP, "user_del"))
+	path := filepath.Join(assetsDir, OwnedFileName(KindGeoIP, "user_del"))
 	return lib, root, path, previous
 }
 

@@ -11,10 +11,11 @@ import (
 
 func TestRealPinnedAssetResolverExactIntersections(t *testing.T) {
 	ctx := context.Background()
-	lib, _ := newTestLibrary(t, true)
+	lib, _, _ := newTestLibrary(t)
 	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	copyRealPinnedAssets(t, lib)
 	if PinnedRelease != "20261230232635" || PinnedCommit != "0f8082e3b11bbe8ee65f26de86cbd2e0d510c983" {
 		t.Fatalf("unexpected pinned asset identity: %s / %s", PinnedRelease, PinnedCommit)
 	}
@@ -184,10 +185,11 @@ func TestRealPinnedAssetResolverExactIntersections(t *testing.T) {
 
 func TestRealPinnedGeoSiteSubstrEvidenceAndCoverage(t *testing.T) {
 	ctx := context.Background()
-	lib, _ := newTestLibrary(t, true)
+	lib, _, _ := newTestLibrary(t)
 	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	copyRealPinnedAssets(t, lib)
 	ref := profiles.GeoRef{DatasetID: "system_geosite", Category: "GFWLIST-CN"}
 	entries, err := lib.GeoSiteEntries(ctx, ref)
 	if err != nil {

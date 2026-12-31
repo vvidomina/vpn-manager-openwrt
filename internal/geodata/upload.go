@@ -311,12 +311,19 @@ func (l *Library) publishUploadLocked(up *upload) (Dataset, error) {
 		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
 			return Dataset{}, vmerrors.New(vmerrors.CodeForbidden, "geodata.upload", "target asset is not a regular file")
 		}
+		if existing == nil {
+			return Dataset{}, vmerrors.New(vmerrors.CodeConflict, "geodata.upload", "target asset already exists and is not in the registry; refusing to overwrite it")
+		}
 		backup = target + ".previous"
-		_ = os.Remove(backup)
+		if _, bErr := os.Lstat(backup); bErr == nil {
+			return Dataset{}, vmerrors.New(vmerrors.CodeConflict, "geodata.upload", "replacement backup already exists; preserving it and refusing replacement")
+		} else if !os.IsNotExist(bErr) {
+			return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", bErr)
+		}
 		if err := os.Rename(target, backup); err != nil {
 			return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", err)
 		}
-	} else if existing != nil && !os.IsNotExist(statErr) {
+	} else if !os.IsNotExist(statErr) {
 		return Dataset{}, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.upload", statErr)
 	}
 	if err := os.Rename(up.TempPath, target); err != nil {

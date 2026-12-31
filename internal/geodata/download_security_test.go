@@ -111,7 +111,7 @@ func mapResolver(hosts map[string][]string) func(context.Context, string) ([]net
 	}
 }
 
-func newDownloadLibrary(t *testing.T, resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), roots *x509.CertPool, timeout time.Duration, seed bool) (*Library, string) {
+func newDownloadLibrary(t *testing.T, resolve func(context.Context, string) ([]netip.Addr, error), dial func(context.Context, string, string) (net.Conn, error), roots *x509.CertPool, timeout time.Duration) (*Library, string) {
 	t.Helper()
 	root := t.TempDir()
 	st, err := storage.New(root)
@@ -121,8 +121,9 @@ func newDownloadLibrary(t *testing.T, resolve func(context.Context, string) ([]n
 	if err := st.EnsureRoot(storage.DirMode); err != nil {
 		t.Fatal(err)
 	}
+	assetsDir := filepath.Join(root, "usr", "share", "xray")
 	lib, err := New(Options{
-		Store: st, Root: root, SeedEmbedded: seed,
+		Store: st, Root: root, AssetsDir: assetsDir,
 		ResolveIP: resolve, DialContext: dial, TLSRootCAs: roots, DownloadTimeout: timeout,
 	})
 	if err != nil {
@@ -154,7 +155,7 @@ func actualDial(t *testing.T, capture *capturedDialer, actual string) func(conte
 
 func assertNoDownloadTemp(t *testing.T, root string) {
 	t.Helper()
-	entries, err := os.ReadDir(filepath.Join(root, "geodata"))
+	entries, err := os.ReadDir(filepath.Join(root, "usr", "share", "xray"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +182,7 @@ func seedPreviousDataset(t *testing.T, lib *Library, v View) (View, []byte) {
 func assertPreviousSurvived(t *testing.T, lib *Library, root string, v View, previous []byte) {
 	t.Helper()
 	ctx := context.Background()
-	got, err := os.ReadFile(filepath.Join(root, "geodata", v.File))
+	got, err := os.ReadFile(filepath.Join(root, "usr", "share", "xray", v.File))
 	if err != nil || !bytes.Equal(got, previous) {
 		t.Fatalf("previous valid dataset changed after failed download: err=%v", err)
 	}
@@ -223,7 +224,7 @@ func TestDownloadExplicitOnlyAndAtomicSharedLibraryPublication(t *testing.T) {
 		atomic.AddInt32(&resolverCalls, 1)
 		return []netip.Addr{netip.MustParseAddr(testPublicIP)}, nil
 	}
-	lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second, false)
+	lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	if _, err := lib.List(ctx); err != nil {
 		t.Fatal(err)
@@ -256,7 +257,7 @@ func TestDownloadExplicitOnlyAndAtomicSharedLibraryPublication(t *testing.T) {
 		after.Size != int64(len(raw)) || after.ImportedFilename != "geoip.dat" || after.SourceURL != "https://geo.example.test/geoip.dat" {
 		t.Fatalf("published view = %+v", after)
 	}
-	gotBytes, err := os.ReadFile(filepath.Join(root, "geodata", after.File))
+	gotBytes, err := os.ReadFile(filepath.Join(root, "usr", "share", "xray", after.File))
 	if err != nil || !bytes.Equal(gotBytes, raw) {
 		t.Fatalf("published file bytes mismatch: %v", err)
 	}
@@ -312,7 +313,7 @@ func TestDownloadDecompressesGzipBeforePublication(t *testing.T) {
 		_, _ = w.Write(body)
 	}))
 	capture := &capturedDialer{}
-	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoSite, "https://geo.example.test/geosite.dat.gz")
 	after, err := lib.Download(ctx, v.ID)
 	if err != nil {
@@ -321,7 +322,7 @@ func TestDownloadDecompressesGzipBeforePublication(t *testing.T) {
 	if !after.Available || after.ImportedFilename != "geosite.dat.gz" {
 		t.Fatalf("gzip published view = %+v", after)
 	}
-	data, err := os.ReadFile(filepath.Join(root, "geodata", after.File))
+	data, err := os.ReadFile(filepath.Join(root, "usr", "share", "xray", after.File))
 	if err != nil || !bytes.Equal(data, raw) {
 		t.Fatalf("gzip download was not published as raw .dat: err=%v len=%d", err, len(data))
 	}
@@ -412,7 +413,7 @@ func TestDownloadFailuresPreservePreviousValidDataset(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			actual, roots := newGeoTLSServer(t, []string{testGeoHost}, tc.handler)
 			capture := &capturedDialer{}
-			lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, tc.timeout, false)
+			lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, tc.timeout)
 			v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 			seeded, previous := seedPreviousDataset(t, lib, v)
 			_, err := lib.Download(context.Background(), seeded.ID)
@@ -456,7 +457,7 @@ func TestDownloadPreservesTLSVerification(t *testing.T) {
 				roots = x509.NewCertPool()
 			}
 			capture := &capturedDialer{}
-			lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+			lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second)
 			v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 			seeded, previous := seedPreviousDataset(t, lib, v)
 			_, err := lib.Download(context.Background(), seeded.ID)
@@ -478,7 +479,7 @@ func TestDownloadSuccessThroughLocalTLSHTTPS(t *testing.T) {
 		_, _ = w.Write(raw)
 	}))
 	capture := &capturedDialer{}
-	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	after, err := lib.Download(context.Background(), v.ID)
 	if err != nil {
@@ -490,7 +491,7 @@ func TestDownloadSuccessThroughLocalTLSHTTPS(t *testing.T) {
 	if recorded := capture.recorded(); len(recorded) != 1 || recorded[0] != testPublicIP+":443" {
 		t.Fatalf("local TLS dialer destinations = %v", recorded)
 	}
-	data, err := os.ReadFile(filepath.Join(root, "geodata", after.File))
+	data, err := os.ReadFile(filepath.Join(root, "usr", "share", "xray", after.File))
 	if err != nil || !bytes.Equal(data, raw) {
 		t.Fatalf("local TLS published bytes mismatch: %v", err)
 	}
@@ -516,7 +517,7 @@ func TestDownloadInProgressRejectsConcurrentRequest(t *testing.T) {
 		}
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, actual)
 	}
-	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), capture.DialContext, roots, 5*time.Second, false)
+	lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), capture.DialContext, roots, 5*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	errCh := make(chan error, 1)
 	go func() {
@@ -588,7 +589,7 @@ func TestDownloadRejectsNonPublicDestinations(t *testing.T) {
 			capture := &capturedDialer{dial: func(context.Context, string, string) (net.Conn, error) {
 				return nil, errors.New("unexpected dial to a forbidden destination")
 			}}
-			lib, root := newDownloadLibrary(t, resolver, capture.DialContext, nil, 2*time.Second, false)
+			lib, root := newDownloadLibrary(t, resolver, capture.DialContext, nil, 2*time.Second)
 			v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 			seeded, previous := seedPreviousDataset(t, lib, v)
 			_, err := lib.Download(context.Background(), seeded.ID)
@@ -638,7 +639,7 @@ func TestDownloadIPv6BenchmarkingAndPublicIPv6Classification(t *testing.T) {
 			_, _ = w.Write(raw)
 		}))
 		capture := &capturedDialer{}
-		lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {publicIPv6}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+		lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {publicIPv6}}), actualDial(t, capture, actual), roots, 2*time.Second)
 		v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 		after, err := lib.Download(context.Background(), v.ID)
 		if err != nil {
@@ -650,7 +651,7 @@ func TestDownloadIPv6BenchmarkingAndPublicIPv6Classification(t *testing.T) {
 		if recorded := capture.recorded(); len(recorded) != 1 || recorded[0] != "["+publicIPv6+"]:443" {
 			t.Fatalf("public IPv6 dialer destinations = %v", recorded)
 		}
-		data, err := os.ReadFile(filepath.Join(root, "geodata", after.File))
+		data, err := os.ReadFile(filepath.Join(root, "usr", "share", "xray", after.File))
 		if err != nil || !bytes.Equal(data, raw) {
 			t.Fatalf("public IPv6 published bytes mismatch: %v", err)
 		}
@@ -665,7 +666,7 @@ func TestDownloadDNSLookupFailurePreservesPreviousDataset(t *testing.T) {
 	capture := &capturedDialer{dial: func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("unexpected dial")
 	}}
-	lib, root := newDownloadLibrary(t, resolver, capture.DialContext, nil, 2*time.Second, false)
+	lib, root := newDownloadLibrary(t, resolver, capture.DialContext, nil, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	seeded, previous := seedPreviousDataset(t, lib, v)
 	_, err := lib.Download(context.Background(), seeded.ID)
@@ -700,7 +701,7 @@ func TestDownloadDialsValidatedIPAndPreventsRebinding(t *testing.T) {
 	capture.dial = func(ctx context.Context, network, address string) (net.Conn, error) {
 		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, actual)
 	}
-	lib, root := newDownloadLibrary(t, resolver, capture.DialContext, roots, 2*time.Second, false)
+	lib, root := newDownloadLibrary(t, resolver, capture.DialContext, roots, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	after, err := lib.Download(context.Background(), v.ID)
 	if err != nil {
@@ -739,7 +740,7 @@ func TestDownloadRedirectDestinationValidationAndLimit(t *testing.T) {
 			testGeoHost:             {testPublicIP},
 			"redirect.example.test": {"127.0.0.1"},
 		})
-		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second, false)
+		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second)
 		v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 		seeded, previous := seedPreviousDataset(t, lib, v)
 		_, err := lib.Download(context.Background(), seeded.ID)
@@ -788,7 +789,7 @@ func TestDownloadRedirectDestinationValidationAndLimit(t *testing.T) {
 			testGeoHost:      {testPublicIP},
 			testRedirectHost: {testPublicIP2},
 		})
-		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second, false)
+		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second)
 		v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/chain/0")
 		after, err := lib.Download(context.Background(), v.ID)
 		if err != nil {
@@ -824,7 +825,7 @@ func TestDownloadRedirectDestinationValidationAndLimit(t *testing.T) {
 			testGeoHost:      {testPublicIP},
 			testRedirectHost: {testPublicIP2},
 		})
-		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second, false)
+		lib, root := newDownloadLibrary(t, resolver, actualDial(t, capture, actual), roots, 2*time.Second)
 		v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/limit/0")
 		seeded, previous := seedPreviousDataset(t, lib, v)
 		_, err := lib.Download(context.Background(), seeded.ID)
@@ -870,7 +871,7 @@ func TestDownloadIgnoresProxyEnvironment(t *testing.T) {
 	t.Setenv("no_proxy", "")
 
 	capture := &capturedDialer{}
-	lib, _ := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+	lib, _ := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {testPublicIP}}), actualDial(t, capture, actual), roots, 2*time.Second)
 	v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
 	if _, err := lib.Download(context.Background(), v.ID); err != nil {
 		_ = proxyLn.Close()

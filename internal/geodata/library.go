@@ -16,9 +16,8 @@ import (
 )
 
 var (
-	idRE         = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
-	fileRE       = regexp.MustCompile(`^ovpnmngr_(geoip|geosite)_[A-Za-z0-9_-]{1,64}\.dat$`)
-	legacyFileRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\.dat$`)
+	idRE   = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+	fileRE = regexp.MustCompile(`^ovpnmngr_(geoip|geosite)_[A-Za-z0-9_-]{1,64}\.dat$`)
 )
 
 type RefUse struct {
@@ -49,9 +48,6 @@ func (l *Library) loadRegistryLocked() ([]Dataset, error) {
 	for _, b := range builtinAssets() {
 		seenID[b.ID] = true
 		seenFile[b.File] = true
-		if b.LegacyFile != "" {
-			seenFile[b.LegacyFile] = true
-		}
 	}
 	if doc.Datasets == nil {
 		doc.Datasets = []Dataset{}
@@ -85,176 +81,6 @@ func (l *Library) saveRegistryLocked(items []Dataset) error {
 	return nil
 }
 
-type legacyMove struct {
-	oldPath string
-	newPath string
-}
-
-// migrateLegacyLocked renames legacy unprefixed GeoData files to the owned
-// naming convention. Only the two exact legacy built-in names and registered
-// legacy <dataset-id>.dat files are considered. Preflight checks all conflicts
-// and object types before any mutation; publication is no-overwrite, and a
-// registry write failure restores every moved file. On any ambiguity all
-// involved files are preserved and an explicit error is returned.
-func (l *Library) migrateLegacyLocked() error {
-	items, err := l.loadRegistryLocked()
-	if err != nil {
-		return err
-	}
-	checkRegular := func(name string) (os.FileInfo, bool, error) {
-		path := filepath.Join(l.assetsDir, name)
-		st, statErr := os.Lstat(path)
-		if os.IsNotExist(statErr) {
-			return nil, false, nil
-		}
-		if statErr != nil {
-			return nil, false, vmerrors.Wrap(vmerrors.CodeStorage, "geodata.migrate", statErr)
-		}
-		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-			return nil, false, vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", "legacy GeoData path is not a regular file: "+name)
-		}
-		return st, true, nil
-	}
-	var moves []legacyMove
-	for _, b := range builtinAssets() {
-		if b.LegacyFile == "" || b.LegacyFile == b.File {
-			continue
-		}
-		_, oldExists, err := checkRegular(b.LegacyFile)
-		if err != nil {
-			return err
-		}
-		_, newExists, err := checkRegular(b.File)
-		if err != nil {
-			return err
-		}
-		if oldExists {
-			if newExists {
-				return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", fmt.Sprintf("cannot migrate legacy GeoData asset %q to %q: destination already exists; preserving both files", b.LegacyFile, b.File))
-			}
-			moves = append(moves, legacyMove{oldPath: filepath.Join(l.assetsDir, b.LegacyFile), newPath: filepath.Join(l.assetsDir, b.File)})
-		}
-	}
-	updated := make([]Dataset, len(items))
-	copy(updated, items)
-	changedRegistry := false
-	for i := range updated {
-		ds := &updated[i]
-		expected := OwnedFileName(ds.Kind, ds.ID)
-		if ds.File == expected {
-			continue
-		}
-		_, oldExists, err := checkRegular(ds.File)
-		if err != nil {
-			return err
-		}
-		_, newExists, err := checkRegular(expected)
-		if err != nil {
-			return err
-		}
-		if oldExists {
-			if newExists {
-				return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", fmt.Sprintf("cannot migrate legacy dataset %q file %q to %q: destination already exists; preserving both files", ds.ID, ds.File, expected))
-			}
-			moves = append(moves, legacyMove{oldPath: filepath.Join(l.assetsDir, ds.File), newPath: filepath.Join(l.assetsDir, expected)})
-		} else if newExists {
-			return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", fmt.Sprintf("cannot migrate legacy dataset %q: file %q is missing while destination %q already exists; preserving both and refusing ambiguous ownership", ds.ID, ds.File, expected))
-		}
-		ds.File = expected
-		changedRegistry = true
-	}
-	if len(moves) == 0 && !changedRegistry {
-		return nil
-	}
-	var moved []legacyMove
-	rollback := func() error {
-		var failures []string
-		for i := len(moved) - 1; i >= 0; i-- {
-			m := moved[i]
-			if _, err := os.Lstat(m.oldPath); err == nil {
-				failures = append(failures, "legacy path reappeared: "+filepath.Base(m.oldPath))
-				continue
-			}
-			if err := os.Link(m.newPath, m.oldPath); err != nil {
-				failures = append(failures, fmt.Sprintf("cannot restore %s: %v", filepath.Base(m.oldPath), err))
-				continue
-			}
-			oldInfo, oldErr := os.Lstat(m.oldPath)
-			newInfo, newErr := os.Lstat(m.newPath)
-			if oldErr != nil || newErr != nil || oldInfo.Mode()&os.ModeSymlink != 0 || newInfo.Mode()&os.ModeSymlink != 0 || !os.SameFile(oldInfo, newInfo) {
-				failures = append(failures, "cannot verify restored file: "+filepath.Base(m.oldPath))
-				continue
-			}
-			if err := os.Remove(m.newPath); err != nil {
-				failures = append(failures, fmt.Sprintf("cannot remove migrated copy %s: %v", filepath.Base(m.newPath), err))
-			}
-		}
-		if len(failures) > 0 {
-			return fmt.Errorf("%s", strings.Join(failures, "; "))
-		}
-		return nil
-	}
-	for _, mv := range moves {
-		oldInfo, err := os.Lstat(mv.oldPath)
-		if err != nil || oldInfo.Mode()&os.ModeSymlink != 0 || !oldInfo.Mode().IsRegular() {
-			rbErr := rollback()
-			msg := "legacy GeoData path changed during migration: " + filepath.Base(mv.oldPath)
-			if rbErr != nil {
-				msg += "; rollback incomplete: " + rbErr.Error()
-			}
-			return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", msg)
-		}
-		if err := os.Link(mv.oldPath, mv.newPath); err != nil {
-			rbErr := rollback()
-			msg := fmt.Sprintf("cannot publish owned GeoData file %s: %v", filepath.Base(mv.newPath), err)
-			if rbErr != nil {
-				msg += "; rollback incomplete: " + rbErr.Error()
-			}
-			return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", msg)
-		}
-		newInfo, err := os.Lstat(mv.newPath)
-		if err != nil || newInfo.Mode()&os.ModeSymlink != 0 || !newInfo.Mode().IsRegular() || !os.SameFile(oldInfo, newInfo) {
-			if err == nil && os.SameFile(oldInfo, newInfo) {
-				_ = os.Remove(mv.newPath)
-			}
-			rbErr := rollback()
-			msg := "newly published GeoData path could not be verified: " + filepath.Base(mv.newPath)
-			if rbErr != nil {
-				msg += "; rollback incomplete: " + rbErr.Error()
-			}
-			return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", msg)
-		}
-		if err := os.Remove(mv.oldPath); err != nil {
-			if st, sErr := os.Lstat(mv.newPath); sErr == nil && os.SameFile(oldInfo, st) {
-				_ = os.Remove(mv.newPath)
-			}
-			rbErr := rollback()
-			msg := fmt.Sprintf("cannot remove legacy GeoData path %s: %v", filepath.Base(mv.oldPath), err)
-			if rbErr != nil {
-				msg += "; rollback incomplete: " + rbErr.Error()
-			}
-			return vmerrors.New(vmerrors.CodeStorage, "geodata.migrate", msg)
-		}
-		moved = append(moved, mv)
-	}
-	if changedRegistry {
-		if err := l.saveRegistryLocked(updated); err != nil {
-			rbErr := rollback()
-			if rbErr != nil {
-				return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.migrate", fmt.Errorf("registry save failed and file rollback is incomplete: %s", rbErr.Error()))
-			}
-			return err
-		}
-	}
-	for _, m := range moved {
-		delete(l.catCache, m.oldPath)
-		delete(l.catCache, m.newPath)
-		delete(l.geoCache, m.oldPath)
-		delete(l.geoCache, m.newPath)
-	}
-	return nil
-}
-
 func validateDataset(ds Dataset) error {
 	if !idRE.MatchString(ds.ID) {
 		return vmerrors.New(vmerrors.CodeValidation, "geodata.validate", "invalid dataset id")
@@ -268,13 +94,9 @@ func validateDataset(ds Dataset) error {
 	if filepath.Base(ds.File) != ds.File || strings.Contains(ds.File, "..") {
 		return vmerrors.New(vmerrors.CodeValidation, "geodata.validate", "invalid dataset file name")
 	}
-	// New and migrated datasets must use the owned naming convention. The
-	// exact legacy <id>.dat name is accepted only so an existing registry can
-	// be loaded and migrated safely; it is never used for publishing.
+	// Every registered dataset must use the exact owned naming convention.
 	if !fileRE.MatchString(ds.File) || ds.File != OwnedFileName(ds.Kind, ds.ID) {
-		if ds.File != ds.ID+".dat" || !legacyFileRE.MatchString(ds.File) {
-			return vmerrors.New(vmerrors.CodeValidation, "geodata.validate", "dataset file name does not follow the owned naming convention")
-		}
+		return vmerrors.New(vmerrors.CodeValidation, "geodata.validate", "dataset file name does not follow the owned naming convention")
 	}
 	switch ds.Origin {
 	case OriginSystem, OriginUser, OriginHAPP:

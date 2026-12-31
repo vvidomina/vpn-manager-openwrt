@@ -43,6 +43,10 @@ func xrayHostTestBinary(t *testing.T) string {
 
 func runtimeGeoDataLibrary(t *testing.T) (*geodata.Library, string) {
 	t.Helper()
+	realAssets := strings.TrimSpace(os.Getenv("GEODATA_REAL_ASSETS_DIR"))
+	if realAssets == "" {
+		t.Skip("GEODATA_REAL_ASSETS_DIR is not set; real pinned asset runtime test skipped")
+	}
 	root := t.TempDir()
 	st, err := storage.New(root)
 	if err != nil {
@@ -51,9 +55,34 @@ func runtimeGeoDataLibrary(t *testing.T) (*geodata.Library, string) {
 	if err := st.EnsureRoot(storage.DirMode); err != nil {
 		t.Fatal(err)
 	}
-	lib, err := geodata.New(geodata.Options{Store: st, Root: root, SeedEmbedded: true})
+	// Mirror the target layout under a temporary root: the sole GeoData asset
+	// directory used by this test is <root>/usr/share/xray.
+	assetsDir := filepath.Join(root, "usr", "share", "xray")
+	if err := os.MkdirAll(assetsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		source string
+		kind   geodata.Kind
+		id     string
+	}{
+		{"geoip.dat", geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID},
+		{"geosite.dat", geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID},
+	} {
+		data, readErr := os.ReadFile(filepath.Join(realAssets, item.source))
+		if readErr != nil {
+			t.Fatalf("read real %s: %v", item.source, readErr)
+		}
+		if err := os.WriteFile(filepath.Join(assetsDir, geodata.OwnedFileName(item.kind, item.id)), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, err := geodata.New(geodata.Options{Store: st, Root: root, AssetsDir: assetsDir})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if lib.AssetsDir() != assetsDir {
+		t.Fatalf("AssetsDir = %q, want mirrored /usr/share/xray path %q", lib.AssetsDir(), assetsDir)
 	}
 	if err := lib.Start(context.Background()); err != nil {
 		t.Fatal(err)

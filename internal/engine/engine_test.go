@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/config"
@@ -113,11 +114,13 @@ func newHarness(t *testing.T, servers ...subscriptions.Server) *harness {
 		t.Fatalf("profiles.Start: %v", err)
 	}
 	runner := &fakeRunner{}
+	assetsDir := filepath.Join(root, "usr", "share", "xray")
 	eng, err := New(Options{
 		Store:     store,
 		Profiles:  mgrs,
 		Servers:   &fakeServers{items: servers},
 		Process:   runner,
+		AssetsDir: assetsDir,
 		APIListen: "127.0.0.1:18085",
 	})
 	if err != nil {
@@ -133,6 +136,7 @@ func (h *harness) newEngine(t *testing.T, runner ProcessRunner) *Engine {
 		Profiles:  h.mgrs,
 		Servers:   h.engine.servers,
 		Process:   runner,
+		AssetsDir: filepath.Join(h.root, "usr", "share", "xray"),
 		APIListen: "127.0.0.1:18085",
 	})
 	if err != nil {
@@ -609,6 +613,16 @@ func TestDaemonRestartDoesNotClaimApplied(t *testing.T) {
 	}
 }
 
+func syntheticGeoSite(codes ...string) []byte {
+	out := []byte{}
+	for _, code := range codes {
+		entry := append([]byte{0x0a, byte(len(code))}, []byte(code)...)
+		out = append(out, 0x0a, byte(len(entry)))
+		out = append(out, entry...)
+	}
+	return out
+}
+
 func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 	h := newHarness(t, server("srv_1", false))
 	ctx := context.Background()
@@ -620,18 +634,15 @@ func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 		"test source", "https://example.invalid/user_site.dat.gz", geodata.OriginUser); err != nil {
 		t.Fatalf("RegisterURL: %v", err)
 	}
+	const category = "custom"
 	views, err := lib.List(ctx)
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	category := ""
 	for _, v := range views {
-		if v.ID == profiles.DefaultGeoSiteDatasetID && len(v.Categories) > 0 {
-			category = v.Categories[0]
+		if v.Available {
+			t.Fatalf("no initial asset was embedded; dataset must be unavailable: %+v", v)
 		}
-	}
-	if category == "" {
-		t.Fatal("packaged geosite dataset has no categories")
 	}
 	p := customProfile(t, h, "Geo", profiles.Rule{ID: "geo", Action: profiles.ActionProxy,
 		GeoSite: &profiles.GeoRef{DatasetID: "user_site", Category: category}})
@@ -655,20 +666,19 @@ func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 		t.Fatal("a configuration without its geo asset must not be published")
 	}
 
-	// Import the packaged geosite file as the local asset; activation then works.
-	if _, err := lib.List(ctx); err != nil {
-		t.Fatalf("List: %v", err)
-	}
-	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID)))
-	if err != nil {
-		t.Fatalf("read packaged geosite: %v", err)
-	}
+	// Explicit local import publishes the owned asset in the asset directory;
+	// activation then works.
 	if _, err := lib.ImportLocal(ctx, geodata.KindGeoSite, "User Site", "user_site",
-		geodata.OriginUser, "user_site.dat", raw); err != nil {
+		geodata.OriginUser, "user_site.dat", syntheticGeoSite(category)); err != nil {
 		t.Fatalf("ImportLocal: %v", err)
 	}
 	if _, err := h.engine.Enable(ctx, "", p.ID); err != nil {
 		t.Fatalf("Enable with imported asset: %v", err)
+	}
+	for _, f := range h.runner.lastInput.GeoData.Files {
+		if !strings.HasPrefix(f, geodata.OwnedFilePrefix) {
+			t.Fatalf("compiled GeoData file %q lacks owned prefix", f)
+		}
 	}
 }
 

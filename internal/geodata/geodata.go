@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/netip"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +20,12 @@ import (
 const (
 	RegistryFile   = "geodata.json"
 	RegistrySchema = 1
-	KindGeoIP      = Kind("geoip")
-	KindGeoSite    = Kind("geosite")
+	// DefaultAssetsDir is the shared Xray resource directory. VPN Manager
+	// publishes only its verified owned files there and never owns the
+	// directory itself.
+	DefaultAssetsDir = "/usr/share/xray"
+	KindGeoIP        = Kind("geoip")
+	KindGeoSite      = Kind("geosite")
 
 	OriginSystem = "system"
 	OriginUser   = "user"
@@ -115,7 +118,6 @@ type Options struct {
 	Store           *storage.Store
 	Root            string
 	AssetsDir       string
-	SeedEmbedded    bool
 	Logger          logging.Logger
 	Now             func() time.Time
 	DownloadTimeout time.Duration
@@ -132,7 +134,6 @@ type Library struct {
 	store     *storage.Store
 	root      string
 	assetsDir string
-	seed      bool
 	log       logging.Logger
 	now       func() time.Time
 
@@ -171,7 +172,8 @@ type upload struct {
 }
 
 // New creates the library. The persistent store remains the only registry
-// writer; dataset files live in AssetsDir, defaulting to <root>/geodata.
+// writer; dataset files live in AssetsDir, defaulting to the shared Xray
+// resource directory /usr/share/xray.
 func New(opts Options) (*Library, error) {
 	if opts.Store == nil {
 		return nil, vmerrors.New(vmerrors.CodeInvalidArgument, "geodata.new", "storage is not provided")
@@ -182,14 +184,14 @@ func New(opts Options) (*Library, error) {
 	}
 	assetsDir := strings.TrimSpace(opts.AssetsDir)
 	if assetsDir == "" {
-		assetsDir = filepath.Join(opts.Store.Root(), "geodata")
+		assetsDir = DefaultAssetsDir
 	}
 	now := opts.Now
 	if now == nil {
 		now = time.Now
 	}
 	return &Library{
-		store: opts.Store, root: root, assetsDir: assetsDir, seed: opts.SeedEmbedded,
+		store: opts.Store, root: root, assetsDir: assetsDir,
 		log: opts.Logger, now: now,
 		uploads: map[string]*upload{}, catCache: map[string]categoryCache{},
 		geoCache: map[string]geoFileCache{}, downloads: map[string]*downloadStatus{},
@@ -201,9 +203,9 @@ func New(opts Options) (*Library, error) {
 func (l *Library) Name() string      { return "geodata" }
 func (l *Library) AssetsDir() string { return l.assetsDir }
 
-// Start prepares the owned asset directory and materializes packaged built-ins
-// if they are missing. It never overwrites an existing file because the native
-// Xray updater may already have replaced it.
+// Start verifies the shared asset directory. It never creates, seeds or
+// overwrites GeoData files: missing initial assets stay unavailable until an
+// explicit import, upload, Download or approved manual placement provides them.
 func (l *Library) Start(ctx context.Context) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -234,71 +236,5 @@ func (l *Library) ensureSystemLocked() error {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return vmerrors.New(vmerrors.CodeStorage, "geodata.assets", "asset directory is not a real directory")
 	}
-	if err := l.migrateLegacyLocked(); err != nil {
-		return err
-	}
-	if !l.seed {
-		return nil
-	}
-	for _, b := range builtinAssets() {
-		target := filepath.Join(l.assetsDir, b.File)
-		if st, statErr := os.Lstat(target); statErr == nil {
-			if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-				return vmerrors.New(vmerrors.CodeStorage, "geodata.assets", "system asset is not a regular file: "+b.File)
-			}
-			continue
-		} else if !os.IsNotExist(statErr) {
-			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", statErr)
-		}
-		raw, decErr := decodeEmbedded(b)
-		if decErr != nil {
-			return vmerrors.Wrap(vmerrors.CodeInternal, "geodata.assets", decErr)
-		}
-		if err := writeAssetAtomic(l.assetsDir, b.File, raw, 0o644); err != nil {
-			return err
-		}
-		if l.log != nil {
-			l.log.Info("packaged geodata asset materialized", "dataset", b.ID, "file", b.File, "bytes", len(raw))
-		}
-	}
-	return nil
-}
-
-func writeAssetAtomic(dir, name string, data []byte, perm os.FileMode) error {
-	target := filepath.Join(dir, name)
-	if st, err := os.Lstat(target); err == nil {
-		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
-			return vmerrors.New(vmerrors.CodeForbidden, "geodata.assets", "refusing to replace a non-regular asset")
-		}
-	} else if !os.IsNotExist(err) {
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".asset-*.tmp")
-	if err != nil {
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	tmpName := tmp.Name()
-	cleanup := true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpName)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	_ = tmp.Sync()
-	if err := tmp.Close(); err != nil {
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	if err := os.Rename(tmpName, target); err != nil {
-		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.assets", err)
-	}
-	cleanup = false
 	return nil
 }

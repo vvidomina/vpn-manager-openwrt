@@ -2,13 +2,8 @@ package geodata
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 
@@ -27,7 +22,7 @@ func protoDat(codes ...string) []byte {
 	return out
 }
 
-func newTestLibrary(t *testing.T, seed bool) (*Library, string) {
+func newTestLibrary(t *testing.T) (*Library, string, string) {
 	t.Helper()
 	root := t.TempDir()
 	st, err := storage.New(root)
@@ -37,14 +32,42 @@ func newTestLibrary(t *testing.T, seed bool) (*Library, string) {
 	if err := st.EnsureRoot(storage.DirMode); err != nil {
 		t.Fatal(err)
 	}
-	lib, err := New(Options{Store: st, Root: root, SeedEmbedded: seed})
+	assetsDir := filepath.Join(root, "usr", "share", "xray")
+	lib, err := New(Options{Store: st, Root: root, AssetsDir: assetsDir})
 	if err != nil {
 		t.Fatal(err)
 	}
-	return lib, root
+	return lib, root, assetsDir
 }
 
-func TestEmbeddedAssetProvenancePinsAndNotices(t *testing.T) {
+func copyRealPinnedAssets(t *testing.T, lib *Library) {
+	t.Helper()
+	dir := strings.TrimSpace(os.Getenv("GEODATA_REAL_ASSETS_DIR"))
+	if dir == "" {
+		t.Skip("GEODATA_REAL_ASSETS_DIR is not set; real pinned asset test skipped")
+	}
+	for _, item := range []struct {
+		source string
+		kind   Kind
+		id     string
+	}{
+		{"geoip.dat", KindGeoIP, "system_geoip"},
+		{"geosite.dat", KindGeoSite, "system_geosite"},
+	} {
+		data, err := os.ReadFile(filepath.Join(dir, item.source))
+		if err != nil {
+			t.Fatalf("read real %s: %v", item.source, err)
+		}
+		if err := os.MkdirAll(lib.AssetsDir(), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(lib.AssetsDir(), OwnedFileName(item.kind, item.id)), data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestPinnedAssetProvenanceAndNotices(t *testing.T) {
 	if PinnedRelease != "20261230232635" || PinnedCommit != "0f8082e3b11bbe8ee65f26de86cbd2e0d510c983" {
 		t.Fatalf("unexpected pinned revision: %s / %s", PinnedRelease, PinnedCommit)
 	}
@@ -53,27 +76,17 @@ func TestEmbeddedAssetProvenancePinsAndNotices(t *testing.T) {
 	}
 	assets := builtinAssets()
 	if len(assets) != 2 {
-		t.Fatalf("expected two packaged assets, got %d", len(assets))
-	}
-	wantSHA := map[string]string{
-		"system_geoip":   "f8a878c3a74a6331f1887f4fa96cd0743ba1e94452453683a1cb1df9bd8545a3",
-		"system_geosite": "e7008b1fbbda6005716429556c9331afa119d282af093b4bc906c8666ca6ae46",
+		t.Fatalf("expected two system dataset definitions, got %d", len(assets))
 	}
 	for _, b := range assets {
-		raw, err := decodeEmbedded(b)
-		if err != nil {
-			t.Fatalf("decode %s: %v", b.ID, err)
-		}
-		sum := sha256.Sum256(raw)
-		if got := hex.EncodeToString(sum[:]); got != wantSHA[b.ID] || got != b.RawSHA256 {
-			t.Fatalf("%s raw sha256 = %s, want %s", b.ID, got, wantSHA[b.ID])
-		}
-		cats, err := parseCategories(b.Kind, raw)
-		if err != nil || len(cats) == 0 {
-			t.Fatalf("%s categories: %v (count=%d)", b.ID, err, len(cats))
+		if b.File != OwnedFileName(b.Kind, b.ID) || !fileRE.MatchString(b.File) {
+			t.Fatalf("system dataset file does not use owned name: %+v", b)
 		}
 		if !strings.Contains(b.License, "GPL-3.0") {
 			t.Fatalf("%s license metadata missing GPL-3.0: %q", b.ID, b.License)
+		}
+		if b.RawSHA256 == "" || b.Provenance == "" || b.UpdateURL == "" {
+			t.Fatalf("%s provenance metadata incomplete: %+v", b.ID, b)
 		}
 	}
 	if !strings.Contains(assets[0].License, "CC BY-SA 4.0") || !strings.Contains(assets[0].License, "IPinfo") {
@@ -81,7 +94,7 @@ func TestEmbeddedAssetProvenancePinsAndNotices(t *testing.T) {
 	}
 	notices := NoticeFiles()
 	if len(notices) != 4 {
-		t.Fatalf("expected 3 embedded notices, got %v", notices)
+		t.Fatalf("expected 4 embedded notices, got %v", notices)
 	}
 	for _, name := range notices {
 		body, err := NoticeText(name)
@@ -100,9 +113,15 @@ func TestEmbeddedAssetProvenancePinsAndNotices(t *testing.T) {
 	}
 }
 
-func TestLibrarySeedsPinnedAssetsAndPreservesNativeUpdaterReplacement(t *testing.T) {
+func TestDefaultAssetsDirNoSeedAndExistingFilePreserved(t *testing.T) {
 	ctx := context.Background()
-	lib, root := newTestLibrary(t, true)
+	if DefaultAssetsDir != "/usr/share/xray" {
+		t.Fatalf("DefaultAssetsDir = %q, want /usr/share/xray", DefaultAssetsDir)
+	}
+	lib, root, assetsDir := newTestLibrary(t)
+	if lib.AssetsDir() != assetsDir {
+		t.Fatalf("custom AssetsDir = %q, want %q", lib.AssetsDir(), assetsDir)
+	}
 	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -110,16 +129,15 @@ func TestLibrarySeedsPinnedAssetsAndPreservesNativeUpdaterReplacement(t *testing
 		OwnedFileName(KindGeoSite, "roscomvpn") != "ovpnmngr_geosite_roscomvpn.dat" {
 		t.Fatalf("unexpected owned filename convention")
 	}
-	rawGeoIP, err := os.ReadFile(filepath.Join(root, "geodata", OwnedFileName(KindGeoIP, "system_geoip")))
+	entries, err := os.ReadDir(assetsDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(rawGeoIP)
-	if hex.EncodeToString(sum[:]) != "f8a878c3a74a6331f1887f4fa96cd0743ba1e94452453683a1cb1df9bd8545a3" {
-		t.Fatal("materialized owned geoip asset does not match pinned asset")
+	if len(entries) != 0 {
+		t.Fatalf("Start must not materialize any asset, found %d entries", len(entries))
 	}
-	if _, err := os.Lstat(filepath.Join(root, "geodata", "geoip.dat")); !os.IsNotExist(err) {
-		t.Fatalf("unprefixed geoip.dat must not be created: %v", err)
+	if _, err := os.Lstat(filepath.Join(root, "geodata")); !os.IsNotExist(err) {
+		t.Fatalf("separate GeoData directory must not be created: %v", err)
 	}
 	views, err := lib.List(ctx)
 	if err != nil {
@@ -129,251 +147,172 @@ func TestLibrarySeedsPinnedAssetsAndPreservesNativeUpdaterReplacement(t *testing
 		t.Fatalf("system dataset count = %d", len(views))
 	}
 	for _, v := range views {
-		if !v.System || !v.Available || v.CategoryError != "" || len(v.Categories) == 0 {
-			t.Fatalf("system view invalid: %+v", v)
-		}
-		if v.PinnedRevision != PinnedRelease || v.PinnedCommit != PinnedCommit ||
-			v.ProvenanceURL != UpstreamRepository+"/releases/tag/"+PinnedRelease || !v.UpdateConfigured {
-			t.Fatalf("provenance missing on system view: %+v", v)
+		if !v.System || v.Available || v.UpdateConfigured || v.DownloadState == "ready" {
+			t.Fatalf("missing initial system asset must be unavailable/not-ready: %+v", v)
 		}
 	}
 	assets, err := lib.UpdaterAssets(ctx)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(assets) != 0 {
+		t.Fatalf("missing assets must not reach updater: %+v err=%v", assets, err)
 	}
-	if len(assets) != 2 || assets[0].File != OwnedFileName(KindGeoIP, "system_geoip") || assets[1].File != OwnedFileName(KindGeoSite, "system_geosite") {
-		t.Fatalf("native updater assets = %+v", assets)
-	}
-	// Simulate the native Xray updater replacing an existing file: Start must
-	// not overwrite it with the packaged copy.
+
+	// Simulate an approved manual placement or a native Xray updater result:
+	// Start and List must never overwrite or delete the existing owned file.
 	replacement := protoDat("native-updated")
-	if err := os.WriteFile(filepath.Join(root, "geodata", OwnedFileName(KindGeoIP, "system_geoip")), replacement, 0o644); err != nil {
+	systemGeoIP := filepath.Join(assetsDir, OwnedFileName(KindGeoIP, "system_geoip"))
+	if err := os.WriteFile(systemGeoIP, replacement, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := os.ReadFile(filepath.Join(root, "geodata", OwnedFileName(KindGeoIP, "system_geoip")))
-	if string(got) != string(replacement) {
-		t.Fatal("Start overwrote an existing asset")
+	got, err := os.ReadFile(systemGeoIP)
+	if err != nil || string(got) != string(replacement) {
+		t.Fatalf("Start changed an existing asset: data=%q err=%v", got, err)
 	}
 	v, err := lib.Get(ctx, "system_geoip")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(v.Categories) != 1 || v.Categories[0] != "native-updated" {
-		t.Fatalf("category cache did not observe replacement: %+v", v.Categories)
+	if !v.Available || v.File != OwnedFileName(KindGeoIP, "system_geoip") ||
+		len(v.Categories) != 1 || v.Categories[0] != "native-updated" {
+		t.Fatalf("existing owned asset not observed correctly: %+v", v)
+	}
+	assets, err = lib.UpdaterAssets(ctx)
+	if err != nil || len(assets) != 1 || assets[0].File != OwnedFileName(KindGeoIP, "system_geoip") {
+		t.Fatalf("native updater assets = %+v err=%v", assets, err)
 	}
 }
 
-func writeLegacyRegistry(t *testing.T, root string, items []Dataset) []byte {
-	t.Helper()
-	data, err := json.MarshalIndent(registry{SchemaVersion: RegistrySchema, Datasets: items}, "", "  ")
-	if err != nil {
-		t.Fatal(err)
-	}
-	data = append(data, '\n')
-	if err := os.WriteFile(filepath.Join(root, RegistryFile), data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return data
-}
-
-func TestLegacyGeoDataMigrationPreservesOwnershipAndData(t *testing.T) {
+func TestStartPreservesForeignFilesAndRefusesSymlinkDir(t *testing.T) {
 	ctx := context.Background()
-	lib, root := newTestLibrary(t, true)
-	assets := filepath.Join(root, "geodata")
-	if err := os.MkdirAll(assets, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	legacyGeoIP := protoDat("legacyip")
-	legacyGeoSite := protoDat("legacysite")
-	if err := os.WriteFile(filepath.Join(assets, "geoip.dat"), legacyGeoIP, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(assets, "geosite.dat"), legacyGeoSite, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	legacyUserData := protoDat("private", "legacycorp")
-	if err := os.WriteFile(filepath.Join(assets, "user_legacy.dat"), legacyUserData, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	legacy := Dataset{
-		ID: "user_legacy", Kind: KindGeoIP, Name: "Legacy User", File: "user_legacy.dat",
-		Origin: OriginUser, SourceName: "Legacy", SourceURL: "https://example.org/user-legacy.dat",
-		ProvenanceURL: "https://example.org/provenance", PinnedRevision: "rev-1", PinnedCommit: "commit-1",
-		License: "MIT", InitialSHA256: "abc123", ImportedFilename: "original.dat",
-	}
-	registryBefore := writeLegacyRegistry(t, root, []Dataset{legacy})
-	foreignDir := filepath.Join(root, "foreign-xray")
-	if err := os.MkdirAll(foreignDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	foreignFile := filepath.Join(foreignDir, "geoip.dat")
-	if err := os.WriteFile(foreignFile, []byte("foreign"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
+	lib, _, assetsDir := newTestLibrary(t)
 	if err := lib.Start(ctx); err != nil {
-		t.Fatalf("Start migration: %v", err)
+		t.Fatal(err)
 	}
-	for _, legacyName := range []string{"geoip.dat", "geosite.dat", "user_legacy.dat"} {
-		if _, err := os.Lstat(filepath.Join(assets, legacyName)); !os.IsNotExist(err) {
-			t.Fatalf("legacy file remains after migration: %s (%v)", legacyName, err)
+	foreign := map[string]string{
+		"geoip.dat":                       "system geoip",
+		"geosite.dat":                     "system geosite",
+		"ovpnmngr_geoip_unregistered.dat": "unknown prefixed file",
+		"other.dat":                       "other file",
+	}
+	for name, body := range foreign {
+		if err := os.WriteFile(filepath.Join(assetsDir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
 		}
-	}
-	assertFileBytes(t, filepath.Join(assets, OwnedFileName(KindGeoIP, "system_geoip")), legacyGeoIP)
-	assertFileBytes(t, filepath.Join(assets, OwnedFileName(KindGeoSite, "system_geosite")), legacyGeoSite)
-	assertFileBytes(t, filepath.Join(assets, OwnedFileName(KindGeoIP, "user_legacy")), legacyUserData)
-	assertFileBytes(t, foreignFile, []byte("foreign"))
-	v, err := lib.Get(ctx, "user_legacy")
-	if err != nil {
-		t.Fatalf("Get migrated dataset: %v", err)
-	}
-	if !v.Available || v.File != OwnedFileName(KindGeoIP, "user_legacy") || v.Kind != legacy.Kind ||
-		v.Name != legacy.Name || v.Origin != legacy.Origin || v.SourceName != legacy.SourceName ||
-		v.SourceURL != legacy.SourceURL || v.ProvenanceURL != legacy.ProvenanceURL ||
-		v.PinnedRevision != legacy.PinnedRevision || v.PinnedCommit != legacy.PinnedCommit ||
-		v.License != legacy.License || v.InitialSHA256 != legacy.InitialSHA256 || v.ImportedFilename != legacy.ImportedFilename {
-		t.Fatalf("migrated view metadata changed: %+v", v)
-	}
-	if len(v.Categories) != 2 || v.Categories[0] != "legacycorp" || v.Categories[1] != "private" {
-		t.Fatalf("migrated categories changed: %+v", v.Categories)
-	}
-	regData, err := os.ReadFile(filepath.Join(root, RegistryFile))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(regData) == string(registryBefore) {
-		t.Fatal("registry filename was not updated")
-	}
-	var reg registry
-	if err := json.Unmarshal(regData, &reg); err != nil {
-		t.Fatal(err)
-	}
-	want := legacy
-	want.File = OwnedFileName(KindGeoIP, "user_legacy")
-	if len(reg.Datasets) != 1 || !reflect.DeepEqual(reg.Datasets[0], want) {
-		t.Fatalf("migrated registry entry = %+v, want %+v", reg.Datasets, want)
-	}
-	profile := profiles.Profile{ID: "prf_legacy", Name: "Legacy refs", Mode: profiles.ModeSelective,
-		DefaultAction: profiles.ActionDirect, DomainStrategy: profiles.StrategyAsIs,
-		Rules: []profiles.Rule{{ID: "r1", Action: profiles.ActionProxy,
-			GeoIP: &profiles.GeoRef{DatasetID: "user_legacy", Category: "private"}}}}
-	if err := lib.ValidateProfileReferences(ctx, profile); err != nil {
-		t.Fatalf("profile reference broken by migration: %v", err)
 	}
 	if err := lib.Start(ctx); err != nil {
-		t.Fatalf("idempotent second Start: %v", err)
+		t.Fatal(err)
 	}
-	assertFileBytes(t, filepath.Join(assets, OwnedFileName(KindGeoIP, "user_legacy")), legacyUserData)
-	if _, err := os.Lstat(filepath.Join(assets, "user_legacy.dat")); !os.IsNotExist(err) {
-		t.Fatalf("legacy file reappeared after idempotent Start: %v", err)
+	for name, body := range foreign {
+		got, err := os.ReadFile(filepath.Join(assetsDir, name))
+		if err != nil || string(got) != body {
+			t.Fatalf("foreign file %s changed: data=%q err=%v", name, got, err)
+		}
 	}
-	regAgain, err := os.ReadFile(filepath.Join(root, RegistryFile))
-	if err != nil || string(regAgain) != string(regData) {
-		t.Fatalf("idempotent Start changed registry: err=%v", err)
+	views, err := lib.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 2 {
+		t.Fatalf("foreign files must not appear as datasets: %+v", views)
+	}
+	for _, v := range views {
+		if v.Available {
+			t.Fatalf("prefixed foreign name must not adopt system dataset: %+v", v)
+		}
+	}
+
+	root := t.TempDir()
+	st, err := storage.New(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.EnsureRoot(storage.DirMode); err != nil {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	link := filepath.Join(root, "usr", "share", "xray")
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, link); err != nil {
+		t.Fatal(err)
+	}
+	bad, err := New(Options{Store: st, Root: root, AssetsDir: link})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bad.Start(ctx); err == nil {
+		t.Fatal("symlink asset directory must be refused")
+	}
+	if _, err := os.Stat(outside); err != nil {
+		t.Fatalf("symlink target changed: %v", err)
 	}
 }
 
-func TestLegacyGeoDataMigrationRefusesCollisionAndSymlink(t *testing.T) {
-	ctx := context.Background()
-	t.Run("builtin destination collision preserves both", func(t *testing.T) {
-		lib, root := newTestLibrary(t, true)
-		assets := filepath.Join(root, "geodata")
-		if err := os.MkdirAll(assets, 0o755); err != nil {
-			t.Fatal(err)
+func TestOwnedNamingValidationRejectsLegacyAndOtherNames(t *testing.T) {
+	base := Dataset{ID: "user_one", Kind: KindGeoIP, Name: "User One", Origin: OriginUser}
+	ok := base
+	ok.File = OwnedFileName(KindGeoIP, "user_one")
+	if err := validateDataset(ok); err != nil {
+		t.Fatalf("valid owned dataset rejected: %v", err)
+	}
+	for _, file := range []string{
+		"user_one.dat",
+		"geoip.dat",
+		"geosite.dat",
+		"ovpnmngr_geosite_user_one.dat",
+		"ovpnmngr_geoip_other.dat",
+		"ovpnmngr_geoip_user.one.dat",
+		"../ovpnmngr_geoip_user_one.dat",
+	} {
+		bad := base
+		bad.File = file
+		if err := validateDataset(bad); err == nil {
+			t.Fatalf("invalid file name %q accepted", file)
 		}
-		legacyPath := filepath.Join(assets, "geoip.dat")
-		ownedPath := filepath.Join(assets, OwnedFileName(KindGeoIP, "system_geoip"))
-		if err := os.WriteFile(legacyPath, []byte("legacy"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(ownedPath, []byte("existing"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := lib.Start(ctx); err == nil || !strings.Contains(err.Error(), "destination already exists") {
-			t.Fatalf("collision error = %v", err)
-		}
-		assertFileBytes(t, legacyPath, []byte("legacy"))
-		assertFileBytes(t, ownedPath, []byte("existing"))
-	})
-	t.Run("registered destination collision preserves registry and both files", func(t *testing.T) {
-		lib, root := newTestLibrary(t, true)
-		assets := filepath.Join(root, "geodata")
-		if err := os.MkdirAll(assets, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(assets, "user_legacy.dat"), []byte("legacy"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(assets, OwnedFileName(KindGeoIP, "user_legacy")), []byte("existing"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		before := writeLegacyRegistry(t, root, []Dataset{{ID: "user_legacy", Kind: KindGeoIP, Name: "Legacy", File: "user_legacy.dat", Origin: OriginUser}})
-		if err := lib.Start(ctx); err == nil || !strings.Contains(err.Error(), "destination already exists") {
-			t.Fatalf("collision error = %v", err)
-		}
-		assertFileBytes(t, filepath.Join(assets, "user_legacy.dat"), []byte("legacy"))
-		assertFileBytes(t, filepath.Join(assets, OwnedFileName(KindGeoIP, "user_legacy")), []byte("existing"))
-		assertFileBytes(t, filepath.Join(root, RegistryFile), before)
-	})
-	t.Run("legacy symlink refused and target preserved", func(t *testing.T) {
-		lib, root := newTestLibrary(t, true)
-		assets := filepath.Join(root, "geodata")
-		if err := os.MkdirAll(assets, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		outside := filepath.Join(t.TempDir(), "outside.dat")
-		if err := os.WriteFile(outside, []byte("outside"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Symlink(outside, filepath.Join(assets, "user_legacy.dat")); err != nil {
-			t.Fatal(err)
-		}
-		before := writeLegacyRegistry(t, root, []Dataset{{ID: "user_legacy", Kind: KindGeoIP, Name: "Legacy", File: "user_legacy.dat", Origin: OriginUser}})
-		if err := lib.Start(ctx); err == nil || !strings.Contains(err.Error(), "not a regular file") {
-			t.Fatalf("symlink error = %v", err)
-		}
-		st, err := os.Lstat(filepath.Join(assets, "user_legacy.dat"))
-		if err != nil || st.Mode()&os.ModeSymlink == 0 {
-			t.Fatalf("legacy symlink changed: st=%v err=%v", st, err)
-		}
-		assertFileBytes(t, outside, []byte("outside"))
-		if _, err := os.Lstat(filepath.Join(assets, OwnedFileName(KindGeoIP, "user_legacy"))); !os.IsNotExist(err) {
-			t.Fatalf("prefixed destination created for symlink: %v", err)
-		}
-		assertFileBytes(t, filepath.Join(root, RegistryFile), before)
-	})
+	}
 }
 
-func TestLegacyGeoDataMigrationRollsBackOnRegistryFailure(t *testing.T) {
+func TestPublishRefusesUnregisteredExistingFileAndExistingBackup(t *testing.T) {
 	ctx := context.Background()
-	lib, root := newTestLibrary(t, true)
-	assets := filepath.Join(root, "geodata")
-	if err := os.MkdirAll(assets, 0o755); err != nil {
+	lib, root, assetsDir := newTestLibrary(t)
+	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
-	legacyGeoIP := protoDat("legacyip")
-	legacyUser := protoDat("private")
-	if err := os.WriteFile(filepath.Join(assets, "geoip.dat"), legacyGeoIP, 0o644); err != nil {
+	foreignPath := filepath.Join(assetsDir, OwnedFileName(KindGeoIP, "user_new"))
+	if err := os.WriteFile(foreignPath, []byte("foreign"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(assets, "user_legacy.dat"), legacyUser, 0o644); err != nil {
+	if _, err := lib.ImportLocal(ctx, KindGeoIP, "New", "user_new", OriginUser, "new.dat", protoDat("private")); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("import over unregistered file error = %v, want conflict", err)
+	}
+	assertFileBytes(t, foreignPath, []byte("foreign"))
+	if _, err := lib.Get(ctx, "user_new"); !vmerrors.Is(err, vmerrors.CodeNotFound) {
+		t.Fatalf("failed publish left registry entry: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "geodata")); !os.IsNotExist(err) {
+		t.Fatalf("separate GeoData directory created: %v", err)
+	}
+
+	previous := protoDat("first")
+	if _, err := lib.ImportLocal(ctx, KindGeoIP, "Replace", "user_del", OriginUser, "first.dat", previous); err != nil {
 		t.Fatal(err)
 	}
-	before := writeLegacyRegistry(t, root, []Dataset{{ID: "user_legacy", Kind: KindGeoIP, Name: "Legacy", File: "user_legacy.dat", Origin: OriginUser}})
-	lib.saveRegistryHook = func([]Dataset) error { return errors.New("registry save failed") }
-	if err := lib.Start(ctx); err == nil || !strings.Contains(err.Error(), "registry save failed") {
-		t.Fatalf("migration save failure error = %v", err)
+	target := filepath.Join(assetsDir, OwnedFileName(KindGeoIP, "user_del"))
+	backup := target + ".previous"
+	if err := os.WriteFile(backup, []byte("foreign backup"), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	assertFileBytes(t, filepath.Join(assets, "geoip.dat"), legacyGeoIP)
-	assertFileBytes(t, filepath.Join(assets, "user_legacy.dat"), legacyUser)
-	assertFileBytes(t, filepath.Join(root, RegistryFile), before)
-	for _, owned := range []string{OwnedFileName(KindGeoIP, "system_geoip"), OwnedFileName(KindGeoIP, "user_legacy")} {
-		if _, err := os.Lstat(filepath.Join(assets, owned)); !os.IsNotExist(err) {
-			t.Fatalf("prefixed file left after rollback: %s (%v)", owned, err)
-		}
+	if _, err := lib.ImportLocal(ctx, KindGeoIP, "Replace", "user_del", OriginUser, "second.dat", protoDat("second")); !vmerrors.Is(err, vmerrors.CodeConflict) {
+		t.Fatalf("replacement with existing backup error = %v, want conflict", err)
+	}
+	assertFileBytes(t, target, previous)
+	assertFileBytes(t, backup, []byte("foreign backup"))
+	v, err := lib.Get(ctx, "user_del")
+	if err != nil || !v.Available || len(v.Categories) != 1 || v.Categories[0] != "first" {
+		t.Fatalf("dataset changed after refused replacement: %+v err=%v", v, err)
 	}
 }
 
@@ -387,7 +326,7 @@ func assertFileBytes(t *testing.T, path string, want []byte) {
 
 func TestSharedLibraryRegistrationUploadReferencesAndDeleteGuards(t *testing.T) {
 	ctx := context.Background()
-	lib, root := newTestLibrary(t, true)
+	lib, root, assetsDir := newTestLibrary(t)
 	if err := lib.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -424,7 +363,7 @@ func TestSharedLibraryRegistrationUploadReferencesAndDeleteGuards(t *testing.T) 
 		t.Fatalf("registered view = %+v", reg)
 	}
 	assets, err := lib.UpdaterAssets(ctx)
-	if err != nil || len(assets) != 2 {
+	if err != nil || len(assets) != 0 {
 		t.Fatalf("URL-only asset must not reach updater: %+v err=%v", assets, err)
 	}
 	info, err := lib.UpdaterInfo(ctx)
@@ -451,11 +390,18 @@ func TestSharedLibraryRegistrationUploadReferencesAndDeleteGuards(t *testing.T) 
 	if !up.Available || !up.UpdateConfigured || up.Origin != OriginUser || up.SourceURL != "https://example.org/geoip.dat.gz" {
 		t.Fatalf("imported user view = %+v", up)
 	}
+	if up.File != OwnedFileName(KindGeoIP, "user_gd") {
+		t.Fatalf("imported file = %q, want owned name", up.File)
+	}
 	if strings.Contains(up.ImportedFilename, "/") || strings.Contains(up.ImportedFilename, "..") {
 		t.Fatalf("filename not sanitized: %q", up.ImportedFilename)
 	}
 	if len(up.Categories) != 2 || up.Categories[0] != "corp" || up.Categories[1] != "private" {
 		t.Fatalf("imported categories = %+v", up.Categories)
+	}
+	assertFileBytes(t, filepath.Join(assetsDir, OwnedFileName(KindGeoIP, "user_gd")), protoDat("private", "corp"))
+	if _, err := os.Stat(filepath.Join(root, RegistryFile)); err != nil {
+		t.Fatalf("registry not kept at storage root: %v", err)
 	}
 	if err := lib.ValidateReference(ctx, KindGeoIP, profiles.GeoRef{DatasetID: "user_gd", Category: "private"}); err != nil {
 		t.Fatalf("valid reference after import: %v", err)
@@ -464,7 +410,7 @@ func TestSharedLibraryRegistrationUploadReferencesAndDeleteGuards(t *testing.T) 
 		t.Fatalf("missing category accepted: %v", err)
 	}
 	assets, err = lib.UpdaterAssets(ctx)
-	if err != nil || len(assets) != 3 || assets[2].File != OwnedFileName(KindGeoIP, "user_gd") || assets[2].URL != "https://example.org/geoip.dat.gz" {
+	if err != nil || len(assets) != 1 || assets[0].File != OwnedFileName(KindGeoIP, "user_gd") || assets[0].URL != "https://example.org/geoip.dat.gz" {
 		t.Fatalf("native updater assets after import = %+v err=%v", assets, err)
 	}
 
@@ -499,7 +445,7 @@ func TestSharedLibraryRegistrationUploadReferencesAndDeleteGuards(t *testing.T) 
 	if err := lib.Delete(ctx, "user_ref", nil); err != nil {
 		t.Fatalf("unreferenced delete: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, "geodata", OwnedFileName(KindGeoSite, "user_ref"))); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(assetsDir, OwnedFileName(KindGeoSite, "user_ref"))); !os.IsNotExist(err) {
 		t.Fatalf("deleted dataset file remains: %v", err)
 	}
 	if _, err := lib.Get(ctx, "user_ref"); !vmerrors.Is(err, vmerrors.CodeNotFound) {

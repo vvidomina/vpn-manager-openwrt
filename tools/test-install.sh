@@ -298,7 +298,7 @@ while IFS='|' read -r path mode uid gid sha rel state; do
 done < "$WORK/plan"
 log "cron: exactly one owned logrotate line in /etc/crontabs/root (other lines preserved)"
 log "firewall: no fw4 reload/activation is performed; the admission rule stays inactive until an authorized reload or reboot"
-log "GeoData: existing /etc/vpnmanager/geodata.json and /etc/vpnmanager/geodata/ data are preserved; GeoData assets are not part of the Test Build payload"
+log "GeoData: existing /etc/vpnmanager/geodata.json and /usr/share/xray/ contents are preserved; GeoData assets are not part of the Test Build payload"
 if [ "$DRY" -eq 1 ]; then
 	log "dry-run: no changes were made"
 	exit 0

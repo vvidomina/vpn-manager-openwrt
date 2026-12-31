@@ -19,7 +19,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -87,8 +86,9 @@ type Options struct {
 	ProbeInterval string
 	AccessLog     string
 	ErrorLog      string
-	// AssetsDir holds geoip.dat and geosite.dat (document 13 section 2). A
-	// configuration that needs a geo rule is refused when the asset is absent.
+	// AssetsDir is the shared Xray resource directory (default
+	// /usr/share/xray). A configuration that needs a geo rule is refused when
+	// the referenced owned asset is absent.
 	AssetsDir string
 }
 
@@ -188,13 +188,13 @@ func New(opts Options) (*Engine, error) {
 	}
 	assetsDir := strings.TrimSpace(opts.AssetsDir)
 	if assetsDir == "" {
-		assetsDir = filepath.Join(opts.Store.Root(), "geodata")
+		assetsDir = geodata.DefaultAssetsDir
 	}
 	assetDirs := []string{assetsDir}
 	geoLib := opts.GeoData
 	if geoLib == nil {
 		var err error
-		geoLib, err = geodata.New(geodata.Options{Store: opts.Store, Root: opts.Store.Root(), AssetsDir: assetsDir, SeedEmbedded: true, Logger: opts.Log})
+		geoLib, err = geodata.New(geodata.Options{Store: opts.Store, Root: opts.Store.Root(), AssetsDir: assetsDir, Logger: opts.Log})
 		if err != nil {
 			return nil, err
 		}

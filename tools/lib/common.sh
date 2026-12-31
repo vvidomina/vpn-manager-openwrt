@@ -767,7 +767,6 @@ EOF
 
 data_dirs() {
 	cat <<'EOF'
-/etc/vpnmanager/geodata
 /etc/vpnmanager/xray
 /etc/vpnmanager/backup
 /etc/vpnmanager/last-good
@@ -832,25 +831,21 @@ snapshot_candidates() {
 # ---------- GeoData filename ownership and preflight ----------
 
 GEODATA_REGISTRY_LOGICAL=/etc/vpnmanager/geodata.json
-GEODATA_DIR_LOGICAL=/etc/vpnmanager/geodata
+GEODATA_ASSETS_DIR_LOGICAL=/usr/share/xray
 
-# Exact approved owned GeoIP/GeoSite asset pattern inside the GeoData directory.
+# Exact approved owned GeoIP/GeoSite asset pattern. The prefix alone is not
+# ownership; lifecycle checks also require the shared directory, direct-child
+# regular file type, uid 0 and confirmed non-APK ownership.
 geodata_owned_asset_name() {
 	printf '%s\n' "$1" | grep -Eq '^ovpnmngr_(geoip|geosite)_[A-Za-z0-9_-]{1,64}\.dat$'
 }
 
-geodata_legacy_builtin_name() {
-	case "$1" in
-		geoip.dat|geosite.dat) return 0 ;;
-	esac
-	return 1
-}
-
-# Print registered legacy dataset filenames from the existing registry using
-# the native OpenWrt jsonfilter utility. 0 ok, 2 registry unreadable/invalid.
-geodata_registered_legacy_files() {
-	_grf_reg="$(rp "$GEODATA_REGISTRY_LOGICAL")"
-	if [ ! -f "$_grf_reg" ] || [ -L "$_grf_reg" ]; then
+# Validate the existing registry with the native OpenWrt jsonfilter utility and
+# require every registered file name to match the owned naming contract.
+# 0 ok or absent, 2 invalid/unreadable.
+geodata_registry_json_ok() {
+	_grj_reg="$(rp "$GEODATA_REGISTRY_LOGICAL")"
+	if [ ! -f "$_grj_reg" ] || [ -L "$_grj_reg" ]; then
 		return 0
 	fi
 	if [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
@@ -858,55 +853,51 @@ geodata_registered_legacy_files() {
 	elif ! command -v jsonfilter >/dev/null 2>&1; then
 		return 2
 	fi
-	_grf_types=$(policy_run jsonfilter -t '@' < "$_grf_reg" 2>/dev/null) || return 2
-	[ "$_grf_types" = object ] || return 2
-	_grf_types=$(policy_run jsonfilter -t '@.datasets' < "$_grf_reg" 2>/dev/null) || return 2
-	[ "$_grf_types" = array ] || return 2
-	_grf_out=$(policy_run jsonfilter -e '@.datasets[*].file' < "$_grf_reg" 2>/dev/null)
-	_grf_rc=$?
-	case "$_grf_rc" in
+	_grj_types=$(policy_run jsonfilter -t '@' < "$_grj_reg" 2>/dev/null) || return 2
+	[ "$_grj_types" = object ] || return 2
+	_grj_types=$(policy_run jsonfilter -t '@.datasets' < "$_grj_reg" 2>/dev/null) || return 2
+	[ "$_grj_types" = array ] || return 2
+	_grj_out=$(policy_run jsonfilter -e '@.datasets[*].file' < "$_grj_reg" 2>/dev/null)
+	_grj_rc=$?
+	case "$_grj_rc" in
 		0) ;;
 		1) return 0 ;;
 		*) return 2 ;;
 	esac
-	[ -n "$_grf_out" ] || return 0
-	while IFS= read -r _grf_name; do
-		[ -n "$_grf_name" ] || continue
-		case "$_grf_name" in
-			*/*|*..*|*' '*) return 2 ;;
-		esac
-		if geodata_owned_asset_name "$_grf_name" || geodata_legacy_builtin_name "$_grf_name"; then
-			continue
-		fi
-		printf '%s\n' "$_grf_name" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\.dat$' || return 2
-		printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_grf_name"
+	[ -n "$_grj_out" ] || return 0
+	while IFS= read -r _grj_name; do
+		[ -n "$_grj_name" ] || continue
+		geodata_owned_asset_name "$_grj_name" || return 2
 	done <<EOF
-$_grf_out
+$_grj_out
 EOF
+	return 0
 }
 
-# Print all demonstrably owned GeoData candidate paths (full removal only).
+# Print demonstrably owned GeoData candidate paths inside shared /usr/share/xray
+# (full removal only). Only direct-child regular non-symlink files matching the
+# approved contract are listed; unprefixed/unknown files are never listed.
 geodata_owned_candidates() {
-	_goc_dir="$(rp "$GEODATA_DIR_LOGICAL")"
+	_goc_dir="$(rp "$GEODATA_ASSETS_DIR_LOGICAL")"
+	geodata_registry_json_ok || return 2
 	if is_real_dir "$_goc_dir"; then
-		for _goc_name in geoip.dat geosite.dat; do
-			[ -f "$_goc_dir/$_goc_name" ] && [ ! -L "$_goc_dir/$_goc_name" ] || continue
-			printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_goc_name"
-		done
 		for _goc_item in "$_goc_dir"/ovpnmngr_geoip_*.dat "$_goc_dir"/ovpnmngr_geosite_*.dat; do
-			[ -f "$_goc_item" ] && [ ! -L "$_goc_item" ] || continue
+			path_exists "$_goc_item" || [ -L "$_goc_item" ] || continue
 			_goc_name=${_goc_item##*/}
 			geodata_owned_asset_name "$_goc_name" || continue
-			printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_goc_name"
+			[ -L "$_goc_item" ] && continue
+			[ -f "$_goc_item" ] || continue
+			printf '%s/%s\n' "$GEODATA_ASSETS_DIR_LOGICAL" "$_goc_name"
 		done
 	fi
-	geodata_registered_legacy_files
+	return 0
 }
 
-# Preflight for every lifecycle mode: registry/dir/owned object types, owners,
-# safe parents and non-APK ownership. Unknown files are neither inspected nor
-# claimed. A matching prefixed symlink/directory or unsafe legacy object is a
-# refusal before any mutation.
+# Preflight for every lifecycle mode: registry JSON/type/owner checks and the
+# shared asset directory type/owner plus owned-object type/owner/APK checks.
+# Unprefixed system/foreign files and unknown files are neither inspected nor
+# claimed. A matching prefixed symlink/directory or unsafe object refuses before
+# any mutation.
 geodata_preflight() {
 	_gp_reglog="$GEODATA_REGISTRY_LOGICAL"
 	_gp_reg="$(rp "$_gp_reglog")"
@@ -919,25 +910,15 @@ geodata_preflight() {
 		apk_owner_state "$_gp_reg"
 		[ "$?" -eq 1 ] || die 4 "GeoData registry is APK-owned or ownership is unknown: $_gp_reglog"
 	fi
-	_gp_dirlog="$GEODATA_DIR_LOGICAL"
+	geodata_registry_json_ok || die 4 "GeoData registry is malformed or cannot be inspected: $_gp_reglog"
+	_gp_dirlog="$GEODATA_ASSETS_DIR_LOGICAL"
 	_gp_dir="$(rp "$_gp_dirlog")"
 	if path_exists "$_gp_dir" || [ -L "$_gp_dir" ]; then
-		path_parents_safe "$_gp_dirlog" || die 4 "symlink in a parent directory of GeoData directory: $_gp_dirlog"
-		[ -L "$_gp_dir" ] && die 4 "GeoData directory is a symlink: $_gp_dirlog"
-		[ -d "$_gp_dir" ] || die 4 "GeoData directory is not a real directory: $_gp_dirlog"
-		_gp_uid=$(path_uid "$_gp_dir") || die 4 "cannot resolve the owner of GeoData directory: $_gp_dirlog"
-		[ "$_gp_uid" = 0 ] || die 4 "GeoData directory is not owned by uid 0: $_gp_dirlog (uid $_gp_uid)"
-		for _gp_name in geoip.dat geosite.dat; do
-			_gp_item="$_gp_dir/$_gp_name"
-			path_exists "$_gp_item" || [ -L "$_gp_item" ] || continue
-			path_parents_safe "$_gp_dirlog/$_gp_name" || die 4 "symlink in a parent directory of legacy GeoData asset: $_gp_dirlog/$_gp_name"
-			[ -L "$_gp_item" ] && die 4 "legacy GeoData asset is a symlink: $_gp_dirlog/$_gp_name"
-			[ -f "$_gp_item" ] || die 4 "legacy GeoData asset is not a regular file: $_gp_dirlog/$_gp_name"
-			_gp_uid=$(path_uid "$_gp_item") || die 4 "cannot resolve the owner of legacy GeoData asset: $_gp_dirlog/$_gp_name"
-			[ "$_gp_uid" = 0 ] || die 4 "legacy GeoData asset is not owned by uid 0: $_gp_dirlog/$_gp_name (uid $_gp_uid)"
-			apk_owner_state "$_gp_item"
-			[ "$?" -eq 1 ] || die 4 "legacy GeoData asset is APK-owned or ownership is unknown: $_gp_dirlog/$_gp_name"
-		done
+		path_parents_safe "$_gp_dirlog" || die 4 "symlink in a parent directory of shared Xray asset directory: $_gp_dirlog"
+		[ -L "$_gp_dir" ] && die 4 "shared Xray asset directory is a symlink: $_gp_dirlog"
+		[ -d "$_gp_dir" ] || die 4 "shared Xray asset directory is not a real directory: $_gp_dirlog"
+		_gp_uid=$(path_uid "$_gp_dir") || die 4 "cannot resolve the owner of shared Xray asset directory: $_gp_dirlog"
+		[ "$_gp_uid" = 0 ] || die 4 "shared Xray asset directory is not owned by uid 0: $_gp_dirlog (uid $_gp_uid)"
 		for _gp_item in "$_gp_dir"/ovpnmngr_geoip_*.dat "$_gp_dir"/ovpnmngr_geosite_*.dat; do
 			path_exists "$_gp_item" || [ -L "$_gp_item" ] || continue
 			_gp_name=${_gp_item##*/}
