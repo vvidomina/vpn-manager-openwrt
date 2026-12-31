@@ -86,7 +86,7 @@ func (l *Library) RegisterURL(ctx context.Context, id, name string, kind Kind, s
 		if name == "" {
 			return View{}, vmerrors.New(vmerrors.CodeValidation, "geodata.register", "dataset name is required")
 		}
-		ds = Dataset{ID: id, Kind: kind, Name: name, File: id + ".dat", Origin: origin}
+		ds = Dataset{ID: id, Kind: kind, Name: name, File: OwnedFileName(kind, id), Origin: origin}
 		for _, d := range items {
 			if d.File == ds.File {
 				return View{}, vmerrors.New(vmerrors.CodeConflict, "geodata.register", "dataset file name is already in use")

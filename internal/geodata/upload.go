@@ -292,7 +292,7 @@ func (l *Library) publishUploadLocked(up *upload) (Dataset, error) {
 		ds.ImportedFilename = up.Filename
 	} else {
 		ds = Dataset{
-			ID: up.DatasetID, Kind: up.Kind, Name: up.Name, File: up.DatasetID + ".dat",
+			ID: up.DatasetID, Kind: up.Kind, Name: up.Name, File: OwnedFileName(up.Kind, up.DatasetID),
 			Origin: up.Origin, ImportedFilename: up.Filename,
 		}
 		for _, d := range items {

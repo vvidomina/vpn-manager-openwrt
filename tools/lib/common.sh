@@ -739,6 +739,7 @@ data_files() {
 /etc/vpnmanager/servers.json
 /etc/vpnmanager/profiles.json
 /etc/vpnmanager/assignments.json
+/etc/vpnmanager/geodata.json
 /etc/vpnmanager/audit.jsonl
 /etc/vpnmanager/audit.jsonl.1
 /etc/vpnmanager/xray/config.json
@@ -766,6 +767,7 @@ EOF
 
 data_dirs() {
 	cat <<'EOF'
+/etc/vpnmanager/geodata
 /etc/vpnmanager/xray
 /etc/vpnmanager/backup
 /etc/vpnmanager/last-good
@@ -827,12 +829,137 @@ snapshot_candidates() {
 	return 0
 }
 
+# ---------- GeoData filename ownership and preflight ----------
+
+GEODATA_REGISTRY_LOGICAL=/etc/vpnmanager/geodata.json
+GEODATA_DIR_LOGICAL=/etc/vpnmanager/geodata
+
+# Exact approved owned GeoIP/GeoSite asset pattern inside the GeoData directory.
+geodata_owned_asset_name() {
+	printf '%s\n' "$1" | grep -Eq '^ovpnmngr_(geoip|geosite)_[A-Za-z0-9_-]{1,64}\.dat$'
+}
+
+geodata_legacy_builtin_name() {
+	case "$1" in
+		geoip.dat|geosite.dat) return 0 ;;
+	esac
+	return 1
+}
+
+# Print registered legacy dataset filenames from the existing registry using
+# the native OpenWrt jsonfilter utility. 0 ok, 2 registry unreadable/invalid.
+geodata_registered_legacy_files() {
+	_grf_reg="$(rp "$GEODATA_REGISTRY_LOGICAL")"
+	if [ ! -f "$_grf_reg" ] || [ -L "$_grf_reg" ]; then
+		return 0
+	fi
+	if [ -n "${VPNM_TEST_POLICY_BIN:-}" ]; then
+		policy_cmd_available jsonfilter || return 2
+	elif ! command -v jsonfilter >/dev/null 2>&1; then
+		return 2
+	fi
+	_grf_types=$(policy_run jsonfilter -t '@' < "$_grf_reg" 2>/dev/null) || return 2
+	[ "$_grf_types" = object ] || return 2
+	_grf_types=$(policy_run jsonfilter -t '@.datasets' < "$_grf_reg" 2>/dev/null) || return 2
+	[ "$_grf_types" = array ] || return 2
+	_grf_out=$(policy_run jsonfilter -e '@.datasets[*].file' < "$_grf_reg" 2>/dev/null)
+	_grf_rc=$?
+	case "$_grf_rc" in
+		0) ;;
+		1) return 0 ;;
+		*) return 2 ;;
+	esac
+	[ -n "$_grf_out" ] || return 0
+	while IFS= read -r _grf_name; do
+		[ -n "$_grf_name" ] || continue
+		case "$_grf_name" in
+			*/*|*..*|*' '*) return 2 ;;
+		esac
+		if geodata_owned_asset_name "$_grf_name" || geodata_legacy_builtin_name "$_grf_name"; then
+			continue
+		fi
+		printf '%s\n' "$_grf_name" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9_.-]{0,95}\.dat$' || return 2
+		printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_grf_name"
+	done <<EOF
+$_grf_out
+EOF
+}
+
+# Print all demonstrably owned GeoData candidate paths (full removal only).
+geodata_owned_candidates() {
+	_goc_dir="$(rp "$GEODATA_DIR_LOGICAL")"
+	if is_real_dir "$_goc_dir"; then
+		for _goc_name in geoip.dat geosite.dat; do
+			[ -f "$_goc_dir/$_goc_name" ] && [ ! -L "$_goc_dir/$_goc_name" ] || continue
+			printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_goc_name"
+		done
+		for _goc_item in "$_goc_dir"/ovpnmngr_geoip_*.dat "$_goc_dir"/ovpnmngr_geosite_*.dat; do
+			[ -f "$_goc_item" ] && [ ! -L "$_goc_item" ] || continue
+			_goc_name=${_goc_item##*/}
+			geodata_owned_asset_name "$_goc_name" || continue
+			printf '%s/%s\n' "$GEODATA_DIR_LOGICAL" "$_goc_name"
+		done
+	fi
+	geodata_registered_legacy_files
+}
+
+# Preflight for every lifecycle mode: registry/dir/owned object types, owners,
+# safe parents and non-APK ownership. Unknown files are neither inspected nor
+# claimed. A matching prefixed symlink/directory or unsafe legacy object is a
+# refusal before any mutation.
+geodata_preflight() {
+	_gp_reglog="$GEODATA_REGISTRY_LOGICAL"
+	_gp_reg="$(rp "$_gp_reglog")"
+	if path_exists "$_gp_reg" || [ -L "$_gp_reg" ]; then
+		path_parents_safe "$_gp_reglog" || die 4 "symlink in a parent directory of GeoData registry: $_gp_reglog"
+		[ -L "$_gp_reg" ] && die 4 "GeoData registry is a symlink: $_gp_reglog"
+		[ -f "$_gp_reg" ] || die 4 "GeoData registry is not a regular file: $_gp_reglog"
+		_gp_uid=$(path_uid "$_gp_reg") || die 4 "cannot resolve the owner of GeoData registry: $_gp_reglog"
+		[ "$_gp_uid" = 0 ] || die 4 "GeoData registry is not owned by uid 0: $_gp_reglog (uid $_gp_uid)"
+		apk_owner_state "$_gp_reg"
+		[ "$?" -eq 1 ] || die 4 "GeoData registry is APK-owned or ownership is unknown: $_gp_reglog"
+	fi
+	_gp_dirlog="$GEODATA_DIR_LOGICAL"
+	_gp_dir="$(rp "$_gp_dirlog")"
+	if path_exists "$_gp_dir" || [ -L "$_gp_dir" ]; then
+		path_parents_safe "$_gp_dirlog" || die 4 "symlink in a parent directory of GeoData directory: $_gp_dirlog"
+		[ -L "$_gp_dir" ] && die 4 "GeoData directory is a symlink: $_gp_dirlog"
+		[ -d "$_gp_dir" ] || die 4 "GeoData directory is not a real directory: $_gp_dirlog"
+		_gp_uid=$(path_uid "$_gp_dir") || die 4 "cannot resolve the owner of GeoData directory: $_gp_dirlog"
+		[ "$_gp_uid" = 0 ] || die 4 "GeoData directory is not owned by uid 0: $_gp_dirlog (uid $_gp_uid)"
+		for _gp_name in geoip.dat geosite.dat; do
+			_gp_item="$_gp_dir/$_gp_name"
+			path_exists "$_gp_item" || [ -L "$_gp_item" ] || continue
+			path_parents_safe "$_gp_dirlog/$_gp_name" || die 4 "symlink in a parent directory of legacy GeoData asset: $_gp_dirlog/$_gp_name"
+			[ -L "$_gp_item" ] && die 4 "legacy GeoData asset is a symlink: $_gp_dirlog/$_gp_name"
+			[ -f "$_gp_item" ] || die 4 "legacy GeoData asset is not a regular file: $_gp_dirlog/$_gp_name"
+			_gp_uid=$(path_uid "$_gp_item") || die 4 "cannot resolve the owner of legacy GeoData asset: $_gp_dirlog/$_gp_name"
+			[ "$_gp_uid" = 0 ] || die 4 "legacy GeoData asset is not owned by uid 0: $_gp_dirlog/$_gp_name (uid $_gp_uid)"
+			apk_owner_state "$_gp_item"
+			[ "$?" -eq 1 ] || die 4 "legacy GeoData asset is APK-owned or ownership is unknown: $_gp_dirlog/$_gp_name"
+		done
+		for _gp_item in "$_gp_dir"/ovpnmngr_geoip_*.dat "$_gp_dir"/ovpnmngr_geosite_*.dat; do
+			path_exists "$_gp_item" || [ -L "$_gp_item" ] || continue
+			_gp_name=${_gp_item##*/}
+			geodata_owned_asset_name "$_gp_name" || continue
+			path_parents_safe "$_gp_dirlog/$_gp_name" || die 4 "symlink in a parent directory of GeoData asset: $_gp_dirlog/$_gp_name"
+			[ -L "$_gp_item" ] && die 4 "GeoData asset is a symlink: $_gp_dirlog/$_gp_name"
+			[ -f "$_gp_item" ] || die 4 "GeoData asset is not a regular file: $_gp_dirlog/$_gp_name"
+			_gp_uid=$(path_uid "$_gp_item") || die 4 "cannot resolve the owner of GeoData asset: $_gp_dirlog/$_gp_name"
+			[ "$_gp_uid" = 0 ] || die 4 "GeoData asset is not owned by uid 0: $_gp_dirlog/$_gp_name (uid $_gp_uid)"
+			apk_owner_state "$_gp_item"
+			[ "$?" -eq 1 ] || die 4 "GeoData asset is APK-owned or ownership is unknown: $_gp_dirlog/$_gp_name"
+		done
+	fi
+	return 0
+}
+
 # ---------- confirmation for irreversible full removal ----------
 
 confirm_full_removal() {
 	log "WARNING: known VPN Manager data files under /etc/vpnmanager/ will be deleted,"
 	log "including settings, subscriptions, servers, profiles, devices, assignments,"
-	log "audit, backups, Xray configuration and last-good snapshots."
+	log "audit, backups, Xray configuration, GeoData and last-good snapshots."
 	log "Unknown files and symlinks are preserved. This operation is irreversible."
 	if [ "${CONFIRM_DELETE_DATA:-0}" -eq 1 ]; then
 		return 0

@@ -35,6 +35,7 @@ type builtinAsset struct {
 	Kind       Kind
 	Name       string
 	File       string
+	LegacyFile string
 	UpdateURL  string
 	Provenance string
 	License    string
@@ -46,7 +47,7 @@ func builtinAssets() []builtinAsset {
 	return []builtinAsset{
 		{
 			ID: "system_geoip", Kind: KindGeoIP,
-			Name: "XTLS Xray-rules-dat GeoIP Lite", File: "geoip.dat",
+			Name: "XTLS Xray-rules-dat GeoIP Lite", File: OwnedFileName(KindGeoIP, "system_geoip"), LegacyFile: "geoip.dat",
 			UpdateURL:  DefaultGeoIPUpdateURL,
 			Provenance: UpstreamRepository + "/releases/tag/" + PinnedRelease,
 			License:    "GPL-3.0 (XTLS/Xray-rules-dat); GeoIP data based on IPinfo Lite (CC BY-SA 4.0 attribution required)",
@@ -55,7 +56,7 @@ func builtinAssets() []builtinAsset {
 		},
 		{
 			ID: "system_geosite", Kind: KindGeoSite,
-			Name: "XTLS Xray-rules-dat GeoSite Standard", File: "geosite.dat",
+			Name: "XTLS Xray-rules-dat GeoSite Standard", File: OwnedFileName(KindGeoSite, "system_geosite"), LegacyFile: "geosite.dat",
 			UpdateURL:  DefaultGeoSiteUpdateURL,
 			Provenance: UpstreamRepository + "/releases/tag/" + PinnedRelease,
 			License:    "GPL-3.0; GeoSite encoder MIT / V2Ray inherited MIT (see embedded notices)",

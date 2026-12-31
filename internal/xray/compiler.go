@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/vvidomina/vpn-manager-openwrt/internal/geodata"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
 )
@@ -615,11 +616,7 @@ func buildRules(set profiles.Ruleset, files map[string]string) ([]Rule, error) {
 				return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build",
 					fmt.Sprintf("geosite dataset %q has no local file mapping", r.GeoSite.DatasetID))
 			}
-			if file == profiles.DefaultGeoSiteDatasetID || file == "geosite.dat" {
-				target.Domain = append(target.Domain, "geosite:"+r.GeoSite.Category)
-			} else {
-				target.Domain = append(target.Domain, "ext:"+file+":"+r.GeoSite.Category)
-			}
+			target.Domain = append(target.Domain, "ext:"+file+":"+r.GeoSite.Category)
 		}
 		for _, v := range r.IPs {
 			target.IP = append(target.IP, v)
@@ -630,11 +627,7 @@ func buildRules(set profiles.Ruleset, files map[string]string) ([]Rule, error) {
 				return nil, vmerrors.New(vmerrors.CodeValidation, "xray.build",
 					fmt.Sprintf("geoip dataset %q has no local file mapping", r.GeoIP.DatasetID))
 			}
-			if file == "geoip.dat" {
-				target.IP = append(target.IP, "geoip:"+r.GeoIP.Category)
-			} else {
-				target.IP = append(target.IP, "ext:"+file+":"+r.GeoIP.Category)
-			}
+			target.IP = append(target.IP, "ext:"+file+":"+r.GeoIP.Category)
 		}
 		for _, pr := range r.Ports {
 			part := fmt.Sprintf("%d", pr.From)
@@ -658,8 +651,8 @@ func buildRules(set profiles.Ruleset, files map[string]string) ([]Rule, error) {
 
 func defaultGeoDataFiles() map[string]string {
 	return map[string]string{
-		profiles.DefaultGeoIPDatasetID:   "geoip.dat",
-		profiles.DefaultGeoSiteDatasetID: "geosite.dat",
+		profiles.DefaultGeoIPDatasetID:   geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID),
+		profiles.DefaultGeoSiteDatasetID: geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID),
 	}
 }
 

@@ -3,6 +3,14 @@ package xray
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +20,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -74,12 +83,12 @@ func runtimeBuildInput(t *testing.T, set profiles.Ruleset) BuildInput {
 		Ruleset:         set,
 		GeoData: &GeoDataInput{
 			Files: map[string]string{
-				profiles.DefaultGeoIPDatasetID:   "geoip.dat",
-				profiles.DefaultGeoSiteDatasetID: "geosite.dat",
+				profiles.DefaultGeoIPDatasetID:   geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID),
+				profiles.DefaultGeoSiteDatasetID: geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID),
 			},
 			Assets: []GeoDataAsset{
-				{URL: geodata.DefaultGeoIPUpdateURL, File: "geoip.dat"},
-				{URL: geodata.DefaultGeoSiteUpdateURL, File: "geosite.dat"},
+				{URL: geodata.DefaultGeoIPUpdateURL, File: geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID)},
+				{URL: geodata.DefaultGeoSiteUpdateURL, File: geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID)},
 			},
 			Cron:     geodata.DefaultCron,
 			Outbound: geodata.DefaultOutbound,
@@ -108,8 +117,8 @@ func TestRealPinnedAssetsAcceptedByHostXray(t *testing.T) {
 	ctx := context.Background()
 	lib, assetsDir := runtimeGeoDataLibrary(t)
 	// One profile with direct GeoSite/GeoIP references verifies that pinned
-	// Xray v26.11.9 can read every selected real category from geoip.dat and
-	// geosite.dat.
+	// Xray v26.11.9 can read every selected real category from the prefixed
+	// owned geoip and geosite files through ext:file:tag references.
 	profile := profiles.Profile{ID: "prf_probe", Name: "Probe", Mode: profiles.ModeSelective,
 		DefaultAction: profiles.ActionDirect, DomainStrategy: profiles.StrategyAsIs,
 		Rules: []profiles.Rule{
@@ -148,6 +157,24 @@ func TestRealPinnedAssetsAcceptedByHostXray(t *testing.T) {
 	badOut, _ := runXrayTestConfig(t, bin, assetsDir, badCfg)
 	if strings.Contains(badOut, "Configuration OK.") || !strings.Contains(badOut, "NO_SUCH_CATEGORY") {
 		t.Fatalf("pinned Xray did not reject missing geosite category: %s", badOut)
+	}
+
+	// A missing GeoIP category must also be rejected by the real pinned Xray
+	// asset loader using the same prefixed filename.
+	badIPProfile := profile
+	badIPProfile.Rules = []profiles.Rule{{ID: "missing-ip", Action: profiles.ActionBlock,
+		GeoIP: &profiles.GeoRef{DatasetID: profiles.DefaultGeoIPDatasetID, Category: "NO_SUCH_GEOIP_CATEGORY"}}}
+	badIPSet, err := badIPProfile.CompileWith(ctx, lib)
+	if err != nil {
+		t.Fatal(err)
+	}
+	badIPCfg, err := NewCompiler().BuildConfig(runtimeBuildInput(t, badIPSet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	badIPOut, _ := runXrayTestConfig(t, bin, assetsDir, badIPCfg)
+	if strings.Contains(badIPOut, "Configuration OK.") || !strings.Contains(badIPOut, "NO_SUCH_GEOIP_CATEGORY") {
+		t.Fatalf("pinned Xray did not reject missing geoip category: %s", badIPOut)
 	}
 }
 
@@ -385,6 +412,151 @@ func TestHostXrayExactIntersectionsRuntimeBehavior(t *testing.T) {
 		if err != nil || status != http.StatusOK {
 			t.Fatalf("%s: %s status=%d err=%v output=%s", tc.name, target, status, err, logBuf.String())
 		}
+	}
+}
+
+func syntheticGeoIPDat(category string, addr []byte, bits byte) []byte {
+	cidr := appendTestProtoBytes(nil, 1, addr)
+	cidr = append(cidr, 0x10, bits)
+	entry := appendTestProtoBytes(nil, 1, []byte(category))
+	entry = appendTestProtoBytes(entry, 2, cidr)
+	return appendTestProtoBytes(nil, 1, entry)
+}
+
+func testTLSCertificate(t *testing.T) (tls.Certificate, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "task256 native updater test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage:              x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign,
+		ExtKeyUsage:           []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		BasicConstraintsValid: true, IsCA: true, IPAddresses: []net.IP{net.ParseIP("127.0.0.1")},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	tlsCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certPath := filepath.Join(t.TempDir(), "cert.pem")
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return tlsCert, certPath
+}
+
+// TestHostXrayNativeUpdaterReplacesPrefixedAssets runs the exact pinned Xray
+// v26.11.9 native geodata updater with the approved prefixed filenames and a
+// local HTTPS origin. The one-minute schedule is the Xray minimum; the wait is
+// bounded to 75 seconds. It proves that the native updater accepts, downloads
+// to, replaces and reloads both prefixed GeoIP and GeoSite assets.
+func TestHostXrayNativeUpdaterReplacesPrefixedAssets(t *testing.T) {
+	bin := xrayHostTestBinary(t)
+	_, assetsDir := runtimeGeoDataLibrary(t)
+	ownedGeoIP := geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID)
+	ownedGeoSite := geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID)
+	realGeoSite, err := os.ReadFile(filepath.Join(assetsDir, ownedGeoSite))
+	if err != nil {
+		t.Fatal(err)
+	}
+	initialGeoIP := syntheticGeoIPDat("UPDATED", []byte{10, 0, 0, 0}, 8)
+	replacementGeoIP := syntheticGeoIPDat("UPDATED", []byte{10, 1, 0, 0}, 16)
+	// Protobuf repeated field concatenation adds a valid category to the real
+	// pinned GeoSite list while keeping every existing real category valid.
+	extraSite := appendTestProtoBytes(nil, 1, []byte("UPDATERTEST"))
+	domain := []byte{0x08, 0x02}
+	domain = appendTestProtoBytes(domain, 2, []byte("updater.example"))
+	extraSite = appendTestProtoBytes(extraSite, 2, domain)
+	replacementGeoSite := append(append([]byte(nil), realGeoSite...), appendTestProtoBytes(nil, 1, extraSite)...)
+	if err := os.WriteFile(filepath.Join(assetsDir, ownedGeoIP), initialGeoIP, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var geoIPRequests, geoSiteRequests atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/geoip":
+			geoIPRequests.Add(1)
+			_, _ = w.Write(replacementGeoIP)
+		case "/geosite":
+			geoSiteRequests.Add(1)
+			_, _ = w.Write(replacementGeoSite)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	tlsCert, certPath := testTLSCertificate(t)
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{tlsCert}}
+	srv.StartTLS()
+	defer srv.Close()
+	proxyPort := freeLoopbackPort(t)
+	cfg := &Config{
+		Log: &LogConfig{LogLevel: "info"},
+		GeoData: &GeoDataConfig{
+			Cron: "* * * * *", Outbound: "direct",
+			Assets: []GeoDataAsset{
+				{URL: srv.URL + "/geoip", File: ownedGeoIP},
+				{URL: srv.URL + "/geosite", File: ownedGeoSite},
+			},
+		},
+		Inbounds:  []Inbound{{Tag: "in", Listen: "127.0.0.1", Port: proxyPort, Protocol: "socks", Settings: map[string]any{"udp": false}}},
+		Outbounds: []Outbound{{Tag: "direct", Protocol: "freedom"}},
+		Routing: &Routing{DomainStrategy: "AsIs", Rules: []Rule{{
+			Type: "field", OutboundTag: "direct",
+			IP: []string{"ext:" + ownedGeoIP + ":UPDATED"}, Domain: []string{"ext:" + ownedGeoSite + ":GOOGLE"},
+		}}},
+	}
+	body, err := cfg.Marshal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	configPath := filepath.Join(t.TempDir(), "updater.json")
+	if err := os.WriteFile(configPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(bin, "run", "-config", configPath)
+	cmd.Env = append(os.Environ(), "XRAY_LOCATION_ASSET="+assetsDir, "SSL_CERT_FILE="+certPath)
+	var logBuf bytes.Buffer
+	cmd.Stdout = &logBuf
+	cmd.Stderr = &logBuf
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start host Xray native updater: %v", err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	deadline := time.Now().Add(75 * time.Second)
+	for {
+		if geoIPRequests.Load() > 0 && geoSiteRequests.Load() > 0 {
+			gotIP, ipErr := os.ReadFile(filepath.Join(assetsDir, ownedGeoIP))
+			gotSite, siteErr := os.ReadFile(filepath.Join(assetsDir, ownedGeoSite))
+			// Pinned Xray v26.11.9 prepends a small internal format header
+			// before the downloaded bytes when it publishes the updated file.
+			if ipErr == nil && siteErr == nil && bytes.HasSuffix(gotIP, replacementGeoIP) && bytes.HasSuffix(gotSite, replacementGeoSite) &&
+				!bytes.Equal(gotIP, initialGeoIP) && !bytes.Equal(gotSite, realGeoSite) {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			gotIP, _ := os.ReadFile(filepath.Join(assetsDir, ownedGeoIP))
+			gotSite, _ := os.ReadFile(filepath.Join(assetsDir, ownedGeoSite))
+			t.Fatalf("native updater did not replace prefixed assets within 75s: geoip_requests=%d geosite_requests=%d geoip_len=%d/%d geosite_len=%d/%d log=%s",
+				geoIPRequests.Load(), geoSiteRequests.Load(), len(gotIP), len(replacementGeoIP), len(gotSite), len(replacementGeoSite), logBuf.String())
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 }
 

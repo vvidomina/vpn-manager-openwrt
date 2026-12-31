@@ -659,7 +659,7 @@ func TestEnableWithoutGeoAssetsIsRefused(t *testing.T) {
 	if _, err := lib.List(ctx); err != nil {
 		t.Fatalf("List: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), "geosite.dat"))
+	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), geodata.OwnedFileName(geodata.KindGeoSite, profiles.DefaultGeoSiteDatasetID)))
 	if err != nil {
 		t.Fatalf("read packaged geosite: %v", err)
 	}

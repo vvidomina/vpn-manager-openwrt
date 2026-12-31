@@ -53,6 +53,12 @@ ROOTS="/etc/vpnmanager /etc/vpnmanager-test /tmp/vpnmanager-test /var/log/vpnman
 OWNED_CRON_LINE='0 4 * * * /usr/sbin/logrotate /etc/logrotate.d/vpnmanager >/dev/null 2>&1 # vpnmanager-logrotate'
 OWNED_AUTOUPDATE_LINE="15 */6 * * * '/usr/sbin/vpnmand' '-autoupdate' '-config' '/etc/vpnmanager/settings.json' '-lock-dir' '/var/run/vpn-manager' '-log-dir' '/var/log/vpnmanager' >/dev/null 2>&1 # vpnmanager-autoupdate"
 NEAR_AUTOUPDATE_LINE="# vpnmanager-autoupdate-extra"
+GEODATA_REGISTRY_SEED='{
+  "schema_version": 1,
+  "datasets": [
+    {"id": "user_legacy", "kind": "geoip", "name": "Legacy", "file": "user_legacy.dat", "origin": "user", "system": false}
+  ]
+}'
 
 # ---------- fixture: build helper and Test Build source layout ----------
 go build -o "$HELPER" ./cmd/vpmtestctl
@@ -147,7 +153,7 @@ EOF
 
 setup_root() {
 	rm -rf "$R"
-	mkdir -p "$R/etc/crontabs" "$R/etc/init.d" "$R/var/run" "$R/tmp"
+	mkdir -p "$R/etc/crontabs" "$R/etc/init.d" "$R/var/run" "$R/tmp" "$R/usr/share/xray"
 	printf '# unrelated\n0 1 * * * /bin/true # keep\n' > "$R/etc/crontabs/root"
 	chmod 0600 "$R/etc/crontabs/root"
 	cat > "$R/etc/init.d/cron" <<'EOF'
@@ -226,6 +232,13 @@ seed_user_data() {
 	printf 'legacy-dec\n' > "$R/etc/vpnmanager/last-good/lg-1234567890123456-1767139200.json"
 	printf 'new-hex\n' > "$R/etc/vpnmanager/last-good/ovpnmngr_lg-fedcba9876543210fedcba9876543210.json"
 	printf 'new-dec\n' > "$R/etc/vpnmanager/last-good/ovpnmngr_lg-1767139200-1767139200.json"
+	mkdir -p "$R/etc/vpnmanager/geodata" "$R/usr/share/xray"
+	printf '%s\n' "$GEODATA_REGISTRY_SEED" > "$R/etc/vpnmanager/geodata.json"
+	for f in ovpnmngr_geoip_system_geoip.dat ovpnmngr_geosite_system_geosite.dat geoip.dat geosite.dat user_legacy.dat; do
+		printf 'geodata:%s\n' "$f" > "$R/etc/vpnmanager/geodata/$f"
+	done
+	printf 'foreign:xray-geoip\n' > "$R/usr/share/xray/geoip.dat"
+	printf 'foreign:xray-geosite\n' > "$R/usr/share/xray/geosite.dat"
 }
 
 # ============================================================
@@ -282,6 +295,13 @@ assert_content /etc/vpnmanager/audit.jsonl "seed:audit.jsonl" "ordinary removal 
 assert_content /etc/vpnmanager/tx/journal.json "seed:tx/journal.json" "ordinary removal preserves persistent transaction journal"
 assert_content /etc/vpnmanager/last-good/lg-0123456789abcdef0123456789abcdef.json "legacy-hex" "ordinary removal preserves legacy snapshot"
 assert_content /etc/vpnmanager/last-good/ovpnmngr_lg-fedcba9876543210fedcba9876543210.json "new-hex" "ordinary removal preserves Task237 prefixed snapshot"
+assert_content /etc/vpnmanager/geodata.json "$GEODATA_REGISTRY_SEED" "ordinary removal preserves GeoData registry"
+assert_content /etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat "geodata:ovpnmngr_geoip_system_geoip.dat" "ordinary removal preserves prefixed GeoIP asset"
+assert_content /etc/vpnmanager/geodata/ovpnmngr_geosite_system_geosite.dat "geodata:ovpnmngr_geosite_system_geosite.dat" "ordinary removal preserves prefixed GeoSite asset"
+assert_content /etc/vpnmanager/geodata/geoip.dat "geodata:geoip.dat" "ordinary removal preserves legacy GeoData asset"
+assert_content /etc/vpnmanager/geodata/user_legacy.dat "geodata:user_legacy.dat" "ordinary removal preserves registered legacy dataset"
+assert_content /usr/share/xray/geoip.dat "foreign:xray-geoip" "ordinary removal preserves foreign Xray geoip"
+assert_content /usr/share/xray/geosite.dat "foreign:xray-geosite" "ordinary removal preserves foreign Xray geosite"
 assert_content /etc/vpnmanager/xray/config.json "seed:xray/config.json" "ordinary removal preserves xray config"
 assert_content /var/log/vpnmanager/xray/error.log.1.gz "log:xray/error.log.1.gz" "ordinary removal preserves rotated log"
 assert_content /var/run/vpn-manager/xray.lock "lock:xray.lock" "ordinary removal preserves runtime lock"
@@ -860,6 +880,146 @@ esac
 [ "$(grep -Fc '# vpnmanager-logrotate' "$R/etc/crontabs/root" || true)" = 0 ] && ok "relative /var: owned cron removed" || bad "relative /var: owned cron remains"
 grep -Fq '0 1 * * * /bin/true # keep' "$R/etc/crontabs/root" && ok "relative /var: unrelated cron preserved" || bad "relative /var: unrelated cron lost"
 PBIN=""
+
+# ============================================================
+# C4. GeoData filename ownership in Test Build lifecycle (Task 256)
+# ============================================================
+setup_root
+expect "geodata: dry-run install" 0 run_install --dry-run
+case "$out" in
+	*"GeoData: existing /etc/vpnmanager/geodata.json and /etc/vpnmanager/geodata/ data are preserved"*) ok "geodata: dry-run indicates preservation" ;;
+	*) bad "geodata: dry-run preservation message missing" ;;
+esac
+install_ok "geodata baseline"
+seed_user_data
+reg_hash=$(hash_of "$R/etc/vpnmanager/geodata.json")
+geoip_hash=$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat")
+geosite_hash=$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_system_geosite.dat")
+legacy_hash=$(hash_of "$R/etc/vpnmanager/geodata/geoip.dat")
+legacy_user_hash=$(hash_of "$R/etc/vpnmanager/geodata/user_legacy.dat")
+xray_geoip_hash=$(hash_of "$R/usr/share/xray/geoip.dat")
+xray_geosite_hash=$(hash_of "$R/usr/share/xray/geosite.dat")
+expect "geodata: dry-run reinstall" 0 run_install --dry-run
+case "$out" in
+	*"GeoData: existing /etc/vpnmanager/geodata.json and /etc/vpnmanager/geodata/ data are preserved"*) ok "geodata: reinstall dry-run indicates preservation" ;;
+	*) bad "geodata: reinstall dry-run preservation message missing" ;;
+esac
+[ "$(hash_of "$R/etc/vpnmanager/geodata.json")" = "$reg_hash" ] && ok "geodata: dry-run reinstall keeps registry" || bad "geodata: dry-run reinstall changed registry"
+expect "geodata: same-build reinstall" 0 run_install
+[ "$(hash_of "$R/etc/vpnmanager/geodata.json")" = "$reg_hash" ] && ok "geodata: reinstall keeps registry" || bad "geodata: reinstall changed registry"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat")" = "$geoip_hash" ] && ok "geodata: reinstall keeps prefixed GeoIP asset" || bad "geodata: reinstall changed prefixed GeoIP asset"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_system_geosite.dat")" = "$geosite_hash" ] && ok "geodata: reinstall keeps prefixed GeoSite asset" || bad "geodata: reinstall changed prefixed GeoSite asset"
+if "$HELPER" files "$R/etc/vpnmanager-test/manifest.json" | grep -q 'geodata'; then bad "geodata: assets must not be part of payload manifest"; else ok "geodata: assets are not in payload manifest"; fi
+expect "geodata: ordinary removal" 0 run_remove
+[ "$(hash_of "$R/etc/vpnmanager/geodata.json")" = "$reg_hash" ] && ok "geodata: ordinary removal preserves registry" || bad "geodata: ordinary removal changed registry"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat")" = "$geoip_hash" ] && ok "geodata: ordinary removal preserves prefixed GeoIP" || bad "geodata: ordinary removal changed prefixed GeoIP"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_system_geosite.dat")" = "$geosite_hash" ] && ok "geodata: ordinary removal preserves prefixed GeoSite" || bad "geodata: ordinary removal changed prefixed GeoSite"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/geoip.dat")" = "$legacy_hash" ] && ok "geodata: ordinary removal preserves legacy GeoIP" || bad "geodata: ordinary removal changed legacy GeoIP"
+[ "$(hash_of "$R/etc/vpnmanager/geodata/user_legacy.dat")" = "$legacy_user_hash" ] && ok "geodata: ordinary removal preserves registered legacy file" || bad "geodata: ordinary removal changed registered legacy file"
+[ "$(hash_of "$R/usr/share/xray/geoip.dat")" = "$xray_geoip_hash" ] && ok "geodata: ordinary removal preserves foreign Xray geoip" || bad "geodata: ordinary removal changed foreign Xray geoip"
+install_ok "geodata reinstall after ordinary removal"
+expect "geodata: full dry-run" 0 run_remove --all --dry-run
+case "$out" in
+	*"/etc/vpnmanager/geodata.json"*) ok "geodata: full dry-run lists registry" ;;
+	*) bad "geodata: full dry-run missing registry" ;;
+esac
+case "$out" in
+	*"/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat"*) ok "geodata: full dry-run lists prefixed asset" ;;
+	*) bad "geodata: full dry-run missing prefixed asset" ;;
+esac
+case "$out" in
+	*"/etc/vpnmanager/geodata/user_legacy.dat"*) ok "geodata: full dry-run lists registered legacy file" ;;
+	*) bad "geodata: full dry-run missing registered legacy file" ;;
+esac
+[ -f "$R/etc/vpnmanager/geodata.json" ] && ok "geodata: full dry-run keeps registry" || bad "geodata: full dry-run removed registry"
+expect "geodata: full removal" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "geodata full removal"
+assert_file_absent "$R/etc/vpnmanager/geodata.json" "geodata: full removal removes registry"
+assert_file_absent "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat" "geodata: full removal removes prefixed GeoIP"
+assert_file_absent "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_system_geosite.dat" "geodata: full removal removes prefixed GeoSite"
+assert_file_absent "$R/etc/vpnmanager/geodata/geoip.dat" "geodata: full removal removes legacy GeoIP"
+assert_file_absent "$R/etc/vpnmanager/geodata/geosite.dat" "geodata: full removal removes legacy GeoSite"
+assert_file_absent "$R/etc/vpnmanager/geodata/user_legacy.dat" "geodata: full removal removes registered legacy file"
+assert_content /usr/share/xray/geoip.dat "foreign:xray-geoip" "geodata: full removal preserves foreign Xray geoip"
+assert_content /usr/share/xray/geosite.dat "foreign:xray-geosite" "geodata: full removal preserves foreign Xray geosite"
+
+# Unknown GeoData children are preserved and make full cleanup incomplete.
+setup_root
+install_ok "geodata unknown baseline"
+seed_user_data
+printf 'unknown-geodata\n' > "$R/etc/vpnmanager/geodata/unknown.dat"
+printf 'near-prefix\n' > "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_bad.name.dat"
+expect_out "geodata: full removal with unknown exits 8" 8 run_remove --all --confirm-delete-data
+assert_no_success_output "geodata: unknown full removal does not report success"
+assert_absent /etc/vpnmanager/geodata.json "geodata: owned registry removed while unknown remains"
+assert_absent /etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat "geodata: owned prefixed asset removed while unknown remains"
+assert_content /etc/vpnmanager/geodata/unknown.dat "unknown-geodata" "geodata: unknown file preserved"
+assert_content /etc/vpnmanager/geodata/ovpnmngr_geoip_bad.name.dat "near-prefix" "geodata: near-pattern prefixed file preserved"
+assert_present /etc/vpnmanager-test/manifest.json "geodata: unknown full removal keeps manifest"
+rm -f "$R/etc/vpnmanager/geodata/unknown.dat" "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_bad.name.dat"
+expect "geodata: full removal retry after unknown removed" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "geodata unknown retry"
+assert_content /usr/share/xray/geosite.dat "foreign:xray-geosite" "geodata: unknown retry preserves foreign Xray geosite"
+
+# Matching prefixed symlink/directory and APK/non-root ownership refuse first.
+setup_root
+install_ok "geodata unsafe baseline"
+seed_user_data
+reg_hash=$(hash_of "$R/etc/vpnmanager/geodata.json")
+printf 'outside\n' > "$T/geodata-outside"
+outside_hash=$(hash_of "$T/geodata-outside")
+ln -s "$T/geodata-outside" "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_evil.dat"
+expect "geodata: installer refuses prefixed symlink" 4 run_install
+expect "geodata: ordinary removal refuses prefixed symlink" 4 run_remove
+expect "geodata: full removal refuses prefixed symlink" 4 run_remove --all --confirm-delete-data
+[ -L "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_evil.dat" ] && ok "geodata: prefixed symlink preserved" || bad "geodata: prefixed symlink removed"
+[ "$(hash_of "$T/geodata-outside")" = "$outside_hash" ] && ok "geodata: symlink target preserved" || bad "geodata: symlink target changed"
+[ "$(hash_of "$R/etc/vpnmanager/geodata.json")" = "$reg_hash" ] && ok "geodata: refusal keeps registry" || bad "geodata: refusal changed registry"
+rm -f "$R/etc/vpnmanager/geodata/ovpnmngr_geoip_evil.dat"
+mkdir "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_evil.dat"
+expect "geodata: full removal refuses prefixed directory" 4 run_remove --all --confirm-delete-data
+[ -d "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_evil.dat" ] && ok "geodata: prefixed directory preserved" || bad "geodata: prefixed directory removed"
+rmdir "$R/etc/vpnmanager/geodata/ovpnmngr_geosite_evil.dat"
+set +e
+VPNM_TEST_APK_OWNED=/etc/vpnmanager/geodata/ovpnmngr_geoip_system_geoip.dat run_remove --all --confirm-delete-data >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 4 ] && ok "geodata: full removal refuses APK-owned prefixed asset" || bad "geodata: APK-owned prefixed asset test (got $rc)"
+set +e
+VPNM_TEST_ROOT_UID=1000 run_remove --all --confirm-delete-data >/dev/null 2>&1
+rc=$?
+set -e
+[ "$rc" -eq 4 ] && ok "geodata: full removal refuses non-root GeoData ownership" || bad "geodata: non-root GeoData ownership test (got $rc)"
+rm -f "$R/etc/vpnmanager/geodata/geoip.dat"
+ln -s "$T/geodata-outside" "$R/etc/vpnmanager/geodata/geoip.dat"
+expect "geodata: full removal refuses legacy symlink" 4 run_remove --all --confirm-delete-data
+[ -L "$R/etc/vpnmanager/geodata/geoip.dat" ] && ok "geodata: legacy symlink preserved" || bad "geodata: legacy symlink removed"
+rm -f "$R/etc/vpnmanager/geodata/geoip.dat"
+printf 'geodata:geoip.dat\n' > "$R/etc/vpnmanager/geodata/geoip.dat"
+
+# A malformed registry blocks full removal before any mutation.
+setup_root
+install_ok "geodata malformed registry baseline"
+seed_user_data
+printf 'not-json\n' > "$R/etc/vpnmanager/geodata.json"
+bad_reg_hash=$(hash_of "$R/etc/vpnmanager/geodata.json")
+settings_hash=$(hash_of "$R/etc/vpnmanager/settings.json")
+manifest_hash=$(hash_of "$R/etc/vpnmanager-test/manifest.json")
+payload_hash=$(hash_of "$R/usr/sbin/vpnmand")
+expect "geodata: full removal refuses malformed registry" 4 run_remove --all --confirm-delete-data
+[ "$(hash_of "$R/etc/vpnmanager/geodata.json")" = "$bad_reg_hash" ] && ok "geodata: malformed registry preserved" || bad "geodata: malformed registry changed"
+[ "$(hash_of "$R/etc/vpnmanager/settings.json")" = "$settings_hash" ] && ok "geodata: malformed registry refusal keeps settings" || bad "geodata: malformed registry refusal changed settings"
+[ "$(hash_of "$R/etc/vpnmanager-test/manifest.json")" = "$manifest_hash" ] && ok "geodata: malformed registry refusal keeps manifest" || bad "geodata: malformed registry refusal changed manifest"
+[ "$(hash_of "$R/usr/sbin/vpnmand")" = "$payload_hash" ] && ok "geodata: malformed registry refusal keeps payload" || bad "geodata: malformed registry refusal changed payload"
+
+# Missing/unusable manifest full removal still cleans owned GeoData.
+setup_root
+install_ok "geodata unusable manifest baseline"
+seed_user_data
+printf 'broken manifest\n' > "$R/etc/vpnmanager-test/manifest.json"
+expect "geodata: full removal with unusable manifest cleans GeoData" 0 run_remove --all --confirm-delete-data
+assert_roots_absent "geodata unusable manifest full cleanup"
+assert_content /usr/share/xray/geoip.dat "foreign:xray-geoip" "geodata: unusable manifest cleanup preserves foreign Xray geoip"
 
 # ============================================================
 # D. Partial-failure recovery

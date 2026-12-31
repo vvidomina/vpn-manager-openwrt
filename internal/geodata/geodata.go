@@ -32,9 +32,21 @@ const (
 	DefaultOutbound = "direct"
 	MaxUploadBytes  = 64 * 1024 * 1024
 	MaxChunkBytes   = 256 * 1024
+
+	// OwnedFilePrefix is the owner-approved namespace prefix for every
+	// VPN Manager-created, imported, downloaded or updated GeoData file.
+	OwnedFilePrefix = "ovpnmngr_"
 )
 
 type Kind string
+
+// OwnedFileName returns the deterministic VPN Manager-owned filename for one
+// dataset: ovpnmngr_<kind>_<stable-dataset-id>.dat. The dataset ID is the
+// stable identity, so the result is collision-safe and independent of the
+// upstream source filename.
+func OwnedFileName(kind Kind, id string) string {
+	return OwnedFilePrefix + string(kind) + "_" + id + ".dat"
+}
 
 // Dataset is persistent dataset metadata. Runtime file observations are not
 // stored.
@@ -221,6 +233,9 @@ func (l *Library) ensureSystemLocked() error {
 	info, err := os.Lstat(l.assetsDir)
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return vmerrors.New(vmerrors.CodeStorage, "geodata.assets", "asset directory is not a real directory")
+	}
+	if err := l.migrateLegacyLocked(); err != nil {
+		return err
 	}
 	if !l.seed {
 		return nil

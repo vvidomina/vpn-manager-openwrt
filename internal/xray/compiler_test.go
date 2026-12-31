@@ -311,8 +311,8 @@ func TestTask214RoutingConditionMatrixOrderAndDefaults(t *testing.T) {
 		{domain: []string{"full:exact.example"}, outbound: "direct"},
 		{domain: []string{"domain:suffix.example"}, balancer: BalancerTag},
 		{ip: []string{"203.0.113.0/24"}, outbound: "direct"},
-		{ip: []string{"geoip:ru"}, balancer: BalancerTag},
-		{domain: []string{"geosite:category-ru"}, outbound: "direct"},
+		{ip: []string{"ext:ovpnmngr_geoip_system_geoip.dat:ru"}, balancer: BalancerTag},
+		{domain: []string{"ext:ovpnmngr_geosite_system_geosite.dat:category-ru"}, outbound: "direct"},
 		{port: "8443", balancer: BalancerTag},
 		{balancer: BalancerTag},
 	}
@@ -421,19 +421,19 @@ func TestGeoDataNativeBlockAndExternalDatasetPrefix(t *testing.T) {
 		{ID: "ip", Action: profiles.ActionDirect, GeoIP: &profiles.GeoRef{DatasetID: "system_geoip", Category: "private"}},
 	}
 	in.GeoData = &GeoDataInput{
-		Files:  map[string]string{"user_site": "user_site.dat"},
-		Assets: []GeoDataAsset{{URL: "https://example.invalid/user_site.dat.gz", File: "user_site.dat"}},
+		Files:  map[string]string{"user_site": "ovpnmngr_geosite_user_site.dat"},
+		Assets: []GeoDataAsset{{URL: "https://example.invalid/user_site.dat.gz", File: "ovpnmngr_geosite_user_site.dat"}},
 	}
 	cfg, err := NewCompiler().BuildConfig(in)
 	if err != nil {
 		t.Fatalf("BuildConfig: %v", err)
 	}
-	if len(cfg.Routing.Rules) != 3 || cfg.Routing.Rules[0].Domain[0] != "ext:user_site.dat:youtube" ||
-		cfg.Routing.Rules[1].IP[0] != "geoip:private" {
+	if len(cfg.Routing.Rules) != 3 || cfg.Routing.Rules[0].Domain[0] != "ext:ovpnmngr_geosite_user_site.dat:youtube" ||
+		cfg.Routing.Rules[1].IP[0] != "ext:ovpnmngr_geoip_system_geoip.dat:private" {
 		t.Fatalf("unexpected rules: %+v", cfg.Routing.Rules)
 	}
 	if cfg.GeoData == nil || cfg.GeoData.Cron != DefaultGeoDataCron || cfg.GeoData.Outbound != DefaultGeoDataOut ||
-		len(cfg.GeoData.Assets) != 1 || cfg.GeoData.Assets[0].File != "user_site.dat" {
+		len(cfg.GeoData.Assets) != 1 || cfg.GeoData.Assets[0].File != "ovpnmngr_geosite_user_site.dat" {
 		t.Fatalf("unexpected geodata block: %+v", cfg.GeoData)
 	}
 

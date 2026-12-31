@@ -195,6 +195,7 @@ plan_data_cleanup() {
 	: > "$WORK/raw-data"
 	data_files >> "$WORK/raw-data"
 	snapshot_candidates >> "$WORK/raw-data"
+	geodata_owned_candidates >> "$WORK/raw-data" || die 4 "cannot inspect GeoData registry for registered legacy dataset files; full removal refuses"
 	sort -u "$WORK/raw-data" > "$WORK/data-raw"
 	: > "$WORK/data-files"
 	while IFS= read -r logical; do
@@ -478,6 +479,7 @@ run_full_without_valid_manifest() {
 	reject_rc_autostart
 	crontab_preflight
 	check_managed_roots
+	geodata_preflight
 	require_install_inactive
 	require_policy_clean
 	firewall_full_preflight
@@ -616,6 +618,7 @@ crontab_preflight
 if [ "$ALL" -eq 1 ]; then
 	check_managed_roots
 fi
+geodata_preflight
 require_removal_ready_for_stop
 require_policy_clean
 if [ "$ALL" -eq 1 ]; then
@@ -645,7 +648,7 @@ else
 	log "mode: ordinary removal (Test Build payload; user data, logs, runtime and locks preserved)"
 	print_payload_plan
 	print_data_plan "known installer staging files that will be removed" "$WORK/staging-files"
-	log "preserved user data: /etc/vpnmanager/, last-good snapshots, logs and runtime/locks"
+	log "preserved user data: /etc/vpnmanager/, GeoData registry and assets, last-good snapshots, logs and runtime/locks"
 	log "preserved subscription autoupdate cron line (if present)"
 fi
 if [ "$ALL" -eq 1 ]; then print_cron_plan all; else print_cron_plan ordinary; fi
@@ -773,7 +776,7 @@ if [ "$ALL" -eq 1 ]; then
 	done
 	log "full cleanup complete; all owned resources were removed"
 else
-	log "Test Build removed; /etc/vpnmanager/, logs, runtime and locks were preserved"
+	log "Test Build removed; /etc/vpnmanager/, GeoData, logs, runtime and locks were preserved"
 	log "keep.d was removed as payload: sysupgrade will not protect VPN Manager data until a Test Build or APK is installed again"
 fi
 exit 0

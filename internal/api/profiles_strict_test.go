@@ -439,7 +439,7 @@ func TestGeoDataAPILifecycleReferencesAndDeletionGuards(t *testing.T) {
 	}
 
 	// Import a local .dat file in chunks through the API.
-	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), "geoip.dat"))
+	raw, err := os.ReadFile(filepath.Join(lib.AssetsDir(), geodata.OwnedFileName(geodata.KindGeoIP, profiles.DefaultGeoIPDatasetID)))
 	if err != nil {
 		t.Fatalf("read packaged geoip: %v", err)
 	}
