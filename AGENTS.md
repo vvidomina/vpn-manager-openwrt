@@ -41,6 +41,15 @@ Keep WSL2 repositories, source edits, scripts, build outputs, caches and persist
 
 Do not create WSL2 project files, clones, archives, logs, caches, build directories or other working artifacts directly under /home/user or elsewhere in the WSL filesystem. Do not use the home directory as a fallback workspace. Configure WSL2 tool output, cache and temporary paths accordingly where supported. Preserve existing files; never clean unrelated content or perform broad cleanup. OS/package-manager-managed system files are excluded from this project-work restriction. If a required WSL2 tool cannot respect these locations, stop and report rather than silently writing elsewhere. These path restrictions apply to work performed in WSL2; they do not require using WSL2 and do not govern work performed in another approved environment.
 
+At the beginning of every task, establish the actual current workspace before running task-specific commands or making changes. Check the current working directory, repository root, Git branch, HEAD commit and applicable AGENTS.md version. Treat the workspace in which the task was started as the default workspace.
+
+Do not assume that a workspace used in a previous task is still the current workspace. Do not select or switch to WSL2 or another checkout based on previous task context, remembered paths or agent reports. Re-verify the environment for every new task.
+
+If multiple checkouts exist or their branches/commits differ, do not switch, synchronize or select another checkout automatically. Continue only in the task's current workspace when its identity and task baseline are clear; otherwise stop and report the discrepancy to the owner.
+
+Before invoking WSL2, identify the exact operation requiring Linux and explain why the current Windows environment or available repository tools cannot perform it. Use WSL2 only for that operation; keep ordinary task work in the original workspace.
+
+
 ## 4. Product architecture and security boundaries
 
 Respect the approved component ownership:
