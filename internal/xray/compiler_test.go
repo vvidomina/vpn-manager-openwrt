@@ -103,6 +103,41 @@ func TestDomainAndSuffixCompileToDistinctXrayMatchers(t *testing.T) {
 	}
 }
 
+func TestExactAndSuffixANDCompilesOnlyIntersectionDomains(t *testing.T) {
+	p := profiles.Profile{
+		ID: "prf_and", Name: "AND", Mode: profiles.ModeSelective,
+		DefaultAction: profiles.ActionDirect, DomainStrategy: profiles.StrategyAsIs,
+		Rules: []profiles.Rule{
+			{ID: "exact-suffix", Action: profiles.ActionBlock,
+				ExactDomains:   []string{"a.example.com", "b.example.com", "other.example.org"},
+				DomainSuffixes: []string{"example.com"}, Ports: []profiles.PortRange{{From: 443, To: 443}}},
+			{ID: "exact-suffix-empty", Action: profiles.ActionProxy,
+				ExactDomains: []string{"none.example.org"}, DomainSuffixes: []string{"example.com"}},
+		},
+	}
+	set, err := p.Compile()
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	in := baseInput()
+	in.Ruleset = set
+	cfg, err := NewCompiler().BuildConfig(in)
+	if err != nil {
+		t.Fatalf("BuildConfig: %v", err)
+	}
+	if len(cfg.Routing.Rules) != 2 {
+		t.Fatalf("expected one authored rule plus catch-all, got %+v", cfg.Routing.Rules)
+	}
+	got := cfg.Routing.Rules[0]
+	if strings.Join(got.Domain, ",") != "full:a.example.com,full:b.example.com" || got.Port != "443" ||
+		got.OutboundTag != BlackholeTag {
+		t.Fatalf("exact+suffix AND compiled to OR or lost port/action: %+v", got)
+	}
+	if strings.Contains(strings.Join(got.Domain, ","), "domain:") {
+		t.Fatalf("exact+suffix AND must not emit a suffix matcher: %+v", got.Domain)
+	}
+}
+
 func TestBuildIsDeterministic(t *testing.T) {
 	a, err := NewCompiler().BuildConfig(baseInput())
 	if err != nil {

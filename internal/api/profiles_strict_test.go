@@ -161,6 +161,16 @@ func reportText(report map[string]any) string {
 	return string(body)
 }
 
+func testGeoDat(codes ...string) []byte {
+	out := []byte{}
+	for _, code := range codes {
+		entry := append([]byte{0x0a, byte(len(code))}, []byte(code)...)
+		out = append(out, 0x0a, byte(len(entry)))
+		out = append(out, entry...)
+	}
+	return out
+}
+
 func TestHAPPImportConfirmationDiagnosticsAndSourceRegistration(t *testing.T) {
 	svc, mgr, _, _ := realProfileService(t)
 	ctx := context.Background()
@@ -243,6 +253,20 @@ func TestHAPPImportConfirmationDiagnosticsAndSourceRegistration(t *testing.T) {
 	if imported["id"] == "" || len(imported["sources_registered"].([]any)) != 2 {
 		t.Fatalf("unexpected import result: %+v", imported)
 	}
+	if imported["geodata_ready"] != false || len(imported["geodata_pending"].([]any)) != 2 {
+		t.Fatalf("HAPP import with missing local .dat must report pending GeoData: %+v", imported)
+	}
+	for _, raw := range imported["sources_registered"].([]any) {
+		ds := raw.(map[string]any)
+		if ds["available"] != false || ds["update_configured"] != false {
+			t.Fatalf("URL registration misreported as installed dataset: %+v", ds)
+		}
+	}
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "apply", map[string]any{
+		"id": imported["id"].(string),
+	}); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("apply with pending GeoData must fail validation, got %v", err)
+	}
 	after, _ = mgr.List(ctx)
 	if len(after) != len(before)+1 {
 		t.Fatal("confirmed HAPP import did not save the normalized profile")
@@ -258,6 +282,72 @@ func TestHAPPImportConfirmationDiagnosticsAndSourceRegistration(t *testing.T) {
 	refs := list["references"].(map[string]any)
 	if len(refs) == 0 {
 		t.Fatal("imported profile references are not linked to library datasets")
+	}
+}
+
+func TestHAPPImportCanonicalSourceReportsPendingGeoDataUntilLocalImport(t *testing.T) {
+	svc, mgr, _, lib := realProfileService(t)
+	ctx := context.Background()
+	link := happLink(t, map[string]any{
+		"Name": "Canonical Pending", "GlobalProxy": false, "RouteOrder": "proxy-direct-block",
+		"DomainStrategy": "AsIs", "DirectIp": []any{"geoip:private"},
+		"Geoipurl": "https://raw.githubusercontent.com/hydraponique/roscomvpn-geoip/main/geoip.dat",
+	})
+	imported, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link})
+	if err != nil {
+		t.Fatalf("canonical HAPP import: %v", err)
+	}
+	if len(imported["sources_registered"].([]any)) != 1 || imported["geodata_ready"] != false {
+		t.Fatalf("canonical source must register metadata but report not ready: %+v", imported)
+	}
+	pending := imported["geodata_pending"].([]any)
+	if len(pending) != 1 {
+		t.Fatalf("pending GeoData = %+v", pending)
+	}
+	p0 := pending[0].(map[string]any)
+	datasetID, _ := p0["dataset_id"].(string)
+	if datasetID == "" || !strings.Contains(p0["next_action"].(string), "local .dat") {
+		t.Fatalf("pending item lacks dataset id or next action: %+v", p0)
+	}
+	report := imported["report"].(map[string]any)
+	if !strings.Contains(reportText(report), "not downloaded") {
+		t.Fatalf("HAPP report must explain URL metadata is not a downloaded asset: %s", reportText(report))
+	}
+	profileID := imported["id"].(string)
+	if _, err := mgr.Get(ctx, profileID); err != nil {
+		t.Fatalf("imported profile was not saved: %v", err)
+	}
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "apply", map[string]any{"id": profileID}); !vmerrors.Is(err, vmerrors.CodeValidation) || !strings.Contains(err.Error(), "not available locally") {
+		t.Fatalf("apply with URL-only GeoData must fail validation, got %v", err)
+	}
+
+	// Importing the matching local .dat makes the dataset available; registration
+	// metadata alone was never treated as installation.
+	if _, err := lib.ImportLocal(ctx, geodata.KindGeoIP, "RoscomVPN GeoIP", datasetID,
+		geodata.OriginHAPP, "geoip.dat", testGeoDat("private")); err != nil {
+		t.Fatalf("local GeoData import: %v", err)
+	}
+	view, err := lib.Get(ctx, datasetID)
+	if err != nil || !view.Available || !view.UpdateConfigured {
+		t.Fatalf("local import did not make dataset available: %+v err=%v", view, err)
+	}
+	// Re-importing the same link now reports GeoData ready because the local
+	// dataset exists; the URL registration metadata was preserved.
+	again, err := svc.Invoke(ctx, "vpnmanager.profiles", "happ_import", map[string]any{"link": link})
+	if err != nil {
+		t.Fatalf("HAPP re-import after local GeoData: %v", err)
+	}
+	if again["geodata_ready"] != true || len(again["geodata_pending"].([]any)) != 0 {
+		t.Fatalf("HAPP import with available local GeoData must be ready: %+v", again)
+	}
+	registeredAgain := again["sources_registered"].([]any)[0].(map[string]any)
+	if registeredAgain["available"] != true || registeredAgain["update_configured"] != true {
+		t.Fatalf("available HAPP dataset not reported as available: %+v", registeredAgain)
+	}
+	// Apply now passes GeoData validation; this test service has no transaction
+	// manager, so the expected next failure is invalid state, not validation.
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "apply", map[string]any{"id": profileID}); !vmerrors.Is(err, vmerrors.CodeInvalidState) {
+		t.Fatalf("apply after local GeoData import should pass reference validation, got %v", err)
 	}
 }
 

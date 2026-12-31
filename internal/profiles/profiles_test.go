@@ -142,17 +142,42 @@ func TestCompilePreservesOrderSemanticsAndRejectsFlatRuleAmbiguity(t *testing.T)
 		t.Fatalf("order or matcher values changed: %+v", set.Rules)
 	}
 
-	ambiguous := p
-	ambiguous.Rules = []Rule{{ID: "bad", Action: ActionProxy,
-		ExactDomains: []string{"x.example"}, DomainSuffixes: []string{"example"}}}
-	if _, err := ambiguous.Compile(); !vmerrors.Is(err, vmerrors.CodeValidation) {
-		t.Fatalf("expected mixed domain AND rejection, got %v", err)
+	// Exact domain AND domain suffix is finite and reduces to the exact
+	// domains that also match a suffix. It must not compile as a suffix OR.
+	exactAndSuffix := p
+	exactAndSuffix.Rules = []Rule{
+		{ID: "intersection", Action: ActionProxy,
+			ExactDomains:   []string{"a.example.com", "b.example.com", "other.example.org", "EXAMPLE.COM"},
+			DomainSuffixes: []string{"example.com"}, Ports: []PortRange{{From: 443, To: 443}}},
+		{ID: "empty", Action: ActionBlock,
+			ExactDomains: []string{"none.example.org"}, DomainSuffixes: []string{"example.com"}},
 	}
-	ambiguousIP := p
-	ambiguousIP.Rules = []Rule{{ID: "badip", Action: ActionProxy,
-		IPs: []string{"203.0.113.1"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"}}}
-	if _, err := ambiguousIP.Compile(); !vmerrors.Is(err, vmerrors.CodeValidation) {
-		t.Fatalf("expected mixed IP AND rejection, got %v", err)
+	set, err = exactAndSuffix.Compile()
+	if err != nil {
+		t.Fatalf("exact+suffix AND should compile exactly: %v", err)
+	}
+	if len(set.Rules) != 1 || len(set.Rules[0].ExactDomains) != 3 ||
+		set.Rules[0].ExactDomains[0] != "a.example.com" || set.Rules[0].ExactDomains[1] != "b.example.com" ||
+		set.Rules[0].ExactDomains[2] != "EXAMPLE.COM" ||
+		len(set.Rules[0].DomainSuffixes) != 0 || len(set.Rules[0].Ports) != 1 {
+		t.Fatalf("exact+suffix reduction lost AND semantics or ports: %+v", set.Rules)
+	}
+
+	// GeoSite AND a domain literal/suffix and GeoIP AND IPv4/CIDR remain
+	// genuinely unrepresentable in one flat Xray rule and are rejected.
+	for _, rule := range []Rule{
+		{ID: "exact-geosite", Action: ActionProxy, ExactDomains: []string{"x.example"},
+			GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "youtube"}},
+		{ID: "suffix-geosite", Action: ActionProxy, DomainSuffixes: []string{"example"},
+			GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "youtube"}},
+		{ID: "ip-geoip", Action: ActionProxy, IPs: []string{"203.0.113.1"},
+			GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: "private"}},
+	} {
+		ambiguous := p
+		ambiguous.Rules = []Rule{rule}
+		if _, err := ambiguous.Compile(); !vmerrors.Is(err, vmerrors.CodeValidation) {
+			t.Fatalf("%s: expected validation rejection, got %v", rule.ID, err)
+		}
 	}
 }
 

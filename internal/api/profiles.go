@@ -414,7 +414,7 @@ func (s *Service) profileApply(ctx context.Context, args map[string]any) (map[st
 	if err != nil {
 		// The operation was refused. Do not leave the candidate pointing at a
 		// profile that no transaction will ever publish.
-		if rerr := restoreStagedProfileCandidate(context.Background(), cr, previous, newRev, id); rerr != nil {
+		if rerr := restoreStagedProfileCandidate(context.Background(), cr, previous, id); rerr != nil {
 			return nil, combineProfileApplyErrors(err, rerr)
 		}
 		return nil, err
@@ -445,7 +445,7 @@ func (s *Service) profileApply(ctx context.Context, args map[string]any) (map[st
 				applyErr = vmerrors.New(vmerrors.CodeRolledBack, "vpnmanager.profiles.apply",
 					"routing profile transaction did not commit")
 			}
-			if rerr := restoreStagedProfileCandidate(base, cr, previous, newRev, id); rerr != nil {
+			if rerr := restoreStagedProfileCandidate(base, cr, previous, id); rerr != nil {
 				applyErr = combineProfileApplyErrors(applyErr, rerr)
 			}
 		}
@@ -454,21 +454,34 @@ func (s *Service) profileApply(ctx context.Context, args map[string]any) (map[st
 	return map[string]any{"op_id": opID, "expected_revision": newRev}, nil
 }
 
-// restoreStagedProfileCandidate removes the staged ActiveProfileID only when
-// the candidate is still exactly the document this Apply wrote. A concurrent
-// candidate edit is never overwritten. Confirmed settings are restored by the
-// Transaction Manager rollback; this closes the candidate half of a failed
-// profile Apply so a later unrelated Apply cannot publish the rejected profile.
-func restoreStagedProfileCandidate(ctx context.Context, cr ConfigRuntime, previous config.Config, stagedRev int64, profileID string) error {
-	current, err := cr.GetConfig(ctx)
-	if err != nil {
-		return err
+// restoreStagedProfileCandidate removes only the staged ActiveProfileID from
+// a failed profile Apply, preserving any unrelated candidate fields written
+// concurrently. Each attempt re-reads the current candidate and saves with
+// its expected revision, so a newer complete snapshot is never overwritten by
+// a stale one. A revision conflict means another writer won; retry from the
+// fresh candidate.
+func restoreStagedProfileCandidate(ctx context.Context, cr ConfigRuntime, previous config.Config, profileID string) error {
+	const maxAttempts = 8
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		current, err := cr.GetConfig(ctx)
+		if err != nil {
+			return err
+		}
+		if current.Settings.ActiveProfileID != profileID {
+			return nil
+		}
+		restored := current.Settings
+		restored.ActiveProfileID = previous.ActiveProfileID
+		_, err = cr.SaveCandidateConfig(ctx, restored, current.CandidateRevision)
+		if err == nil {
+			return nil
+		}
+		if !vmerrors.Is(err, vmerrors.CodeConflict) {
+			return err
+		}
 	}
-	if current.CandidateRevision != stagedRev || current.Settings.ActiveProfileID != profileID {
-		return nil
-	}
-	_, err = cr.SaveCandidateConfig(ctx, previous, stagedRev)
-	return err
+	return vmerrors.New(vmerrors.CodeConflict, "vpnmanager.profiles.apply",
+		"candidate changed concurrently during profile rollback")
 }
 
 func combineProfileApplyErrors(primary, restore error) error {
@@ -534,7 +547,51 @@ func (s *Service) profileHAPP(ctx context.Context, method string, args map[strin
 	out["revision"] = int64(saved.Revision)
 	out["profile"] = s.profileMap(ctx, saved, s.selectionView(ctx))
 	out["sources_registered"] = registered
+	pending, err := s.happPendingGeoData(ctx, saved)
+	if err != nil {
+		return nil, err
+	}
+	out["geodata_pending"] = pending
+	out["geodata_ready"] = len(pending) == 0
 	return out, nil
+}
+
+// happPendingGeoData lists profile GeoData references whose local .dat is not
+// available. URL registration is metadata only; Xray's native updater cannot
+// bootstrap a missing file, so the import result must not present the profile
+// as ready to apply until a matching local .dat is imported.
+func (s *Service) happPendingGeoData(ctx context.Context, p profiles.Profile) ([]any, error) {
+	pending := make([]any, 0)
+	if s.geodata == nil {
+		return pending, nil
+	}
+	seen := map[string]bool{}
+	for _, ref := range p.GeoRefs() {
+		if seen[ref.DatasetID] {
+			continue
+		}
+		seen[ref.DatasetID] = true
+		v, err := s.geodata.Get(ctx, ref.DatasetID)
+		if err != nil {
+			pending = append(pending, map[string]any{
+				"dataset_id": ref.DatasetID, "available": false,
+				"reason":      "GeoData dataset is not registered in the shared library",
+				"next_action": "Register its source or import a matching local .dat before applying the profile",
+			})
+			continue
+		}
+		if v.Available {
+			continue
+		}
+		pending = append(pending, map[string]any{
+			"dataset_id": v.ID, "kind": string(v.Kind), "name": v.Name, "source_url": v.SourceURL,
+			"available":   false,
+			"reason":      "Required local .dat is missing; URL registration is metadata only and Xray's native updater updates existing files only",
+			"next_action": "Import a matching local .dat through GeoData before applying this profile",
+			"limitation":  v.Limitation,
+		})
+	}
+	return pending, nil
 }
 
 func geodataViewMap(v geodata.View) map[string]any {

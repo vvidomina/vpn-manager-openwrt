@@ -148,7 +148,11 @@ async function main() {
 				needs_url_confirmation: true, needs_route_order: false
 			}
 		},
-		'vpnmanager.profiles.happ_import': { id: 'prf_happ', revision: 1, profile: Object.assign({}, work, { id: 'prf_happ', name: 'HAPP imported' }) },
+		'vpnmanager.profiles.happ_import': {
+			id: 'prf_happ', revision: 1, profile: Object.assign({}, work, { id: 'prf_happ', name: 'HAPP imported' }),
+			geodata_ready: false,
+			geodata_pending: [{ dataset_id: 'happ_geosite_x', reason: 'Required local .dat is missing', next_action: 'Import a matching local .dat through GeoData' }]
+		},
 		'vpnmanager.profiles.apply': { op_id: 'op_1' },
 		'vpnmanager.profiles.geodata_register_url': { dataset: geodata.datasets[2] },
 		'vpnmanager.profiles.geodata_delete': { ok: true }
@@ -284,6 +288,10 @@ async function main() {
 	await tick();
 	const importCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').pop();
 	assert.deepStrictEqual(importCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', true]);
+	assert.ok(notifications.some((n) => n.kind === 'warning' && n.text.indexOf('GeoData') >= 0),
+		'HAPP import with missing GeoData must warn instead of reporting plain success');
+	assert.ok(collect(tree, (n) => text(n).indexOf('PENDING GeoData') >= 0).length > 0,
+		'HAPP diagnostics must show pending GeoData datasets');
 
 	// Shared GeoData library UI: provenance, references, deletion guards and URL registration.
 	const pageText = text(tree);

@@ -782,10 +782,11 @@ return view.extend({
 			return happOrderSelect.value || '';
 		}
 
-		function renderHappReport(report) {
+		function renderHappReport(report, pending) {
 			clearNode(happReportHost);
-			if (!report)
+			if (!report && !(pending && pending.length))
 				return;
+			report = report || {};
 			var lines = [];
 			(report.fields || []).forEach(function(f) {
 				lines.push(f.field + ' [' + f.category + ']: ' + f.message);
@@ -796,11 +797,16 @@ return view.extend({
 			(report.sources || []).forEach(function(s) {
 				lines.push('SOURCE ' + s.kind + ': ' + s.url + ' — ' + s.message);
 			});
+			(pending || []).forEach(function(p) {
+				lines.push('PENDING GeoData ' + (p.dataset_id || '') + ': ' + (p.reason || '') + ' — ' + (p.next_action || ''));
+			});
 			happReportHost.appendChild(E('h4', {}, _('Диагностика HAPP')));
 			if (report.needs_route_order)
 				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('В ссылке нет понятного RouteOrder: выберите явный порядок групп.')));
 			if (report.needs_url_confirmation)
 				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Ссылка содержит сторонние URL GeoData: подтвердите регистрацию источников (загрузка VPN Manager не выполняется).')));
+			if (pending && pending.length)
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Профиль сохранён, но GeoData не готова к применению: импортируйте локальные .dat в разделе GeoData.')));
 			happReportHost.appendChild(E('pre', { 'style': 'white-space: pre-wrap' }, lines.join('\n')));
 		}
 
@@ -832,8 +838,12 @@ return view.extend({
 					renderHappReport(res.report);
 					return;
 				}
-				renderHappReport(res && res.report);
-				ui.addNotification(null, E('p', {}, _('HAPP профиль импортирован и сохранён.')), 'info');
+				renderHappReport(res && res.report, res && res.geodata_pending);
+				if (res && res.geodata_pending && res.geodata_pending.length) {
+					ui.addNotification(null, E('p', {}, _('HAPP профиль сохранён, но GeoData не готова: импортируйте локальные .dat в разделе GeoData. Применение профиля заблокировано до импорта.')), 'warning');
+				} else {
+					ui.addNotification(null, E('p', {}, _('HAPP профиль импортирован и сохранён.')), 'info');
+				}
 				if (res && res.profile)
 					edit(res.profile);
 			}).catch(notifyError);

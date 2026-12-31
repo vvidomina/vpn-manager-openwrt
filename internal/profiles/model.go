@@ -420,36 +420,22 @@ func validateRule(r Rule) error {
 }
 
 // Compile returns the deterministic ordered rule set of a profile. Xray's flat
-// rule has one domain list and one IP list, so a rule cannot express AND
-// between two domain matcher types or between an IP literal and GeoIP. Such a
-// rule is rejected instead of being silently compiled as OR.
+// rule has one domain list and one IP list, whose values are ORed. Exact domain
+// AND domain suffix is finite and is reduced here to the exact domains that
+// match a suffix, preserving the AND exactly. Other cross-family combinations
+// (GeoSite with an exact domain/suffix, or GeoIP with IPv4/CIDR) cannot be
+// expressed by a flat Xray rule and are rejected instead of being compiled as
+// OR or split into ordered rules with different semantics.
 func (p Profile) Compile() (Ruleset, error) {
 	if err := p.Validate(); err != nil {
 		return Ruleset{}, err
 	}
 	for _, r := range p.Rules {
-		domainGroups := 0
-		if len(r.ExactDomains) > 0 {
-			domainGroups++
-		}
-		if len(r.DomainSuffixes) > 0 {
-			domainGroups++
-		}
-		if r.GeoSite != nil {
-			domainGroups++
-		}
-		if domainGroups > 1 {
+		if r.GeoSite != nil && (len(r.ExactDomains) > 0 || len(r.DomainSuffixes) > 0) {
 			return Ruleset{}, vmerrors.New(vmerrors.CodeValidation, "profiles.compile",
-				"rule "+r.ID+": Xray flat rules cannot express AND between exact domain, domain suffix and GeoSite; use one domain matcher condition per rule")
+				"rule "+r.ID+": Xray flat rules cannot express AND between GeoSite and exact domain/domain suffix; use one domain matcher condition per rule")
 		}
-		ipGroups := 0
-		if len(r.IPs) > 0 {
-			ipGroups++
-		}
-		if r.GeoIP != nil {
-			ipGroups++
-		}
-		if ipGroups > 1 {
+		if len(r.IPs) > 0 && r.GeoIP != nil {
 			return Ruleset{}, vmerrors.New(vmerrors.CodeValidation, "profiles.compile",
 				"rule "+r.ID+": Xray flat rules cannot express AND between IPv4/CIDR and GeoIP; use one IP matcher condition per rule")
 		}
@@ -459,11 +445,31 @@ func (p Profile) Compile() (Ruleset, error) {
 		DefaultAction: p.DefaultAction, Rules: make([]CompiledRule, 0, len(p.Rules)),
 	}
 	for _, r := range p.Rules {
+		exact := append([]string(nil), r.ExactDomains...)
+		suffixes := append([]string(nil), r.DomainSuffixes...)
+		if len(exact) > 0 && len(suffixes) > 0 {
+			matched := make([]string, 0, len(exact))
+			for _, domain := range exact {
+				for _, suffix := range suffixes {
+					suffix = strings.TrimPrefix(suffix, ".")
+					if strings.EqualFold(domain, suffix) ||
+						(len(domain) > len(suffix) && strings.EqualFold(domain[len(domain)-len(suffix)-1:], "."+suffix)) {
+						matched = append(matched, domain)
+						break
+					}
+				}
+			}
+			if len(matched) == 0 {
+				// Exact-domain AND suffix has an empty intersection: this
+				// rule can never match and has no effect on first-match order.
+				continue
+			}
+			exact, suffixes = matched, nil
+		}
 		cr := CompiledRule{
 			ID: r.ID, Action: r.Action,
-			ExactDomains:   append([]string(nil), r.ExactDomains...),
-			DomainSuffixes: append([]string(nil), r.DomainSuffixes...),
-			IPs:            append([]string(nil), r.IPs...), Ports: append([]PortRange(nil), r.Ports...),
+			ExactDomains: exact, DomainSuffixes: suffixes,
+			IPs: append([]string(nil), r.IPs...), Ports: append([]PortRange(nil), r.Ports...),
 		}
 		if r.GeoIP != nil {
 			g := *r.GeoIP

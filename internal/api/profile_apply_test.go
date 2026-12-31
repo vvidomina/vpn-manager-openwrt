@@ -51,6 +51,7 @@ type fakeProfileTxn struct {
 	op        txn.Operation
 	onBegin   func()
 	beginDone chan struct{}
+	beginOnce sync.Once
 }
 
 func newFakeProfileTxn() *fakeProfileTxn {
@@ -69,7 +70,7 @@ func (f *fakeProfileTxn) Begin(_ context.Context, req txn.Request) (txn.Operatio
 	if fn != nil {
 		fn()
 	}
-	close(f.beginDone)
+	f.beginOnce.Do(func() { close(f.beginDone) })
 	return op, err
 }
 func (f *fakeProfileTxn) Status(context.Context, string) (txn.Operation, error) {
@@ -225,6 +226,78 @@ func TestProfileApplyRollbackRestoresPreviousActiveCandidateAndConfirmedState(t 
 	}
 	if list["active_profile_id"] != "prf_old" {
 		t.Fatalf("active_profile_id after rollback = %v", list["active_profile_id"])
+	}
+}
+
+func TestProfileApplyRollbackPreservesConcurrentCandidateEditAndLaterApply(t *testing.T) {
+	rt := profileApplyRuntime()
+	core := newProfileApplyCore()
+	tx := newFakeProfileTxn()
+	tx.op = txn.Operation{State: txn.StateRolledBack}
+	tx.beginErr = vmerrors.New(vmerrors.CodeRolledBack, "txn.rollback", "xray start failed")
+	concurrentErr := make(chan error, 1)
+	tx.onBegin = func() {
+		// Another candidate writer changes an unrelated setting after the profile
+		// Apply staged active_profile_id and while its transaction runs.
+		cur := rt.view.Settings
+		cur.DirectOnFail = true
+		_, err := rt.SaveCandidateConfig(context.Background(), cur, rt.view.CandidateRevision)
+		concurrentErr <- err
+	}
+	svc := newProfileApplyService(core, tx, rt)
+	ctx := context.Background()
+
+	if _, err := svc.Invoke(ctx, "vpnmanager.profiles", "apply", map[string]any{
+		"id": "prf_new", "expected_revision": 56,
+	}); err != nil {
+		t.Fatalf("apply request: %v", err)
+	}
+	select {
+	case err := <-core.finishCh:
+		if !vmerrors.Is(err, vmerrors.CodeRolledBack) {
+			t.Fatalf("finish error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for rolled-back profile apply")
+	}
+	if err := <-concurrentErr; err != nil {
+		t.Fatalf("concurrent candidate edit: %v", err)
+	}
+	// Stage write, concurrent write, field-level rollback write.
+	if rt.saveCandidateCall != 3 {
+		t.Fatalf("expected stage, concurrent and rollback writes, got %d", rt.saveCandidateCall)
+	}
+	if rt.view.Settings.ActiveProfileID != "prf_old" || !rt.view.Settings.DirectOnFail {
+		t.Fatalf("rollback lost concurrent edit or left rejected profile staged: %+v", rt.view.Settings)
+	}
+	if rt.view.ConfirmedSettings.ActiveProfileID != "prf_old" {
+		t.Fatalf("confirmed active profile changed: %q", rt.view.ConfirmedSettings.ActiveProfileID)
+	}
+	if rt.view.CandidateRevision != 59 {
+		t.Fatalf("candidate revision = %d, want 59", rt.view.CandidateRevision)
+	}
+
+	// A later unrelated Apply must publish the preserved candidate, which still
+	// selects the previous profile and the concurrent unrelated edit.
+	tx2 := newFakeProfileTxn()
+	tx2.op = txn.Operation{State: txn.StateCommitted}
+	tx2.onBegin = func() { rt.view.ConfirmedSettings = rt.view.Settings }
+	svc.SetTransactions(tx2)
+	if _, err := svc.Invoke(ctx, "vpnmanager.config", "apply", map[string]any{
+		"expected_revision": 59,
+	}); err != nil {
+		t.Fatalf("later unrelated Apply: %v", err)
+	}
+	select {
+	case err := <-core.finishCh:
+		if err != nil {
+			t.Fatalf("later Apply finish error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for later Apply")
+	}
+	if rt.view.ConfirmedSettings.ActiveProfileID != "prf_old" || !rt.view.ConfirmedSettings.DirectOnFail {
+		t.Fatalf("later Apply published rejected profile or lost concurrent edit: %+v", rt.view.ConfirmedSettings)
 	}
 }
 
