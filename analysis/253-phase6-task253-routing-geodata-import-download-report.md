@@ -5,9 +5,9 @@ Status: implemented and host-tested for the representable parts; M-01 suffix+Geo
 
 ## 1. Baseline
 
-- Repository: `vvidomina/vpn-manager-openwrt`; branch `work`; baseline HEAD `80288d9a4a325c4a1e6e8cfd651575037f90988b` (`docs: record Phase 6 Task 252 routing semantics report`).
+- Repository: `vvidomina/vpn-manager-openwrt`; branch `work`; task workspace baseline HEAD `80288d9a4a325c4a1e6e8cfd651575037f90988b` (`docs: record Phase 6 Task 252 routing semantics report`). Task 253 implementation/report commit: `ca4b967edd53ee23b6c4efb6a66075c2a82e2a93`.
 - Task 252 code and report are present in `work`; `main` was not changed (`4ce3471c5468049f7b92ef388629e0520783b4af` at Task 252 baseline).
-- `AGENTS.md` and `tools/build-test.sh` were not changed. No reset, rebase, amend or force-push was used.
+- Remote `work` had owner commit `4f485e9` (`docs: require per-task workspace verification`, `AGENTS.md` only), which is newer than the task workspace baseline. After the Task 253 commit it was fetched and merged with `git merge --no-edit origin/work` as merge commit `ef3575b` so the push remains a normal fast-forward; no Task 253 task change edited `AGENTS.md`. `tools/build-test.sh` was not changed. No reset, rebase, amend or force-push was used.
 - The Windows checkout was not used for task edits because it does not contain Task 252; host Linux verification is needed for the pinned Xray runtime test. All work was kept under `/home/user/work`; disposable test data and logs were kept under `/tmp` or the Windows temp copy used only for Node checks.
 
 ## 2. Changed files and design decisions
