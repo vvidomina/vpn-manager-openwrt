@@ -2,11 +2,14 @@ package geodata
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path"
@@ -28,11 +31,15 @@ const (
 	downloadErrTimeout      = "download timed out"
 	downloadErrTooRedirects = "download exceeded the redirect limit"
 	downloadErrRedirectURL  = "download redirect target is not an allowed public HTTPS URL"
+	downloadErrDestination  = "download destination is not a public internet address"
+	downloadErrDNS          = "download destination name could not be resolved"
 )
 
 var (
-	errDownloadTooManyRedirects = errors.New("download redirect limit")
-	errDownloadRedirectRejected = errors.New("download redirect rejected")
+	errDownloadTooManyRedirects    = errors.New("download redirect limit")
+	errDownloadRedirectRejected    = errors.New("download redirect rejected")
+	errDownloadDestinationRejected = errors.New("download destination rejected")
+	errDownloadDNSFailed           = errors.New("download DNS lookup failed")
 )
 
 type downloadStatus struct {
@@ -41,17 +48,144 @@ type downloadStatus struct {
 	TempPath string
 }
 
-func defaultDownloadTransport() *http.Transport {
+var blockedDownloadPrefixes = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("10.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"),
+	netip.MustParsePrefix("127.0.0.0/8"),
+	netip.MustParsePrefix("169.254.0.0/16"),
+	netip.MustParsePrefix("172.16.0.0/12"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),
+	netip.MustParsePrefix("192.88.99.0/24"),
+	netip.MustParsePrefix("192.168.0.0/16"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("198.51.100.0/24"),
+	netip.MustParsePrefix("203.0.113.0/24"),
+	netip.MustParsePrefix("224.0.0.0/4"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+	netip.MustParsePrefix("::/96"),
+	netip.MustParsePrefix("64:ff9b::/96"),
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("100::/64"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("2001:10::/28"),
+	netip.MustParsePrefix("2001:20::/28"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("3fff::/20"),
+	netip.MustParsePrefix("fc00::/7"),
+	netip.MustParsePrefix("fe80::/10"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("ff00::/8"),
+}
+
+func isPublicDownloadAddr(addr netip.Addr) bool {
+	if !addr.IsValid() || addr.Zone() != "" {
+		return false
+	}
+	addr = addr.Unmap()
+	if !addr.IsGlobalUnicast() || addr.IsPrivate() || addr.IsLoopback() ||
+		addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+		return false
+	}
+	for _, prefix := range blockedDownloadPrefixes {
+		if prefix.Contains(addr) {
+			return false
+		}
+	}
+	return true
+}
+
+func lookupDownloadIP(ctx context.Context, host string) ([]netip.Addr, error) {
+	return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+}
+
+// downloadDialer resolves the destination hostname immediately before a
+// connection, rejects the whole answer set if any address is not public, and
+// then dials only the validated IP literals. It never re-resolves between
+// validation and connection establishment. TLS verification still uses the
+// original request hostname because http.Transport performs the handshake
+// after this dialer returns.
+type downloadDialer struct {
+	resolveIP   func(ctx context.Context, host string) ([]netip.Addr, error)
+	dialContext func(ctx context.Context, network, address string) (net.Conn, error)
+}
+
+func (d downloadDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil || host == "" || port == "" {
+		return nil, fmt.Errorf("%w: invalid destination address", errDownloadDestinationRejected)
+	}
+	if _, parseErr := netip.ParseAddr(host); parseErr == nil {
+		// The URL contract accepts public DNS host names only.
+		return nil, errDownloadDestinationRejected
+	}
+	resolve := d.resolveIP
+	if resolve == nil {
+		resolve = lookupDownloadIP
+	}
+	addrs, err := resolve(ctx, host)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, fmt.Errorf("%w: %v", errDownloadDNSFailed, err)
+	}
+	if len(addrs) == 0 {
+		return nil, errDownloadDestinationRejected
+	}
+	validated := make([]netip.Addr, 0, len(addrs))
+	for _, addr := range addrs {
+		if !isPublicDownloadAddr(addr) {
+			// One forbidden answer rejects the whole hostname; never select a
+			// public answer while ignoring a non-public one.
+			return nil, errDownloadDestinationRejected
+		}
+		validated = append(validated, addr.Unmap())
+	}
+	dial := d.dialContext
+	if dial == nil {
+		d := &net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}
+		dial = d.DialContext
+	}
+	var lastErr error
+	for _, addr := range validated {
+		conn, dialErr := dial(ctx, network, net.JoinHostPort(addr.String(), port))
+		if dialErr == nil {
+			return conn, nil
+		}
+		lastErr = dialErr
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
+	if lastErr == nil {
+		lastErr = errDownloadDestinationRejected
+	}
+	return nil, lastErr
+}
+
+func newDownloadTransport(resolveIP func(ctx context.Context, host string) ([]netip.Addr, error), dialContext func(ctx context.Context, network, address string) (net.Conn, error), rootCAs *x509.CertPool) *http.Transport {
+	var tlsConfig *tls.Config
+	if rootCAs != nil {
+		// Test seam only: add trusted roots. InsecureSkipVerify and ServerName
+		// are deliberately left at secure defaults so TLS verifies the original
+		// URL hostname.
+		tlsConfig = &tls.Config{RootCAs: rootCAs}
+	}
 	return &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		// Environment proxies are deliberately ignored: the validated IP from
+		// DialContext must be the actual peer and no proxy can bypass checks.
+		Proxy:                 nil,
+		DialContext:           downloadDialer{resolveIP: resolveIP, dialContext: dialContext}.DialContext,
+		TLSClientConfig:       tlsConfig,
 		ForceAttemptHTTP2:     true,
 		MaxIdleConns:          4,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 30 * time.Second,
 		ExpectContinueTimeout: time.Second,
-		// TLS verification is deliberately left at Go's secure default.
 	}
 }
 
@@ -134,10 +268,8 @@ func (l *Library) Download(ctx context.Context, id string) (View, error) {
 		return View{}, vmerrors.New(code, "geodata.download", msg)
 	}
 
-	transport := l.httpTransport
-	if transport == nil {
-		transport = defaultDownloadTransport()
-	}
+	transport := newDownloadTransport(l.resolveIP, l.dialContext, l.tlsRootCAs)
+	defer transport.CloseIdleConnections()
 	timeout := l.downloadTime
 	if timeout <= 0 {
 		timeout = DefaultDownloadTimeout
@@ -255,6 +387,10 @@ func downloadRequestError(err error) (vmerrors.Code, string) {
 		return vmerrors.CodeValidation, downloadErrTooRedirects
 	case errors.Is(err, errDownloadRedirectRejected):
 		return vmerrors.CodeValidation, downloadErrRedirectURL
+	case errors.Is(err, errDownloadDestinationRejected):
+		return vmerrors.CodeValidation, downloadErrDestination
+	case errors.Is(err, errDownloadDNSFailed):
+		return vmerrors.CodeStorage, downloadErrDNS
 	case errors.Is(err, context.Canceled):
 		return vmerrors.CodeTimeout, downloadErrRequest
 	default:

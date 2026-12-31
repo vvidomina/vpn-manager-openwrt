@@ -287,6 +287,86 @@ func (r testGeoResolver) GeoIPPrefixes(_ context.Context, ref GeoRef) (GeoIPSet,
 	return set, nil
 }
 
+func TestCompileWithResolverRuleSpecificGeoSiteCoverage(t *testing.T) {
+	ctx := context.Background()
+	resolver := testGeoResolver{sites: map[string][]GeoSiteEntry{
+		"covered-regex": {
+			{Type: "domain", Value: "example.com"},
+			{Type: "regex", Value: `^ads[0-9]+\.other\.invalid$`},
+		},
+		"covered-substr": {
+			{Type: "domain", Value: "other.example"},
+			{Type: "substr", Value: ".cdn.example"},
+			{Type: "regex", Value: `^x\.example$`},
+		},
+		"invalid-regex": {
+			{Type: "domain", Value: "example.net"},
+			{Type: "regex", Value: "["},
+		},
+	}}
+	base := Profile{Name: "Rule-specific coverage", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyAsIs}
+	p := base
+	p.Rules = []Rule{
+		{ID: "regex-covered-domain", Action: ActionBlock,
+			DomainSuffixes: []string{"sub.example.com"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "covered-regex"},
+			Ports:          []PortRange{{From: 443, To: 443}}},
+		{ID: "substr-covers-rule-suffix", Action: ActionBlock,
+			DomainSuffixes: []string{"sub.cdn.example"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "covered-substr"}},
+		{ID: "invalid-regex-ignored-empty", Action: ActionBlock,
+			DomainSuffixes: []string{"unrelated.test"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "invalid-regex"}},
+		{ID: "tail", Action: ActionDirect, ExactDomains: []string{"tail.example"}},
+	}
+	set, err := p.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("CompileWith covered categories: %v", err)
+	}
+	if len(set.Rules) != 3 {
+		t.Fatalf("rule-specific coverage rules = %+v", set.Rules)
+	}
+	if set.Rules[0].ID != "regex-covered-domain" || len(set.Rules[0].DomainSuffixes) != 1 ||
+		set.Rules[0].DomainSuffixes[0] != "sub.example.com" || set.Rules[0].GeoSite != nil ||
+		len(set.Rules[0].Ports) != 1 || set.Rules[0].Ports[0].From != 443 || set.Rules[0].Action != ActionBlock {
+		t.Fatalf("regex category with covered suffix = %+v", set.Rules[0])
+	}
+	if set.Rules[1].ID != "substr-covers-rule-suffix" || len(set.Rules[1].DomainSuffixes) != 1 ||
+		set.Rules[1].DomainSuffixes[0] != "sub.cdn.example" || set.Rules[1].GeoSite != nil {
+		t.Fatalf("substr covering rule suffix = %+v", set.Rules[1])
+	}
+	if set.Rules[2].ID != "tail" || set.Rules[2].Action != ActionDirect {
+		t.Fatalf("empty intersection/tail order = %+v", set.Rules)
+	}
+
+	// Uncovered suffixes still reject the specific rule with category and
+	// matcher-type diagnostics instead of being approximated.
+	for _, tc := range []struct {
+		name   string
+		cat    string
+		suffix string
+		want   string
+	}{
+		{"regex cannot cover unrelated suffix", "covered-regex", "unrelated.test", "regex"},
+		{"substr does not cover apex suffix", "covered-substr", "cdn.example", "substr"},
+	} {
+		bad := base
+		bad.Rules = []Rule{{ID: "bad", Action: ActionBlock,
+			DomainSuffixes: []string{tc.suffix},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: tc.cat}}}
+		_, err := bad.CompileWith(ctx, resolver)
+		if !vmerrors.Is(err, vmerrors.CodeValidation) {
+			t.Fatalf("%s: expected validation rejection, got %v", tc.name, err)
+		}
+		msg := err.Error()
+		for _, want := range []string{"bad", DefaultGeoSiteDatasetID + ":" + tc.cat, tc.want, tc.suffix} {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("%s: diagnostic %q lacks %q", tc.name, msg, want)
+			}
+		}
+	}
+}
+
 func TestCompileWithResolverExactIntersections(t *testing.T) {
 	ctx := context.Background()
 	resolver := testGeoResolver{
@@ -402,7 +482,7 @@ func TestCompileWithResolverExactIntersections(t *testing.T) {
 	} {
 		bad := base
 		if tc.suffix {
-			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, DomainSuffixes: []string{"example.net"}, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: tc.cat}}}
+			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, DomainSuffixes: []string{"unrelated.test"}, GeoSite: &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: tc.cat}}}
 		} else if tc.geoIP {
 			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, IPs: []string{"10.0.0.0/8"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: tc.cat}}}
 		}

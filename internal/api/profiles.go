@@ -589,6 +589,9 @@ func (s *Service) happPendingGeoData(ctx context.Context, p profiles.Profile) ([
 		seen[ref.DatasetID] = true
 		v, err := s.geodata.Get(ctx, ref.DatasetID)
 		if err != nil {
+			if !vmerrors.Is(err, vmerrors.CodeNotFound) {
+				return nil, err
+			}
 			pending = append(pending, map[string]any{
 				"dataset_id": ref.DatasetID, "available": false,
 				"reason":      "GeoData dataset is not registered in the shared library",

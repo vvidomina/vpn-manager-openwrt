@@ -72,6 +72,9 @@ func (l *Library) saveRegistryLocked(items []Dataset) error {
 		return vmerrors.Wrap(vmerrors.CodeInternal, "geodata.save", err)
 	}
 	data = append(data, '\n')
+	if l.saveRegistryHook != nil {
+		return l.saveRegistryHook(items)
+	}
 	if _, err := l.store.WriteAtomicOutcome(RegistryFile, data, 0o600); err != nil {
 		return err
 	}
@@ -257,7 +260,7 @@ func (l *Library) viewLocked(ds Dataset) View {
 	}
 	v.UpdateConfigured = ds.SourceURL != "" && v.Available
 	if ds.SourceURL != "" && v.Available {
-		v.Limitation = "Scheduled updates run through Xray's native geodata updater on its configured cron (initial " + DefaultCron + "). Explicit Download in the Builder can (re)install this file from the registered URL. There is no immediate-update trigger from the library, checksum check or update-status API."
+		v.Limitation = "Scheduled updates run through Xray's native geodata updater on its configured cron (initial " + DefaultCron + "). Explicit Download in the Builder can (re)install this file from the registered URL. There is no immediate-update trigger from the library, checksum check or update-status API. Profile rules that expand exact intersections snapshot category contents at compile time; recompile and re-apply the profile to use updated category contents."
 	} else if ds.Origin == OriginHAPP && ds.SourceURL == "" {
 		v.Limitation = "HAPP declared no supported HTTPS GeoData source URL; keep a local import for this dataset."
 	}
@@ -431,7 +434,7 @@ func (l *Library) UpdaterInfo(ctx context.Context) (UpdaterInfo, error) {
 			"Only Xray Core's native geodata { cron, outbound, assets } mechanism is used; VPN Manager does not download, schedule or force updates.",
 			"The native updater runs on its configured cron after Xray starts; it does not run immediately on startup or catch up missed ticks.",
 			"The initial assets must already exist; URL-only registrations remain unavailable until a matching local .dat is imported.",
-			"Xray exposes no update progress, last-update time, checksum verification or update-status API.",
+			"Xray exposes no update progress, last-update time, checksum verification or update-status API. Profile rules that expand exact intersections snapshot category contents at compile time; recompile and re-apply the profile to use category changes made by the native updater.",
 		},
 	}, nil
 }
@@ -478,24 +481,67 @@ func (l *Library) Delete(ctx context.Context, id string, profilesList []profiles
 		}
 	}
 	path := l.pathForLocked(ds)
-	backup := ""
-	if _, statErr := os.Lstat(path); statErr == nil {
-		backup = path + ".deleting"
-		_ = os.Remove(backup)
-		if err := os.Rename(path, backup); err != nil {
-			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", err)
+	backup := path + ".deleting"
+	var targetInfo os.FileInfo
+	targetExists := false
+	if st, statErr := os.Lstat(path); statErr == nil {
+		if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+			return vmerrors.New(vmerrors.CodeForbidden, "geodata.delete", "dataset file is not a regular file")
 		}
+		targetInfo, targetExists = st, true
 	} else if !os.IsNotExist(statErr) {
 		return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", statErr)
 	}
+	if targetExists {
+		// Never remove an existing backup object just because its name matches
+		// the expected backup path. An existing object may be a foreign file,
+		// symlink or recovery data from an interrupted deletion.
+		if _, statErr := os.Lstat(backup); statErr == nil {
+			return vmerrors.New(vmerrors.CodeConflict, "geodata.delete", "deletion backup already exists; preserving it and refusing deletion")
+		} else if !os.IsNotExist(statErr) {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", statErr)
+		}
+		// Link creates our backup atomically without overwriting an existing
+		// path. The target is then unlinked; the backup proves ownership by
+		// referring to the same inode as the verified regular target.
+		if err := os.Link(path, backup); err != nil {
+			if os.IsExist(err) {
+				return vmerrors.New(vmerrors.CodeConflict, "geodata.delete", "deletion backup already exists; preserving it and refusing deletion")
+			}
+			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", err)
+		}
+		backupInfo, err := os.Lstat(backup)
+		if err != nil || backupInfo.Mode()&os.ModeSymlink != 0 || !backupInfo.Mode().IsRegular() || !os.SameFile(targetInfo, backupInfo) {
+			return vmerrors.New(vmerrors.CodeStorage, "geodata.delete", "deletion backup ownership could not be confirmed; preserving it")
+		}
+		if err := os.Remove(path); err != nil {
+			if st, statErr := os.Lstat(backup); statErr == nil && st.Mode()&os.ModeSymlink == 0 && st.Mode().IsRegular() && os.SameFile(targetInfo, st) {
+				_ = os.Remove(backup)
+			}
+			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", err)
+		}
+	}
 	if err := l.saveRegistryLocked(user); err != nil {
-		if backup != "" {
-			_ = os.Rename(backup, path)
+		if targetExists {
+			// Restore with a no-overwrite link so a foreign path is never
+			// replaced. If restoration fails the backup is preserved.
+			if linkErr := os.Link(backup, path); linkErr != nil {
+				return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", fmt.Errorf("registry save failed and dataset restore failed: %w", linkErr))
+			}
+			if st, statErr := os.Lstat(backup); statErr == nil && st.Mode()&os.ModeSymlink == 0 && st.Mode().IsRegular() && os.SameFile(targetInfo, st) {
+				_ = os.Remove(backup)
+			}
 		}
 		return err
 	}
-	if backup != "" {
-		_ = os.Remove(backup)
+	if targetExists {
+		st, statErr := os.Lstat(backup)
+		if statErr != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() || !os.SameFile(targetInfo, st) {
+			return vmerrors.New(vmerrors.CodeStorage, "geodata.delete", "deletion backup changed unexpectedly; preserving it for recovery")
+		}
+		if err := os.Remove(backup); err != nil {
+			return vmerrors.Wrap(vmerrors.CodeStorage, "geodata.delete", fmt.Errorf("dataset was deleted but backup cleanup failed: %w", err))
+		}
 	}
 	delete(l.catCache, path)
 	delete(l.geoCache, path)

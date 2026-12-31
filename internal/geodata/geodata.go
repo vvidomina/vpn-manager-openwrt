@@ -4,7 +4,9 @@ package geodata
 
 import (
 	"context"
-	"net/http"
+	"crypto/x509"
+	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,8 +106,14 @@ type Options struct {
 	SeedEmbedded    bool
 	Logger          logging.Logger
 	Now             func() time.Time
-	HTTPTransport   http.RoundTripper
 	DownloadTimeout time.Duration
+	// ResolveIP, DialContext and TLSRootCAs are optional seams for
+	// deterministic GeoData Download tests. Production leaves them nil.
+	// TLSRootCAs only supplies trusted roots; TLS certificate and hostname
+	// verification stay enabled with the original URL hostname.
+	ResolveIP   func(ctx context.Context, host string) ([]netip.Addr, error)
+	DialContext func(ctx context.Context, network, address string) (net.Conn, error)
+	TLSRootCAs  *x509.CertPool
 }
 
 type Library struct {
@@ -116,13 +124,19 @@ type Library struct {
 	log       logging.Logger
 	now       func() time.Time
 
-	mu            sync.Mutex
-	uploads       map[string]*upload
-	catCache      map[string]categoryCache
-	geoCache      map[string]geoFileCache
-	downloads     map[string]*downloadStatus
-	httpTransport http.RoundTripper
-	downloadTime  time.Duration
+	mu           sync.Mutex
+	uploads      map[string]*upload
+	catCache     map[string]categoryCache
+	geoCache     map[string]geoFileCache
+	downloads    map[string]*downloadStatus
+	resolveIP    func(ctx context.Context, host string) ([]netip.Addr, error)
+	dialContext  func(ctx context.Context, network, address string) (net.Conn, error)
+	tlsRootCAs   *x509.CertPool
+	downloadTime time.Duration
+
+	// saveRegistryHook is an unexported test seam for deterministic
+	// registry-publication failure tests. Production leaves it nil.
+	saveRegistryHook func([]Dataset) error
 }
 
 type categoryCache struct {
@@ -167,7 +181,8 @@ func New(opts Options) (*Library, error) {
 		log: opts.Logger, now: now,
 		uploads: map[string]*upload{}, catCache: map[string]categoryCache{},
 		geoCache: map[string]geoFileCache{}, downloads: map[string]*downloadStatus{},
-		httpTransport: opts.HTTPTransport, downloadTime: opts.DownloadTimeout,
+		resolveIP: opts.ResolveIP, dialContext: opts.DialContext, tlsRootCAs: opts.TLSRootCAs,
+		downloadTime: opts.DownloadTimeout,
 	}, nil
 }
 
