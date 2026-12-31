@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -339,16 +340,18 @@ func TestCompileWithResolverRuleSpecificGeoSiteCoverage(t *testing.T) {
 		t.Fatalf("empty intersection/tail order = %+v", set.Rules)
 	}
 
-	// Uncovered suffixes still reject the specific rule with category and
-	// matcher-type diagnostics instead of being approximated.
+	// Uncovered suffixes still reject the specific rule with rule, dataset,
+	// category, suffix and relevant matcher-entry diagnostics instead of being
+	// approximated.
 	for _, tc := range []struct {
 		name   string
 		cat    string
 		suffix string
 		want   string
+		entry  string
 	}{
-		{"regex cannot cover unrelated suffix", "covered-regex", "unrelated.test", "regex"},
-		{"substr does not cover apex suffix", "covered-substr", "cdn.example", "substr"},
+		{"regex may intersect uncovered suffix", "covered-regex", "other.invalid", "regex", strconv.Quote(`^ads[0-9]+\.other\.invalid$`)},
+		{"substr does not cover apex suffix", "covered-substr", "cdn.example", "substr", strconv.Quote(".cdn.example")},
 	} {
 		bad := base
 		bad.Rules = []Rule{{ID: "bad", Action: ActionBlock,
@@ -359,10 +362,161 @@ func TestCompileWithResolverRuleSpecificGeoSiteCoverage(t *testing.T) {
 			t.Fatalf("%s: expected validation rejection, got %v", tc.name, err)
 		}
 		msg := err.Error()
-		for _, want := range []string{"bad", DefaultGeoSiteDatasetID + ":" + tc.cat, tc.want, tc.suffix} {
+		for _, want := range []string{"bad", DefaultGeoSiteDatasetID + ":" + tc.cat, tc.want, tc.suffix, tc.entry} {
 			if !strings.Contains(msg, want) {
 				t.Fatalf("%s: diagnostic %q lacks %q", tc.name, msg, want)
 			}
+		}
+	}
+}
+
+func TestCompileWithResolverSuffixPerEntryOutcomes(t *testing.T) {
+	ctx := context.Background()
+	resolver := testGeoResolver{
+		sites: map[string][]GeoSiteEntry{
+			"unrelated-regex": {
+				{Type: "domain", Value: "other.example.com"},
+				{Type: "regex", Value: `^ads[0-9]+\.other\.invalid$`},
+			},
+			"may-intersect-regex": {
+				{Type: "domain", Value: "other.example.com"},
+				{Type: "regex", Value: `^ads[0-9]+\.example\.com$`},
+			},
+			"unknown-regex": {
+				{Type: "domain", Value: "other.example.com"},
+				{Type: "regex", Value: `(.*)blogspot\.(.*)`},
+			},
+			"partial-substr": {
+				{Type: "substr", Value: "tracker"},
+			},
+			"covered-and-finite": {
+				{Type: "domain", Value: "example.com"},
+				{Type: "domain", Value: "sub.other.org"},
+				{Type: "full", Value: "exact.other.org"},
+			},
+			"only-unrelated-regex-for-second": {
+				{Type: "regex", Value: `^ads[0-9]+\.unrelated\.test$`},
+			},
+		},
+	}
+	base := Profile{Name: "Per-entry suffix outcomes", Mode: ModeSelective, DefaultAction: ActionDirect, DomainStrategy: StrategyIPIfNonMatch}
+
+	// Mandatory M-01 scenario: a domain entry intersects example.com exactly
+	// while the unrelated regex entry is proven disjoint from that suffix.
+	p := base
+	p.Rules = []Rule{
+		{ID: "before", Action: ActionDirect, ExactDomains: []string{"before.example"}},
+		{ID: "mandatory", Action: ActionBlock,
+			DomainSuffixes: []string{"example.com"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "unrelated-regex"},
+			Ports:          []PortRange{{From: 443, To: 443}}},
+		{ID: "after", Action: ActionProxy, ExactDomains: []string{"after.example"}},
+	}
+	set, err := p.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("mandatory unrelated-regex scenario must compile: %v", err)
+	}
+	if len(set.Rules) != 3 || set.Rules[0].ID != "before" || set.Rules[1].ID != "mandatory" || set.Rules[2].ID != "after" {
+		t.Fatalf("rule order changed: %+v", set.Rules)
+	}
+	mandatory := set.Rules[1]
+	if mandatory.GeoSite != nil || len(mandatory.ExactDomains) != 0 ||
+		len(mandatory.DomainSuffixes) != 1 || mandatory.DomainSuffixes[0] != "other.example.com" ||
+		mandatory.Action != ActionBlock || len(mandatory.Ports) != 1 || mandatory.Ports[0] != (PortRange{From: 443, To: 443}) {
+		t.Fatalf("mandatory exact intersection = %+v", mandatory)
+	}
+	if set.DefaultAction != ActionDirect || set.DomainStrategy != StrategyIPIfNonMatch {
+		t.Fatalf("default action or domainStrategy changed: %+v", set)
+	}
+
+	// Proven-disjoint regex with no intersecting full/domain entry gives an
+	// exact empty intersection, so the rule is eliminated.
+	empty := base
+	empty.Rules = []Rule{
+		{ID: "empty-by-disjoint-regex", Action: ActionBlock,
+			DomainSuffixes: []string{"unrelated.test"},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "unrelated-regex"}},
+		{ID: "tail", Action: ActionDirect, ExactDomains: []string{"tail.example"}},
+	}
+	set, err = empty.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("disjoint regex empty intersection must compile: %v", err)
+	}
+	if len(set.Rules) != 1 || set.Rules[0].ID != "tail" {
+		t.Fatalf("empty disjoint-regex rule was not eliminated: %+v", set.Rules)
+	}
+
+	// Multiple suffixes: example.com yields the finite category suffix and
+	// example.org is an exact empty intersection.
+	multi := base
+	multi.Rules = []Rule{{ID: "multi", Action: ActionBlock,
+		DomainSuffixes: []string{"example.com", "example.org"},
+		GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "unrelated-regex"}}}
+	set, err = multi.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("multi-suffix finite outcome must compile: %v", err)
+	}
+	if len(set.Rules) != 1 || len(set.Rules[0].DomainSuffixes) != 1 || set.Rules[0].DomainSuffixes[0] != "other.example.com" || len(set.Rules[0].ExactDomains) != 0 {
+		t.Fatalf("multi-suffix per-outcome result = %+v", set.Rules)
+	}
+
+	// One suffix covered by a domain entry and another suffix with finite
+	// full/domain intersections keep both contributions.
+	mixed := base
+	mixed.Rules = []Rule{{ID: "mixed", Action: ActionBlock,
+		DomainSuffixes: []string{"example.com", "other.org"},
+		GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "covered-and-finite"}}}
+	set, err = mixed.CompileWith(ctx, resolver)
+	if err != nil {
+		t.Fatalf("covered+finite multi-suffix must compile: %v", err)
+	}
+	if len(set.Rules) != 1 || len(set.Rules[0].ExactDomains) != 1 || set.Rules[0].ExactDomains[0] != "exact.other.org" ||
+		len(set.Rules[0].DomainSuffixes) != 2 || set.Rules[0].DomainSuffixes[0] != "example.com" || set.Rules[0].DomainSuffixes[1] != "sub.other.org" {
+		t.Fatalf("covered+finite multi-suffix result = %+v", set.Rules)
+	}
+
+	// Potentially intersecting regex, unknown regex and partial substr cases
+	// remain rule-specific rejections with diagnostics.
+	for _, tc := range []struct {
+		name   string
+		id     string
+		cat    string
+		suffix string
+		want   []string
+	}{
+		{"may intersect regex", "bad-may", "may-intersect-regex", "example.com", []string{"regex", strconv.Quote(`^ads[0-9]+\.example\.com$`), "may intersect"}},
+		{"unknown regex", "bad-unknown", "unknown-regex", "example.com", []string{"regex", strconv.Quote(`(.*)blogspot\.(.*)`), "unknown"}},
+		{"partial substr", "bad-substr", "partial-substr", "example.com", []string{"substr", strconv.Quote("tracker"), "not proven disjoint"}},
+	} {
+		bad := base
+		bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock,
+			DomainSuffixes: []string{tc.suffix},
+			GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: tc.cat}}}
+		_, err := bad.CompileWith(ctx, resolver)
+		if !vmerrors.Is(err, vmerrors.CodeValidation) {
+			t.Fatalf("%s: expected validation rejection, got %v", tc.name, err)
+		}
+		msg := err.Error()
+		for _, want := range append([]string{tc.id, DefaultGeoSiteDatasetID + ":" + tc.cat, tc.suffix}, tc.want...) {
+			if !strings.Contains(msg, want) {
+				t.Fatalf("%s: diagnostic %q lacks %q", tc.name, msg, want)
+			}
+		}
+	}
+
+	// Multiple suffixes where only one suffix has a potentially intersecting
+	// matcher must reject the specific rule and name that suffix.
+	badMulti := base
+	badMulti.Rules = []Rule{{ID: "bad-multi", Action: ActionBlock,
+		DomainSuffixes: []string{"example.com", "unrelated.test"},
+		GeoSite:        &GeoRef{DatasetID: DefaultGeoSiteDatasetID, Category: "only-unrelated-regex-for-second"}}}
+	_, err = badMulti.CompileWith(ctx, resolver)
+	if !vmerrors.Is(err, vmerrors.CodeValidation) {
+		t.Fatalf("multi-suffix potential intersection: expected validation rejection, got %v", err)
+	}
+	for _, want := range []string{"bad-multi", DefaultGeoSiteDatasetID + ":only-unrelated-regex-for-second", "unrelated.test", "regex", strconv.Quote(`^ads[0-9]+\.unrelated\.test$`)} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("multi-suffix diagnostic %q lacks %q", err.Error(), want)
 		}
 	}
 }
@@ -384,7 +538,7 @@ func TestCompileWithResolverExactIntersections(t *testing.T) {
 			},
 			"regex-only": {
 				{Type: "domain", Value: "example.net"},
-				{Type: "regex", Value: `^ads[0-9]*\.example\.net$`},
+				{Type: "regex", Value: `^ads[0-9]*\.unrelated\.test$`},
 			},
 			"substr-only": {
 				{Type: "substr", Value: "tracker"},
@@ -468,17 +622,19 @@ func TestCompileWithResolverExactIntersections(t *testing.T) {
 		t.Fatalf("tail rule order changed: %+v", set.Rules[6])
 	}
 
-	// Unrepresentable suffix+GeoSite categories with regex/substr entries and
-	// reverse GeoIP categories fail loudly instead of broadening the match set.
+	// Unrepresentable suffix+GeoSite categories with potentially intersecting
+	// regex/substr entries and reverse GeoIP categories fail loudly instead of
+	// broadening the match set.
 	for _, tc := range []struct {
 		id     string
 		cat    string
 		suffix bool
 		geoIP  bool
+		want   string
 	}{
-		{"regex", "regex-only", true, false},
-		{"substr", "substr-only", true, false},
-		{"reverse", "reverse", false, true},
+		{"regex", "regex-only", true, false, "regex"},
+		{"substr", "substr-only", true, false, "substr"},
+		{"reverse", "reverse", false, true, "reverse"},
 	} {
 		bad := base
 		if tc.suffix {
@@ -486,8 +642,12 @@ func TestCompileWithResolverExactIntersections(t *testing.T) {
 		} else if tc.geoIP {
 			bad.Rules = []Rule{{ID: tc.id, Action: ActionBlock, IPs: []string{"10.0.0.0/8"}, GeoIP: &GeoRef{DatasetID: DefaultGeoIPDatasetID, Category: tc.cat}}}
 		}
-		if _, err := bad.CompileWith(ctx, resolver); !vmerrors.Is(err, vmerrors.CodeValidation) {
+		_, err := bad.CompileWith(ctx, resolver)
+		if !vmerrors.Is(err, vmerrors.CodeValidation) {
 			t.Fatalf("%s: expected validation rejection, got %v", tc.id, err)
+		}
+		if tc.suffix && (!strings.Contains(err.Error(), "unrelated.test") || !strings.Contains(err.Error(), tc.want)) {
+			t.Fatalf("%s: diagnostic lacks suffix/matcher evidence: %v", tc.id, err)
 		}
 	}
 }

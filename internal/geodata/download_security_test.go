@@ -565,10 +565,15 @@ func TestDownloadRejectsNonPublicDestinations(t *testing.T) {
 		{"ipv6 unspecified", []string{"::"}},
 		{"ipv6 multicast", []string{"ff02::1"}},
 		{"ipv6 documentation", []string{"2001:db8::1"}},
+		{"ipv6 benchmarking 2001:2::/48 low", []string{"2001:2::1"}},
+		{"ipv6 benchmarking 2001:2::/48 mid", []string{"2001:2:0:1::1"}},
+		{"ipv6 benchmarking 2001:2::/48 high", []string{"2001:2:0:ffff:ffff:ffff:ffff:ffff"}},
 		{"ipv6 zoned", []string{"fe80::1%eth0"}},
 		{"mapped loopback", []string{"::ffff:127.0.0.1"}},
 		{"mixed public then loopback", []string{testPublicIP, "127.0.0.1"}},
 		{"mixed loopback then public", []string{"127.0.0.1", testPublicIP}},
+		{"mixed public ipv6 then benchmarking", []string{"2606:4700:4700::1111", "2001:2::1"}},
+		{"mixed benchmarking then public ipv6", []string{"2001:2::1", "2606:4700:4700::1111"}},
 		{"empty answer", nil},
 	}
 	for _, tc := range cases {
@@ -599,6 +604,58 @@ func TestDownloadRejectsNonPublicDestinations(t *testing.T) {
 			assertPreviousSurvived(t, lib, root, seeded, previous)
 		})
 	}
+}
+
+func TestDownloadIPv6BenchmarkingAndPublicIPv6Classification(t *testing.T) {
+	t.Run("classifier", func(t *testing.T) {
+		cases := []struct {
+			addr string
+			want bool
+		}{
+			{"2001:2::1", false},
+			{"2001:2:0:1::1", false},
+			{"2001:2:0:ffff:ffff:ffff:ffff:ffff", false},
+			{"2001:2:1::1", true},
+			{"2606:4700:4700::1111", true},
+			{"2001:4860:4860::8888", true},
+			{"2001:db8::1", false},
+			{"2001::1", false},
+			{"64:ff9b::1", false},
+			{"fc00::1", false},
+		}
+		for _, tc := range cases {
+			if got := isPublicDownloadAddr(netip.MustParseAddr(tc.addr)); got != tc.want {
+				t.Fatalf("isPublicDownloadAddr(%s) = %v, want %v", tc.addr, got, tc.want)
+			}
+		}
+	})
+
+	t.Run("dialer accepts globally reachable IPv6", func(t *testing.T) {
+		const publicIPv6 = "2606:4700:4700::1111"
+		raw := protoDat("private")
+		actual, roots := newGeoTLSServer(t, []string{testGeoHost}, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
+			_, _ = w.Write(raw)
+		}))
+		capture := &capturedDialer{}
+		lib, root := newDownloadLibrary(t, mapResolver(map[string][]string{testGeoHost: {publicIPv6}}), actualDial(t, capture, actual), roots, 2*time.Second, false)
+		v := registerDownloadURL(t, lib, KindGeoIP, "https://geo.example.test/geoip.dat")
+		after, err := lib.Download(context.Background(), v.ID)
+		if err != nil {
+			t.Fatalf("public IPv6 download: %v", err)
+		}
+		if !after.Available || after.DownloadState != "ready" {
+			t.Fatalf("public IPv6 view = %+v", after)
+		}
+		if recorded := capture.recorded(); len(recorded) != 1 || recorded[0] != "["+publicIPv6+"]:443" {
+			t.Fatalf("public IPv6 dialer destinations = %v", recorded)
+		}
+		data, err := os.ReadFile(filepath.Join(root, "geodata", after.File))
+		if err != nil || !bytes.Equal(data, raw) {
+			t.Fatalf("public IPv6 published bytes mismatch: %v", err)
+		}
+		assertNoDownloadTemp(t, root)
+	})
 }
 
 func TestDownloadDNSLookupFailurePreservesPreviousDataset(t *testing.T) {

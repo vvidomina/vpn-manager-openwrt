@@ -168,10 +168,45 @@ func proxyGetStatus(t *testing.T, proxyAddr, target string) (int, error) {
 	return resp.StatusCode, nil
 }
 
+func appendTestProtoBytes(base []byte, field int, payload []byte) []byte {
+	base = append(base, byte(field<<3|2))
+	n := len(payload)
+	for n >= 0x80 {
+		base = append(base, byte(n)|0x80)
+		n >>= 7
+	}
+	base = append(base, byte(n))
+	return append(base, payload...)
+}
+
+// syntheticM01GeoSiteDat builds a minimal GeoSite dataset with the mandatory
+// M-01 category: domain other.example.com plus the unrelated regex
+// ^ads[0-9]+\.other\.invalid$ (type 1 = regex, type 2 = domain).
+func syntheticM01GeoSiteDat() []byte {
+	site := appendTestProtoBytes(nil, 1, []byte("M01"))
+	entries := []struct {
+		typ   byte
+		value string
+	}{
+		{typ: 2, value: "other.example.com"},
+		{typ: 1, value: `^ads[0-9]+\.other\.invalid$`},
+	}
+	for _, e := range entries {
+		dom := []byte{0x08, e.typ}
+		dom = appendTestProtoBytes(dom, 2, []byte(e.value))
+		site = appendTestProtoBytes(site, 2, dom)
+	}
+	return appendTestProtoBytes(nil, 1, site)
+}
+
 func TestHostXrayExactIntersectionsRuntimeBehavior(t *testing.T) {
 	bin := xrayHostTestBinary(t)
 	ctx := context.Background()
 	lib, assetsDir := runtimeGeoDataLibrary(t)
+	customDataset, err := lib.ImportLocal(ctx, geodata.KindGeoSite, "Synthetic M01", "m01_site", geodata.OriginUser, "synthetic.dat", syntheticM01GeoSiteDat())
+	if err != nil {
+		t.Fatalf("import synthetic M01 category: %v", err)
+	}
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("DIRECT-BACKEND:" + r.Host))
@@ -205,6 +240,10 @@ func TestHostXrayExactIntersectionsRuntimeBehavior(t *testing.T) {
 			{ID: "real-substr-category-covered-suffix", Action: profiles.ActionBlock,
 				DomainSuffixes: []string{"sub.pimg.tw"},
 				GeoSite:        &profiles.GeoRef{DatasetID: profiles.DefaultGeoSiteDatasetID, Category: "GFWLIST-CN"}},
+			{ID: "m01-unrelated-regex", Action: profiles.ActionBlock,
+				DomainSuffixes: []string{"example.com"},
+				GeoSite:        &profiles.GeoRef{DatasetID: "m01_site", Category: "M01"}},
+			{ID: "m01-later-direct-order", Action: profiles.ActionDirect, ExactDomains: []string{"other.example.com"}},
 			{ID: "ip-geoip", Action: profiles.ActionBlock,
 				IPs:   []string{"127.0.0.0/8"},
 				GeoIP: &profiles.GeoRef{DatasetID: profiles.DefaultGeoIPDatasetID, Category: "PRIVATE"}},
@@ -216,12 +255,32 @@ func TestHostXrayExactIntersectionsRuntimeBehavior(t *testing.T) {
 	// Use the backend port as the rule port so every tested target can reach
 	// the local backend through DIRECT when the intersection does not match.
 	backendPortNumber := portNumber(t, backendPort)
-	profile.Rules[0].Ports = []profiles.PortRange{{From: backendPortNumber, To: backendPortNumber}}
+	for i := range profile.Rules {
+		if profile.Rules[i].ID == "exact-geosite-port" || profile.Rules[i].ID == "m01-unrelated-regex" {
+			profile.Rules[i].Ports = []profiles.PortRange{{From: backendPortNumber, To: backendPortNumber}}
+		}
+	}
 	set, err := profile.CompileWith(ctx, lib)
 	if err != nil {
 		t.Fatalf("CompileWith runtime profile: %v", err)
 	}
-	cfg, err := NewCompiler().BuildConfig(runtimeBuildInput(t, set))
+	foundM01 := false
+	for _, r := range set.Rules {
+		if r.ID != "m01-unrelated-regex" {
+			continue
+		}
+		foundM01 = true
+		if r.GeoSite != nil || len(r.ExactDomains) != 0 || len(r.DomainSuffixes) != 1 || r.DomainSuffixes[0] != "other.example.com" ||
+			r.Action != profiles.ActionBlock || len(r.Ports) != 1 || r.Ports[0].From != backendPortNumber || r.Ports[0].To != backendPortNumber {
+			t.Fatalf("compiled M-01 synthetic rule = %+v", r)
+		}
+	}
+	if !foundM01 {
+		t.Fatal("compiled runtime profile lost the M-01 synthetic rule")
+	}
+	buildInput := runtimeBuildInput(t, set)
+	buildInput.GeoData.Files["m01_site"] = customDataset.File
+	cfg, err := NewCompiler().BuildConfig(buildInput)
 	if err != nil {
 		t.Fatalf("BuildConfig runtime: %v", err)
 	}
@@ -302,6 +361,13 @@ func TestHostXrayExactIntersectionsRuntimeBehavior(t *testing.T) {
 		{"real substr-covered suffix blocks subdomain", "x.sub.pimg.tw", backendPort, true},
 		{"real substr-covered suffix does not broaden to category", "other.pimg.tw", backendPort, false},
 		{"real substr-covered suffix parent stays direct", "pimg.tw", backendPort, false},
+		{"M-01 unrelated-regex exact intersection member blocks", "other.example.com", backendPort, true},
+		{"M-01 exact intersection subdomain blocks", "sub.other.example.com", backendPort, true},
+		{"M-01 exact intersection does not broaden to rule suffix apex", "example.com", backendPort, false},
+		{"M-01 exact intersection does not broaden to sibling", "sub.example.com", backendPort, false},
+		{"M-01 exact intersection lookalike stays direct", "notother.example.com", backendPort, false},
+		{"M-01 unrelated regex host outside rule suffix is not matched", "ads1.other.invalid", backendPort, false},
+		{"M-01 rule port condition is preserved", "other.example.com", strconv.Itoa(otherPort), false},
 		{"IP+GeoIP intersection blocks 127.0.0.1", "127.0.0.1", backendPort, true},
 		{"IP+GeoIP does not broaden to whole PRIVATE GeoIP", "10.0.0.1", backendPort, false},
 		{"empty intersection rule does not block", "10.0.0.1", backendPort, false},

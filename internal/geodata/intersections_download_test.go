@@ -142,16 +142,37 @@ func TestRealPinnedAssetResolverExactIntersections(t *testing.T) {
 		t.Fatalf("GOOGLE covered rule = %+v", coveredSet.Rules)
 	}
 
-	// An uncovered suffix in a category with regex entries is still rejected
-	// for that specific rule instead of approximated.
+	// GOOGLE regex entries are end-anchored with fixed googlevideo/ngstr
+	// literal tails, proven disjoint from unrelated.test; no full/domain entry
+	// intersects it, so the exact intersection is empty and the rule is
+	// eliminated instead of rejected merely for the presence of regex entries.
+	uncovered := base
+	uncovered.Rules = []profiles.Rule{
+		{ID: "google-uncovered", Action: profiles.ActionBlock,
+			DomainSuffixes: []string{"unrelated.test"},
+			GeoSite:        &profiles.GeoRef{DatasetID: "system_geosite", Category: "GOOGLE"}},
+		{ID: "google-uncovered-tail", Action: profiles.ActionDirect, ExactDomains: []string{"tail.example"}},
+	}
+	uncoveredSet, err := uncovered.CompileWith(ctx, lib)
+	if err != nil {
+		t.Fatalf("GOOGLE suffix with only disjoint regex entries must compile to empty: %v", err)
+	}
+	if len(uncoveredSet.Rules) != 1 || uncoveredSet.Rules[0].ID != "google-uncovered-tail" {
+		t.Fatalf("GOOGLE disjoint-regex empty intersection was not eliminated: %+v", uncoveredSet.Rules)
+	}
+
+	// A suffix that the real GOOGLE regex entries may intersect (their fixed
+	// .googlevideo.com tail ends with .com) is rejected for that specific rule
+	// with rule/dataset/category/suffix/matcher-entry evidence.
 	bad := base
-	bad.Rules = []profiles.Rule{{ID: "google-uncovered", Action: profiles.ActionBlock,
-		DomainSuffixes: []string{"unrelated.test"},
+	bad.Rules = []profiles.Rule{{ID: "google-intersecting", Action: profiles.ActionBlock,
+		DomainSuffixes: []string{"com"},
 		GeoSite:        &profiles.GeoRef{DatasetID: "system_geosite", Category: "GOOGLE"}}}
 	if _, err := bad.CompileWith(ctx, lib); !vmerrors.Is(err, vmerrors.CodeValidation) ||
+		!strings.Contains(err.Error(), "google-intersecting") ||
 		!strings.Contains(err.Error(), "system_geosite:GOOGLE") || !strings.Contains(err.Error(), "regex") ||
-		!strings.Contains(err.Error(), "unrelated.test") {
-		t.Fatalf("uncovered GOOGLE suffix+GeoSite must fail with rule/category/regex evidence, got %v", err)
+		!strings.Contains(err.Error(), "googlevideo") || !strings.Contains(err.Error(), "com") {
+		t.Fatalf("potentially intersecting GOOGLE suffix+GeoSite must fail with rule/category/suffix/regex-entry evidence, got %v", err)
 	}
 	if _, err := lib.GeoSiteEntries(ctx, siteRef("NO_SUCH_CATEGORY")); !vmerrors.Is(err, vmerrors.CodeValidation) {
 		t.Fatalf("missing category error = %v", err)
@@ -212,8 +233,9 @@ func TestRealPinnedGeoSiteSubstrEvidenceAndCoverage(t *testing.T) {
 	apex.Rules = []profiles.Rule{{ID: "substr-apex", Action: profiles.ActionBlock,
 		DomainSuffixes: []string{"pimg.tw"}, GeoSite: &ref}}
 	if _, err := apex.CompileWith(ctx, lib); !vmerrors.Is(err, vmerrors.CodeValidation) ||
+		!strings.Contains(err.Error(), "substr-apex") ||
 		!strings.Contains(err.Error(), "system_geosite:GFWLIST-CN") || !strings.Contains(err.Error(), "substr") ||
-		!strings.Contains(err.Error(), "pimg.tw") {
-		t.Fatalf("real substr apex intersection must fail with rule/category/substr evidence, got %v", err)
+		!strings.Contains(err.Error(), ".pimg.tw") || !strings.Contains(err.Error(), "pimg.tw") {
+		t.Fatalf("real substr apex intersection must fail with rule/category/entry/substr evidence, got %v", err)
 	}
 }

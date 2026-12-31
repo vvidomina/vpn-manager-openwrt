@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
 
@@ -43,11 +44,13 @@ func (p Profile) Compile() (Ruleset, error) {
 // in one flat rule. The resolved rule keeps ports, action and rule order.
 //
 // Exact-domain AND GeoSite is finite and resolves to matching exact domains.
-// Domain-suffix AND GeoSite is exact when the intersection can be established
-// for the specific rule: every rule suffix fully covered by a category domain
-// or substr entry is already contained in the category, and a category with no
-// regex/substr entries reduces to finite full/domain intersections. A rule that
-// relies on an unproven regex/substr entry is rejected instead of approximated.
+// Domain-suffix AND GeoSite is evaluated per rule suffix and per category entry:
+// a suffix covered by a category domain/substr entry is emitted unchanged;
+// otherwise each regex entry is checked with a bounded sound disjointness test
+// (end-anchored fixed literal suffix) and each remaining substr entry is
+// rejected because it is not proven disjoint. Finite full/domain intersections
+// are emitted exactly. Potentially intersecting or unknown regex/substr entries
+// reject only the specific rule with diagnostics; they are never approximated.
 // IPv4/CIDR AND GeoIP resolves to the finite CIDR intersection.
 func (p Profile) CompileWith(ctx context.Context, resolver GeoDataResolver) (Ruleset, error) {
 	if err := ctx.Err(); err != nil {
@@ -185,6 +188,7 @@ func matchesSuffix(domain, suffix string) bool {
 type geoSiteMatcher struct {
 	typ   string
 	value string
+	raw   string
 	re    *regexp.Regexp
 }
 
@@ -195,18 +199,18 @@ func buildGeoSiteMatchers(entries []GeoSiteEntry) ([]geoSiteMatcher, error) {
 		val := e.Value
 		switch typ {
 		case "full":
-			out = append(out, geoSiteMatcher{typ: typ, value: strings.ToLower(strings.TrimSuffix(strings.TrimSpace(val), "."))})
+			out = append(out, geoSiteMatcher{typ: typ, value: strings.ToLower(strings.TrimSuffix(strings.TrimSpace(val), ".")), raw: val})
 		case "domain":
-			out = append(out, geoSiteMatcher{typ: typ, value: strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(val), ".")), ".")})
+			out = append(out, geoSiteMatcher{typ: typ, value: strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(val), ".")), "."), raw: val})
 		case "substr":
-			out = append(out, geoSiteMatcher{typ: typ, value: strings.ToLower(val)})
+			out = append(out, geoSiteMatcher{typ: typ, value: strings.ToLower(val), raw: val})
 		case "regex":
 			re, err := regexp.Compile(val)
 			if err != nil {
 				// Pinned Xray logs and ignores an invalid geosite regexp entry.
 				continue
 			}
-			out = append(out, geoSiteMatcher{typ: typ, re: re})
+			out = append(out, geoSiteMatcher{typ: typ, raw: val, re: re})
 		default:
 			return nil, fmt.Errorf("unsupported geosite entry type %q", e.Type)
 		}
@@ -253,32 +257,30 @@ func normalizeDomainSuffix(v string) string {
 	return strings.TrimPrefix(strings.ToLower(strings.TrimSuffix(strings.TrimSpace(v), ".")), ".")
 }
 
-// suffixFullyCoveredByGeoSite reports whether every host matched by one rule
+// suffixFullyCoveredByMatchers reports whether every host matched by one rule
 // domain suffix is already matched by a category entry that is proven to cover
 // the whole suffix set. A domain entry covers a suffix when it is the same
 // suffix or an ancestor. A substr entry covers a suffix when its lowercased
 // value is a substring of the suffix itself (an empty substring matches every
 // host in pinned Xray). Such an entry makes regex/substr entries in the same
 // category irrelevant for this suffix: S AND (S U anything) == S.
-func suffixFullyCoveredByGeoSite(entries []GeoSiteEntry, suffix string) bool {
-	s := normalizeDomainSuffix(suffix)
-	if s == "" {
+func suffixFullyCoveredByMatchers(matchers []geoSiteMatcher, suffix string) bool {
+	if suffix == "" {
 		return false
 	}
-	for _, e := range entries {
-		typ := strings.ToLower(strings.TrimSpace(e.Type))
-		switch typ {
+	for _, m := range matchers {
+		switch m.typ {
 		case "domain":
-			c := normalizeDomainSuffix(e.Value)
-			if c != "" && (s == c || (len(s) > len(c) && strings.HasSuffix(s, "."+c))) {
+			c := m.value
+			if c != "" && (suffix == c || (len(suffix) > len(c) && strings.HasSuffix(suffix, "."+c))) {
 				return true
 			}
 		case "substr":
 			// Pinned Xray parseDomain lowercases the substr value; router
-			// matching lowercases the host. Every host equal to or below s
-			// contains s as a substring, so a substring of s covers all of S.
-			v := strings.ToLower(e.Value)
-			if strings.Contains(s, v) {
+			// matching lowercases the host. Every host equal to or below
+			// suffix contains suffix as a substring, so a substring of suffix
+			// covers all of S.
+			if strings.Contains(suffix, m.value) {
 				return true
 			}
 		}
@@ -286,14 +288,118 @@ func suffixFullyCoveredByGeoSite(entries []GeoSiteEntry, suffix string) bool {
 	return false
 }
 
+// regexSuffixRelation is the bounded, sound classification of one valid Go
+// regexp against one normalized rule suffix.
+type regexSuffixRelation int
+
+const (
+	regexSuffixUnknown regexSuffixRelation = iota
+	regexSuffixDisjoint
+	regexSuffixMayIntersect
+)
+
+// fixedRegexLiteralSuffix returns the longest literal string that every match
+// of re must end with, provided the whole expression is end-anchored with
+// OpEndText and that literal is not case-folded. It is a bounded syntactic
+// check: it returns "" when no such literal is proven.
+func fixedRegexLiteralSuffix(re *syntax.Regexp) string {
+	if re == nil {
+		return ""
+	}
+	top := re
+	for top.Op == syntax.OpCapture && len(top.Sub) == 1 {
+		top = top.Sub[0]
+	}
+	if top.Op != syntax.OpConcat || len(top.Sub) == 0 {
+		return ""
+	}
+	last := top.Sub[len(top.Sub)-1]
+	for last.Op == syntax.OpCapture && len(last.Sub) == 1 {
+		last = last.Sub[0]
+	}
+	if last.Op != syntax.OpEndText {
+		return ""
+	}
+	suffix := ""
+	for i := len(top.Sub) - 2; i >= 0; i-- {
+		lit, ok := regexLiteralString(top.Sub[i])
+		if !ok {
+			break
+		}
+		suffix = lit + suffix
+	}
+	return suffix
+}
+
+func regexLiteralString(re *syntax.Regexp) (string, bool) {
+	if re == nil {
+		return "", false
+	}
+	switch re.Op {
+	case syntax.OpEmptyMatch:
+		return "", true
+	case syntax.OpLiteral:
+		if re.Flags&syntax.FoldCase != 0 {
+			return "", false
+		}
+		return string(re.Rune), true
+	case syntax.OpCapture:
+		if len(re.Sub) != 1 {
+			return "", false
+		}
+		return regexLiteralString(re.Sub[0])
+	case syntax.OpConcat:
+		var b strings.Builder
+		for _, sub := range re.Sub {
+			lit, ok := regexLiteralString(sub)
+			if !ok {
+				return "", false
+			}
+			b.WriteString(lit)
+		}
+		return b.String(), true
+	default:
+		return "", false
+	}
+}
+
+// classifyRegexAgainstSuffix returns a bounded, sound relation between one
+// valid Go regexp (the pinned Xray regex matcher semantics) and one normalized
+// rule suffix. Disjoint is returned only when no host equal to or below the
+// suffix can be matched. Everything the bounded check cannot prove disjoint
+// is reported as may-intersect or unknown and is never accepted.
+func classifyRegexAgainstSuffix(pattern, suffix string) regexSuffixRelation {
+	re, err := syntax.Parse(pattern, syntax.Perl)
+	if err != nil {
+		return regexSuffixUnknown
+	}
+	tail := fixedRegexLiteralSuffix(re)
+	if tail == "" {
+		return regexSuffixUnknown
+	}
+	// OpEndText makes every match a suffix of the matched host, so every
+	// matching host must end with tail.
+	if len(tail) <= len(suffix) {
+		if tail == suffix[len(suffix)-len(tail):] {
+			return regexSuffixMayIntersect
+		}
+		return regexSuffixDisjoint
+	}
+	if strings.HasSuffix(tail, "."+suffix) {
+		return regexSuffixMayIntersect
+	}
+	return regexSuffixDisjoint
+}
+
 // intersectSuffixesWithGeoSite computes the exact intersection of a finite
-// domain-suffix set and a GeoSite category. A suffix already fully covered by
-// a category domain/substr entry intersects to the suffix itself, even if the
-// category also has unrelated regex/substr entries. For remaining suffixes,
-// only full/domain entries have a representable finite/intersection; a valid
-// regex/substr entry that could affect an uncovered suffix cannot be
-// represented exactly in one flat Xray v26.11.9 rule and is rejected for that
-// specific rule instead of approximated.
+// domain-suffix set and a GeoSite category per rule suffix. A suffix already
+// fully covered by a category domain/substr entry intersects to the suffix
+// itself, even if the category also has unrelated regex/substr entries. For an
+// uncovered suffix, each regex entry is either proven disjoint by the bounded
+// end-anchored literal-tail check or the rule is rejected with entry
+// diagnostics; a substr entry that does not cover the suffix is not proven
+// disjoint and the rule is rejected. Remaining full/domain entries contribute
+// exact finite full/domain intersections.
 func intersectSuffixesWithGeoSite(entries []GeoSiteEntry, suffixes []string) ([]string, []string, error) {
 	normalizedSuffixes := make([]string, 0, len(suffixes))
 	seenRuleSuffix := map[string]bool{}
@@ -307,37 +413,9 @@ func intersectSuffixesWithGeoSite(entries []GeoSiteEntry, suffixes []string) ([]
 	if len(normalizedSuffixes) == 0 {
 		return nil, nil, nil
 	}
-	firstUncovered := ""
-	for _, s := range normalizedSuffixes {
-		if !suffixFullyCoveredByGeoSite(entries, s) {
-			firstUncovered = s
-			break
-		}
-	}
-	if firstUncovered == "" {
-		// Each rule suffix S is contained in a category entry; therefore
-		// S AND category == S, including any regex/substr entries.
-		return nil, normalizedSuffixes, nil
-	}
-
-	// A valid regex/substr entry can match infinitely many hosts under an
-	// uncovered suffix outside any finite full/domain expansion. Invalid regex
-	// entries are ignored by pinned Xray and cannot match anything. Refuse the
-	// specific rule instead of guessing that an uncovered entry is disjoint.
-	for _, e := range entries {
-		typ := strings.ToLower(strings.TrimSpace(e.Type))
-		switch typ {
-		case "regex":
-			if _, err := regexp.Compile(e.Value); err != nil {
-				continue
-			}
-			return nil, nil, fmt.Errorf("domain suffix %q is not fully covered by the category; category %s entry cannot be intersected exactly in one flat Xray v26.11.9 rule", firstUncovered, typ)
-		case "substr":
-			return nil, nil, fmt.Errorf("domain suffix %q is not fully covered by the category; category %s entry cannot be intersected exactly in one flat Xray v26.11.9 rule", firstUncovered, typ)
-		case "full", "domain":
-		default:
-			return nil, nil, fmt.Errorf("unsupported geosite entry type %q", e.Type)
-		}
+	matchers, err := buildGeoSiteMatchers(entries)
+	if err != nil {
+		return nil, nil, err
 	}
 
 	var exact, outSuffixes []string
@@ -356,20 +434,49 @@ func intersectSuffixesWithGeoSite(entries []GeoSiteEntry, suffixes []string) ([]
 			outSuffixes = append(outSuffixes, v)
 		}
 	}
-	for _, e := range entries {
-		typ := strings.ToLower(strings.TrimSpace(e.Type))
-		switch typ {
-		case "full":
-			value := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(e.Value), "."))
-			if matchesAnySuffix(value, normalizedSuffixes) {
-				addExact(value)
+	for _, s := range normalizedSuffixes {
+		if suffixFullyCoveredByMatchers(matchers, s) {
+			addSuffix(s)
+			continue
+		}
+		// Evaluate every non-finite entry against this specific suffix.
+		for _, m := range matchers {
+			switch m.typ {
+			case "regex":
+				if m.re == nil {
+					// Invalid regex entries are ignored by pinned Xray.
+					continue
+				}
+				switch classifyRegexAgainstSuffix(m.raw, s) {
+				case regexSuffixDisjoint:
+					continue
+				case regexSuffixMayIntersect:
+					return nil, nil, fmt.Errorf("domain suffix %q: regex entry %q may intersect the suffix; the intersection cannot be represented exactly in one flat Xray v26.11.9 rule", s, m.raw)
+				default:
+					return nil, nil, fmt.Errorf("domain suffix %q: relationship to regex entry %q is unknown under bounded analysis; the intersection cannot be represented exactly in one flat Xray v26.11.9 rule", s, m.raw)
+				}
+			case "substr":
+				// A covering substr was handled above. A non-covering substr
+				// can still match hosts below the suffix through arbitrary
+				// prefix labels, so it is not proven disjoint.
+				return nil, nil, fmt.Errorf("domain suffix %q: substr entry %q is not proven disjoint from the suffix; potentially intersecting and not representable exactly in one flat Xray v26.11.9 rule", s, m.raw)
+			case "full", "domain":
+				// Finite entries are evaluated below.
+			default:
+				return nil, nil, fmt.Errorf("unsupported geosite entry type %q", m.typ)
 			}
-		case "domain":
-			c := normalizeDomainSuffix(e.Value)
-			if c == "" {
-				continue
-			}
-			for _, s := range normalizedSuffixes {
+		}
+		for _, m := range matchers {
+			switch m.typ {
+			case "full":
+				if m.value != "" && matchesSuffix(m.value, s) {
+					addExact(m.value)
+				}
+			case "domain":
+				c := m.value
+				if c == "" {
+					continue
+				}
 				switch {
 				case c == s:
 					addSuffix(s)
@@ -378,19 +485,10 @@ func intersectSuffixesWithGeoSite(entries []GeoSiteEntry, suffixes []string) ([]
 					// rule suffix, so their intersection is the category set.
 					addSuffix(c)
 				case len(s) > len(c) && strings.HasSuffix(s, "."+c):
-					// The rule suffix is more specific and is inside the
-					// category suffix, so their intersection is the rule set.
+					// Covered above; retained for completeness.
 					addSuffix(s)
 				}
 			}
-		case "regex":
-			// Invalid regex entries are ignored by pinned Xray. Valid regex
-			// entries were rejected above when a rule suffix was uncovered.
-			continue
-		case "substr":
-			return nil, nil, fmt.Errorf("category contains a substr entry; domain-suffix AND GeoSite cannot be represented exactly in one flat Xray v26.11.9 rule without weakening the match set")
-		default:
-			return nil, nil, fmt.Errorf("unsupported geosite entry type %q", e.Type)
 		}
 	}
 	return exact, outSuffixes, nil
