@@ -175,7 +175,7 @@ function splitValues(text) {
 }
 
 function joinValues(list) {
-	return (list || []).join('\n');
+	return (list || []).join(', ');
 }
 
 function parsePorts(text) {

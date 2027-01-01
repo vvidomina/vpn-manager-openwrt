@@ -71,7 +71,7 @@ async function main() {
 	const work = {
 		id: 'prf_work', name: 'Work', mode: 'selective',
 		rules: [
-			{ id: 'rule_1', action: 'proxy', exact_domains: ['exact.example'], domain_suffixes: ['example.org'], ports: [{ from: 443, to: 443 }] },
+			{ id: 'rule_1', action: 'proxy', exact_domains: ['exact.example', 'two.example'], domain_suffixes: ['example.org', 'two.example'], ips: ['198.51.100.0/24', '203.0.113.0/24'], ports: [{ from: 443, to: 443 }] },
 			{ id: 'rule_2', action: 'block', geosite: { dataset_id: 'system_geosite', category: 'youtube' } }
 		],
 		default_action: 'direct', domain_strategy: 'AsIs', revision: 3, state: 'saved', builtin: false, restricted: false
@@ -162,6 +162,16 @@ async function main() {
 	assert.strictEqual(parsed.rules.length, 2);
 	assert.strictEqual(nameInput.value, 'Work');
 	assert.strictEqual(modeSelect.value, 'selective');
+	const exactLoaded = collect(rulesHost, (n) => n.tag === 'input' && n.getAttribute('data-field') === 'exact_domains')[0];
+	const suffixLoaded = collect(rulesHost, (n) => n.tag === 'input' && n.getAttribute('data-field') === 'domain_suffixes')[0];
+	const ipsLoaded = collect(rulesHost, (n) => n.tag === 'input' && n.getAttribute('data-field') === 'ips')[0];
+	assert.ok(exactLoaded && suffixLoaded && ipsLoaded, 'multi-value rule inputs must be rendered');
+	assert.strictEqual(exactLoaded.value, 'exact.example, two.example',
+		'multi-value exact-domain input must keep comma-space separators in a text input');
+	assert.strictEqual(suffixLoaded.value, 'example.org, two.example',
+		'multi-value domain-suffix input must keep comma-space separators in a text input');
+	assert.strictEqual(ipsLoaded.value, '198.51.100.0/24, 203.0.113.0/24',
+		'multi-value IP input must keep comma-space separators in a text input');
 
 	// Visual edit updates the same model and the JSON editor.
 	nameInput.value = 'Work Edited';
