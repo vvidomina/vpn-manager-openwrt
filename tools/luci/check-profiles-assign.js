@@ -23,20 +23,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
-const { applyExpect } = require('./rpc-sandbox');
-
-function element(tag, attrs, children) {
-	const el = { tag, attrs: attrs || {}, children: [], parent: null };
-	el.appendChild = (child) => {
-		if (child == null) return child;
-		el.children.push(child);
-		if (child && typeof child === 'object') child.parent = el;
-		return child;
-	};
-	const list = Array.isArray(children) ? children : (children == null ? [] : [children]);
-	list.forEach(el.appendChild);
-	return el;
-}
+const { applyExpect, element } = require('./rpc-sandbox');
 
 function text(node) {
 	if (node == null) return '';
@@ -171,7 +158,7 @@ async function main() {
 
 	const selectA = selectIn(rowA);
 	assert.ok(selectA, 'srv_1 needs a profile select');
-	const optionValues = collect(selectA, (n) => n.tag === 'option').map((o) => o.attrs.value);
+	const optionValues = collect(selectA, (n) => n.tag === 'option').map((o) => o.getAttribute('value'));
 	assert.ok(optionValues.indexOf('prf_default') >= 0, 'the default profile must be offered');
 	assert.ok(optionValues.indexOf('prf_work') >= 0, 'a custom profile must be offered');
 	assert.strictEqual(optionValues.indexOf('prf_restricted'), -1,
@@ -179,16 +166,15 @@ async function main() {
 
 	const selectR = selectIn(rowR);
 	assert.ok(selectR, 'the restricted server row needs a select');
-	const optionR = collect(selectR, (n) => n.tag === 'option').map((o) => o.attrs.value);
+	const optionR = collect(selectR, (n) => n.tag === 'option').map((o) => o.getAttribute('value'));
 	assert.deepStrictEqual(optionR, ['prf_restricted'], 'the restricted server uses only the restricted profile');
-	assert.ok(selectR.attrs.disabled, 'the restricted select must be disabled');
+	assert.ok(selectR.getAttribute('disabled'), 'the restricted select must be disabled');
 
 	// Assign prf_work to srv_1 through the real handler.
 	const button = buttonIn(rowA, 'Назначить');
 	assert.ok(button, 'srv_1 needs an assign action');
-	selectA.attrs.value = undefined;
 	selectA.value = 'prf_work';
-	button.attrs.click();
+	button.click();
 	await new Promise((resolve) => setImmediate(resolve));
 	const assignCall = calls.filter((c) => c.key === 'vpnmanager.profiles.assign').pop();
 	assert.ok(assignCall, 'the assign RPC must be called');
@@ -198,7 +184,7 @@ async function main() {
 	notifications.length = 0;
 	failAssign = true;
 	const buttonAgain = buttonIn(rowA, 'Назначить');
-	buttonAgain.attrs.click();
+	buttonAgain.click();
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.ok(notifications.some((n) => n.kind === 'danger'),
 		'a failed assignment must show an error notification');

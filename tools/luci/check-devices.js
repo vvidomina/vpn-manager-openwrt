@@ -71,12 +71,12 @@ async function main() {
 			'vpnmanager.devices.rename': () => ({ item: ONLINE })
 		});
 		const tree = session.view.render(await session.view.load());
-		const input = collect(tree, (n) => n.tag === 'input' && n.attrs && n.attrs.type === 'text')[0];
+		const input = collect(tree, (n) => n.tag === 'input' && n.getAttribute('type') === 'text')[0];
 		assert.ok(input, 'rename input must exist');
 		input.value = 'My laptop';
 		const button = findButton(tree, 'Переименовать');
 		assert.ok(button, 'rename button must exist');
-		button.attrs.click();
+		button.click();
 		await tick();
 		const call = session.calls.filter((c) => c.key === 'vpnmanager.devices.rename').pop();
 		assert.ok(call && call.args[0] === ONLINE.mac && call.args[1] === 'My laptop',
@@ -92,11 +92,11 @@ async function main() {
 		const tree = session.view.render(await session.view.load());
 		const select = collect(tree, (n) => n.tag === 'select')[0];
 		assert.ok(select, 'mode select must exist');
-		const values = select.children.map((c) => c.attrs && c.attrs.value);
+		const values = select.children.map((c) => c.getAttribute('value'));
 		assert.deepStrictEqual(values, ['follow', 'always_direct'],
 			'only the two permanent modes may be offered');
 		select.value = 'always_direct';
-		findButton(tree, 'Сохранить режим').attrs.click();
+		findButton(tree, 'Сохранить режим').click();
 		await tick();
 		const call = session.calls.filter((c) => c.key === 'vpnmanager.devices.set_mode').pop();
 		assert.ok(call && call.args[0] === ONLINE.mac && call.args[1] === 'always_direct',
@@ -112,7 +112,7 @@ async function main() {
 		const tree = session.view.render(await session.view.load());
 		const deletes = collect(tree, (n) => n.tag === 'button' && text(n) === 'Удалить');
 		assert.strictEqual(deletes.length, 1, 'only confirmed offline device may have Delete');
-		deletes[0].attrs.click();
+		deletes[0].click();
 		await tick();
 		const call = session.calls.filter((c) => c.key === 'vpnmanager.devices.delete').pop();
 		assert.ok(call && call.args[0] === OFFLINE.mac && call.args[1] === true,

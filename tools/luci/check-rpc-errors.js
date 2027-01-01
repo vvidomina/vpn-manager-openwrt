@@ -25,7 +25,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
-const { applyExpect, loadViewModule } = require('./rpc-sandbox');
+const { applyExpect, element, loadViewModule } = require('./rpc-sandbox');
 
 const VIEWS = {
 	profiles: path.join(__dirname, '..', '..', 'luci', 'htdocs', 'luci-static',
@@ -33,19 +33,6 @@ const VIEWS = {
 	overview: path.join(__dirname, '..', '..', 'luci', 'htdocs', 'luci-static',
 		'resources', 'view', 'vpnmanager', 'overview.js')
 };
-
-function element(tag, attrs, children) {
-	const el = { tag, attrs: attrs || {}, children: [], parent: null };
-	el.appendChild = (child) => {
-		if (child == null) return child;
-		el.children.push(child);
-		if (child && typeof child === 'object') child.parent = el;
-		return child;
-	};
-	const list = Array.isArray(children) ? children : (children == null ? [] : [children]);
-	list.forEach(el.appendChild);
-	return el;
-}
 
 function text(node) {
 	if (node == null) return '';
@@ -138,7 +125,7 @@ function findSelect(tree, optionValue) {
 	(function visit(node) {
 		if (!node || typeof node !== 'object' || found) return;
 		if (node.tag === 'select' && (node.children || []).some(
-			(child) => child && child.attrs && child.attrs.value === optionValue)) {
+			(child) => child && child.getAttribute('value') === optionValue)) {
 			found = node;
 		}
 		(node.children || []).forEach(visit);
@@ -229,10 +216,10 @@ async function main() {
 		'no error on success');
 	const appliedStrategy = findSelect(applied.tree, 'roundRobin');
 	assert.ok(appliedStrategy, 'the strategy selector must render');
-	assert.ok(!appliedStrategy.attrs.disabled, 'the strategy selector must be enabled with loaded state');
+	assert.ok(!appliedStrategy.getAttribute('disabled'), 'the strategy selector must be enabled with loaded state');
 	const appliedOverride = findSelect(applied.tree, '');
 	assert.ok(appliedOverride, 'the override selector must render');
-	assert.ok(!appliedOverride.attrs.disabled, 'the override selector must be enabled with loaded state');
+	assert.ok(!appliedOverride.getAttribute('disabled'), 'the override selector must be enabled with loaded state');
 
 	const pending = await renderView('overview', overviewHandlers({
 		'vpnmanager.status': () => ({
@@ -278,10 +265,10 @@ async function main() {
 	assert.ok(overviewFailed.text.indexOf('Сохранённые настройки не действуют') < 0,
 		'a failed status must not claim pending changes');
 	const failedStrategy = findSelect(overviewFailed.tree, 'leastPing');
-	assert.ok(!failedStrategy || failedStrategy.attrs.disabled,
+	assert.ok(!failedStrategy || failedStrategy.getAttribute('disabled'),
 		'the strategy selector must be disabled when the state is unavailable');
 	const failedOverride = findSelect(overviewFailed.tree, '');
-	assert.ok(!failedOverride || failedOverride.attrs.disabled,
+	assert.ok(!failedOverride || failedOverride.getAttribute('disabled'),
 		'the override selector must be disabled when the state is unavailable');
 
 	// 11. status success without process and selection blocks: no data.

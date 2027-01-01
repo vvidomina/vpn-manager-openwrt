@@ -135,8 +135,8 @@ async function main() {
 	const subscriptions = await renderView('subscriptions', subscriptionHandlers());
 	assertNoNull(subscriptions.tree, 'subscriptions empty state');
 	const checkboxes = collect(subscriptions.tree,
-		(node) => node.tag === 'input' && node.attrs && node.attrs.type === 'checkbox');
-	assert.ok(checkboxes.some((input) => !input.attrs.checked),
+		(node) => node.tag === 'input' && node.getAttribute('type') === 'checkbox');
+	assert.ok(checkboxes.some((input) => !input.checked),
 		'a false checkbox must not be checked');
 	assert.ok(subscriptions.text.indexOf('Подписок нет.') >= 0,
 		'the empty subscription state must render');
@@ -235,12 +235,12 @@ async function main() {
 		'vpnmanager.subscriptions.get_autoupdate': () => ({ enabled: false, interval_hours: 6 })
 	}));
 	const autoCheckboxes = collect(autoSix.tree,
-		(node) => node.tag === 'input' && node.attrs && node.attrs.type === 'checkbox');
-	assert.ok(autoCheckboxes.some((input) => !input.attrs.checked),
+		(node) => node.tag === 'input' && node.getAttribute('type') === 'checkbox');
+	assert.ok(autoCheckboxes.some((input) => !input.checked),
 		'auto-update checkbox must be unchecked when enabled=false');
 	const sixOptions = collect(autoSix.tree,
-		(node) => node.tag === 'option' && node.attrs && node.attrs.value === '6');
-	assert.ok(sixOptions.some((opt) => opt.attrs.selected === 'selected' || opt.attrs.selected === true),
+		(node) => node.tag === 'option' && node.getAttribute('value') === '6');
+	assert.ok(sixOptions.some((opt) => opt.getAttribute('selected') === 'selected' || opt.getAttribute('selected') === true),
 		'interval 6 must be selected when interval_hours=6');
 	assertNoNull(autoSix.tree, 'subscriptions auto-update six');
 

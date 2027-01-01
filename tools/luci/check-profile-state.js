@@ -20,20 +20,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
-const { applyExpect } = require('./rpc-sandbox');
-
-function element(tag, attrs, children) {
-	const el = { tag, attrs: attrs || {}, children: [], parent: null };
-	el.appendChild = (child) => {
-		if (child == null) return child;
-		el.children.push(child);
-		if (child && typeof child === 'object') child.parent = el;
-		return child;
-	};
-	const list = Array.isArray(children) ? children : (children == null ? [] : [children]);
-	list.forEach(el.appendChild);
-	return el;
-}
+const { applyExpect, element } = require('./rpc-sandbox');
 
 function text(node) {
 	if (node == null) return '';

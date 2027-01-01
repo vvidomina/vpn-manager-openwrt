@@ -404,31 +404,31 @@ return view.extend({
 					delete rule[fieldName];
 				refreshJSON();
 			}
-			dsSelect.attrs.change = function() {
+			dsSelect.addEventListener('change', function() {
 				var ds = findDataset(dsSelect.value);
 				var first = (ds && ds.categories && ds.categories.length) ? ds.categories[0] : '';
 				fillCategories(dsSelect.value, first);
 				commit();
-			};
-			catSelect.attrs.change = commit;
+			});
+			catSelect.addEventListener('change', commit);
 			return E('span', { 'class': 'routing-geo' }, [ dsSelect, ' ', catSelect ]);
 		}
 
 		function valueInput(label, text, handler, field) {
 			var input = E('input', { 'class': 'cbi-input-text', 'data-field': field || '', 'type': 'text', 'value': text || '' });
 			function run() { handler(input.value); }
-			input.attrs.change = run;
-			input.attrs.input = run;
+			input.addEventListener('change', run);
+			input.addEventListener('input', run);
 			return E('label', { 'class': 'routing-field' }, [ E('span', {}, label), ' ', input ]);
 		}
 
 		function ruleRow(rule, idx) {
 			var actionSelect = E('select', { 'class': 'cbi-input-select' });
 			setSelectOptions(actionSelect, [ 'DIRECT', 'PROXY', 'BLOCK' ], [ 'direct', 'proxy', 'block' ], rule.action || 'proxy');
-			actionSelect.attrs.change = function() {
+			actionSelect.addEventListener('change', function() {
 				rule.action = actionSelect.value;
 				refreshJSON();
-			};
+			});
 			var exactInput = valueInput(_('Точные домены'), joinValues(rule.exact_domains), function(value) {
 				var v = splitValues(value);
 				if (v.length) rule.exact_domains = v; else delete rule.exact_domains;
@@ -479,10 +479,10 @@ return view.extend({
 					refreshJSON();
 				} }, _('Удалить правило'));
 			var idInput = E('input', { 'class': 'cbi-input-text routing-rule-id', 'type': 'text', 'value': rule.id || '' });
-			idInput.attrs.change = function() {
+			idInput.addEventListener('change', function() {
 				rule.id = idInput.value.trim();
 				refreshJSON();
-			};
+			});
 			return E('div', { 'class': 'routing-rule', 'data-rule-id': rule.id || '' }, [
 				E('div', { 'class': 'routing-rule-head' }, [
 					E('strong', {}, _('Правило %s').format(String(idx + 1))), ' ',
@@ -537,20 +537,20 @@ return view.extend({
 			draft.domain_strategy = strategySelect.value || '';
 			refreshJSON();
 		}
-		nameInput.attrs.input = readVisualProfile;
-		nameInput.attrs.change = readVisualProfile;
-		modeSelect.attrs.change = function() {
+		nameInput.addEventListener('input', readVisualProfile);
+		nameInput.addEventListener('change', readVisualProfile);
+		modeSelect.addEventListener('change', function() {
 			modeSelect.value = modeSelect.value;
 			readVisualProfile();
-		};
-		defaultSelect.attrs.change = function() {
+		});
+		defaultSelect.addEventListener('change', function() {
 			draft.default_action = defaultSelect.value;
 			refreshJSON();
-		};
-		strategySelect.attrs.change = function() {
+		});
+		strategySelect.addEventListener('change', function() {
 			draft.domain_strategy = strategySelect.value;
 			refreshJSON();
-		};
+		});
 
 		function applyModelToVisual() {
 			nameInput.value = draft.name || '';
@@ -561,7 +561,7 @@ return view.extend({
 			refreshJSON();
 		}
 
-		jsonArea.attrs.change = function() {
+		jsonArea.addEventListener('change', function() {
 			try {
 				var parsed = JSON.parse(jsonArea.value);
 				draft = normalizeModelInput(parsed);
@@ -570,7 +570,7 @@ return view.extend({
 			} catch (err) {
 				setJSONError(errorText(err));
 			}
-		};
+		});
 
 		function edit(profile) {
 			editing = profile;
@@ -1020,10 +1020,10 @@ return view.extend({
 				geoCatHost.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Категории не найдены.')));
 		}
 
-		geoSearch.attrs.input = renderGeoDatasets;
-		geoSearch.attrs.change = renderGeoDatasets;
-		geoCatSearch.attrs.input = renderGeoCategories;
-		geoCatSearch.attrs.change = renderGeoCategories;
+		geoSearch.addEventListener('input', renderGeoDatasets);
+		geoSearch.addEventListener('change', renderGeoDatasets);
+		geoCatSearch.addEventListener('input', renderGeoCategories);
+		geoCatSearch.addEventListener('change', renderGeoCategories);
 
 		function registerGeoURL() {
 			var url = geoURL.value.trim();

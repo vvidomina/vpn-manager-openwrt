@@ -131,23 +131,82 @@ function loadViewModule(moduleName, handlers) {
 
 function element(tag, attrs, children) {
 	const rawAttrs = attrs || {};
-	let styleText = rawAttrs.style || '';
-	// LuCI E() creates a real DOM element: there is no `.attrs` property, and
-	// inline styles are updated through the element's `style` object. Keep
-	// `attrs` for the host assertions, but make attrs.style read-only and expose
-	// a DOM-like style.cssText so an `.attrs.style = ...` assignment fails here
-	// as it does in the browser.
-	Object.defineProperty(rawAttrs, 'style', {
-		get: () => styleText,
-		set: () => { throw new TypeError('attrs.style is read-only; use element.style.cssText'); },
-		enumerable: true,
-		configurable: false
-	});
-	const el = { tag, attrs: rawAttrs, children: [], parent: null };
+	const attrMap = Object.create(null);
+	const listeners = Object.create(null);
+	let value = rawAttrs.value != null ? String(rawAttrs.value) : '';
+	let styleText = typeof rawAttrs.style === 'string' ? rawAttrs.style : '';
+	const el = { tag, children: [], parent: null };
+
+	function addListener(type, fn) {
+		if (typeof fn !== 'function') return;
+		if (!listeners[type]) listeners[type] = [];
+		listeners[type].push(fn);
+	}
+	function setAttr(name, raw) {
+		if (raw == null) return;
+		if (typeof raw === 'function') {
+			addListener(name, raw);
+			return;
+		}
+		if (typeof raw === 'object')
+			raw = JSON.stringify(raw);
+		else
+			raw = String(raw);
+		attrMap[name] = raw;
+		if (name === 'value') value = raw;
+		if (name === 'style') styleText = raw;
+	}
+	for (const name in rawAttrs) {
+		if (Object.prototype.hasOwnProperty.call(rawAttrs, name))
+			setAttr(name, rawAttrs[name]);
+	}
+
+	// LuCI E() returns a real DOM element: there is no `.attrs` property.
+	// Attributes are read with getAttribute() and events use addEventListener().
 	el.style = {
 		get cssText() { return styleText; },
-		set cssText(value) { styleText = String(value); }
+		set cssText(v) { styleText = String(v); attrMap.style = styleText; }
 	};
+	Object.defineProperty(el, 'value', {
+		get() { return value; },
+		set(v) { value = v == null ? '' : String(v); }
+	});
+	Object.defineProperty(el, 'checked', {
+		get() { return !!this._checked; },
+		set(v) { this._checked = !!v; }
+	});
+	if (Object.prototype.hasOwnProperty.call(attrMap, 'checked'))
+		el._checked = true;
+	Object.defineProperty(el, 'disabled', {
+		get() { return Object.prototype.hasOwnProperty.call(attrMap, 'disabled'); },
+		set(v) { if (v) attrMap.disabled = 'disabled'; else delete attrMap.disabled; }
+	});
+	Object.defineProperty(el, 'firstChild', {
+		get() { return el.children[0] || null; }
+	});
+	Object.defineProperty(el, 'textContent', {
+		get() { return el.children.map(text).join(''); },
+		set(v) { el.children = v == null ? [] : [String(v)]; }
+	});
+	el.getAttribute = (name) => (Object.prototype.hasOwnProperty.call(attrMap, name) ? String(attrMap[name]) : null);
+	el.setAttribute = (name, v) => { setAttr(name, v); };
+	el.hasAttribute = (name) => Object.prototype.hasOwnProperty.call(attrMap, name);
+	el.removeAttribute = (name) => { delete attrMap[name]; };
+	el.addEventListener = addListener;
+	el.removeEventListener = (type, fn) => {
+		const list = listeners[type];
+		if (!list) return;
+		const i = list.indexOf(fn);
+		if (i >= 0) list.splice(i, 1);
+	};
+	el.dispatchEvent = (ev) => {
+		const type = typeof ev === 'string' ? ev : (ev && ev.type);
+		const event = typeof ev === 'string' ? { type, target: el } : ev;
+		const results = (listeners[type] || []).slice().map((fn) => fn.call(el, event));
+		const pending = results.filter((r) => r && typeof r.then === 'function');
+		return pending.length ? Promise.all(pending) : undefined;
+	};
+	el.click = () => el.dispatchEvent('click');
 	el.appendChild = (child) => {
 		// LuCI's E() creates a text node from a null or undefined child, so the
 		// page shows the literal word "null". The sandbox must do the same,
@@ -161,7 +220,13 @@ function element(tag, attrs, children) {
 		if (child && typeof child === 'object') child.parent = el;
 		return child;
 	};
-	el.replaceChildren = function () {
+	el.removeChild = (child) => {
+		const i = el.children.indexOf(child);
+		if (i >= 0) el.children.splice(i, 1);
+		if (child && typeof child === 'object') child.parent = null;
+		return child;
+	};
+	el.replaceChildren = function() {
 		el.children = [];
 		Array.prototype.slice.call(arguments).forEach(el.appendChild);
 	};
@@ -206,8 +271,8 @@ function findSelect(tree, optionValue) {
 	let found = null;
 	walk(tree, (node) => {
 		if (found || !node || node.tag !== 'select') return;
-		if ((node.children || []).some((child) => child && child.attrs &&
-			child.attrs.value === optionValue))
+		if ((node.children || []).some((child) => child && typeof child.getAttribute === 'function' &&
+			child.getAttribute('value') === optionValue))
 			found = node;
 	});
 	return found;

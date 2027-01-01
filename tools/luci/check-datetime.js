@@ -215,12 +215,12 @@ async function main() {
 	}
 	const accessSelect = findSelect(raw.tree, 'access.log');
 	accessSelect.value = 'access.log';
-	await accessSelect.attrs.change();
+	await accessSelect.dispatchEvent('change');
 	assert.strictEqual(preText(raw), accessLines.join('\n'),
 		'Xray access lines must remain byte-for-byte unchanged');
 	const errorSelect = findSelect(raw.tree, 'error.log');
 	errorSelect.value = 'error.log';
-	await errorSelect.attrs.change();
+	await errorSelect.dispatchEvent('change');
 	assert.strictEqual(preText(raw), errorLines.join('\n'),
 		'Xray error lines must remain byte-for-byte unchanged');
 

@@ -130,7 +130,7 @@ async function main() {
 	const sourceSelect = findSelect(initial.tree, 'vpnmanager.log');
 	const linesSelect = findSelect(initial.tree, '100');
 	assert.ok(sourceSelect && linesSelect, 'source and line selects must exist');
-	const listedValues = (linesSelect.children || []).map((o) => o.attrs.value);
+	const listedValues = (linesSelect.children || []).map((o) => o.getAttribute('value'));
 	assert.deepStrictEqual(listedValues, [ '20', '50', '100' ]);
 	assertNoNull(initial.tree, 'initial logs render');
 
@@ -138,14 +138,14 @@ async function main() {
 	let current = initial;
 	const accessSelect = findSelect(current.tree, 'access.log');
 	accessSelect.value = 'access.log';
-	await accessSelect.attrs.change();
+	await accessSelect.dispatchEvent('change');
 	const accessCall = current.calls.filter((c) => c.key === 'vpnmanager.logs.tail').pop();
 	assert.deepStrictEqual(accessCall.args, [ 'access.log', 20 ]);
 	assert.ok(text(current.tree).indexOf('access line 1') >= 0, 'access log shown');
 
 	const errorSelect = findSelect(current.tree, 'error.log');
 	errorSelect.value = 'error.log';
-	await errorSelect.attrs.change();
+	await errorSelect.dispatchEvent('change');
 	const errorCall = current.calls.filter((c) => c.key === 'vpnmanager.logs.tail').pop();
 	assert.deepStrictEqual(errorCall.args, [ 'error.log', 20 ]);
 	assert.ok(text(current.tree).indexOf('Журнал Xray: журнал ошибок отсутствует или ещё не создан.') >= 0 ||
@@ -153,7 +153,7 @@ async function main() {
 
 	const lines100 = findSelect(current.tree, '100');
 	lines100.value = '100';
-	await lines100.attrs.change();
+	await lines100.dispatchEvent('change');
 	const limitCall = current.calls.filter((c) => c.key === 'vpnmanager.logs.tail').pop();
 	assert.deepStrictEqual(limitCall.args, [ 'error.log', 100 ]);
 	assert.ok(text(current.tree).indexOf('Записей нет. Журнал пуст.') >= 0, 'empty state shown');
@@ -162,7 +162,7 @@ async function main() {
 	const beforeRefresh = current.calls.length;
 	const refresh = findButton(current.tree, 'Обновить');
 	assert.ok(refresh, 'Refresh button must exist');
-	await refresh.attrs.click();
+	await refresh.click();
 	assert.ok(current.calls.length > beforeRefresh, 'refresh must call the backend');
 	assertNoNull(current.tree, 'after refresh');
 
@@ -214,7 +214,7 @@ async function main() {
 	const staleTextBefore = text(stale.tree);
 	assert.ok(staleTextBefore.indexOf('last good line') >= 0, 'good data displayed first');
 	failTail = true;
-	await findButton(stale.tree, 'Обновить').attrs.click();
+	await findButton(stale.tree, 'Обновить').click();
 	const staleText = text(stale.tree);
 	assert.ok(staleText.indexOf('Показанные данные могут быть устаревшими') >= 0,
 		'stale indication must be visible');
@@ -243,7 +243,7 @@ async function main() {
 	switchFail = true;
 	const switchedSelect = findSelect(switched.tree, 'access.log');
 	switchedSelect.value = 'access.log';
-	await switchedSelect.attrs.change();
+	await switchedSelect.dispatchEvent('change');
 	const switchedText = text(switched.tree);
 	assert.ok(switchedText.indexOf('daemon line 1') < 0,
 		'previous source entries are cleared on source switch');
@@ -280,9 +280,9 @@ async function main() {
 		(node.children || []).forEach(walk);
 	})(large.tree);
 	assert.ok(pre.length === 1, 'log output uses a pre element');
-	assert.ok(pre[0].attrs.style.indexOf('white-space: pre-wrap') >= 0, 'log wraps long lines');
-	assert.ok(pre[0].attrs.style.indexOf('overflow-wrap: anywhere') >= 0, 'log breaks long words');
-	assert.ok(pre[0].attrs.style.indexOf('overflow-y: auto') >= 0, 'log area is vertically bounded');
+	assert.ok(pre[0].getAttribute('style').indexOf('white-space: pre-wrap') >= 0, 'log wraps long lines');
+	assert.ok(pre[0].getAttribute('style').indexOf('overflow-wrap: anywhere') >= 0, 'log breaks long words');
+	assert.ok(pre[0].getAttribute('style').indexOf('overflow-y: auto') >= 0, 'log area is vertically bounded');
 	assert.ok(large.text.indexOf('token=***') >= 0, 'masked token is shown as masked');
 	assert.ok(large.text.indexOf('secret') < 0, 'no unmasked secret');
 	assertNoNull(large.tree, 'long/multiline state');
@@ -343,12 +343,12 @@ async function main() {
 		'application log lines must remain byte-for-byte unchanged');
 	const rawAccessSelect = findSelect(rawView.tree, 'access.log');
 	rawAccessSelect.value = 'access.log';
-	await rawAccessSelect.attrs.change();
+	await rawAccessSelect.dispatchEvent('change');
 	assert.strictEqual(preText(rawView), rawAccess.join('\n'),
 		'Xray access log lines must remain byte-for-byte unchanged');
 	const rawErrorSelect = findSelect(rawView.tree, 'error.log');
 	rawErrorSelect.value = 'error.log';
-	await rawErrorSelect.attrs.change();
+	await rawErrorSelect.dispatchEvent('change');
 	assert.strictEqual(preText(rawView), rawError.join('\n'),
 		'Xray error log lines must remain byte-for-byte unchanged');
 

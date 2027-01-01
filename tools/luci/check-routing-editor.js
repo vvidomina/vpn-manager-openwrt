@@ -12,7 +12,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
-const { applyExpect } = require('./rpc-sandbox');
+const { applyExpect, element } = require('./rpc-sandbox');
 
 function text(node) {
 	if (node == null) return '';
@@ -34,63 +34,11 @@ function collect(node, pred) {
 }
 
 function findById(tree, id) {
-	return collect(tree, (n) => n.attrs && n.attrs.id === id)[0] || null;
+	return collect(tree, (n) => n.getAttribute('id') === id)[0] || null;
 }
 
 function button(node, label) {
 	return collect(node, (n) => n.tag === 'button' && text(n) === label)[0] || null;
-}
-
-function element(tag, attrs, children) {
-	const el = {
-		tag: tag,
-		attrs: attrs || {},
-		children: [],
-		parent: null,
-		_text: '',
-		style: Object.assign({}, (attrs && attrs.style) || {}),
-		_value: attrs && attrs.value != null ? String(attrs.value) : ''
-	};
-	Object.defineProperty(el, 'value', {
-		get() { return this._value; },
-		set(v) { this._value = v == null ? '' : String(v); }
-	});
-	Object.defineProperty(el, 'checked', {
-		get() { return !!this._checked; },
-		set(v) { this._checked = !!v; }
-	});
-	Object.defineProperty(el, 'firstChild', {
-		get() { return this.children[0] || null; }
-	});
-	Object.defineProperty(el, 'textContent', {
-		get() { return text(this); },
-		set(v) { this.children = [String(v)]; }
-	});
-	el.appendChild = (child) => {
-		if (child == null) return child;
-		if (typeof child === 'object') {
-			if (child.parent) {
-				const i = child.parent.children.indexOf(child);
-				if (i >= 0) child.parent.children.splice(i, 1);
-			}
-			child.parent = el;
-		}
-		el.children.push(child);
-		return child;
-	};
-	el.removeChild = (child) => {
-		const i = el.children.indexOf(child);
-		if (i >= 0) el.children.splice(i, 1);
-		if (child && typeof child === 'object') child.parent = null;
-		return child;
-	};
-	el.replaceChildren = () => {
-		el.children.forEach((c) => { if (c && typeof c === 'object') c.parent = null; });
-		el.children = [];
-	};
-	const list = Array.isArray(children) ? children : (children == null ? [] : [children]);
-	list.forEach((c) => el.appendChild(c));
-	return el;
 }
 
 function tick() {
@@ -198,11 +146,15 @@ async function main() {
 	const rulesHost = findById(tree, 'vpnmanager-rules');
 	assert.ok(jsonArea && nameInput && modeSelect && defaultSelect && strategySelect && rulesHost,
 		'visual and JSON editors must be rendered with stable controls');
+	assert.ok(!('attrs' in jsonArea) && !('attrs' in nameInput),
+		'sandbox E() elements must not expose a synthetic attrs property');
+	assert.throws(() => { nameInput.attrs.input = () => {}; }, TypeError,
+		'the old .attrs.input mutation must fail like real LuCI');
 
 	// Edit the Work profile and verify the visual editor fills the full JSON model.
 	const workRow = collect(tree, (n) => n.tag === 'tr' && text(n).indexOf('Work') >= 0)[0];
 	assert.ok(workRow, 'Work profile row is required');
-	button(workRow, 'Изменить').attrs.click();
+	button(workRow, 'Изменить').click();
 	let parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.name, 'Work');
 	assert.strictEqual(parsed.mode, 'selective');
@@ -213,29 +165,33 @@ async function main() {
 
 	// Visual edit updates the same model and the JSON editor.
 	nameInput.value = 'Work Edited';
-	nameInput.attrs.input();
+	nameInput.dispatchEvent('input');
 	parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.name, 'Work Edited');
-	const exact = collect(rulesHost, (n) => n.tag === 'input' && n.attrs['data-field'] === 'exact_domains')[0];
+	nameInput.value = 'Work Changed';
+	nameInput.dispatchEvent('change');
+	parsed = JSON.parse(jsonArea.value);
+	assert.strictEqual(parsed.name, 'Work Changed');
+	const exact = collect(rulesHost, (n) => n.tag === 'input' && n.getAttribute('data-field') === 'exact_domains')[0];
 	assert.ok(exact, 'rule exact-domain input is required');
 	exact.value = 'edited.example';
-	exact.attrs.change();
+	exact.dispatchEvent('change');
 	parsed = JSON.parse(jsonArea.value);
 	assert.deepStrictEqual(parsed.rules[0].exact_domains, ['edited.example']);
 
 	// GeoData category selector is populated from the shared library and updates JSON.
-	const geoDS = collect(rulesHost, (n) => n.tag === 'select' && n.attrs['data-geo-dataset'] === 'geoip')[0];
+	const geoDS = collect(rulesHost, (n) => n.tag === 'select' && n.getAttribute('data-geo-dataset') === 'geoip')[0];
 	assert.ok(geoDS, 'GeoIP dataset selector is required');
-	const dsOptions = collect(geoDS, (n) => n.tag === 'option').map((o) => o.attrs.value);
+	const dsOptions = collect(geoDS, (n) => n.tag === 'option').map((o) => o.getAttribute('value'));
 	assert.ok(dsOptions.indexOf('system_geoip') >= 0, 'shared system GeoIP dataset must be selectable');
 	geoDS.value = 'system_geoip';
-	geoDS.attrs.change();
+	geoDS.dispatchEvent('change');
 	parsed = JSON.parse(jsonArea.value);
 	assert.deepStrictEqual(parsed.rules[0].geoip, { dataset_id: 'system_geoip', category: 'private' });
 
 	// Ordering controls update the single model.
-	const firstRuleRow = collect(rulesHost, (n) => n.tag === 'div' && n.attrs['data-rule-id'])[0];
-	button(firstRuleRow, 'Ниже').attrs.click();
+	const firstRuleRow = collect(rulesHost, (n) => n.tag === 'div' && n.getAttribute('data-rule-id'))[0];
+	button(firstRuleRow, 'Ниже').click();
 	parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.rules[0].id, 'rule_2');
 	assert.strictEqual(parsed.rules[1].id, 'rule_1');
@@ -247,25 +203,25 @@ async function main() {
 		rules: [{ id: 'jr1', action: 'block', domain_suffixes: ['json.example'], geosite: { dataset_id: 'system_geosite', category: 'youtube' } }]
 	};
 	jsonArea.value = JSON.stringify(fromJSON);
-	jsonArea.attrs.change();
+	jsonArea.dispatchEvent('change');
 	assert.strictEqual(nameInput.value, 'From JSON');
 	assert.strictEqual(defaultSelect.value, 'proxy');
 	assert.strictEqual(strategySelect.value, 'IPOnDemand');
-	assert.ok(collect(rulesHost, (n) => n.attrs && n.attrs['data-rule-id'] === 'jr1').length === 1,
+	assert.ok(collect(rulesHost, (n) => n.getAttribute('data-rule-id') === 'jr1').length === 1,
 		'JSON rules must be rendered in the visual editor');
-	const catOptions = collect(rulesHost, (n) => n.tag === 'select' && n.attrs['data-geo-category'] === 'geosite')
-		.flatMap((s) => collect(s, (o) => o.tag === 'option').map((o) => o.attrs.value));
+	const catOptions = collect(rulesHost, (n) => n.tag === 'select' && n.getAttribute('data-geo-category') === 'geosite')
+		.flatMap((s) => collect(s, (o) => o.tag === 'option').map((o) => o.getAttribute('value')));
 	assert.ok(catOptions.indexOf('youtube') >= 0, 'GeoSite categories must be supplied to the visual editor');
 
 	// Invalid JSON is reported and does not overwrite the visual model.
 	jsonArea.value = '{ broken';
-	jsonArea.attrs.change();
+	jsonArea.dispatchEvent('change');
 	assert.ok(nameInput.value === 'From JSON', 'invalid JSON must not overwrite the visual model');
-	assert.ok(jsonArea.parent && jsonArea.parent.children.some((c) => c.attrs && c.attrs['class'] === 'alert-message danger' && text(c).length > 0),
+	assert.ok(jsonArea.parent && jsonArea.parent.children.some((c) => c.getAttribute('class') === 'alert-message danger' && text(c).length > 0),
 		'invalid JSON must show an inline error');
 
 	// Apply calls the transactional endpoint with candidate config revision.
-	button(workRow, 'Применить').attrs.click();
+	button(workRow, 'Применить').click();
 	await tick();
 	const applyCall = calls.filter((c) => c.key === 'vpnmanager.profiles.apply').pop();
 	assert.ok(applyCall, 'Apply must call vpnmanager.profiles.apply');
@@ -280,7 +236,7 @@ async function main() {
 	assert.ok(text(tree).indexOf('RoscomVPN DEFAULT.JSON') >= 0, 'provider JSON input must be described');
 	happLink.value = 'happ://routing/onadd/AAA';
 	happOrder.value = 'proxy-direct-block';
-	button(tree, 'Предпросмотр импорта').attrs.click();
+	button(tree, 'Предпросмотр импорта').click();
 	await tick();
 	let previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
 	assert.deepStrictEqual(previewCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', '']);
@@ -288,13 +244,13 @@ async function main() {
 	assert.ok(collect(tree, (n) => text(n).indexOf('FakeDNS is deferred') >= 0).length > 0,
 		'import diagnostics must be shown');
 	happLink.value = '{"Name":"Provider JSON"}';
-	button(tree, 'Предпросмотр импорта').attrs.click();
+	button(tree, 'Предпросмотр импорта').click();
 	await tick();
 	previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
 	assert.deepStrictEqual(previewCall.args, ['', 'proxy-direct-block', '{"Name":"Provider JSON"}']);
 	happLink.value = 'happ://routing/onadd/AAA';
 	happConfirm.checked = true;
-	button(tree, 'Импортировать профиль').attrs.click();
+	button(tree, 'Импортировать профиль').click();
 	await tick();
 	const importCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').pop();
 	assert.deepStrictEqual(importCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', true, '']);
@@ -313,27 +269,27 @@ async function main() {
 	const userRow = collect(tree, (n) => n.tag === 'tr' && text(n).indexOf('User Site (user_site)') >= 0)[0];
 	assert.ok(userRow && button(userRow, 'Удалить'), 'user dataset must offer deletion');
 	assert.ok(button(userRow, 'Скачать'), 'URL-backed user dataset must offer explicit Download');
-	button(userRow, 'Скачать').attrs.click();
+	button(userRow, 'Скачать').click();
 	await tick();
 	const downloadCall = calls.filter((c) => c.key === 'vpnmanager.profiles.geodata_download').pop();
 	assert.deepStrictEqual(downloadCall.args, ['user_site']);
 	assert.ok(notifications.some((n) => n.text.indexOf('загружен и опубликован') >= 0),
 		'Download success must be reported explicitly');
-	button(userRow, 'Удалить').attrs.click();
+	button(userRow, 'Удалить').click();
 	await tick();
 	const deleteCall = calls.filter((c) => c.key === 'vpnmanager.profiles.geodata_delete').pop();
 	assert.deepStrictEqual(deleteCall.args, ['user_site', true]);
-	const urlInput = collect(tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'https://example.org/geoip.dat.gz')[0];
-	const geoNameInput = collect(tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'название набора')[0];
+	const urlInput = collect(tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'https://example.org/geoip.dat.gz')[0];
+	const geoNameInput = collect(tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'название набора')[0];
 	assert.ok(urlInput && geoNameInput, 'URL registration inputs are required');
 	geoNameInput.value = 'New Set';
 	urlInput.value = 'https://example.org/custom.dat.gz';
-	button(tree, 'Зарегистрировать URL').attrs.click();
+	button(tree, 'Зарегистрировать URL').click();
 	await tick();
 	const registerCall = calls.filter((c) => c.key === 'vpnmanager.profiles.geodata_register_url').pop();
 	assert.deepStrictEqual(registerCall.args, ['', 'New Set', 'geoip', '', 'https://example.org/custom.dat.gz']);
 	assert.ok(button(tree, 'Импортировать .dat'), 'local .dat import button is required');
-	assert.ok(collect(tree, (n) => n.tag === 'input' && n.attrs.type === 'file').length === 1, 'local .dat file input is required');
+	assert.ok(collect(tree, (n) => n.tag === 'input' && n.getAttribute('type') === 'file').length === 1, 'local .dat file input is required');
 
 	console.log('PASS LuCI routing editor (visual/JSON sync, GeoData, HAPP, transactional apply)');
 }

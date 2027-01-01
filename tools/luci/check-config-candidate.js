@@ -62,9 +62,9 @@ async function main() {
 		'candidate changes must not be reported as applied');
 	const discard = button(modified.tree, 'Сбросить кандидата');
 	assert.ok(discard, 'discard button must render');
-	assert.ok(!discard.attrs.disabled, 'discard must be enabled when a confirmed baseline exists');
+	assert.ok(!discard.getAttribute('disabled'), 'discard must be enabled when a confirmed baseline exists');
 	const apply = button(modified.tree, 'Применить конфигурацию');
-	assert.ok(apply && !apply.attrs.disabled,
+	assert.ok(apply && !apply.getAttribute('disabled'),
 		'Apply must be enabled when the candidate and revision are known');
 	assert.ok(modified.text.indexOf('P6_BROWSER_CANARY_REQUIRED') < 0,
 		'obsolete browser-canary refusal must be removed');
@@ -108,7 +108,7 @@ async function main() {
 		transaction: { operation_id: 'op-8', state: 'applying', phase: 'P5_APPLY_POLICY' }
 	}));
 	const activeApply = button(activeTransaction.tree, 'Применить конфигурацию');
-	assert.ok(activeApply && activeApply.attrs.disabled === 'disabled',
+	assert.ok(activeApply && activeApply.getAttribute('disabled') === 'disabled',
 		'Apply must be disabled while a transaction is active');
 
 	// 2. Candidate unchanged.
@@ -139,7 +139,7 @@ async function main() {
 	assert.ok(unknown.text.indexOf('Сброс кандидата невозможен') >= 0,
 		'unknown baseline must explain that discard is impossible');
 	const unknownDiscard = button(unknown.tree, 'Сбросить кандидата');
-	assert.ok(unknownDiscard && unknownDiscard.attrs.disabled === 'disabled',
+	assert.ok(unknownDiscard && unknownDiscard.getAttribute('disabled') === 'disabled',
 		'discard must be disabled without a confirmed baseline');
 	assert.ok(unknown.text.indexOf('подтверждена') < 0,
 		'an unknown baseline must never be presented as confirmed');
@@ -175,10 +175,10 @@ async function main() {
 	assert.ok(failed.text.indexOf('VM_ERR_STORAGE') >= 0,
 		'the RPC error must be preserved');
 	const failedSave = button(failed.tree, 'Сохранить настройку');
-	assert.ok(failedSave && failedSave.attrs.disabled === 'disabled',
+	assert.ok(failedSave && failedSave.getAttribute('disabled') === 'disabled',
 		'candidate editing must be disabled when config.get fails');
 	const failedDiscard = button(failed.tree, 'Сбросить кандидата');
-	assert.ok(failedDiscard && failedDiscard.attrs.disabled === 'disabled',
+	assert.ok(failedDiscard && failedDiscard.getAttribute('disabled') === 'disabled',
 		'discard must be disabled when config.get fails');
 
 	// 6. Malformed/partial config.get response: no null text and no false claims.
@@ -190,7 +190,7 @@ async function main() {
 	assert.ok(malformed.text.indexOf('применена (ревизия') < 0,
 		'malformed config response must not claim an applied revision');
 	const malformedDiscard = button(malformed.tree, 'Сбросить кандидата');
-	assert.ok(malformedDiscard && malformedDiscard.attrs.disabled === 'disabled',
+	assert.ok(malformedDiscard && malformedDiscard.getAttribute('disabled') === 'disabled',
 		'discard must be disabled for a malformed config response');
 
 	// 7. No false Apply/Commit success state anywhere.

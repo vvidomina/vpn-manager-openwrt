@@ -41,7 +41,7 @@ function tick() {
 }
 
 function inputsOfType(tree, type) {
-	return collect(tree, (n) => n.tag === 'input' && n.attrs && n.attrs.type === type);
+	return collect(tree, (n) => n.tag === 'input' && n.getAttribute('type') === type);
 }
 
 function sub(id, name) {
@@ -209,9 +209,9 @@ async function main() {
 		'a failed autoupdate read must show an error');
 	assert.ok(autoFailed.text.indexOf('VM_ERR_STORAGE') >= 0, 'the RPC error must be preserved');
 	const autoCheckboxes = inputsOfType(autoFailed.tree, 'checkbox');
-	assert.ok(autoCheckboxes.some((input) => input.attrs.disabled === 'disabled'),
+	assert.ok(autoCheckboxes.some((input) => input.getAttribute('disabled') === 'disabled'),
 		'the autoupdate checkbox must be disabled');
-	assert.strictEqual(findButton(autoFailed.tree, 'Сохранить').attrs.disabled, 'disabled',
+	assert.strictEqual(findButton(autoFailed.tree, 'Сохранить').getAttribute('disabled'), 'disabled',
 		'the autoupdate save button must be disabled');
 
 	// 5a. Autoupdate application error envelope disables the controls.
@@ -223,7 +223,7 @@ async function main() {
 	}));
 	assert.ok(autoEnvelope.text.indexOf('Настройка автообновления недоступна') >= 0,
 		'an autoupdate error envelope must show an error');
-	assert.strictEqual(findButton(autoEnvelope.tree, 'Сохранить').attrs.disabled, 'disabled',
+	assert.strictEqual(findButton(autoEnvelope.tree, 'Сохранить').getAttribute('disabled'), 'disabled',
 		'the autoupdate save button must be disabled on an error envelope');
 
 	// 5b. A mutation error envelope must not be reported as success.
@@ -233,13 +233,13 @@ async function main() {
 			message: 'subscription is invalid'
 		})
 	}));
-	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.type === 'text')
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.getAttribute('type') === 'text')
 		.forEach((input) => { input.value = ''; });
-	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'Название')
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'Название')
 		.forEach((input) => { input.value = 'Main'; });
-	collect(addFailed.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'https://…')
+	collect(addFailed.tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'https://…')
 		.forEach((input) => { input.value = 'https://example.invalid/sub'; });
-	findButton(addFailed.tree, 'Добавить').attrs.click();
+	findButton(addFailed.tree, 'Добавить').click();
 	await tick();
 	assert.ok(addFailed.notifications.some((n) => n.kind === 'danger' &&
 		n.text.indexOf('VM_ERR_VALIDATION') >= 0),
@@ -258,18 +258,18 @@ async function main() {
 		'vpnmanager.subscriptions.confirm': () => ({ id: 'sub_2', report: { accepted: 1, rejected: [], reasons: [] } }),
 		'vpnmanager.subscriptions.cancel_preview': () => ({ ok: true })
 	}));
-	collect(preview.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'Название')
+	collect(preview.tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'Название')
 		.forEach((input) => { input.value = 'Manual'; });
-	collect(preview.tree, (n) => n.tag === 'input' && n.attrs.placeholder === 'https://…')
+	collect(preview.tree, (n) => n.tag === 'input' && n.getAttribute('placeholder') === 'https://…')
 		.forEach((input) => { input.value = 'https://example.invalid/sub'; });
-	findButton(preview.tree, 'Предпросмотр').attrs.click();
+	findButton(preview.tree, 'Предпросмотр').click();
 	for (let i = 0; i < 5; i++) await tick();
 	assert.ok(preview.calls.some((c) => c.key === 'vpnmanager.subscriptions.preview'),
 		'the preview button must call the preview method');
 	assert.ok(text(preview.tree).indexOf('Preview Node') >= 0, 'preview servers must be rendered');
 	assert.ok(text(preview.tree).indexOf('ignored system section: dns') >= 0,
 		'ignored sections must be visible');
-	findButton(preview.tree, 'Подтвердить импорт').attrs.click();
+	findButton(preview.tree, 'Подтвердить импорт').click();
 	for (let i = 0; i < 5; i++) await tick();
 	assert.ok(preview.calls.some((c) => c.key === 'vpnmanager.subscriptions.confirm' && c.args[0] === 'prv_1'),
 		'confirmation must consume the preview id');
@@ -281,7 +281,7 @@ async function main() {
 			items: [server('srv_1', 'Node A', 'a.example'), server('srv_2', 'Node B', 'b.example')]
 		})
 	}));
-	findButton(withServers.tree, 'Серверы').attrs.click();
+	findButton(withServers.tree, 'Серверы').click();
 	await tick();
 	assert.ok(text(withServers.tree).indexOf('Node A') >= 0 &&
 		text(withServers.tree).indexOf('Node B') >= 0,
@@ -293,7 +293,7 @@ async function main() {
 	const noServers = await renderView('subscriptions', subscriptionHandlers({
 		'vpnmanager.servers.list': () => ({ total: 0, items: [] })
 	}));
-	findButton(noServers.tree, 'Серверы').attrs.click();
+	findButton(noServers.tree, 'Серверы').click();
 	await tick();
 	assert.ok(text(noServers.tree).indexOf('Серверы не найдены.') >= 0,
 		'an empty server list must render the empty state');
@@ -303,7 +303,7 @@ async function main() {
 		'vpnmanager.servers.list': () => Promise.reject(
 			new Error('VM_ERR_STORAGE: servers cannot be read'))
 	}));
-	findButton(serversFailed.tree, 'Серверы').attrs.click();
+	findButton(serversFailed.tree, 'Серверы').click();
 	await tick();
 	assert.ok(serversFailed.notifications.some((n) => n.kind === 'danger' &&
 		n.text.indexOf('VM_ERR_STORAGE') >= 0), 'a failed server list must show an error');
@@ -318,7 +318,7 @@ async function main() {
 	assert.ok(hasButton(profiles.tree, 'Назначить'), 'assignment editing must be available');
 	const assignSelect = findSelect(profiles.tree, 'prf_work');
 	assert.ok(assignSelect, 'the assignment select must offer the returned profiles');
-	assert.ok(!assignSelect.attrs.disabled, 'the assignment select must be enabled');
+	assert.ok(!assignSelect.getAttribute('disabled'), 'the assignment select must be enabled');
 	assert.ok(profiles.text.indexOf('srv_1') >= 0 && profiles.text.indexOf('prf_default') >= 0,
 		'the returned assignment must be shown');
 
@@ -370,10 +370,10 @@ async function main() {
 	assert.ok(overview.text.indexOf('Node A') >= 0 && overview.text.indexOf('Node B') >= 0,
 		'every returned server must be offered');
 	const strategySelect = findSelect(overview.tree, 'leastPing');
-	assert.ok(strategySelect && !strategySelect.attrs.disabled,
+	assert.ok(strategySelect && !strategySelect.getAttribute('disabled'),
 		'the strategy selector must be enabled with loaded state');
 	const saveSelection = findButton(overview.tree, 'Сохранить выбор');
-	assert.ok(saveSelection && !saveSelection.attrs.disabled,
+	assert.ok(saveSelection && !saveSelection.getAttribute('disabled'),
 		'the selection save button must be enabled with loaded state');
 
 	// 14. Overview: a failed server list disables the selection controls.
@@ -383,7 +383,7 @@ async function main() {
 	}));
 	assert.ok(overviewNoServers.text.indexOf('Список серверов недоступен') >= 0,
 		'a failed server list must be reported');
-	assert.strictEqual(findButton(overviewNoServers.tree, 'Сохранить выбор').attrs.disabled,
+	assert.strictEqual(findButton(overviewNoServers.tree, 'Сохранить выбор').getAttribute('disabled'),
 		'disabled', 'the selection save button must be disabled without servers');
 
 	// 14a. Overview: a server-list error envelope disables the controls.
@@ -395,7 +395,7 @@ async function main() {
 	}));
 	assert.ok(overviewEnvelope.text.indexOf('Список серверов недоступен') >= 0,
 		'a server-list error envelope must be reported');
-	assert.strictEqual(findButton(overviewEnvelope.tree, 'Сохранить выбор').attrs.disabled,
+	assert.strictEqual(findButton(overviewEnvelope.tree, 'Сохранить выбор').getAttribute('disabled'),
 		'disabled', 'the selection save button must be disabled on an error envelope');
 
 	// 14b. Overview: a status error envelope is an explicit error.
@@ -417,7 +417,7 @@ async function main() {
 	}));
 	assert.ok(overviewNoStrategy.text.indexOf('Настройки выбора сервера недоступны') >= 0,
 		'a failed strategy read must be reported');
-	assert.strictEqual(findButton(overviewNoStrategy.tree, 'Сохранить выбор').attrs.disabled,
+	assert.strictEqual(findButton(overviewNoStrategy.tree, 'Сохранить выбор').getAttribute('disabled'),
 		'disabled', 'the selection save button must be disabled without the strategy');
 
 	// 16. Overview: a failed status is an explicit error, never a stopped engine.
