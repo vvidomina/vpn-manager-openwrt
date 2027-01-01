@@ -300,6 +300,166 @@ function setSelectOptions(select, labels, values, current) {
 	select.value = current || '';
 }
 
+var VPM_STYLES = [
+	'.vpm-app{max-width:1180px;}',
+	'.vpm-app .vpm-hero{padding:18px 20px;margin-bottom:14px;border:1px solid rgba(128,128,128,.28);border-radius:10px;background:linear-gradient(135deg,rgba(52,101,164,.12),rgba(52,101,164,.02));}',
+	'.vpm-app .vpm-hero h2{margin:0 0 6px;font-size:1.45em;}',
+	'.vpm-app .vpm-lead{margin:0;max-width:80ch;line-height:1.45;opacity:.9;}',
+	'.vpm-app .vpm-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px;padding:6px;border:1px solid rgba(128,128,128,.25);border-radius:10px;background:rgba(128,128,128,.06);}',
+	'.vpm-app .vpm-tab{flex:1 1 auto;min-width:130px;justify-content:center;border-radius:7px;}',
+	'.vpm-app .vpm-tab.active{font-weight:600;box-shadow:inset 0 0 0 1px rgba(52,101,164,.55);}',
+	'.vpm-app .vpm-panel{border:1px solid rgba(128,128,128,.24);border-radius:10px;padding:18px 20px;margin-bottom:16px;background:rgba(128,128,128,.035);}',
+	'.vpm-app .vpm-panel[hidden]{display:none;}',
+	'.vpm-app .vpm-panel h3{margin-top:0;}',
+	'.vpm-app .vpm-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px;padding:10px 12px;border:1px solid rgba(128,128,128,.2);border-radius:8px;background:rgba(128,128,128,.05);}',
+	'.vpm-app .vpm-toolbar-note{font-size:.92em;opacity:.8;}',
+	'.vpm-app .vpm-toolbar-actions{display:flex;flex-wrap:wrap;gap:8px;}',
+	'.vpm-app .vpm-card{border:1px solid rgba(128,128,128,.24);border-radius:9px;padding:14px 16px;margin:12px 0;background:rgba(128,128,128,.035);}',
+	'.vpm-app .vpm-card h4{margin:0 0 8px;}',
+	'.vpm-app .vpm-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px 16px;}',
+	'.vpm-app .vpm-field{display:flex;flex-direction:column;gap:4px;}',
+	'.vpm-app .vpm-field>span{font-weight:600;font-size:.93em;}',
+	'.vpm-app .vpm-field .cbi-input-text,.vpm-app .vpm-field .cbi-input-select{width:100%;box-sizing:border-box;}',
+	'.vpm-app .vpm-hint{margin:0;font-size:.86em;opacity:.78;line-height:1.35;}',
+	'.vpm-app .vpm-rules{display:flex;flex-direction:column;gap:12px;}',
+	'.vpm-app .vpm-rule{border:1px solid rgba(128,128,128,.3);border-left:4px solid rgba(52,101,164,.65);border-radius:9px;padding:12px 14px;background:rgba(128,128,128,.04);}',
+	'.vpm-app .vpm-rule.vpm-action-direct{border-left-color:#2e7d32;}',
+	'.vpm-app .vpm-rule.vpm-action-proxy{border-left-color:#2f6fb3;}',
+	'.vpm-app .vpm-rule.vpm-action-block{border-left-color:#b33a3a;}',
+	'.vpm-app .vpm-rule-head{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:8px;}',
+	'.vpm-app .vpm-rule-title{display:flex;flex-wrap:wrap;align-items:center;gap:8px;}',
+	'.vpm-app .vpm-rule-order{display:inline-flex;align-items:center;justify-content:center;min-width:26px;height:26px;padding:0 6px;border-radius:999px;font-weight:700;background:rgba(52,101,164,.16);}',
+	'.vpm-app .vpm-rule-summary{margin:0 0 10px;padding:8px 10px;border-radius:7px;background:rgba(128,128,128,.09);line-height:1.4;}',
+	'.vpm-app .vpm-rule-actions{display:flex;flex-wrap:wrap;gap:6px;}',
+	'.vpm-app .vpm-details{margin:12px 0;border:1px solid rgba(128,128,128,.22);border-radius:8px;padding:8px 12px;background:rgba(128,128,128,.025);}',
+	'.vpm-app .vpm-details>summary{cursor:pointer;font-weight:600;padding:2px 0;}',
+	'.vpm-app .vpm-details[open]>summary{margin-bottom:8px;}',
+	'.vpm-app .vpm-details pre{margin:8px 0 0;padding:10px;border-radius:6px;background:rgba(0,0,0,.06);font-size:.86em;line-height:1.4;overflow:auto;}',
+	'.vpm-app .vpm-happ-block{margin:12px 0;padding:12px 14px;border:1px solid rgba(128,128,128,.25);border-radius:8px;}',
+	'.vpm-app .vpm-happ-block h4{margin:0 0 6px;}',
+	'.vpm-app .vpm-happ-block ul{margin:6px 0 0 1.2em;padding:0;line-height:1.45;}',
+	'.vpm-app .vpm-happ-imported{border-left:4px solid #2e7d32;}',
+	'.vpm-app .vpm-happ-deferred{border-left:4px solid #b7791f;}',
+	'.vpm-app .vpm-happ-unsupported{border-left:4px solid #b33a3a;}',
+	'.vpm-app .vpm-happ-attention{border-left:4px solid #8a6d3b;}',
+	'.vpm-app .vpm-overview-meta{display:flex;flex-wrap:wrap;gap:8px 16px;margin:8px 0 14px;font-size:.92em;opacity:.88;}',
+	'.vpm-app .vpm-pill{display:inline-block;padding:2px 8px;border-radius:999px;border:1px solid rgba(128,128,128,.35);font-size:.86em;}',
+	'@media (max-width:700px){.vpm-app .vpm-panel{padding:12px}.vpm-app .vpm-tab{min-width:auto}}'
+].join('\n');
+
+function detailsBlock(title, children, attrs) {
+	var a = {};
+	if (attrs)
+		Object.keys(attrs).forEach(function(k) { a[k] = attrs[k]; });
+	a['class'] = 'vpm-details' + (a['class'] ? ' ' + a['class'] : '');
+	return E('details', a, [ E('summary', {}, title) ].concat(children || []));
+}
+
+function cardBlock(title, description, children) {
+	var items = [ E('h4', {}, title) ];
+	if (description)
+		items.push(E('p', { 'class': 'vpm-hint' }, description));
+	return E('div', { 'class': 'vpm-card' }, items.concat(children || []));
+}
+
+function actionLabel(action) {
+	switch (action) {
+	case 'direct': return _('Напрямую');
+	case 'proxy': return _('Через VPN');
+	case 'block': return _('Блокировать');
+	default: return action || '—';
+	}
+}
+
+function actionOptionLabel(action) {
+	switch (action) {
+	case 'direct': return _('Напрямую (DIRECT)');
+	case 'proxy': return _('Через VPN (PROXY)');
+	case 'block': return _('Блокировать (BLOCK)');
+	default: return action || '—';
+	}
+}
+
+function actionHelp(action) {
+	switch (action) {
+	case 'direct': return _('Трафик идёт напрямую, без VPN.');
+	case 'proxy': return _('Трафик идёт через выбранный VPN-сервер. При его сбое трафик не уходит в DIRECT.');
+	case 'block': return _('Трафик блокируется.');
+	default: return '';
+	}
+}
+
+function modeLabel(mode) {
+	switch (mode) {
+	case 'global_proxy': return _('Весь трафик через VPN');
+	case 'global_direct': return _('Весь трафик напрямую');
+	case 'selective': return _('Только по правилам');
+	default: return mode || '—';
+	}
+}
+
+function modeHelp(mode) {
+	switch (mode) {
+	case 'global_proxy': return _('Все подключения направляются через VPN; правила не используются.');
+	case 'global_direct': return _('Все подключения идут напрямую; правила не используются.');
+	case 'selective': return _('Сначала проверяются правила сверху вниз. Если ни одно не совпало, применяется действие по умолчанию.');
+	default: return '';
+	}
+}
+
+function strategyLabel(value) {
+	switch (value) {
+	case 'AsIs': return _('Не определять IP по домену (AsIs)');
+	case 'IPIfNonMatch': return _('Определять IP, если правило не совпало (IPIfNonMatch)');
+	case 'IPOnDemand': return _('Определять IP по требованию (IPOnDemand)');
+	default: return value || '—';
+	}
+}
+
+function strategyHelp(value) {
+	switch (value) {
+	case 'AsIs': return _('IP-условия проверяются только для подключений, где адрес уже известен.');
+	case 'IPIfNonMatch': return _('Если ни одно правило не совпало, Xray определяет IP домена и проверяет IP-условия ещё раз.');
+	case 'IPOnDemand': return _('Xray определяет IP домена только тогда, когда доходит до IP-условия.');
+	default: return '';
+	}
+}
+
+function happFieldLabel(field) {
+	var key = String(field || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+	var map = {
+		name: _('Название профиля'), routeorder: _('Порядок групп правил'), ruleorder: _('Порядок правил'),
+		domainstrategy: _('Определение IP по домену'), dns: _('DNS'), dnshosts: _('Локальные DNS-имена'),
+		fakedns: _('FakeDNS'), usechunkfiles: _('Файлы по частям (UseChunkFiles)'),
+		rules: _('Правила маршрутизации'), outbounds: _('Серверы и подключения'),
+		url: _('URL источника GeoData'), urls: _('URL источников GeoData'),
+		geodata: _('Ссылки GeoData'), geosite: _('GeoSite'), geoip: _('GeoIP'),
+		defaultaction: _('Действие по умолчанию'), version: _('Версия формата'), provider: _('Провайдер')
+	};
+	return map[key] || _('Поле «%s»').format(String(field || ''));
+}
+
+function happFieldConsequence(field, category) {
+	var key = String(field || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+	if (category === 'deferred_phase7') {
+		if (key === 'fakedns')
+			return _('Распознан, но в текущей версии не применяется: правила будут работать без FakeDNS.');
+		if (key === 'dns')
+			return _('DNS-настройки из импорта не применяются: используется DNS роутера.');
+		if (key === 'dnshosts')
+			return _('Локальные DNS-имена не переносятся в профиль.');
+		return _('Распознано, но в текущей версии не применяется и в профиль не переносится.');
+	}
+	switch (category) {
+	case 'imported': return _('Будет перенесено в профиль.');
+	case 'metadata': return _('Сохраняется как справочные данные импорта.');
+	case 'source': return _('Источник GeoData сохраняется как метаданные; файл автоматически не скачивается.');
+	case 'unsupported': return _('Не поддерживается и не сохраняется в профиле.');
+	case 'attention': return _('Требует проверки перед подтверждением импорта.');
+	default: return '';
+	}
+}
+
 return view.extend({
 	load: function() {
 		return Promise.all([
@@ -341,18 +501,20 @@ return view.extend({
 			domain_strategy: 'IPIfNonMatch', rules: []
 		});
 		var profileInputs = {};
-		var rulesHost = E('div', { 'class': 'routing-rules', 'id': 'vpnmanager-rules' });
+		var ruleSummaries = [];
+		var rulesError = E('p', { 'class': 'alert-message danger', 'id': 'vpnmanager-rules-error', 'style': { 'display': 'none' } });
+		var rulesHost = E('div', { 'class': 'routing-rules vpm-rules', 'id': 'vpnmanager-rules' });
 		var jsonArea = E('textarea', { 'class': 'cbi-input-textarea', 'id': 'vpnmanager-profile-json', 'rows': '18', 'spellcheck': 'false' });
 		var jsonError = E('p', { 'class': 'alert-message danger', 'style': { 'display': 'none' } });
 		var jsonErrorText = '';
-		var editorHost = E('div', { 'id': 'vpnmanager-routing-editor' });
-		var jsonView = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('JSON профиля (полная нормализованная модель)')),
-			E('p', { 'class': 'cbi-section-descr' },
+		var editorTitle = E('h3', { 'id': 'vpnmanager-editor-title' }, _('Новый профиль'));
+		var jsonView = E('div', { 'class': 'vpm-json-view' }, [
+			E('p', { 'class': 'vpm-hint' },
 				_('JSON и визуальный редактор изменяют одну модель. Неизвестные поля и несовместимые типы отклоняются при сохранении.')),
 			jsonArea,
 			jsonError
 		]);
+		var jsonDetails = detailsBlock(_('JSON профиля (для технических специалистов)'), [ jsonView ], { 'id': 'vpm-builder-json' });
 
 		function setJSONError(message) {
 			jsonErrorText = message || '';
@@ -360,8 +522,21 @@ return view.extend({
 			jsonError.textContent = message || '';
 		}
 
+		function setRulesError(message) {
+			rulesError.style.display = message ? '' : 'none';
+			rulesError.textContent = message || '';
+		}
+
+		function refreshRuleSummaries() {
+			(draft.rules || []).forEach(function(rule, idx) {
+				if (ruleSummaries[idx])
+					ruleSummaries[idx].textContent = ruleSummaryText(rule, idx);
+			});
+		}
+
 		function refreshJSON() {
 			jsonArea.value = JSON.stringify(draft, null, 2);
+			refreshRuleSummaries();
 		}
 
 		function findDataset(id) {
@@ -414,47 +589,88 @@ return view.extend({
 			return E('span', { 'class': 'routing-geo' }, [ dsSelect, ' ', catSelect ]);
 		}
 
-		function valueInput(label, text, handler, field) {
-			var input = E('input', { 'class': 'cbi-input-text', 'data-field': field || '', 'type': 'text', 'value': text || '' });
+		function ruleSummaryText(rule, idx) {
+			var parts = [];
+			if (rule.exact_domains && rule.exact_domains.length)
+				parts.push(_('точные сайты: %s').format(joinValues(rule.exact_domains)));
+			if (rule.domain_suffixes && rule.domain_suffixes.length)
+				parts.push(_('сайты и поддомены: %s').format(joinValues(rule.domain_suffixes)));
+			if (rule.ips && rule.ips.length)
+				parts.push(_('IP-адреса и подсети: %s').format(joinValues(rule.ips)));
+			if (rule.geoip && rule.geoip.category) {
+				var gip = findDataset(rule.geoip.dataset_id);
+				parts.push(_('GeoIP: %s%s').format(rule.geoip.category, gip ? ' (' + gip.name + ')' : ''));
+			}
+			if (rule.geosite && rule.geosite.category) {
+				var gsite = findDataset(rule.geosite.dataset_id);
+				parts.push(_('GeoSite: %s%s').format(rule.geosite.category, gsite ? ' (' + gsite.name + ')' : ''));
+			}
+			if (rule.ports && rule.ports.length)
+				parts.push(_('порты: %s').format(portsText(rule.ports)));
+			var conditions = parts.length ? parts.join('; ') : _('условия пока не выбраны');
+			return _('Правило %s: %s → %s (%s).').format(String(idx + 1), conditions,
+				actionLabel(rule.action), String(rule.action || 'proxy').toUpperCase());
+		}
+
+		function valueInput(label, text, handler, field, hint, placeholder) {
+			var attrs = { 'class': 'cbi-input-text', 'data-field': field || '', 'type': 'text', 'value': text || '' };
+			if (placeholder)
+				attrs.placeholder = placeholder;
+			var input = E('input', attrs);
 			function run() { handler(input.value); }
 			input.addEventListener('change', run);
 			input.addEventListener('input', run);
-			return E('label', { 'class': 'routing-field' }, [ E('span', {}, label), ' ', input ]);
+			var items = [ E('span', {}, label), input ];
+			if (hint)
+				items.push(E('span', { 'class': 'vpm-hint' }, hint));
+			return E('label', { 'class': 'vpm-field routing-field' }, items);
 		}
 
 		function ruleRow(rule, idx) {
-			var actionSelect = E('select', { 'class': 'cbi-input-select' });
-			setSelectOptions(actionSelect, [ 'DIRECT', 'PROXY', 'BLOCK' ], [ 'direct', 'proxy', 'block' ], rule.action || 'proxy');
+			var actionSelect = E('select', { 'class': 'cbi-input-select', 'data-rule-action': 'action' });
+			setSelectOptions(actionSelect, [ actionOptionLabel('direct'), actionOptionLabel('proxy'), actionOptionLabel('block') ],
+				[ 'direct', 'proxy', 'block' ], rule.action || 'proxy');
+			var summaryNode = E('p', { 'class': 'vpm-rule-summary' }, ruleSummaryText(rule, idx));
+			ruleSummaries[idx] = summaryNode;
+			var actionHelpNode = E('p', { 'class': 'vpm-hint vpm-action-help' }, actionHelp(rule.action || 'proxy'));
+			var card = E('div', { 'class': 'vpm-rule routing-rule vpm-action-' + (rule.action || 'proxy'), 'data-rule-id': rule.id || '' });
 			actionSelect.addEventListener('change', function() {
 				rule.action = actionSelect.value;
+				card.setAttribute('class', 'vpm-rule routing-rule vpm-action-' + (rule.action || 'proxy'));
+				actionHelpNode.textContent = actionHelp(rule.action);
+				setRulesError('');
 				refreshJSON();
 			});
-			var exactInput = valueInput(_('Точные домены'), joinValues(rule.exact_domains), function(value) {
+			var exactInput = valueInput(_('Точные сайты'), joinValues(rule.exact_domains), function(value) {
 				var v = splitValues(value);
 				if (v.length) rule.exact_domains = v; else delete rule.exact_domains;
+				setRulesError('');
 				refreshJSON();
-			}, 'exact_domains');
-			var suffixInput = valueInput(_('Суффиксы доменов'), joinValues(rule.domain_suffixes), function(value) {
+			}, 'exact_domains', _('Один адрес сайта, например: video.example'), 'video.example, stream.example');
+			var suffixInput = valueInput(_('Сайты и поддомены'), joinValues(rule.domain_suffixes), function(value) {
 				var v = splitValues(value);
 				if (v.length) rule.domain_suffixes = v; else delete rule.domain_suffixes;
+				setRulesError('');
 				refreshJSON();
-			}, 'domain_suffixes');
-			var ipInput = valueInput(_('IPv4 / CIDR'), joinValues(rule.ips), function(value) {
+			}, 'domain_suffixes', _('example.com совпадает с сайтом и всеми его поддоменами'), 'example.com');
+			var ipInput = valueInput(_('IP-адреса и подсети'), joinValues(rule.ips), function(value) {
 				var v = splitValues(value);
 				if (v.length) rule.ips = v; else delete rule.ips;
+				setRulesError('');
 				refreshJSON();
-			}, 'ips');
-			var portsInput = valueInput(_('Порты (например 80,443-8443)'), portsText(rule.ports), function(value) {
+			}, 'ips', _('IPv4 или CIDR, например: 198.51.100.0/24'), '198.51.100.0/24');
+			var portsInput = valueInput(_('Порты'), portsText(rule.ports), function(value) {
 				try {
 					var p = parsePorts(value);
 					if (p.length) rule.ports = p; else delete rule.ports;
+					setRulesError('');
 					setJSONError('');
 					refreshJSON();
 				} catch (err) {
-					setJSONError(errorText(err));
+					setRulesError(errorText(err));
 				}
-			}, 'ports');
-			var moveUp = E('button', { 'class': 'btn cbi-button', 'disabled': idx === 0 ? 'disabled' : null,
+			}, 'ports', _('Через запятую: 80, 443, 8443-8444'), '80, 443, 8443-8444');
+			var moveUp = E('button', { 'class': 'btn cbi-button', 'type': 'button', 'disabled': idx === 0 ? 'disabled' : null,
 				'click': function() {
 					if (idx <= 0) return;
 					var tmp = draft.rules[idx - 1];
@@ -463,7 +679,7 @@ return view.extend({
 					renderRules();
 					refreshJSON();
 				} }, _('Выше'));
-			var moveDown = E('button', { 'class': 'btn cbi-button', 'disabled': idx === draft.rules.length - 1 ? 'disabled' : null,
+			var moveDown = E('button', { 'class': 'btn cbi-button', 'type': 'button', 'disabled': idx === draft.rules.length - 1 ? 'disabled' : null,
 				'click': function() {
 					if (idx >= draft.rules.length - 1) return;
 					var tmp = draft.rules[idx + 1];
@@ -472,7 +688,7 @@ return view.extend({
 					renderRules();
 					refreshJSON();
 				} }, _('Ниже'));
-			var removeRule = E('button', { 'class': 'btn cbi-button cbi-button-remove',
+			var removeRule = E('button', { 'class': 'btn cbi-button cbi-button-remove', 'type': 'button',
 				'click': function() {
 					draft.rules.splice(idx, 1);
 					renderRules();
@@ -483,27 +699,42 @@ return view.extend({
 				rule.id = idInput.value.trim();
 				refreshJSON();
 			});
-			return E('div', { 'class': 'routing-rule', 'data-rule-id': rule.id || '' }, [
-				E('div', { 'class': 'routing-rule-head' }, [
-					E('strong', {}, _('Правило %s').format(String(idx + 1))), ' ',
-					E('span', {}, _('Действие')), ' ', actionSelect, ' ',
-					E('span', {}, _('ID')), ' ', idInput, ' ',
-					moveUp, ' ', moveDown, ' ', removeRule
-				]),
-				E('div', { 'class': 'routing-rule-grid' }, [
-					exactInput, suffixInput, ipInput, portsInput,
-					E('label', { 'class': 'routing-field' }, [ E('span', {}, 'GeoIP'), ' ', geoEditor(rule, 'geoip', 'geoip') ]),
-					E('label', { 'class': 'routing-field' }, [ E('span', {}, 'GeoSite'), ' ', geoEditor(rule, 'geosite', 'geosite') ])
-				]),
-				E('p', { 'class': 'cbi-section-descr' },
-					_('Условия разных типов объединяются по AND, значения одного типа — по OR; правила проверяются сверху вниз до первого совпадения.'))
+			var geoIPField = E('div', { 'class': 'vpm-field routing-field' }, [
+				E('span', {}, _('GeoIP (страны и сети)')), geoEditor(rule, 'geoip', 'geoip'),
+				E('span', { 'class': 'vpm-hint' }, _('Категория GeoIP из общей библиотеки'))
 			]);
+			var geoSiteField = E('div', { 'class': 'vpm-field routing-field' }, [
+				E('span', {}, _('GeoSite (сайты и сервисы)')), geoEditor(rule, 'geosite', 'geosite'),
+				E('span', { 'class': 'vpm-hint' }, _('Категория GeoSite из общей библиотеки'))
+			]);
+			card.appendChild(E('div', { 'class': 'vpm-rule-head' }, [
+				E('div', { 'class': 'vpm-rule-title' }, [
+					E('span', { 'class': 'vpm-rule-order' }, String(idx + 1)),
+					E('strong', {}, _('Правило %s').format(String(idx + 1))),
+					actionSelect
+				]),
+				E('div', { 'class': 'vpm-rule-actions' }, [ moveUp, moveDown, removeRule ])
+			]));
+			card.appendChild(summaryNode);
+			card.appendChild(actionHelpNode);
+			card.appendChild(E('div', { 'class': 'vpm-grid routing-rule-grid' }, [
+				exactInput, suffixInput, ipInput, portsInput, geoIPField, geoSiteField
+			]));
+			card.appendChild(E('p', { 'class': 'vpm-hint' },
+				_('Условия разных типов объединяются по AND (должны совпасть все выбранные типы), значения одного типа — по OR. Правила проверяются сверху вниз до первого совпадения.')));
+			card.appendChild(detailsBlock(_('Технические детали правила'), [
+				E('label', { 'class': 'vpm-field routing-field' }, [
+					E('span', {}, _('ID правила (технический идентификатор)')), idInput
+				])
+			], { 'class': 'vpm-rule-tech' }));
+			return card;
 		}
 
 		function renderRules() {
 			clearNode(rulesHost);
+			ruleSummaries = [];
 			if (!draft.rules.length) {
-				rulesHost.appendChild(E('p', { 'class': 'cbi-section-descr' }, _('Правил нет; действует действие по умолчанию.')));
+				rulesHost.appendChild(E('p', { 'class': 'vpm-hint' }, _('Правил нет; действует действие по умолчанию.')));
 				return;
 			}
 			draft.rules.forEach(function(rule, idx) {
@@ -511,15 +742,17 @@ return view.extend({
 			});
 		}
 
-		var nameInput = E('input', { 'class': 'cbi-input-text', 'id': 'vpnmanager-profile-name', 'type': 'text' });
+		var nameInput = E('input', { 'class': 'cbi-input-text', 'id': 'vpnmanager-profile-name', 'type': 'text', 'placeholder': _('Например: Домашний или Рабочий') });
 		var modeSelect = E('select', { 'class': 'cbi-input-select', 'id': 'vpnmanager-profile-mode' });
-		setSelectOptions(modeSelect, [ _('Global Proxy'), _('Global Direct'), _('Selective') ],
+		setSelectOptions(modeSelect, [ modeLabel('global_proxy'), modeLabel('global_direct'), modeLabel('selective') ],
 			[ 'global_proxy', 'global_direct', 'selective' ], 'global_proxy');
+		var modeHelpNode = E('p', { 'class': 'vpm-hint' }, modeHelp('global_proxy'));
 		var defaultSelect = E('select', { 'class': 'cbi-input-select', 'id': 'vpnmanager-profile-default' });
-		setSelectOptions(defaultSelect, [ 'PROXY', 'DIRECT' ], [ 'proxy', 'direct' ], 'proxy');
+		setSelectOptions(defaultSelect, [ actionOptionLabel('proxy'), actionOptionLabel('direct') ], [ 'proxy', 'direct' ], 'proxy');
 		var strategySelect = E('select', { 'class': 'cbi-input-select', 'id': 'vpnmanager-profile-strategy' });
-		setSelectOptions(strategySelect, [ 'AsIs', 'IPIfNonMatch', 'IPOnDemand' ],
+		setSelectOptions(strategySelect, [ strategyLabel('AsIs'), strategyLabel('IPIfNonMatch'), strategyLabel('IPOnDemand') ],
 			[ 'AsIs', 'IPIfNonMatch', 'IPOnDemand' ], 'IPIfNonMatch');
+		var strategyHelpNode = E('p', { 'class': 'vpm-hint' }, strategyHelp('IPIfNonMatch'));
 		profileInputs.name = nameInput;
 		profileInputs.mode = modeSelect;
 		profileInputs.defaultAction = defaultSelect;
@@ -535,12 +768,13 @@ return view.extend({
 			}
 			draft.default_action = defaultSelect.value || '';
 			draft.domain_strategy = strategySelect.value || '';
+			modeHelpNode.textContent = modeHelp(draft.mode);
+			strategyHelpNode.textContent = strategyHelp(draft.domain_strategy);
 			refreshJSON();
 		}
 		nameInput.addEventListener('input', readVisualProfile);
 		nameInput.addEventListener('change', readVisualProfile);
 		modeSelect.addEventListener('change', function() {
-			modeSelect.value = modeSelect.value;
 			readVisualProfile();
 		});
 		defaultSelect.addEventListener('change', function() {
@@ -549,6 +783,7 @@ return view.extend({
 		});
 		strategySelect.addEventListener('change', function() {
 			draft.domain_strategy = strategySelect.value;
+			strategyHelpNode.textContent = strategyHelp(draft.domain_strategy);
 			refreshJSON();
 		});
 
@@ -557,6 +792,8 @@ return view.extend({
 			modeSelect.value = draft.mode || 'global_proxy';
 			defaultSelect.value = draft.default_action || (draft.mode === 'global_direct' ? 'direct' : 'proxy');
 			strategySelect.value = draft.domain_strategy || 'IPIfNonMatch';
+			modeHelpNode.textContent = modeHelp(draft.mode);
+			strategyHelpNode.textContent = strategyHelp(draft.domain_strategy);
 			renderRules();
 			refreshJSON();
 		}
@@ -576,7 +813,10 @@ return view.extend({
 			editing = profile;
 			draft = cloneModel(profile);
 			setJSONError('');
+			setRulesError('');
+			editorTitle.textContent = _('Редактирование профиля: %s').format(profile.name || '');
 			applyModelToVisual();
+			showPanel('builder');
 			if (window.scrollTo) window.scrollTo(0, 0);
 		}
 
@@ -587,7 +827,10 @@ return view.extend({
 				domain_strategy: 'IPIfNonMatch', rules: []
 			});
 			setJSONError('');
+			setRulesError('');
+			editorTitle.textContent = _('Новый профиль');
 			applyModelToVisual();
+			showPanel('builder');
 		}
 
 		function save() {
@@ -710,32 +953,29 @@ return view.extend({
 		});
 
 		function modeText(mode) {
-			switch (mode) {
-			case 'global_proxy': return _('Global Proxy');
-			case 'global_direct': return _('Global Direct');
-			case 'selective': return _('Selective');
-			default: return mode || '—';
-			}
+			return modeLabel(mode);
 		}
 
 		var activeProfileID = profilesData.active_profile_id || '';
 		var rows = items.map(function(p) {
 			var actions = [];
 			if (!p.restricted)
-				actions.push(E('button', { 'class': 'btn cbi-button', 'click': function() { edit(p); } }, _('Изменить')));
+				actions.push(E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': function() { edit(p); } }, _('Изменить')));
 			if (!p.restricted)
-				actions.push(E('button', { 'class': 'btn cbi-button cbi-button-apply', 'click': function() { apply(p); } }, _('Применить')));
+				actions.push(E('button', { 'class': 'btn cbi-button cbi-button-apply', 'type': 'button', 'click': function() { apply(p); } }, _('Применить')));
 			if (!p.restricted && !p.builtin)
-				actions.push(E('button', { 'class': 'btn cbi-button cbi-button-remove', 'click': function() { remove(p); } }, _('Удалить')));
+				actions.push(E('button', { 'class': 'btn cbi-button cbi-button-remove', 'type': 'button', 'click': function() { remove(p); } }, _('Удалить')));
+			var behavior = modeText(p.mode);
+			if (p.mode === 'selective')
+				behavior += _(': по умолчанию %s').format(actionLabel(p.default_action));
 			return E('tr', { 'class': 'tr' }, [
 				cell(p.name),
-				cell(modeText(p.mode)),
-				cell(p.domain_strategy),
-				cell(String((p.rules || []).length)),
-				cell(p.revision),
+				cell(behavior),
+				cell(_('Правил: %s').format(String((p.rules || []).length))),
+				cell(String(p.revision)),
 				cell(stateText(p.state)),
 				cell(activeProfileID === p.id ? _('активный') : (p.restricted ? _('ограниченный провайдером') : '')),
-				E('td', { 'class': 'td' }, actions)
+				E('td', { 'class': 'td vpm-row-actions' }, actions)
 			]);
 		});
 
@@ -780,7 +1020,7 @@ return view.extend({
 			'proxy → block → direct', 'proxy → direct → block', 'direct → block → proxy', 'direct → proxy → block'
 		], [ '', 'block-proxy-direct', 'block-direct-proxy', 'proxy-block-direct', 'proxy-direct-block', 'direct-block-proxy', 'direct-proxy-block' ], '');
 		var happConfirm = E('input', { 'type': 'checkbox', 'id': 'vpnmanager-happ-confirm' });
-		var happReportHost = E('div', { 'class': 'cbi-section' });
+		var happReportHost = E('div', { 'class': 'cbi-section', 'id': 'vpnmanager-happ-report' });
 		var happPreviewData = null;
 
 		function happOrder() {
@@ -801,8 +1041,9 @@ return view.extend({
 			if (!report && !(pending && pending.length))
 				return;
 			report = report || {};
+			var fields = report.fields || [];
 			var lines = [];
-			(report.fields || []).forEach(function(f) {
+			fields.forEach(function(f) {
 				lines.push(f.field + ' [' + f.category + ']: ' + f.message);
 			});
 			(report.unsupported || []).forEach(function(item) { lines.push('UNSUPPORTED: ' + item); });
@@ -816,16 +1057,122 @@ return view.extend({
 			(pending || []).forEach(function(p) {
 				lines.push('PENDING GeoData ' + (p.dataset_id || '') + ': ' + (p.reason || '') + ' — ' + (p.next_action || ''));
 			});
-			happReportHost.appendChild(E('h4', {}, _('Диагностика импорта HAPP / JSON')));
+
+			happReportHost.appendChild(E('h4', {}, _('Результат импорта HAPP / JSON')));
 			if (report.needs_route_order)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('В данных нет понятного RouteOrder: выберите явный порядок групп.')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('В данных нет понятного RouteOrder: выберите явный порядок групп правил перед импортом.')));
 			if (report.needs_url_confirmation)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('GeoData URL требуют явного подтверждения регистрации; загрузка выполняется только кнопкой Download в разделе GeoData.')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('GeoData URL требуют явного подтверждения регистрации. Автоматической загрузки нет: файл можно скачать только отдельной кнопкой в разделе GeoData.')));
 			if (report.complete === false)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Импорт неполный: часть полей не применена (см. UNSUPPORTED / DEFERRED PHASE 7 / ATTENTION).')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Импорт неполный: часть настроек не перенесена в профиль. Проверьте разделы «Отложено», «Не поддерживается» и «Требует внимания».')));
 			if (pending && pending.length)
-				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Профиль сохранён, но GeoData не готова к применению: нажмите Download для набора в разделе GeoData или импортируйте локальный .dat.')));
-			happReportHost.appendChild(E('pre', { 'style': 'white-space: pre-wrap' }, lines.join('\n')));
+				happReportHost.appendChild(E('p', { 'class': 'alert-message warning' }, _('Профиль сохранён, но GeoData не готова к применению: нажмите «Скачать» для набора в разделе GeoData или импортируйте локальный .dat.')));
+
+			function fieldList(list, category) {
+				if (!list.length) return null;
+				return E('ul', {}, list.map(function(f) {
+					var consequence = happFieldConsequence(f.field, f.category || category);
+					if ((f.category || category) === 'attention') {
+						if (/user order was applied/i.test(String(f.message || '')))
+							consequence = _('Порядок групп взят из выбранного вами варианта.');
+						else if (String(f.field || '').toLowerCase().indexOf('routeorder') >= 0)
+							consequence = _('Порядок групп правил требует явного выбора перед импортом или взят из вашего выбора.');
+						else
+							consequence = _('Требует проверки перед подтверждением импорта: подробности в технических деталях.');
+					}
+					return E('li', {}, [
+						E('strong', {}, happFieldLabel(f.field)), ' — ',
+						consequence || f.message || ''
+					]);
+				}));
+			}
+
+			function appendBlock(css, title, children, emptyText) {
+				var body = children.filter(function(x) { return !!x; });
+				if (!body.length)
+					body.push(E('p', { 'class': 'vpm-hint' }, emptyText));
+				happReportHost.appendChild(E('section', { 'class': 'vpm-happ-block ' + css }, [ E('h4', {}, title) ].concat(body)));
+			}
+
+			// 1. Imported: fields really represented in the profile, plus import metadata/sources.
+			var importedBody = [];
+			var importedFields = fields.filter(function(f) { return f.category === 'imported'; });
+			var serviceFields = fields.filter(function(f) { return f.category === 'metadata' || f.category === 'source'; });
+			if (importedFields.length)
+				importedBody.push(fieldList(importedFields, 'imported'));
+			if (serviceFields.length) {
+				importedBody.push(E('p', { 'class': 'vpm-hint' }, _('Служебные данные импорта:')));
+				importedBody.push(fieldList(serviceFields, 'metadata'));
+			}
+			appendBlock('vpm-happ-imported', _('Будет импортировано'), importedBody,
+				_('В профиль не переносится ни одного параметра из перечисленных ниже.'));
+
+			// 2. Deferred: recognized, but not applied by the current implementation.
+			var deferredBody = [];
+			var deferredFields = fields.filter(function(f) { return f.category === 'deferred_phase7'; });
+			if (deferredFields.length)
+				deferredBody.push(fieldList(deferredFields, 'deferred_phase7'));
+			var deferredNames = report.deferred_phase7 || [];
+			if (deferredNames.length) {
+				deferredBody.push(E('ul', {}, deferredNames.map(function(item) {
+					var key = String(item || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+					var label = (key === 'dns' || key === 'dnshosts' || key === 'fakedns') ? happFieldLabel(item) : String(item || '');
+					return E('li', {}, [ E('strong', {}, label), ' — ', happFieldConsequence(item, 'deferred_phase7') ]);
+				})));
+			}
+			appendBlock('vpm-happ-deferred', _('Отложено (распознано, но не применяется сейчас)'), deferredBody,
+				_('Отложенных параметров нет.'));
+
+			// 3. Unsupported / not preserved: material loss must be visible before confirmation.
+			var unsupportedBody = [];
+			var unsupportedFields = fields.filter(function(f) { return f.category === 'unsupported'; });
+			if (unsupportedFields.length)
+				unsupportedBody.push(fieldList(unsupportedFields, 'unsupported'));
+			var unsupportedItems = report.unsupported || [];
+			if (unsupportedItems.length) {
+				unsupportedBody.push(E('ul', {}, unsupportedItems.map(function(item) {
+					return E('li', {}, [ E('strong', {}, String(item || '')), ' — ', _('не поддерживается и не сохраняется в профиле.') ]);
+				})));
+			}
+			appendBlock('vpm-happ-unsupported', _('Не поддерживается / не сохраняется'), unsupportedBody,
+				_('Неподдерживаемых параметров нет.'));
+
+			// 4. Attention: confirmation requirements, semantic differences and pending GeoData.
+			var attentionBody = [];
+			var attentionFields = fields.filter(function(f) { return f.category === 'attention'; });
+			if (attentionFields.length)
+				attentionBody.push(fieldList(attentionFields, 'attention'));
+			if ((report.semantic_differences || []).length) {
+				attentionBody.push(E('p', { 'class': 'vpm-hint' },
+					_('Импортированный профиль будет отличаться от исходных данных в %s пунктах(ах). Подробности — в технических деталях. Источники GeoData сохраняются как метаданные и автоматически не скачиваются.').format(String(report.semantic_differences.length))));
+			}
+			if ((report.attention || []).length && !attentionFields.length) {
+				attentionBody.push(E('p', { 'class': 'vpm-hint' },
+					_('Есть дополнительные замечания к импорту (%s). Подробности — в технических деталях.').format(String(report.attention.length))));
+			}
+			if ((report.sources || []).length) {
+				attentionBody.push(E('p', { 'class': 'vpm-hint' }, _('Источники GeoData из импорта (URL указаны в технических деталях):')));
+				attentionBody.push(E('ul', {}, report.sources.map(function(s) {
+					var consequence = s.supported === false
+						? _('не поддерживается и не регистрируется.')
+						: _('будет зарегистрирован как метаданные только после подтверждения; автоматической загрузки нет.');
+					return E('li', {}, [ E('strong', {}, String(s.kind || _('источник GeoData'))), ' — ', consequence ]);
+				})));
+			}
+			if (pending && pending.length) {
+				attentionBody.push(E('p', { 'class': 'vpm-hint' }, _('Не хватает наборов GeoData:')));
+				attentionBody.push(E('ul', {}, pending.map(function(p) {
+					var ds = findDataset(p.dataset_id);
+					var name = ds ? ds.name + ' (' + p.dataset_id + ')' : String(p.dataset_id || _('набор GeoData'));
+					return E('li', {}, [ E('strong', {}, name), ': ', _('локальный файл не установлен. Установите его кнопкой «Скачать» в разделе GeoData или импортируйте локальный .dat.') ]);
+				})));
+			}
+			appendBlock('vpm-happ-attention', _('Требует внимания'), attentionBody,
+				_('Дополнительных замечаний нет.'));
+
+			happReportHost.appendChild(detailsBlock(_('Технические детали импорта (для специалистов)'), [
+				E('pre', { 'style': 'white-space: pre-wrap' }, lines.join('\n'))
+			], { 'class': 'vpm-happ-raw' }));
 		}
 
 		function happPreview() {
@@ -836,7 +1183,8 @@ return view.extend({
 			}
 			checked(callHappPreview(input.link, happOrder(), input.provider_json)).then(function(res) {
 				happPreviewData = res || {};
-				renderHappReport(happPreviewData.report);
+				showPanel('import');
+				renderHappReport(happPreviewData.report, happPreviewData.geodata_pending);
 			}).catch(notifyError);
 		}
 
@@ -853,9 +1201,10 @@ return view.extend({
 				}
 				if (res && res.requires_confirmation) {
 					ui.addNotification(null, E('p', {}, _('Подтвердите регистрацию GeoData URL перед импортом.')), 'warning');
-					renderHappReport(res.report);
+					renderHappReport(res.report, res.geodata_pending);
 					return;
 				}
+				showPanel('import');
 				renderHappReport(res && res.report, res && res.geodata_pending);
 				if (res && res.geodata_pending && res.geodata_pending.length) {
 					ui.addNotification(null, E('p', {}, _('Профиль сохранён, но GeoData не готова: нажмите Download для набора в разделе GeoData или импортируйте локальный .dat. Применение заблокировано до установки GeoData.')), 'warning');
@@ -1088,44 +1437,63 @@ return view.extend({
 			reader.readAsArrayBuffer(file);
 		}
 
-		var addRule = E('button', { 'class': 'btn cbi-button', 'click': function() {
+		var addRule = E('button', { 'class': 'btn cbi-button cbi-button-add', 'type': 'button', 'click': function() {
 			draft.rules.push(cloneRule({ 'id': nextRuleID(draft.rules), 'action': 'proxy' }));
 			renderRules();
 			refreshJSON();
 		} }, _('Добавить правило'));
+		var saveButton = E('button', { 'class': 'btn cbi-button cbi-button-save', 'type': 'button', 'click': save }, _('Сохранить'));
+		var newButton = E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': resetForm }, _('Новый профиль'));
 
-		var editorSection = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Редактор профиля')),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), nameInput ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Режим маршрутизации')), modeSelect ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Действие по умолчанию')), defaultSelect ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Domain strategy')), strategySelect ]),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Domain strategy передаётся в Xray без замены: AsIs, IPIfNonMatch или IPOnDemand. BLOCK компилируется в blackhole.')),
-			E('h4', {}, _('Упорядоченные правила')),
-			rulesHost,
-			E('p', {}, [ addRule ]),
-			jsonView,
-			E('div', { 'class': 'cbi-page-actions' }, [
-				E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': save }, _('Сохранить')),
-				' ',
-				E('button', { 'class': 'btn cbi-button', 'click': resetForm }, _('Новый профиль'))
-			])
+		var editorSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-builder' }, [
+			E('div', { 'class': 'vpm-toolbar' }, [
+				E('span', { 'class': 'vpm-toolbar-note' }, _('Изменения сохраняются в профиль. Применение к Xray выполняется отдельно.')),
+				E('span', { 'class': 'vpm-toolbar-actions' }, [ saveButton, ' ', newButton ])
+			]),
+			editorTitle,
+			cardBlock(_('Основные настройки'), _('Название и общий режим определяют, как профиль обрабатывает трафик.'), [
+				E('div', { 'class': 'vpm-grid' }, [
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Название')), nameInput ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Режим маршрутизации')), modeSelect ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Действие по умолчанию')), defaultSelect ])
+				]),
+				modeHelpNode,
+				E('p', { 'class': 'vpm-hint' }, _('Действие по умолчанию применяется, если ни одно правило не совпало.'))
+			]),
+			E('div', { 'class': 'vpm-card' }, [
+				E('div', { 'class': 'vpm-rule-head' }, [ E('h4', {}, _('Упорядоченные правила')), addRule ]),
+				E('p', { 'class': 'vpm-hint' }, _('Правила проверяются сверху вниз. Первое совпавшее правило задаёт действие для трафика.')),
+				rulesError,
+				rulesHost
+			]),
+			detailsBlock(_('Дополнительные настройки маршрутизации'), [
+				E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Определение IP по домену')), strategySelect ]),
+				strategyHelpNode,
+				E('p', { 'class': 'vpm-hint' }, _('Domain strategy передаётся в Xray без замены: AsIs, IPIfNonMatch или IPOnDemand. BLOCK компилируется в blackhole, а PROXY при сбое не переключается на DIRECT (fail-closed).'))
+			], { 'id': 'vpm-builder-advanced' }),
+			jsonDetails
 		]);
 
-		var happSection = E('div', { 'class': 'cbi-section' }, [
-			E('h3', {}, _('Импорт HAPP / JSON (RoscomVPN DEFAULT.JSON)')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Вставьте ссылку happ://routing/onadd/... или сырой JSON провайдера (RoscomVPN DEFAULT.JSON). Оба формата приводятся к одной нормализованной модели профиля; предпросмотр выполняется до сохранения. Импорт сохраняет порядок правил, RouteOrder, DomainStrategy и URL GeoData, регистрирует источники только после явного подтверждения и показывает неподдерживаемые/отложенные поля. DNS, DnsHosts и FakeDNS отложены до Phase 7; UseChunkFiles не поддерживается. Автоматической загрузки GeoData нет.')),
-			happLinkArea,
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Порядок групп RouteOrder')), happOrderSelect ]),
-			E('label', { 'class': 'cbi-value-title' }, [ happConfirm, ' ', _('Подтверждаю регистрацию GeoData URL из импорта (без автоматической загрузки)') ]),
-			E('p', {}, [
-				E('button', { 'class': 'btn cbi-button', 'click': happPreview }, _('Предпросмотр импорта')),
-				' ',
-				E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': happImport }, _('Импортировать профиль'))
+		var happSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-import' }, [
+			E('h3', {}, _('Импорт правил из HAPP или JSON')),
+			E('p', { 'class': 'vpm-lead' },
+				_('Вставьте ссылку happ://routing/onadd/... или JSON маршрутизации провайдера (например, RoscomVPN DEFAULT.JSON). Сначала нажмите «Предпросмотр импорта»: вы увидите, что будет перенесено в профиль, что отложено и что не сохраняется.')),
+			E('div', { 'class': 'vpm-card' }, [
+				E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Ссылка или JSON')), happLinkArea ]),
+				E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Порядок групп правил, если его нет в данных')), happOrderSelect ]),
+				E('label', { 'class': 'vpm-check' }, [ happConfirm, ' ', _('Подтверждаю регистрацию GeoData URL из импорта (без автоматической загрузки)') ]),
+				E('div', { 'class': 'vpm-toolbar-actions' }, [
+					E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': happPreview }, _('Предпросмотр импорта')),
+					E('button', { 'class': 'btn cbi-button cbi-button-save', 'type': 'button', 'click': happImport }, _('Импортировать профиль'))
+				])
 			]),
-			happReportHost
+			happReportHost,
+			detailsBlock(_('Как работает импорт HAPP / JSON'), [
+				E('p', { 'class': 'vpm-hint' },
+					_('Оба формата приводятся к одной модели профиля. Импорт сохраняет порядок правил, RouteOrder, DomainStrategy и URL GeoData. Источники GeoData регистрируются только после явного подтверждения; автоматической загрузки нет. DNS, DnsHosts и FakeDNS отложены до Phase 7 и сейчас не применяются; UseChunkFiles не поддерживается.')),
+				E('p', { 'class': 'vpm-hint' },
+					_('Связь подписки с маршрутизацией HAPP (DEFAULT.JSON / happy-routing) пока не настраивается автоматически: импорт выполняется вручную в этом разделе.'))
+			])
 		]);
 
 		var geoInfo = [];
@@ -1148,52 +1516,57 @@ return view.extend({
 				_('Библиотека GeoData недоступна: %s').format(errorText(geodataResult.error))));
 		}
 
-		var geoSection = E('div', { 'class': 'cbi-section' }, [
+		var geoSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-geodata' }, [
 			E('h3', {}, _('Библиотека GeoData')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Наборы принадлежат общей библиотеке, а не отдельному профилю. URL-источник регистрируется как метаданные; загрузка выполняется только явной кнопкой «Скачать» непосредственно на роутер, с проверкой формата и атомарной публикацией в общую библиотеку. Импорт, предпросмотр и Apply ничего не скачивают. Системные и используемые наборы удалить нельзя.'))
-		].concat(geoInfo).concat([
-			E('h4', {}, _('Доступные наборы')),
-			geoSearch,
-			geoListHost,
-			E('h4', {}, _('Категории GeoIP/GeoSite')),
-			geoCatSearch,
-			geoCatHost,
-			E('h4', {}, _('Регистрация URL источника')),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Тип')), geoKind ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('ID набора')), geoID ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), geoName ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название источника')), geoSourceName ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, 'HTTPS URL'), geoURL ]),
-			E('p', {}, [ E('button', { 'class': 'btn cbi-button', 'click': registerGeoURL }, _('Зарегистрировать URL')) ]),
-			E('h4', {}, _('Импорт локального .dat / .dat.gz')),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Тип')), geoFileKind ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Название')), geoFileName ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('ID существующего набора')), geoFileDataset ]),
-			E('div', { 'class': 'cbi-value' }, [ E('label', { 'class': 'cbi-value-title' }, _('Файл')), geoFileInput ]),
-			E('p', {}, [ E('button', { 'class': 'btn cbi-button cbi-button-save', 'click': importGeoFile }, _('Импортировать .dat')) ])
-		]));
+			E('p', { 'class': 'vpm-lead' },
+				_('Общие наборы GeoIP и GeoSite для всех профилей. Импорт, предпросмотр и применение профиля ничего не скачивают: файл устанавливается только по явной кнопке «Скачать» или импортом локального .dat.')),
+			cardBlock(_('Доступные наборы'), _('Системные и используемые наборы удалить нельзя.'), [
+				geoSearch, geoListHost
+			]),
+			detailsBlock(_('Категории GeoIP/GeoSite'), [
+				geoCatSearch, geoCatHost
+			]),
+			detailsBlock(_('Добавить набор по URL'), [
+				E('p', { 'class': 'vpm-hint' }, _('URL регистрируется как метаданные. Автоматической загрузки нет: после регистрации нажмите «Скачать» в списке наборов.')),
+				E('div', { 'class': 'vpm-grid' }, [
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Тип')), geoKind ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('ID набора')), geoID ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Название')), geoName ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Название источника')), geoSourceName ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, 'HTTPS URL'), geoURL ])
+				]),
+				E('p', {}, [ E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': registerGeoURL }, _('Зарегистрировать URL')) ])
+			], { 'id': 'vpm-geo-add-url' }),
+			detailsBlock(_('Импортировать локальный .dat / .dat.gz'), [
+				E('p', { 'class': 'vpm-hint' }, _('Локальный файл публикуется в общую библиотеку с проверкой формата и атомарной записью.')),
+				E('div', { 'class': 'vpm-grid' }, [
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Тип')), geoFileKind ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Название')), geoFileName ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('ID существующего набора')), geoFileDataset ]),
+					E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Файл')), geoFileInput ])
+				]),
+				E('p', {}, [ E('button', { 'class': 'btn cbi-button cbi-button-save', 'type': 'button', 'click': importGeoFile }, _('Импортировать .dat')) ])
+			], { 'id': 'vpm-geo-add-file' }),
+			detailsBlock(_('О хранении, обновлении и ограничениях'), [
+				E('p', { 'class': 'vpm-hint' },
+					_('Наборы принадлежат общей библиотеке, а не отдельному профилю. URL-источник регистрируется как метаданные; загрузка выполняется только явной кнопкой «Скачать» непосредственно на роутер, с проверкой формата и атомарной публикацией в общую библиотеку. Импорт, предпросмотр и Apply ничего не скачивают. Системные и используемые наборы удалить нельзя.'))
+			].concat(geoInfo))
+		]);
 
-		applyModelToVisual();
-		renderGeoDatasets();
-		renderGeoCategories();
-
-		return E('div', { 'class': 'cbi-map' }, [
-			E('h2', {}, _('VPN Manager: профили')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Профиль задаёт режим маршрутизации и упорядоченные правила. Один Xray Routing Profile активен одновременно; серверы выбираются через Xray Balancer и Observatory.')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Правила проверяются сверху вниз до первого совпадения. Условия разных типов объединяются по AND, значения одного типа — по OR. Тип BLOCK компилируется в blackhole, а PROXY при сбое не переключается на DIRECT (fail-closed).')),
-			E('p', { 'class': 'cbi-section-descr' },
-				_('Начальные наборы GeoIP и GeoSite из XTLS/Xray-rules-dat поставляются в пакете и доступны общей библиотеке сразу после установки.')),
-			E('div', { 'class': 'cbi-section' }, [ applicationNote ]),
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Сохранённые профили')),
-				E('table', { 'class': 'table' }, [
+		var overviewSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-overview' }, [
+			applicationNote,
+			E('div', { 'class': 'vpm-overview-meta' }, [
+				E('span', { 'class': 'vpm-pill' }, _('Активный профиль: %s').format(activeProfileID ? profileName(activeProfileID) : _('не выбран'))),
+				E('span', { 'class': 'vpm-pill' }, _('Профилей: %s').format(String(items.length))),
+				E('span', { 'class': 'vpm-pill' }, _('Наборов GeoData: %s').format(String(datasets.length)))
+			]),
+			E('h3', {}, _('Сохранённые профили')),
+			E('p', { 'class': 'vpm-hint' }, _('Выберите профиль, чтобы изменить его правила, или примените его к Xray.')),
+			items.length
+				? E('table', { 'class': 'table' }, [
 					E('tr', { 'class': 'tr' }, [
-						E('th', { 'class': 'th' }, _('Название')),
-						E('th', { 'class': 'th' }, _('Режим')),
-						E('th', { 'class': 'th' }, _('Domain strategy')),
+						E('th', { 'class': 'th' }, _('Профиль')),
+						E('th', { 'class': 'th' }, _('Поведение')),
 						E('th', { 'class': 'th' }, _('Правила')),
 						E('th', { 'class': 'th' }, _('Ревизия')),
 						E('th', { 'class': 'th' }, _('Состояние')),
@@ -1201,27 +1574,88 @@ return view.extend({
 						E('th', { 'class': 'th' }, '')
 					])
 				].concat(rows))
+				: E('p', { 'class': 'cbi-section-descr' }, _('Профилей пока нет. Создайте первый профиль в разделе «Конструктор».')),
+			detailsBlock(_('Как выбираются правила и серверы'), [
+				E('p', { 'class': 'vpm-hint' },
+					_('Профиль задаёт режим маршрутизации и упорядоченные правила. Один Xray Routing Profile активен одновременно; серверы выбираются через Xray Balancer и Observatory.')),
+				E('p', { 'class': 'vpm-hint' },
+					_('Правила проверяются сверху вниз до первого совпадения. Условия разных типов объединяются по AND, значения одного типа — по OR. Тип BLOCK компилируется в blackhole, а PROXY при сбое не переключается на DIRECT (fail-closed).')),
+				E('p', { 'class': 'vpm-hint' },
+					_('Начальные наборы GeoIP и GeoSite из XTLS/Xray-rules-dat поставляются в пакете и доступны общей библиотеке сразу после установки.'))
+			])
+		]);
+
+		var serverSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-servers' }, [
+			E('h3', {}, _('Серверы и профили')),
+			E('p', { 'class': 'vpm-lead' },
+				_('Назначение сервера сохранено для совместимости и используется при явном выборе профиля сервера. Активный профиль применяется ко всем совместимым серверам; ограниченный провайдером профиль доступен только ограниченным серверам.')),
+			serversResult.ok
+				? E('table', { 'class': 'table' }, [
+					E('tr', { 'class': 'tr' }, [
+						E('th', { 'class': 'th' }, _('Сервер')),
+						E('th', { 'class': 'th' }, _('Адрес')),
+						E('th', { 'class': 'th' }, _('Назначенный профиль')),
+						E('th', { 'class': 'th' }, _('Профиль')),
+						E('th', { 'class': 'th' }, '')
+					])
+				].concat(assignRows).concat(staleRows))
+				: E('p', { 'class': 'alert-message warning' },
+					_('Не удалось загрузить серверы: %s. Назначения недоступны.').format(errorText(serversResult.error)))
+		]);
+
+		var panels = {
+			overview: overviewSection,
+			builder: editorSection,
+			import: happSection,
+			geodata: geoSection,
+			servers: serverSection
+		};
+		var navButtons = {};
+		function showPanel(name) {
+			if (!panels[name])
+				name = 'overview';
+			Object.keys(panels).forEach(function(key) {
+				if (key === name)
+					panels[key].removeAttribute('hidden');
+				else
+					panels[key].setAttribute('hidden', 'hidden');
+			});
+			Object.keys(navButtons).forEach(function(key) {
+				navButtons[key].setAttribute('class', 'btn cbi-button vpm-tab' + (key === name ? ' active' : ''));
+			});
+		}
+		function tabButton(name, label) {
+			var button = E('button', { 'class': 'btn cbi-button vpm-tab', 'type': 'button', 'data-panel': name,
+				'click': function() { showPanel(name); } }, label);
+			navButtons[name] = button;
+			return button;
+		}
+		var nav = E('nav', { 'class': 'vpm-tabs', 'aria-label': _('Разделы профилей') }, [
+			tabButton('overview', _('Профили')),
+			tabButton('builder', _('Конструктор')),
+			tabButton('import', _('Импорт HAPP')),
+			tabButton('geodata', _('GeoData')),
+			tabButton('servers', _('Серверы'))
+		]);
+
+		applyModelToVisual();
+		renderGeoDatasets();
+		renderGeoCategories();
+		showPanel('overview');
+
+		return E('div', { 'class': 'cbi-map vpm-app' }, [
+			E('style', {}, [ VPM_STYLES ]),
+			E('div', { 'class': 'vpm-hero' }, [
+				E('h2', {}, _('VPN Manager: профили')),
+				E('p', { 'class': 'vpm-lead' },
+					_('Выберите готовый профиль или соберите правила: что идёт через VPN, что напрямую, что блокируется. Настройки сохраняются отдельно от применения к Xray.'))
 			]),
+			nav,
+			overviewSection,
 			editorSection,
 			happSection,
 			geoSection,
-			E('div', { 'class': 'cbi-section' }, [
-				E('h3', {}, _('Серверы и профили')),
-				E('p', { 'class': 'cbi-section-descr' },
-					_('Назначение сохранено для совместимости и используется при явном выборе профиля сервера. Активный профиль применяется ко всем совместимым серверам; ограниченный провайдером профиль доступен только ограниченным серверам.')),
-				serversResult.ok
-					? E('table', { 'class': 'table' }, [
-						E('tr', { 'class': 'tr' }, [
-							E('th', { 'class': 'th' }, _('Сервер')),
-							E('th', { 'class': 'th' }, _('Адрес')),
-							E('th', { 'class': 'th' }, _('Назначенный профиль')),
-							E('th', { 'class': 'th' }, _('Профиль')),
-							E('th', { 'class': 'th' }, '')
-						])
-					].concat(assignRows).concat(staleRows))
-					: E('p', { 'class': 'alert-message warning' },
-						_('Не удалось загрузить серверы: %s. Назначения недоступны.').format(errorText(serversResult.error)))
-			])
+			serverSection
 		]);
 	},
 

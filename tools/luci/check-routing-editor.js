@@ -76,6 +76,24 @@ async function main() {
 		],
 		default_action: 'direct', domain_strategy: 'AsIs', revision: 3, state: 'saved', builtin: false, restricted: false
 	};
+	const previewReport = {
+		complete: false,
+		fields: [
+			{ field: 'Name', category: 'imported', message: 'Profile name imported' },
+			{ field: 'DomainStrategy', category: 'imported', message: 'DomainStrategy imported' },
+			{ field: 'FakeDNS', category: 'deferred_phase7', message: 'FakeDNS is deferred to Phase 7' },
+			{ field: 'DNS', category: 'deferred_phase7', message: 'DNS is deferred to Phase 7' },
+			{ field: 'UseChunkFiles', category: 'unsupported', message: 'UseChunkFiles is unsupported' },
+			{ field: 'RouteOrder', category: 'attention', message: 'Unrecognized RouteOrder; explicit user order is required' },
+			{ field: 'Geoipurl', category: 'source', message: 'URL registered as metadata' }
+		],
+		deferred_phase7: ['DNS', 'FakeDNS'],
+		unsupported: ['UseChunkFiles: unsupported'],
+		attention: ['Geoipurl source https://thirdparty.example/geoip.dat requires explicit confirmation'],
+		semantic_differences: ['GeoData source URLs are represented as metadata'],
+		sources: [{ kind: 'geosite', url: 'https://thirdparty.example/geosite.dat', message: 'needs confirmation', supported: true }],
+		needs_url_confirmation: true, needs_route_order: false
+	};
 	const responses = {
 		'vpnmanager.profiles.list': {
 			items: [
@@ -89,16 +107,10 @@ async function main() {
 		'vpnmanager.servers.list': { items: [{ id: 'srv_1', name: 'Node A', host: 'a.example', port: 443, restricted: false }] },
 		'vpnmanager': { selection: { application_state: 'applied', applied: { profile_id: 'prf_default', servers: 1 } } },
 		'vpnmanager.profiles.geodata_list': geodata,
-		'vpnmanager.profiles.happ_preview': {
-			report: {
-				fields: [{ field: 'FakeDNS', category: 'deferred_phase7', message: 'FakeDNS is deferred to Phase 7' }],
-				unsupported: ['UseChunkFiles: unsupported'], attention: [], semantic_differences: [],
-				sources: [{ kind: 'geosite', url: 'https://thirdparty.example/geosite.dat', message: 'needs confirmation' }],
-				needs_url_confirmation: true, needs_route_order: false
-			}
-		},
+		'vpnmanager.profiles.happ_preview': { report: previewReport },
 		'vpnmanager.profiles.happ_import': {
-			id: 'prf_happ', revision: 1, profile: Object.assign({}, work, { id: 'prf_happ', name: 'HAPP imported' }),
+			id: 'prf_happ', revision: 1, report: previewReport,
+			profile: Object.assign({}, work, { id: 'prf_happ', name: 'HAPP imported' }),
 			geodata_ready: false,
 			geodata_pending: [{ dataset_id: 'happ_geosite_x', reason: 'Required local .dat is missing', next_action: 'Press Download in the Builder for this dataset or import a matching local .dat' }]
 		},
@@ -111,8 +123,12 @@ async function main() {
 		declare(cfg) {
 			return function() {
 				const key = cfg.object + '.' + cfg.method;
-				calls.push({ key, args: Array.prototype.slice.call(arguments) });
-				return Promise.resolve(responses[key] || {}).then((v) => applyExpect(v, cfg.expect));
+				const args = Array.prototype.slice.call(arguments);
+				calls.push({ key, args });
+				let result = responses[key] || {};
+				if (key === 'vpnmanager.profiles.happ_import' && args[2] === false)
+					result = { requires_confirmation: true, report: previewReport, geodata_pending: [] };
+				return Promise.resolve(result).then((v) => applyExpect(v, cfg.expect));
 			};
 		}
 	};
@@ -151,10 +167,46 @@ async function main() {
 	assert.throws(() => { nameInput.attrs.input = () => {}; }, TypeError,
 		'the old .attrs.input mutation must fail like real LuCI');
 
+	// Task-oriented panels: overview is the default; workflow tabs switch panels.
+	const panelOverview = findById(tree, 'vpm-panel-overview');
+	const panelBuilder = findById(tree, 'vpm-panel-builder');
+	const panelImport = findById(tree, 'vpm-panel-import');
+	const panelGeo = findById(tree, 'vpm-panel-geodata');
+	const panelServers = findById(tree, 'vpm-panel-servers');
+	assert.ok(panelOverview && panelBuilder && panelImport && panelGeo && panelServers,
+		'task-oriented profile panels must be rendered');
+	assert.strictEqual(panelOverview.getAttribute('hidden'), null, 'profiles overview must be visible by default');
+	assert.strictEqual(panelBuilder.getAttribute('hidden'), 'hidden', 'builder must start collapsed behind its tab');
+	assert.ok(button(tree, 'Профили') && button(tree, 'Конструктор') && button(tree, 'Импорт HAPP') &&
+		button(tree, 'GeoData') && button(tree, 'Серверы'), 'workflow tabs are required');
+	button(tree, 'Конструктор').click();
+	assert.strictEqual(panelBuilder.getAttribute('hidden'), null, 'builder tab must reveal the builder panel');
+	assert.strictEqual(panelOverview.getAttribute('hidden'), 'hidden', 'overview must hide when another tab is active');
+	button(tree, 'Импорт HAPP').click();
+	assert.strictEqual(panelImport.getAttribute('hidden'), null, 'import tab must reveal the import panel');
+	button(tree, 'GeoData').click();
+	assert.strictEqual(panelGeo.getAttribute('hidden'), null, 'GeoData tab must reveal the library panel');
+	button(tree, 'Серверы').click();
+	assert.strictEqual(panelServers.getAttribute('hidden'), null, 'servers tab must reveal the assignments panel');
+	button(tree, 'Профили').click();
+	assert.strictEqual(panelOverview.getAttribute('hidden'), null, 'profiles tab must return to the overview');
+
 	// Edit the Work profile and verify the visual editor fills the full JSON model.
 	const workRow = collect(tree, (n) => n.tag === 'tr' && text(n).indexOf('Work') >= 0)[0];
 	assert.ok(workRow, 'Work profile row is required');
+	assert.ok(text(workRow).indexOf('Только по правилам') >= 0 && text(workRow).indexOf('Правил: 2') >= 0,
+		'the profile list must describe behavior in user language');
 	button(workRow, 'Изменить').click();
+	assert.strictEqual(panelBuilder.getAttribute('hidden'), null, 'editing a profile must open the builder tab');
+	assert.strictEqual(panelOverview.getAttribute('hidden'), 'hidden', 'editing a profile must leave the overview');
+	assert.ok(findById(tree, 'vpnmanager-editor-title') &&
+		text(findById(tree, 'vpnmanager-editor-title')).indexOf('Work') >= 0, 'builder must name the profile being edited');
+
+	// Progressive disclosure: raw JSON and technical rule ID are closed advanced details.
+	const jsonDetails = findById(tree, 'vpm-builder-json');
+	assert.ok(jsonDetails && jsonDetails.tag === 'details', 'raw JSON must live in an advanced details block');
+	assert.strictEqual(jsonDetails.getAttribute('open'), null, 'raw JSON details must be closed by default');
+	assert.strictEqual(collect(jsonDetails, (n) => n === jsonArea).length, 1, 'raw JSON editor must be inside its details block');
 	let parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.name, 'Work');
 	assert.strictEqual(parsed.mode, 'selective');
@@ -189,6 +241,47 @@ async function main() {
 	parsed = JSON.parse(jsonArea.value);
 	assert.deepStrictEqual(parsed.rules[0].exact_domains, ['edited.example']);
 
+	// Visual rule cards: order badge, human summary, actions and condition hints.
+	let summaries = collect(rulesHost, (n) => n.getAttribute('class') === 'vpm-rule-summary');
+	assert.strictEqual(summaries.length, 2, 'each rule must have a readable summary');
+	assert.ok(text(summaries[0]).indexOf('edited.example') >= 0 && text(summaries[0]).indexOf('Через VPN (PROXY)') >= 0,
+		'rule summary must reflect matching conditions and action');
+	const actionSelect = collect(rulesHost, (n) => n.tag === 'select' && n.getAttribute('data-rule-action') === 'action')[0];
+	assert.ok(actionSelect, 'each rule must expose its action selector');
+	const actionOptions = collect(actionSelect, (n) => n.tag === 'option');
+	assert.deepStrictEqual(actionOptions.map((o) => o.getAttribute('value')), ['direct', 'proxy', 'block']);
+	assert.ok(actionOptions.some((o) => text(o).indexOf('Напрямую (DIRECT)') >= 0) &&
+		actionOptions.some((o) => text(o).indexOf('Через VPN (PROXY)') >= 0) &&
+		actionOptions.some((o) => text(o).indexOf('Блокировать (BLOCK)') >= 0),
+	'the action selector must explain DIRECT/PROXY/BLOCK in user language');
+	actionSelect.value = 'block';
+	actionSelect.dispatchEvent('change');
+	parsed = JSON.parse(jsonArea.value);
+	assert.strictEqual(parsed.rules[0].action, 'block');
+	assert.ok(text(summaries[0]).indexOf('Блокировать (BLOCK)') >= 0, 'summary must update when action changes');
+	assert.ok(collect(rulesHost, (n) => n.getAttribute('class') === 'vpm-rule-order')[0],
+		'rule order badge must be visible');
+	const firstCard = collect(rulesHost, (n) => n.tag === 'div' && n.getAttribute('data-rule-id') === 'rule_1')[0];
+	assert.ok(firstCard, 'rule card with data-rule-id is required');
+	const techDetails = collect(firstCard, (n) => n.tag === 'details')[0];
+	assert.ok(techDetails && techDetails.getAttribute('open') === null &&
+		text(techDetails).indexOf('Технические детали правила') >= 0,
+	'rule technical ID must be in a closed advanced details block');
+	assert.strictEqual(collect(techDetails, (n) => n.tag === 'input' &&
+		(n.getAttribute('class') || '').indexOf('routing-rule-id') >= 0).length, 1,
+	'the technical rule ID input must remain available in advanced details');
+	const portsInput = collect(firstCard, (n) => n.tag === 'input' && n.getAttribute('data-field') === 'ports')[0];
+	assert.ok(portsInput, 'ports input is required');
+	portsInput.value = '99999-x';
+	portsInput.dispatchEvent('change');
+	const rulesError = findById(tree, 'vpnmanager-rules-error');
+	assert.ok(rulesError && text(rulesError).indexOf('Неверный диапазон портов') >= 0,
+		'port validation must be visible in the primary rule editor, not only in advanced JSON');
+	assert.deepStrictEqual(JSON.parse(jsonArea.value).rules[0].ports, [{ from: 443, to: 443 }]);
+	portsInput.value = '443';
+	portsInput.dispatchEvent('change');
+	assert.strictEqual(text(rulesError), '', 'valid ports must clear the visible rule error');
+
 	// GeoData category selector is populated from the shared library and updates JSON.
 	const geoDS = collect(rulesHost, (n) => n.tag === 'select' && n.getAttribute('data-geo-dataset') === 'geoip')[0];
 	assert.ok(geoDS, 'GeoIP dataset selector is required');
@@ -205,6 +298,16 @@ async function main() {
 	parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.rules[0].id, 'rule_2');
 	assert.strictEqual(parsed.rules[1].id, 'rule_1');
+	button(tree, 'Добавить правило').click();
+	parsed = JSON.parse(jsonArea.value);
+	assert.strictEqual(parsed.rules.length, 3, 'adding a rule must append to the ordered model');
+	const addedSummaries = collect(rulesHost, (n) => n.getAttribute('class') === 'vpm-rule-summary');
+	assert.strictEqual(addedSummaries.length, 3, 'new rule must get a summary card');
+	assert.ok(text(addedSummaries[2]).indexOf('условия пока не выбраны') >= 0,
+		'empty new rule must clearly state that conditions are not selected yet');
+	button(collect(rulesHost, (n) => n.tag === 'div' && n.getAttribute('data-rule-id') === 'rule_3')[0], 'Удалить правило').click();
+	parsed = JSON.parse(jsonArea.value);
+	assert.strictEqual(parsed.rules.length, 2, 'deleting a rule must remove it from the ordered model');
 
 	// JSON edit updates the visual editor and the rule list.
 	const fromJSON = {
@@ -253,21 +356,91 @@ async function main() {
 	assert.ok(button(tree, 'Импортировать профиль'), 'import button is required');
 	assert.ok(collect(tree, (n) => text(n).indexOf('FakeDNS is deferred') >= 0).length > 0,
 		'import diagnostics must be shown');
+
+	// HAPP preview must classify imported, deferred, unsupported and attention
+	// information in user language, keeping raw diagnostics in closed details.
+	const happReport = findById(tree, 'vpnmanager-happ-report');
+	assert.ok(happReport, 'HAPP report host is required');
+	const happText = text(happReport);
+	assert.ok(happText.indexOf('Будет импортировано') >= 0, 'import preview must name imported information');
+	assert.ok(happText.indexOf('Отложено') >= 0, 'import preview must name deferred information');
+	assert.ok(happText.indexOf('Не поддерживается / не сохраняется') >= 0, 'import preview must name unsupported information');
+	assert.ok(happText.indexOf('Требует внимания') >= 0, 'import preview must name attention items');
+	const importedBlock = collect(happReport, (n) => n.tag === 'section' &&
+		(n.getAttribute('class') || '').indexOf('vpm-happ-imported') >= 0)[0];
+	const deferredBlock = collect(happReport, (n) => n.tag === 'section' &&
+		(n.getAttribute('class') || '').indexOf('vpm-happ-deferred') >= 0)[0];
+	const unsupportedBlock = collect(happReport, (n) => n.tag === 'section' &&
+		(n.getAttribute('class') || '').indexOf('vpm-happ-unsupported') >= 0)[0];
+	const attentionBlock = collect(happReport, (n) => n.tag === 'section' &&
+		(n.getAttribute('class') || '').indexOf('vpm-happ-attention') >= 0)[0];
+	assert.ok(importedBlock && deferredBlock && unsupportedBlock && attentionBlock,
+		'all four classification sections are required');
+	assert.ok(text(importedBlock).indexOf('Название профиля') >= 0 &&
+		text(importedBlock).indexOf('Определение IP по домену') >= 0 &&
+		text(importedBlock).indexOf('FakeDNS') < 0,
+		'imported block must contain represented profile fields, not deferred ones');
+	assert.ok(text(deferredBlock).indexOf('FakeDNS') >= 0 && text(deferredBlock).indexOf('DNS') >= 0 &&
+		text(deferredBlock).indexOf('UseChunkFiles') < 0,
+		'deferred block must contain recognized-but-unapplied fields only');
+	assert.ok(text(unsupportedBlock).indexOf('UseChunkFiles') >= 0 &&
+		text(unsupportedBlock).indexOf('FakeDNS') < 0,
+		'unsupported block must identify information that will not be preserved');
+	assert.ok(text(attentionBlock).indexOf('GeoData') >= 0 && text(attentionBlock).indexOf('Порядок групп') >= 0,
+		'attention block must explain confirmation and route-order requirements');
+	[importedBlock, deferredBlock, unsupportedBlock, attentionBlock].forEach((block) => {
+		assert.ok(text(block).indexOf('https://thirdparty.example/geosite.dat') < 0,
+			'raw source URLs must stay out of the primary import summary blocks');
+	});
+	const rawReportDetails = collect(happReport, (n) => n.tag === 'details')[0];
+	assert.ok(rawReportDetails && rawReportDetails.getAttribute('open') === null &&
+		text(rawReportDetails).indexOf('FakeDNS is deferred') >= 0 &&
+		text(rawReportDetails).indexOf('https://thirdparty.example/geosite.dat') >= 0,
+		'raw parser diagnostics and source URLs must remain in closed technical details');
+
 	happLink.value = '{"Name":"Provider JSON"}';
 	button(tree, 'Предпросмотр импорта').click();
 	await tick();
 	previewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_preview').pop();
 	assert.deepStrictEqual(previewCall.args, ['', 'proxy-direct-block', '{"Name":"Provider JSON"}']);
 	happLink.value = 'happ://routing/onadd/AAA';
+	// Confirmation behavior: without the explicit URL confirmation the import
+	// must stop with a warning and must not show success or edit the profile.
+	happConfirm.checked = false;
+	const notifyMark = notifications.length;
+	const importsBefore = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').length;
+	button(tree, 'Импортировать профиль').click();
+	await tick();
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').length, importsBefore + 1,
+		'import must call the backend even when confirmation is needed');
+	const unconfirmedCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').pop();
+	assert.deepStrictEqual(unconfirmedCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', false, '']);
+	const confirmNotes = notifications.slice(notifyMark);
+	assert.ok(confirmNotes.some((n) => n.kind === 'warning' && n.text.indexOf('Подтвердите') >= 0),
+		'unconfirmed URL sources must produce an explicit confirmation warning');
+	assert.ok(!confirmNotes.some((n) => n.kind === 'info' && n.text.indexOf('Профиль импортирован') >= 0),
+		'unconfirmed import must not report success');
+	assert.ok(text(findById(tree, 'vpnmanager-happ-report')).indexOf('GeoData URL требуют явного подтверждения') >= 0,
+		'unconfirmed import report must explain why confirmation is required');
 	happConfirm.checked = true;
+	const confirmedMark = notifications.length;
 	button(tree, 'Импортировать профиль').click();
 	await tick();
 	const importCall = calls.filter((c) => c.key === 'vpnmanager.profiles.happ_import').pop();
 	assert.deepStrictEqual(importCall.args, ['happ://routing/onadd/AAA', 'proxy-direct-block', true, '']);
-	assert.ok(notifications.some((n) => n.kind === 'warning' && n.text.indexOf('GeoData') >= 0),
+	const confirmedNotes = notifications.slice(confirmedMark);
+	assert.ok(confirmedNotes.some((n) => n.kind === 'warning' && n.text.indexOf('GeoData') >= 0),
 		'HAPP import with missing GeoData must warn instead of reporting plain success');
+	assert.ok(!confirmedNotes.some((n) => n.kind === 'info' && n.text === 'Профиль импортирован и сохранён.'),
+		'import with pending GeoData must not show a clean success notification');
 	assert.ok(collect(tree, (n) => text(n).indexOf('PENDING GeoData') >= 0).length > 0,
 		'HAPP diagnostics must show pending GeoData datasets');
+	const finalReportText = text(findById(tree, 'vpnmanager-happ-report'));
+	assert.ok(finalReportText.indexOf('Не хватает наборов GeoData') >= 0 &&
+		finalReportText.indexOf('локальный файл не установлен') >= 0 &&
+		finalReportText.indexOf('Будет импортировано') >= 0 &&
+		finalReportText.indexOf('Отложено') >= 0,
+		'confirmed import result must keep the same user-facing classification as preview');
 
 	// Shared GeoData library UI: provenance, references, deletion guards and URL registration.
 	const pageText = text(tree);
