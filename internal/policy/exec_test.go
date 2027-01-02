@@ -347,6 +347,20 @@ func TestFlowOffloadConfigProbeStates(t *testing.T) {
 		}
 	})
 
+	t.Run("probe does not modify the firewall configuration", func(t *testing.T) {
+		path := filepath.Join(dir, "read-only-firewall")
+		content := "config defaults 'defaults'\n\toption flow_offloading '1'\n\toption flow_offloading_hw '1'\n"
+		writeProbeFile(t, path, content)
+		p := OSProbe{firewallConfigPath: path}
+		if _, _, err := p.FlowOffloadConfig(); err != nil {
+			t.Fatalf("FlowOffloadConfig: %v", err)
+		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("firewall configuration changed after probe: %q err=%v", got, err)
+		}
+	})
+
 	t.Run("permission denied", func(t *testing.T) {
 		p := OSProbe{firewallConfigPath: enabledPath, readFileFn: func(path string) ([]byte, error) {
 			return nil, testPathError("open", path, os.ErrPermission)

@@ -171,13 +171,14 @@ func Derive(intentEnabled bool, now time.Time) Snapshot {
 	return NewSnapshot(ConfigSaved, "", intentEnabled, now)
 }
 
-// NewSnapshot вычисляет стартовое состояние по правилам №10 §5.3:
+// NewSnapshot вычисляет базовое состояние по правилам №10 §5.3:
 //   - config=Invalid → DEGRADED/CONFIG_STALE (ACTIVE и работа VPN запрещены,
 //     демон остаётся диагностически доступным);
 //   - intent=disabled → DISABLED_BY_USER;
-//   - intent=enabled → STARTING (S2–S6 в этапе 1 не наблюдаются).
+//   - intent=enabled → STARTING (признаки процесса, политики и трафика
+//     публикуются отдельно и не входят в этот снимок).
 //
-// В этапе 1 известен только S1; остальные признаки помечаются unknown,
+// Здесь известен только S1; остальные признаки помечаются unknown,
 // поэтому состояние выше STARTING не поднимается.
 func NewSnapshot(cfgState ConfigState, cfgErr string, intentEnabled bool, now time.Time) Snapshot {
 	snap := Snapshot{
@@ -212,7 +213,7 @@ func NewSnapshot(cfgState ConfigState, cfgErr string, intentEnabled bool, now ti
 	}
 	if intentEnabled {
 		snap.State = StateStarting
-		snap.Reason = "признаки S2–S6 в этапе 1 не наблюдаются (not_implemented)"
+		snap.Reason = "ожидание готовности: признаки процесса, политики и трафика публикуются отдельно (status.process, status.policy, status.observability)"
 	} else {
 		snap.State = StateDisabledByUser
 		snap.Reason = "intent=disabled"

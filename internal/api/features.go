@@ -6,6 +6,7 @@ import (
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/engine"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/policy"
+	"github.com/vvidomina/vpn-manager-openwrt/internal/state"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/subscriptions"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/txn"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
@@ -125,29 +126,152 @@ func (s *Service) Invoke(ctx context.Context, object, method string, args map[st
 		"method is not implemented in this phase")
 }
 
+// statusObservations are the independently read backend facts used to derive
+// the service state for vpnmanager.status. The Core snapshot owns intent,
+// configuration and explicit failure/recovery states; process and policy are
+// separate observations and are never inferred from a stored flag.
+type statusObservations struct {
+	Snap              state.Snapshot
+	Transaction       map[string]any
+	RuntimeConfigured bool
+	ProcessKnown      bool
+	ProcessRunning    bool
+	PolicyKnown       bool
+	Policy            map[string]any
+}
+
+// deriveStatusState reports the current service state from the observed
+// process and policy facts. It never claims ACTIVE: real tunnel traffic (S6)
+// is not probed by the product. A running Xray with an applied and
+// synchronized local policy is therefore reported as
+// DEGRADED/TRAFFIC_UNVERIFIED, and unknown observations as UNKNOWN.
+func deriveStatusState(obs statusObservations) (state.State, string) {
+	snap := obs.Snap
+	if snap.Config == state.ConfigInvalid {
+		return snap.State, snap.Reason
+	}
+	switch snap.State {
+	case state.StateDegraded, state.StateUnknown, state.StateEmergencyDirect,
+		state.StateMaintenance, state.StateWANDown:
+		return snap.State, snap.Reason
+	}
+	if obs.Transaction != nil {
+		if ts, _ := obs.Transaction["state"].(string); ts != "" {
+			switch ts {
+			case "rolling_back":
+				return state.StateRollingBack, "ROLLING_BACK: transaction rollback is in progress"
+			case "preparing", "validating", "preflight", "staging", "starting", "applying", "trial", "committing":
+				return state.StateApplying, "APPLYING: transaction phase " + ts
+			}
+		}
+	}
+	intentEnabled, intentKnown := snapshotIntent(snap)
+	if !intentKnown {
+		return snap.State, snap.Reason
+	}
+	if !intentEnabled {
+		if obs.RuntimeConfigured {
+			if !obs.ProcessKnown {
+				return state.StateUnknown, "UNKNOWN: Xray process state is not available"
+			}
+			if obs.ProcessRunning {
+				return state.StateStopping, "STOPPING: Xray process is still present after disable"
+			}
+		}
+		return state.StateDisabledByUser, "intent=disabled"
+	}
+	if !obs.RuntimeConfigured || !obs.ProcessKnown {
+		return state.StateUnknown, "UNKNOWN: Xray process state is not available"
+	}
+	if !obs.ProcessRunning {
+		return state.StateStarting, "Xray process is not running yet; startup is not complete"
+	}
+	if !obs.PolicyKnown || obs.Policy == nil {
+		return state.StateUnknown, "UNKNOWN: policy state is not available"
+	}
+	emergency, _ := obs.Policy["emergency"].(bool)
+	recoveryRequired, _ := obs.Policy["recovery_required"].(bool)
+	if emergency {
+		return state.StateDegraded, "DEGRADED/POLICY_EMERGENCY: policy recovery is required"
+	}
+	present, _ := obs.Policy["present"].(bool)
+	mode, _ := obs.Policy["mode"].(string)
+	synchronized, _ := obs.Policy["synchronized"].(bool)
+	syncState, _ := obs.Policy["sync_state"].(string)
+	if recoveryRequired || !present || mode != string(policy.ModeCapture) || !synchronized || syncState != string(policy.SyncSynchronized) {
+		if syncState == string(policy.SyncUnknown) {
+			return state.StateDegraded, "DEGRADED/POLICY_NOT_APPLIED: policy state is unknown"
+		}
+		return state.StateDegraded, "DEGRADED/POLICY_NOT_APPLIED: Xray is running but the policy is not applied and synchronized"
+	}
+	return state.StateDegraded, "DEGRADED/TRAFFIC_UNVERIFIED: Xray is running and the local policy is applied and synchronized, but real tunnel traffic is not verified"
+}
+
+func snapshotIntent(snap state.Snapshot) (enabled bool, known bool) {
+	for _, sig := range snap.Signals {
+		if sig.Name != state.SignalIntent || !sig.Known {
+			continue
+		}
+		switch sig.Value {
+		case "enabled":
+			return true, true
+		case "disabled":
+			return false, true
+		}
+	}
+	return false, false
+}
+
 func (s *Service) statusResult(ctx context.Context) map[string]any {
 	snap := s.core.Status()
+	policyView := s.policyStatusResult(ctx)
+	_, policyFailed := policyView["error"]
+	policyKnown := s.policy != nil && !policyFailed
+	runtimeConfigured := s.runtime != nil
+	processKnown := false
+	processRunning := false
+	var processView map[string]any
+	if runtimeConfigured {
+		if st, err := s.runtime.Process(ctx); err == nil {
+			processKnown = true
+			processRunning = st.Running
+			processView = map[string]any{"running": st.Running, "pid": int64(st.PID)}
+		}
+	}
+	var transactionView map[string]any
+	if s.transactions != nil {
+		if op, err := s.transactions.Latest(ctx); err == nil {
+			transactionView = transactionMap(op)
+		}
+	}
+	runtimeState, runtimeReason := deriveStatusState(statusObservations{
+		Snap:              snap,
+		Transaction:       transactionView,
+		RuntimeConfigured: runtimeConfigured,
+		ProcessKnown:      processKnown,
+		ProcessRunning:    processRunning,
+		PolicyKnown:       policyKnown,
+		Policy:            policyView,
+	})
 	res := map[string]any{
 		"api_version":  int64(1),
-		"state":        string(snap.State),
-		"reason":       snap.Reason,
+		"state":        string(runtimeState),
+		"reason":       runtimeReason,
 		"config":       string(snap.Config),
 		"config_error": snap.ConfigError,
 		"ready":        s.core.Ready(),
 		"observed_at":  snap.ObservedAt.UTC().Format(time.RFC3339),
 		"flow_offload": s.flowOffloadResult(ctx),
-		"policy":       s.policyStatusResult(ctx),
+		"policy":       policyView,
 	}
-	if s.transactions != nil {
-		if op, err := s.transactions.Latest(ctx); err == nil {
-			res["transaction"] = transactionMap(op)
-		}
+	if transactionView != nil {
+		res["transaction"] = transactionView
 	}
-	if s.runtime == nil {
+	if !runtimeConfigured {
 		return res
 	}
-	if st, err := s.runtime.Process(ctx); err == nil {
-		res["process"] = map[string]any{"running": st.Running, "pid": int64(st.PID)}
+	if processKnown {
+		res["process"] = processView
 	}
 	// Observability is an observation of the native service, never proof that
 	// system traffic is routed through the tunnel. Convert it explicitly at
