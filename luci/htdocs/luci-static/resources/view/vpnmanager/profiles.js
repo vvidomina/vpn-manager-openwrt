@@ -140,6 +140,18 @@ function previewErrorKind(err) {
 	return _('Внутренняя ошибка API');
 }
 
+function previewValidationText(err) {
+	var text = errorText(err).toLowerCase();
+	var code = (err && err.code) || '';
+	if (text.indexOf('run -test rejected') >= 0)
+		return _('Проверка Xray не пройдена. Внесённые изменения сохранены в редакторе.');
+	if (text.indexOf('xray.validate') >= 0 || text.indexOf('xray.version') >= 0)
+		return _('Проверка Xray не выполнена. Внесённые изменения сохранены в редакторе.');
+	if (code === 'VM_ERR_VALIDATION' || code === 'VM_ERR_INVALID_ARGUMENT' || code === 'VM_ERR_FORBIDDEN')
+		return _('Профиль или правило не прошли проверку. Проверка Xray не выполнялась. Внесённые изменения сохранены в редакторе.');
+	return _('Проверка Xray не выполнена. Внесённые изменения сохранены в редакторе.');
+}
+
 function rpcFailure(value) {
 	if (value && typeof value.code === 'string' && value.code.indexOf('VM_ERR_') === 0) {
 		var err = new Error(value.message || value.code);
@@ -1510,7 +1522,7 @@ return view.extend({
 				previewStatus.setAttribute('class', 'alert-message danger');
 				previewStatus.textContent = _('Ошибка предпросмотра (%s): %s').format(previewErrorKind(err), errorText(err));
 				previewValidation.setAttribute('class', 'vpm-hint');
-				previewValidation.textContent = _('Проверка Xray не пройдена. Внесённые изменения сохранены в редакторе.');
+				previewValidation.textContent = previewValidationText(err);
 				previewConfig.textContent = '';
 			});
 		}

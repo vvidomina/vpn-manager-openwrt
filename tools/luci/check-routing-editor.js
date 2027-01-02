@@ -304,6 +304,43 @@ async function main() {
 		'preview failure must distinguish unavailable GeoData');
 	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
 		'preview failure must preserve unsaved Builder edits');
+	responses['vpnmanager.profiles.preview'] = {
+		code: 'VM_ERR_VALIDATION',
+		message: 'VM_ERR_VALIDATION: vpnmanager.profiles.preview: profiles.validate: rule 2 (rule_2): matcher required'
+	};
+	button(tree, 'Предпросмотр конфигурации Xray').click();
+	await tick();
+	const profileErrorPanel = findById(tree, 'vpm-builder-preview');
+	const profileErrorValidation = text(findById(tree, 'vpm-builder-preview-validation'));
+	assert.ok(text(profileErrorPanel).indexOf('Неверный профиль или правило') >= 0,
+		'pre-profile validation error must be classified as profile/rule validation');
+	assert.ok(profileErrorValidation.indexOf('Профиль или правило не прошли проверку') >= 0 &&
+		profileErrorValidation.indexOf('Проверка Xray не выполнялась') >= 0,
+		'pre-profile validation error must state that Xray validation did not run');
+	assert.ok(profileErrorValidation.indexOf('Проверка Xray не пройдена') < 0,
+		'pre-profile validation error must not claim Xray rejected the configuration');
+	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
+		'profile validation failure must preserve unsaved Builder edits');
+	responses['vpnmanager.profiles.preview'] = {
+		code: 'VM_ERR_VALIDATION',
+		message: 'VM_ERR_VALIDATION: xray.validate: xray run -test rejected the configuration (exit code 1)'
+	};
+	button(tree, 'Предпросмотр конфигурации Xray').click();
+	await tick();
+	const xrayErrorPanel = findById(tree, 'vpm-builder-preview');
+	const xrayErrorValidation = text(findById(tree, 'vpm-builder-preview-validation'));
+	assert.ok(text(xrayErrorPanel).indexOf('Xray отклонил конфигурацию') >= 0,
+		'Xray rejection must be classified as Xray validation failure');
+	assert.ok(xrayErrorValidation.indexOf('Проверка Xray не пройдена') >= 0,
+		'Xray rejection must state that Xray validation failed');
+	assert.ok(xrayErrorValidation.indexOf('Проверка Xray не выполнялась') < 0,
+		'Xray rejection must not claim that Xray validation did not run');
+	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
+		'Xray rejection must preserve unsaved Builder edits');
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.save').length, savesBeforePreview,
+		'preview errors must not call Save');
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length, appliesBeforePreview,
+		'preview errors must not call Apply');
 	responses['vpnmanager.profiles.preview'] = previewResponse;
 	assert.ok(collect(rulesHost, (n) => n.getAttribute('class') === 'vpm-rule-order')[0],
 		'rule order badge must be visible');
