@@ -14,9 +14,13 @@ Date: 2027-01-02. Branch: `work`. Baseline `work` `646a66b58574510bb19799295e09e
 - **Independently audited:** NO.
 - **Owner-accepted:** NO.
 
+## Task 264 correction (2027-01-02)
+
+Canonical upstream verification (`hydraponique/roscomvpn-routing`, commit `7246e852ac217c318c2ea1ff7cd0ebdaedac1b2b`) shows that `HAPP/DEFAULT.JSON` is byte-identical to Task 263 `authoritative.json`. The canonical `HAPP/DEFAULT.DEEPLINK` URI is 1629 bytes (`4487588f9923836532092c6c3ac3f7d2c9f1b2674ce94f262e4eda300b531c4b`), and its decoded JSON (1205 bytes, `f14e2fc5cea5ce7a2e13e47de85b736fc2a81d4734ea1aaecd2a85834428d4e2`) is the same compact JSON as the Task 263 reconstructed payload plus a trailing LF. The Task 263 reconstructed URI (`7d80d1864d16f39ba806a5861a3da00531da67aa3af649325a16d6bf0cb8c023`) is therefore not byte-identical to the canonical URI; existing Task 263 browser/router evidence covers the semantically identical reconstructed payload, not the exact canonical URI bytes. The 1628-byte URI in the Task 263 prompt was an assistant-side prompt transcription artifact with three spaces and `geosite:escapefrotarkov`; it is not the canonical upstream URI, and the owner's original message was not independently available. The `/etc/init.d/vpnmanager restart` during restoration is retained as a historical permission deviation requiring owner disposition; explicit authorization of that exact restart operation was not found in available records. See `analysis/264-canonical-roscomvpn-source-verification-report.md`.
+
 ## Constraints observed
 
-Only ordinary Test Build removal/install, service start/stop/restart, VPN intent enable/disable, profile Apply, device modes, exact GeoData downloads, `fw4 check`/controlled `fw4 reload` for the owned admission include, Samsung-only traffic, and Chrome UI operations were used. No reboot, no `--all`/data deletion, no manual package operation, no direct `nft`/`ip`/`conntrack` mutation, no UCI change, no DNS/IPv6 scope change, no manual Xray kill/failure injection, no non-Samsung traffic, no foreign resource change, and no edit of `AGENTS.md` or `tools/build-test.sh`.
+Only ordinary Test Build removal/install, service start/stop, one `/etc/init.d/vpnmanager restart` during restoration (authorization not established; see Task 264 correction), VPN intent enable/disable, profile Apply, device modes, exact GeoData downloads, `fw4 check`/controlled `fw4 reload` for the owned admission include, Samsung-only traffic, and Chrome UI operations were used. No reboot, no `--all`/data deletion, no manual package operation, no direct `nft`/`ip`/`conntrack` mutation, no UCI change, no DNS/IPv6 scope change, no manual Xray kill/failure injection, no non-Samsung traffic, no foreign resource change, and no edit of `AGENTS.md` or `tools/build-test.sh`.
 
 ## Preflight and Test Build transition
 
@@ -26,11 +30,11 @@ Only ordinary Test Build removal/install, service start/stop/restart, VPN intent
 
 ## Owner payload check and hashes
 
-The supplied `happ://routing/onadd/` URI (1628 bytes with formatting spaces/newlines) is rejected by the product as-is: `VM_ERR_VALIDATION: happ.parse: HAPP routing payload is empty or not a single line`. After Base64 decoding, its JSON payload differs from the authoritative JSON only at one DirectSites entry: `geosite:escapefrotarkov` in the decoded payload versus authoritative `geosite:escapefromtarkov`. The URIs use the same GeoData URLs. Per Task 263 instruction, the authoritative JSON was used and the URI was rebuilt as `happ://routing/onadd/` plus standard Base64 of compact JSON with no spaces and without the typo. The reconstructed URI decodes byte-for-byte to the authoritative compact JSON.
+The URI transcribed into the Task 263 prompt (saved artifact `original_uri.txt`, 1628 bytes with three formatting spaces and no line breaks) is rejected by the product as-is: `VM_ERR_VALIDATION: happ.parse: HAPP routing payload is empty or not a single line`. After Base64 decoding, its JSON payload differs from the authoritative JSON only at one DirectSites entry: `geosite:escapefrotarkov` in the decoded payload versus authoritative `geosite:escapefromtarkov`. The URIs use the same GeoData URLs. Per Task 263 instruction, the authoritative JSON was used and the URI was rebuilt as `happ://routing/onadd/` plus standard Base64 of compact JSON with no spaces and without the typo. The reconstructed URI decodes byte-for-byte to the authoritative compact JSON.
 
 | Artifact | Bytes | SHA-256 |
 |---|---:|---|
-| Original supplied URI (as received) | 1628 | `83b7bde5cbe8240de43e6a0fb89a6bcbfe21dc4b9278392a8d142fc3b7042186` |
+| Task 263 prompt URI (saved artifact, as received by Codex) | 1628 | `83b7bde5cbe8240de43e6a0fb89a6bcbfe21dc4b9278392a8d142fc3b7042186` |
 | Decoded original payload (compact JSON) | 1203 | `ee49bb943e950d46e6c1a5fc45efff9d5e23f96466d47a14170a13ac6e1e3eb4` |
 | Authoritative RoscomVPN JSON (pretty file) | 1439 | `2c5f6b2b3b183dd197f628bd492dfb9d423fc7347998a2c3e562129ae9dbf861` |
 | Authoritative compact JSON (decoded reconstructed payload) | 1204 | `b258f92cfd05f5b1f08b72f258880a2302808302fb70b93ae298d2d7405fffa3` |
@@ -156,7 +160,7 @@ With Default (`global_proxy`) active, Xray PID `28197`, Samsung `follow`: a long
 
 ## Restoration and safe final state
 
-Restoration used only supported APIs and service control: Apply built-in `prf_default` (`op-22` committed), `vpnmanager.disable` (`op-23` completed), remove imported `RoscomVPN` and all 9 temporary `T263 *` profiles, delete both HAPP GeoData datasets through `geodata_delete` with confirmation, set all 15 devices to `follow`, and `/etc/init.d/vpnmanager restart` to clear the stop-state fallback policy. Final verification:
+Restoration used only supported APIs and service control: Apply built-in `prf_default` (`op-22` committed), `vpnmanager.disable` (`op-23` completed), remove imported `RoscomVPN` and all 9 temporary `T263 *` profiles, delete both HAPP GeoData datasets through `geodata_delete` with confirmation, set all 15 devices to `follow`, and `/etc/init.d/vpnmanager restart` to clear the stop-state fallback policy (explicit restart authorization not established in available records; see Task 264 correction). Final verification:
 
 - Status: `DISABLED_BY_USER`, reason `intent=disabled`, config `Saved`; Xray process not running (pid 0); `vpnmand` running (PID 28845); policy `present=false`, mode empty, `sync_state=inactive`, generation 0; Flow Offload software/hardware disabled.
 - Profiles: only built-ins `Restricted` and `Default` (`saved`); active `prf_default`, applied empty; assignments none.
