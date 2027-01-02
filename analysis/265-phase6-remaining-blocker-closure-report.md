@@ -3,7 +3,7 @@
 Date: 2027-01-02. Branch: `work`.
 Starting HEAD: `e5a9328bd8a529d8bd3a0866dfa2d30c4f633c36`; `origin/work` was the same `e5a9328`; `main` / `origin/main` remain `4ce3471c5468049f7b92ef388629e0520783b4af` (unchanged).
 Implementation commit: `1451ceccf20a49df668c252f4e9f56bf27dec934`.
-Documentation/report commit: `DOC_COMMIT_PENDING` (a follow-up commit only records this SHA).
+Documentation/report commit: `e3c7c974b29d21fab44305903301d04d7cec8298` (a follow-up commit only records this SHA).
 Test Build: `20270102T053224Z-1451cec` (ARM64 Test Build layout under `build/task265-test`, not installed).
 Worktree: clean at the starting baseline; clean after the documentation commits; no untracked task files remain.
 
@@ -125,7 +125,7 @@ Preserved unchanged: `/etc/init.d/vpnmanager restart` occurred during Task 263 r
 ## 14. Files changed, commits and push status
 
 - Implementation commit `1451ceccf20a49df668c252f4e9f56bf27dec934`: `internal/api/features.go`, `internal/state/state.go`, `internal/policy/exec_test.go`, `internal/api/task265_overview_status_test.go`, `internal/api/task265_canonical_test.go`, `internal/api/testdata/task265/DEFAULT.JSON`, `internal/api/testdata/task265/canonical_uri.txt`, `internal/subscriptions/task265_update_failure_test.go`, `analysis/10-stage2-architecture.md`, `analysis/11-stage2-component-contracts.md`, `analysis/14-stage2-decisions.md`, `analysis/17-requirements-matrix.md`, `analysis/20-state-machines.md`, `analysis/21-conflicts-risks-open-questions.md`, `analysis/22-scope-v1.md`, `analysis/23-test-plan.md`, `ROADMAP.md` (current Phase 6 D-48 wording).
-- Documentation/report commit: `DOC_COMMIT_PENDING` adds this report and final `ROADMAP.md` Task 265 status; a follow-up commit only records this SHA. Push status is verified separately in the task completion output (fast-forward to `origin/work`); `main` remains unchanged.
+- Documentation/report commit: `e3c7c974b29d21fab44305903301d04d7cec8298` adds this report and final `ROADMAP.md` Task 265 status; a follow-up commit only records this SHA. Push status is verified separately in the task completion output (fast-forward to `origin/work`); `main` remains unchanged.
 - Worktree clean; no untracked task files remain; the Windows-side workspace was not used for the final changes.
 
 ## 15. Remaining owner decisions and separately authorized router operations
