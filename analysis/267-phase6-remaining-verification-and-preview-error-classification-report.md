@@ -9,7 +9,7 @@ Date: 2027-01-02. Branch: `work`. Repository: `vvidomina/vpn-manager-openwrt` (W
 - Task 266 accepted M-01 disposition is preserved and was not reopened. Task 266 reports and accepted Preview implementation are present in the starting baseline.
 - The Windows local checkout had pre-existing unrelated modified/untracked files and was not used for task changes; all task work and commits are on `work` in the WSL worktree.
 - Implementation commit: `854cf31f8d5c41328fe7983f9ea15a1beaaa7d14` (`fix: classify Builder preview validation errors by origin`).
-- Report/documentation commit: this commit (a follow-up commit only records its SHA).
+- Report/documentation commit: `23ee038b496cb402073da99536001f5f11a205f6` (a follow-up commit only records its SHA).
 - Changed files: `luci/htdocs/luci-static/resources/view/vpnmanager/profiles.js`; `tools/luci/check-routing-editor.js`; this report; `ROADMAP.md` (Task 267 status entry only).
 - No router state-changing operation, traffic test, UCI/firewall/routing/DNS change, service start/stop/restart, installation/removal, reboot, GeoData download, subscription update or persistent-data change was performed.
 - `AGENTS.md`, `tools/build-test.sh`, `tools/test-install.sh`, `tools/test-remove.sh` and `main` were not edited. No secrets are included.
