@@ -93,7 +93,7 @@ The byte-for-byte hash criterion is **not met**: canonical URI `4487588f...` is 
 - Corrected minimally: `analysis/263-happ-router-verification-report.md` (canonical-source comparison, provenance attribution, and restart-authorization correction note).
 - Updated minimally: `ROADMAP.md` (Task 264 evidence-status entry appended).
 - No production source, test, build, router configuration, or `main` change.
-- Commit SHA: recorded in the follow-up commit on `work`; see final report and `git log -1`.
+- Correction commit SHA: `1c13bd60e440c24c817f84748688fda9a144082a` (documentation correction on `work`; a follow-up commit only records this SHA).
 
 ## Final status
 
