@@ -136,6 +136,8 @@ func (s *Service) profileCall(ctx context.Context, method string, args map[strin
 		return map[string]any{"ok": true}, nil
 	case "apply":
 		return s.profileApply(ctx, args)
+	case "preview":
+		return s.profilePreview(ctx, args)
 	case "happ_preview", "happ_import":
 		return s.profileHAPP(ctx, method, args)
 	}
@@ -337,12 +339,16 @@ func optionalRevision(args map[string]any) (int, error) {
 }
 
 func parseProfile(raw any) (profiles.Profile, error) {
+	return parseProfileFor("vpnmanager.profiles.save", raw)
+}
+
+func parseProfileFor(method string, raw any) (profiles.Profile, error) {
 	if raw == nil {
-		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save", "profile is required")
+		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, method, "profile is required")
 	}
 	body, err := json.Marshal(raw)
 	if err != nil {
-		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, "vpnmanager.profiles.save", "profile must be an object")
+		return profiles.Profile{}, vmerrors.New(vmerrors.CodeInvalidArgument, method, "profile must be an object")
 	}
 	p, err := profiles.ParseProfileJSON(body)
 	if err != nil {
@@ -350,7 +356,7 @@ func parseProfile(raw any) (profiles.Profile, error) {
 		if code == "" {
 			code = vmerrors.CodeValidation
 		}
-		return profiles.Profile{}, vmerrors.New(code, "vpnmanager.profiles.save", err.Error())
+		return profiles.Profile{}, vmerrors.New(code, method, err.Error())
 	}
 	return p, nil
 }

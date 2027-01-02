@@ -154,6 +154,31 @@ Auto-update is disabled by default; the scheduler is the standard `crond`. The f
 | `remove` | `{id, confirm:true}` | `{ok}` |
 | `assign` | `{server_id, profile_id}` | `{ok}` |
 | `preview_import` | `{format:"happ", profile: <HAPP object>, name?}` | `{candidate_profile, report}`; non-mutating, no raw JSON persisted (Phase 6 contract) |
+| `preview` | `{profile}` | `{valid, config, config_sha256, xray_version, validation{valid, tool, version, command, result, binary_version}}`; non-mutating (Task 266) |
+
+**Task 266 generated configuration preview.** `vpnmanager.profiles.preview`
+accepts the current Builder profile contents, including unsaved edits: it
+passes the supplied `profile` object through the same normalized-profile parser
+and validation rules as `save` and never reads stale saved data in place of the
+supplied contents. The engine compiles the profile through the same compiler
+path and current inputs as transactional Apply (`PrepareCandidate`), then
+verifies the pinned Xray binary identity/version `v26.11.9` and validates the
+exact generated unredacted bytes with `xray run -test -config` (temporary file
+mode `0600`, removed on success and failure; no Xray process is started and no
+listener is opened). The response returns a display-only redacted configuration
+plus explicit validation metadata; credentials, UUIDs, server addresses, keys
+and header values are replaced with `[REDACTED]` only in the returned copy.
+`preview` is non-mutating on success and failure: it does not save a profile or
+revision, change active profile or assignments, write candidate/confirmed/
+last-known-good/runtime configuration, start a transaction, start/stop/restart/
+reload Xray, change Policy Manager/nftables/routing/firewall/DNS/conntrack/UCI,
+download/register/replace/delete GeoData, or update subscriptions. Errors are
+structured with distinct causes for invalid profile/rule (`VM_ERR_VALIDATION`/
+`VM_ERR_INVALID_ARGUMENT`), unavailable GeoData (`VM_ERR_NOT_FOUND`,
+`geodata unavailable`), missing/wrong Xray binary (`VM_ERR_NOT_FOUND`/
+`VM_ERR_INVALID_STATE`, `xray binary`/`version mismatch`), genuine Xray
+rejection (`VM_ERR_VALIDATION`, `run -test rejected`) and internal/API errors.
+`preview` is a read ACL method in all three groups.
 
 **Task 106 correction.** `list` also returns the saved assignments
 (`server_id`, `profile_id`) so the UI can show which profile each server uses.
@@ -529,7 +554,7 @@ ACL groups: **read** — viewing and diagnostics; **control** — managing the V
 | `vpnmanager.servers` | `set_strategy`, `set_override` | — | yes | — |
 | `vpnmanager.subscriptions` | `list`, `report`, `get_autoupdate` | yes | yes | yes |
 | `vpnmanager.subscriptions` | `add`, `preview`, `confirm`, `cancel_preview`, `update`, `remove`, `reorder`, `set_autoupdate` | — | yes | — |
-| `vpnmanager.profiles` | `list`, `get` | yes | yes | yes |
+| `vpnmanager.profiles` | `list`, `get`, `preview` | yes | yes | yes |
 | `vpnmanager.profiles` | `save`, `remove`, `assign` | — | yes | — |
 | `vpnmanager.devices` | `list` | yes | yes | yes |
 | `vpnmanager.devices` | `rename`, `set_mode` | — | yes | — |
@@ -564,7 +589,7 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.config": ["get"],
         "vpnmanager.servers": ["list", "get", "get_strategy"],
         "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
-        "vpnmanager.profiles": ["list", "get"],
+        "vpnmanager.profiles": ["list", "get", "preview"],
         "vpnmanager.devices": ["list"],
         "vpnmanager.policy": ["status"],
         "vpnmanager.maintenance": ["status"],
@@ -585,7 +610,7 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.config": ["get"],
         "vpnmanager.servers": ["list", "get", "get_strategy"],
         "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
-        "vpnmanager.profiles": ["list", "get"],
+        "vpnmanager.profiles": ["list", "get", "preview"],
         "vpnmanager.devices": ["list"],
         "vpnmanager.policy": ["status"],
         "vpnmanager.maintenance": ["status"],
@@ -620,7 +645,7 @@ The example below matches the §6 matrix: the read group contains all read metho
         "vpnmanager.config": ["get"],
         "vpnmanager.servers": ["list", "get", "get_strategy"],
         "vpnmanager.subscriptions": ["list", "report", "get_autoupdate"],
-        "vpnmanager.profiles": ["list", "get"],
+        "vpnmanager.profiles": ["list", "get", "preview"],
         "vpnmanager.devices": ["list"],
         "vpnmanager.policy": ["status"],
         "vpnmanager.maintenance": ["status"],

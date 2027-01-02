@@ -150,6 +150,8 @@ Evidence of the requirement/implementation mismatch:
 
 Owner decision required: either add/authorize an explicit non-activating Builder configuration-preview feature (with its UI/API and tests), or amend the Task 257/258 verification requirement. Until then this required scenario is NOT PASSED.
 
+**Task 266 status update (2027-01-02).** The implementation gap described above is closed by Task 266: `vpnmanager.profiles.preview` and the Builder **Preview Xray configuration** action now exist, with compiler-path equivalence, redaction, pinned Xray v26.11.9 validation and non-mutation host evidence (see `analysis/266-routing-profile-builder-xray-preview-report.md`; verification criterion tracked in `analysis/23-test-plan.md`). The historical evidence and status above are preserved unchanged. Real Chrome verification against a newly installed Test Build was NOT PERFORMED: router replacement was aborted at preflight because the owned `vpnmanager:tproxy-input` firewall4 admission rule is loaded and `tools/test-remove.sh --dry-run` refuses ordinary removal without an authorized firewall reload or reboot, which Task 266 does not authorize. The Task 258 §7.3 browser criterion is therefore still open on target.
+
 ## 8. Cleanup and final router state
 
 - `vpnmand`: stopped; `/etc/init.d/vpnmanager status` returns `inactive` (rc 3); `enabled` rc 1; no `/etc/rc.d` links.

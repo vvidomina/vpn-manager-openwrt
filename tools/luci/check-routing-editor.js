@@ -94,6 +94,13 @@ async function main() {
 		sources: [{ kind: 'geosite', url: 'https://thirdparty.example/geosite.dat', message: 'needs confirmation', supported: true }],
 		needs_url_confirmation: true, needs_route_order: false
 	};
+	let previewResponse = {
+		valid: true,
+		config: '{\n  "outbounds": [\n    {"tag": "srv-1", "settings": {"vnext": [{"address": "[REDACTED]", "users": [{"id": "[REDACTED]"}]}]}}\n  ],\n  "routing": {"domainStrategy": "IPIfNonMatch"}\n}\n',
+		config_sha256: 'task266-preview-sha',
+		xray_version: 'Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.5 linux/amd64)',
+		validation: { valid: true, version: '26.11.9', result: 'ok' }
+	};
 	const responses = {
 		'vpnmanager.profiles.list': {
 			items: [
@@ -115,6 +122,7 @@ async function main() {
 			geodata_pending: [{ dataset_id: 'happ_geosite_x', reason: 'Required local .dat is missing', next_action: 'Press Download in the Builder for this dataset or import a matching local .dat' }]
 		},
 		'vpnmanager.profiles.apply': { op_id: 'op_1' },
+		'vpnmanager.profiles.preview': previewResponse,
 		'vpnmanager.profiles.geodata_register_url': { dataset: geodata.datasets[2] },
 		'vpnmanager.profiles.geodata_download': { dataset: Object.assign({}, geodata.datasets[2], { available: true, download_state: 'ready', categories: ['custom'] }) },
 		'vpnmanager.profiles.geodata_delete': { ok: true }
@@ -259,6 +267,44 @@ async function main() {
 	parsed = JSON.parse(jsonArea.value);
 	assert.strictEqual(parsed.rules[0].action, 'block');
 	assert.ok(text(summaries[0]).indexOf('Блокировать (BLOCK)') >= 0, 'summary must update when action changes');
+
+	// Task 266: generated Xray configuration Preview uses current unsaved Builder
+	// contents, shows redacted output and validation, and does not call Save/Apply.
+	const previewButton = findById(tree, 'vpm-preview-xray-button');
+	assert.ok(previewButton, 'Preview Xray configuration button is required');
+	const savesBeforePreview = calls.filter((c) => c.key === 'vpnmanager.profiles.save').length;
+	const appliesBeforePreview = calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length;
+	button(tree, 'Предпросмотр конфигурации Xray').click();
+	await tick();
+	const xrayPreviewCall = calls.filter((c) => c.key === 'vpnmanager.profiles.preview').pop();
+	assert.ok(xrayPreviewCall, 'Preview must call vpnmanager.profiles.preview');
+	assert.strictEqual(xrayPreviewCall.args.length, 1, 'preview must pass one profile argument');
+	assert.strictEqual(xrayPreviewCall.args[0].name, 'Work Changed', 'preview must use the current unsaved Builder name');
+	assert.strictEqual(xrayPreviewCall.args[0].rules[0].action, 'block', 'preview must use the current unsaved rule edits');
+	const previewPanel = findById(tree, 'vpm-builder-preview');
+	assert.ok(previewPanel, 'preview result panel must be present');
+	assert.ok(collect(previewPanel, (n) => n.getAttribute('class') === 'alert-message success').length > 0,
+		'preview must show an explicit Xray validation success');
+	assert.ok(text(previewPanel).indexOf('Проверка Xray 26.11.9') >= 0, 'preview must show pinned Xray validation result');
+	assert.ok(text(findById(tree, 'vpm-builder-preview-config')).indexOf('[REDACTED]') >= 0 &&
+		text(findById(tree, 'vpm-builder-preview-config')).indexOf('outbounds') >= 0,
+		'preview must display the redacted generated configuration');
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.save').length, savesBeforePreview,
+		'preview must not call Save');
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length, appliesBeforePreview,
+		'preview must not call Apply');
+	responses['vpnmanager.profiles.preview'] = {
+		code: 'VM_ERR_NOT_FOUND',
+		message: 'VM_ERR_NOT_FOUND: vpnmanager.profiles.preview: geodata unavailable: dataset does not exist'
+	};
+	button(tree, 'Предпросмотр конфигурации Xray').click();
+	await tick();
+	const failedPreviewPanel = findById(tree, 'vpm-builder-preview');
+	assert.ok(text(failedPreviewPanel).indexOf('GeoData недоступна') >= 0,
+		'preview failure must distinguish unavailable GeoData');
+	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
+		'preview failure must preserve unsaved Builder edits');
+	responses['vpnmanager.profiles.preview'] = previewResponse;
 	assert.ok(collect(rulesHost, (n) => n.getAttribute('class') === 'vpm-rule-order')[0],
 		'rule order badge must be visible');
 	const firstCard = collect(rulesHost, (n) => n.tag === 'div' && n.getAttribute('data-rule-id') === 'rule_1')[0];

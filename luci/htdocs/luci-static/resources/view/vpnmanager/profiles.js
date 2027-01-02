@@ -46,6 +46,11 @@ var callHappImport = rpc.declare({
 	method: 'happ_import',
 	params: [ 'link', 'route_order', 'confirm_urls', 'provider_json' ]
 });
+var callPreviewXray = rpc.declare({
+	object: 'vpnmanager.profiles',
+	method: 'preview',
+	params: [ 'profile' ]
+});
 var callGeoList = rpc.declare({
 	object: 'vpnmanager.profiles',
 	method: 'geodata_list',
@@ -116,6 +121,23 @@ function errorText(err) {
 
 function notifyError(err) {
 	ui.addNotification(null, E('p', {}, errorText(err)), 'danger');
+}
+
+function previewErrorKind(err) {
+	var text = errorText(err).toLowerCase();
+	var code = (err && err.code) || '';
+	if (text.indexOf('geodata unavailable') >= 0 || text.indexOf('geo asset unavailable') >= 0 ||
+		text.indexOf('dataset does not exist') >= 0)
+		return _('GeoData недоступна');
+	if (text.indexOf('xray binary is unavailable') >= 0)
+		return _('Двоичный файл Xray недоступен');
+	if (text.indexOf('version mismatch') >= 0)
+		return _('Неверная версия Xray (требуется v26.11.9)');
+	if (text.indexOf('run -test rejected') >= 0)
+		return _('Xray отклонил конфигурацию');
+	if (code === 'VM_ERR_VALIDATION' || code === 'VM_ERR_INVALID_ARGUMENT')
+		return _('Неверный профиль или правило');
+	return _('Внутренняя ошибка API');
 }
 
 function rpcFailure(value) {
@@ -1444,6 +1466,54 @@ return view.extend({
 		} }, _('Добавить правило'));
 		var saveButton = E('button', { 'class': 'btn cbi-button cbi-button-save', 'type': 'button', 'click': save }, _('Сохранить'));
 		var newButton = E('button', { 'class': 'btn cbi-button', 'type': 'button', 'click': resetForm }, _('Новый профиль'));
+		var previewStatus = E('p', { 'class': 'vpm-hint', 'id': 'vpm-builder-preview-status' }, _('Предпросмотр не выполнялся.'));
+		var previewValidation = E('p', { 'class': 'vpm-hint', 'id': 'vpm-builder-preview-validation' }, '');
+		var previewConfig = E('pre', { 'class': 'vpm-code', 'id': 'vpm-builder-preview-config', 'style': 'white-space:pre-wrap;overflow:auto;' }, '');
+		var previewButton = E('button', { 'class': 'btn cbi-button cbi-button-action', 'type': 'button', 'id': 'vpm-preview-xray-button', 'click': previewXrayConfig }, _('Предпросмотр конфигурации Xray'));
+
+		function previewXrayConfig() {
+			try {
+				readVisualProfile();
+			} catch (err) {
+				previewStatus.setAttribute('class', 'alert-message danger');
+				previewStatus.textContent = _('Неверный профиль: %s').format(errorText(err));
+				previewValidation.setAttribute('class', 'vpm-hint');
+				previewValidation.textContent = _('Проверка Xray не выполнялась.');
+				previewConfig.textContent = '';
+				return;
+			}
+			var payload = JSON.parse(JSON.stringify(draft));
+			if (editing) {
+				payload.id = editing.id;
+				if (editing.revision != null) payload.revision = editing.revision;
+			} else {
+				delete payload.id;
+				delete payload.revision;
+				delete payload.restricted;
+				delete payload.builtin;
+				delete payload.state;
+			}
+			previewStatus.setAttribute('class', 'vpm-hint');
+			previewStatus.textContent = _('Выполняется компиляция и проверка Xray…');
+			previewValidation.setAttribute('class', 'vpm-hint');
+			previewValidation.textContent = '';
+			previewConfig.textContent = '';
+			checked(callPreviewXray(payload)).then(function(res) {
+				var data = res || {};
+				var validation = data.validation || {};
+				previewStatus.setAttribute('class', 'vpm-hint');
+				previewStatus.textContent = _('Предпросмотр выполнен. Профиль не сохранён и не применён; активная конфигурация не изменилась.');
+				previewValidation.setAttribute('class', 'alert-message success');
+				previewValidation.textContent = _('Проверка Xray %s (run -test): успешно. %s').format(validation.version || '26.11.9', data.xray_version || '');
+				previewConfig.textContent = data.config || '';
+			}).catch(function(err) {
+				previewStatus.setAttribute('class', 'alert-message danger');
+				previewStatus.textContent = _('Ошибка предпросмотра (%s): %s').format(previewErrorKind(err), errorText(err));
+				previewValidation.setAttribute('class', 'vpm-hint');
+				previewValidation.textContent = _('Проверка Xray не пройдена. Внесённые изменения сохранены в редакторе.');
+				previewConfig.textContent = '';
+			});
+		}
 
 		var editorSection = E('section', { 'class': 'vpm-panel', 'id': 'vpm-panel-builder' }, [
 			E('div', { 'class': 'vpm-toolbar' }, [
@@ -1465,6 +1535,13 @@ return view.extend({
 				E('p', { 'class': 'vpm-hint' }, _('Правила проверяются сверху вниз. Первое совпавшее правило задаёт действие для трафика.')),
 				rulesError,
 				rulesHost
+			]),
+			E('div', { 'class': 'vpm-card', 'id': 'vpm-builder-preview' }, [
+				E('div', { 'class': 'vpm-rule-head' }, [ E('h4', {}, _('Предпросмотр конфигурации Xray')), previewButton ]),
+				E('p', { 'class': 'vpm-hint' }, _('Показывает редактируемую конфигурацию Xray без сохранения и без применения. Проверка выполняется установленным Xray v26.11.9 (run -test); активный профиль, Xray и трафик не меняются.')),
+				previewStatus,
+				previewValidation,
+				previewConfig
 			]),
 			detailsBlock(_('Дополнительные настройки маршрутизации'), [
 				E('label', { 'class': 'vpm-field' }, [ E('span', {}, _('Определение IP по домену')), strategySelect ]),

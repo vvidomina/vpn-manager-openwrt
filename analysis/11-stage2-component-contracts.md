@@ -483,6 +483,14 @@ has one active profile, and the compiler receives only the enabled servers
 assigned to it; mixed assignments without an explicit profile are refused, not
 guessed. Removal publishes assignments before profiles. Evidence: `analysis/106`.
 
+**Task 266 preview boundary.** The Profile Manager supplies normalized-profile
+parsing/validation and compiled rules; the Xray Manager supplies the generated
+configuration compiler, pinned binary version identity check and non-activating
+`xray run -test` validation. A preview for unsaved Builder contents uses the
+same compiler inputs and server scoping as Apply for equivalent inputs, but
+never persists the profile, stages a candidate, starts a transaction, starts or
+stops Xray, or mutates Policy Manager state. See `analysis/266-routing-profile-builder-xray-preview-report.md`.
+
 ---
 
 ## 10. Server availability and selection — native strategies and manual override boundary (D-34/D-46/D-47)
@@ -603,6 +611,16 @@ Events: `backup.created`, `backup.restored`, `logrotate.completed`, `logrotate.f
 **Outputs.** ubus calls; display of status, warnings, reports.
 
 **Screens (minimum, exactly six tabs).** Overview; Subscriptions & Servers; Devices; Routing; Diagnostics; System (including intent). The Devices page is part of VPN Manager, not an Xray panel; its Device Manager behaviour is defined in §13.1. DNS settings and diagnostics are added after Phase 7; their placement is determined during Phase 8 UX integration, and a dedicated top-level DNS tab is not mandatory.
+
+**Task 266 Builder generated-Xray-config Preview.** The Routing Profile
+Builder provides a clearly named **Preview Xray configuration** action, distinct
+from HAPP/provider JSON import preview. It previews the current unsaved Builder
+contents through `vpnmanager.profiles.preview` without saving and without
+calling Apply. It displays the redacted generated Xray configuration and the
+actual pinned Xray v26.11.9 validation result; invalid profile/rule, unavailable
+GeoData, missing/wrong Xray binary, Xray rejection and internal/API errors are
+shown as distinct causes. Builder edits are preserved on failure, and the UI
+never implies the previewed configuration is saved, active or applied.
 
 **Public methods and events.** Only through `vpnmanager.*`. The browser holds no push subscription: per **Q-9** it uses adaptive polling of `vpnmanager.status` and `vpnmanager.operation.status` — critical status every 2–5 s, components ~5 s (values to be confirmed on hardware), without parallel duplicate requests, and with a full status request after connectivity is restored. The former resource-monitoring interval (5–10 s) and secondary-statistics interval (30–60 s) are **superseded**: v1 has no resource monitoring and no statistics block. Transient ubus events only refresh the current status and are not history.
 

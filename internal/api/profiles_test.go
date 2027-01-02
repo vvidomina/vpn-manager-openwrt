@@ -15,6 +15,7 @@ type fakeProfiles struct {
 	items       []profiles.Profile
 	assignments []profiles.Assignment
 	assignErr   error
+	saveCalls   int
 }
 
 // fakeSelectionRuntime reports one fixed selection view.
@@ -60,6 +61,7 @@ func (f *fakeProfiles) GetProfile(_ context.Context, id string) (profiles.Profil
 }
 
 func (f *fakeProfiles) SaveProfile(_ context.Context, p profiles.Profile, rev int) (profiles.Profile, error) {
+	f.saveCalls++
 	p.Normalize()
 	if err := p.Validate(); err != nil {
 		return profiles.Profile{}, err

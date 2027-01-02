@@ -20,14 +20,19 @@ import (
 // fakeRunner is a narrow double of the single ProcessManager. It is used only
 // to inject start outcomes that a real binary cannot produce deterministically.
 type fakeRunner struct {
-	startErr  error
-	validate  error
-	running   bool
-	pid       int
-	started   int
-	stopped   int
-	lastInput xray.BuildInput
-	lastJSON  []byte
+	startErr      error
+	validate      error
+	version       string
+	versionErr    error
+	verifyCalls   int
+	validateCalls int
+	running       bool
+	pid           int
+	started       int
+	stopped       int
+	lastInput     xray.BuildInput
+	lastJSON      []byte
+	lastValidate  []byte
 }
 
 func (f *fakeRunner) Build(ctx context.Context, in any) (xray.BuildResult, error) {
@@ -36,7 +41,22 @@ func (f *fakeRunner) Build(ctx context.Context, in any) (xray.BuildResult, error
 	return xray.NewCompiler().Build(ctx, value)
 }
 
-func (f *fakeRunner) Validate(context.Context, []byte) error { return f.validate }
+func (f *fakeRunner) Validate(_ context.Context, body []byte) error {
+	f.validateCalls++
+	f.lastValidate = append([]byte(nil), body...)
+	return f.validate
+}
+
+func (f *fakeRunner) VerifyVersion(context.Context) (string, error) {
+	f.verifyCalls++
+	if f.versionErr != nil {
+		return "", f.versionErr
+	}
+	if f.version == "" {
+		return "Xray 26.11.9 (Xray, Penetrates Everything.) Custom (go1.27.5 linux/amd64)", nil
+	}
+	return f.version, nil
+}
 
 func (f *fakeRunner) Start(_ context.Context, body []byte) (xray.Status, error) {
 	if f.startErr != nil {

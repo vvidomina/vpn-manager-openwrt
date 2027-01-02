@@ -571,6 +571,7 @@ func runWithOptions(args []string, stderr io.Writer, done <-chan struct{}, env e
 	}
 	if eng != nil {
 		svc.SetRuntime(&policyRuntime{Runtime: eng, coord: policyCoord, mutation: policyCoord})
+		svc.SetProfilePreviewer(eng)
 	}
 	// A long operation runs on the daemon context, not on the request context
 	// of the ubus call that started it.

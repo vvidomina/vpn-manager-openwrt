@@ -209,6 +209,9 @@ func registrySource() []Object {
 				{Name: "expected_revision", Type: TypeInt32},
 				{Name: "client_token", Type: TypeString},
 			}},
+			{Name: "preview", Access: AccessRead, Args: []Arg{
+				{Name: "profile", Type: TypeTable},
+			}},
 			{Name: "happ_preview", Access: AccessRead, Args: []Arg{
 				{Name: "link", Type: TypeString},
 				{Name: "provider_json", Type: TypeString},

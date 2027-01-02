@@ -9,7 +9,7 @@ var expectedMethods = map[string][]string{
 	"vpnmanager.config":        {"get", "set", "validate", "apply", "discard", "recover"},
 	"vpnmanager.servers":       {"list", "get", "get_strategy", "set_strategy", "set_override"},
 	"vpnmanager.subscriptions": {"list", "report", "get_autoupdate", "add", "preview", "confirm", "cancel_preview", "update", "remove", "reorder", "set_autoupdate"},
-	"vpnmanager.profiles": {"list", "get", "save", "remove", "assign", "apply", "happ_preview", "happ_import",
+	"vpnmanager.profiles": {"list", "get", "save", "remove", "assign", "apply", "preview", "happ_preview", "happ_import",
 		"geodata_list", "geodata_updater_info", "geodata_categories", "geodata_register_url", "geodata_download", "geodata_delete",
 		"geodata_upload_begin", "geodata_upload_chunk", "geodata_upload_finish", "geodata_upload_cancel"},
 	"vpnmanager.devices":     {"list", "rename", "set_mode", "delete"},
@@ -44,8 +44,8 @@ func TestRegistryObjectAndMethodSet(t *testing.T) {
 			}
 		}
 	}
-	if got := totalMethods(objects); got != 66 {
-		t.Fatalf("total methods = %d, want 66", got)
+	if got := totalMethods(objects); got != 67 {
+		t.Fatalf("total methods = %d, want 67", got)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestRegistryAccessSplit(t *testing.T) {
 	}
 	// Matrix 12 section 6: 21 read, 27 control, 5 admin (delete, create,
 	// restore, policy.remove, config.recover).
-	if read != 25 || control != 36 || admin != 5 {
-		t.Fatalf("access split = %d/%d/%d, want 25/36/5", read, control, admin)
+	if read != 26 || control != 36 || admin != 5 {
+		t.Fatalf("access split = %d/%d/%d, want 26/36/5", read, control, admin)
 	}
 }
 

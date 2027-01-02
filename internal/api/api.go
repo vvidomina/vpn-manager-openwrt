@@ -112,6 +112,7 @@ type Service struct {
 	deviceActor  func(ctx context.Context, sid string) string
 	deviceAllow  func(ctx context.Context, sid, method string) bool
 	runtime      Runtime
+	previewer    ProfilePreviewer
 	transactions txn.Transactions
 	flowOffload  FlowOffloadProvider
 	policy       PolicyStatusProvider
