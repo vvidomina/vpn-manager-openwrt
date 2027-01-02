@@ -126,6 +126,8 @@ function notifyError(err) {
 function previewErrorKind(err) {
 	var text = errorText(err).toLowerCase();
 	var code = (err && err.code) || '';
+	if (code === 'VM_ERR_FORBIDDEN')
+		return _('Доступ запрещён');
 	if (text.indexOf('geodata unavailable') >= 0 || text.indexOf('geo asset unavailable') >= 0 ||
 		text.indexOf('dataset does not exist') >= 0)
 		return _('GeoData недоступна');
@@ -143,11 +145,13 @@ function previewErrorKind(err) {
 function previewValidationText(err) {
 	var text = errorText(err).toLowerCase();
 	var code = (err && err.code) || '';
+	if (code === 'VM_ERR_FORBIDDEN')
+		return _('Доступ запрещён. Проверка Xray не выполнялась. Внесённые изменения сохранены в редакторе.');
 	if (text.indexOf('run -test rejected') >= 0)
 		return _('Проверка Xray не пройдена. Внесённые изменения сохранены в редакторе.');
 	if (text.indexOf('xray.validate') >= 0 || text.indexOf('xray.version') >= 0)
 		return _('Проверка Xray не выполнена. Внесённые изменения сохранены в редакторе.');
-	if (code === 'VM_ERR_VALIDATION' || code === 'VM_ERR_INVALID_ARGUMENT' || code === 'VM_ERR_FORBIDDEN')
+	if (code === 'VM_ERR_VALIDATION' || code === 'VM_ERR_INVALID_ARGUMENT')
 		return _('Профиль или правило не прошли проверку. Проверка Xray не выполнялась. Внесённые изменения сохранены в редакторе.');
 	return _('Проверка Xray не выполнена. Внесённые изменения сохранены в редакторе.');
 }
@@ -919,6 +923,8 @@ return view.extend({
 		}
 
 		function apply(profile) {
+			if (!window.confirm(_('Изменения политики могут прервать установленные соединения: применение профиля маршрутизации перезапускает Xray с новой конфигурацией. Новые соединения после успешного применения используют новую политику. Текущая конфигурация сохраняется до успешной проверки новой конфигурации.')))
+				return;
 			var rev = (profilesData.config_revision != null) ? profilesData.config_revision : 0;
 			checked(callApply(profile.id, rev)).then(function(res) {
 				ui.addNotification(null, E('p', {}, _('Запрос на транзакционное применение отправлен.')), 'info');

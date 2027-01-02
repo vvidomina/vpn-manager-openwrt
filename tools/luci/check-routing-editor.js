@@ -51,6 +51,8 @@ async function main() {
 	const src = fs.readFileSync(srcPath, 'utf8');
 	const calls = [];
 	const notifications = [];
+	const confirmations = [];
+	let confirmResult = true;
 	const geodata = {
 		datasets: [
 			{ id: 'system_geoip', kind: 'geoip', name: 'GeoIP', origin: 'system', system: true, available: true,
@@ -147,7 +149,7 @@ async function main() {
 		E: element,
 		_: (v) => String(v),
 		L: { resolveDefault: (v, f) => Promise.resolve(v == null ? f : v) },
-		window: { setTimeout: () => {}, location: { reload: () => {} }, confirm: () => true, scrollTo: () => {}, btoa: (s) => Buffer.from(s, 'binary').toString('base64') },
+		window: { setTimeout: () => {}, location: { reload: () => {} }, confirm: (msg) => { confirmations.push(String(msg)); return confirmResult; }, scrollTo: () => {}, btoa: (s) => Buffer.from(s, 'binary').toString('base64') },
 		console
 	};
 	sandbox.global = sandbox;
@@ -337,6 +339,25 @@ async function main() {
 		'Xray rejection must not claim that Xray validation did not run');
 	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
 		'Xray rejection must preserve unsaved Builder edits');
+	responses['vpnmanager.profiles.preview'] = {
+		code: 'VM_ERR_FORBIDDEN',
+		message: 'VM_ERR_FORBIDDEN: vpnmanager.profiles.preview: access denied'
+	};
+	button(tree, 'Предпросмотр конфигурации Xray').click();
+	await tick();
+	const forbiddenPanel = findById(tree, 'vpm-builder-preview');
+	const forbiddenValidation = text(findById(tree, 'vpm-builder-preview-validation'));
+	assert.ok(text(forbiddenPanel).indexOf('Доступ запрещён') >= 0,
+		'forbidden preview error must be reported as a permission failure');
+	assert.ok(text(forbiddenPanel).indexOf('Неверный профиль или правило') < 0,
+		'forbidden preview error must not be classified as profile/rule validation');
+	assert.ok(forbiddenValidation.indexOf('Доступ запрещён') >= 0 &&
+		forbiddenValidation.indexOf('Проверка Xray не выполнялась') >= 0,
+		'forbidden preview error must state that permission was denied and Xray validation did not run');
+	assert.ok(forbiddenValidation.indexOf('Профиль или правило не прошли проверку') < 0,
+		'forbidden preview error must not claim profile/rule validation failure');
+	assert.strictEqual(JSON.parse(jsonArea.value).rules[0].action, 'block',
+		'forbidden preview error must preserve unsaved Builder edits');
 	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.save').length, savesBeforePreview,
 		'preview errors must not call Save');
 	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length, appliesBeforePreview,
@@ -416,9 +437,23 @@ async function main() {
 	assert.ok(jsonArea.parent && jsonArea.parent.children.some((c) => c.getAttribute('class') === 'alert-message danger' && text(c).length > 0),
 		'invalid JSON must show an inline error');
 
-	// Apply calls the transactional endpoint with candidate config revision.
+	// Apply shows the exact D-56 warning before confirmation. Cancel must not
+	// call Apply; confirmation calls the existing transactional endpoint once.
+	const applyWarning = 'Изменения политики могут прервать установленные соединения: применение профиля маршрутизации перезапускает Xray с новой конфигурацией. Новые соединения после успешного применения используют новую политику. Текущая конфигурация сохраняется до успешной проверки новой конфигурации.';
+	const appliesBeforeCancel = calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length;
+	confirmResult = false;
 	button(workRow, 'Применить').click();
 	await tick();
+	assert.strictEqual(confirmations[confirmations.length - 1], applyWarning,
+		'Apply confirmation must use the exact D-56 warning text');
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length, appliesBeforeCancel,
+		'cancelling Apply must not call vpnmanager.profiles.apply');
+	const appliesBeforeConfirm = calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length;
+	confirmResult = true;
+	button(workRow, 'Применить').click();
+	await tick();
+	assert.strictEqual(calls.filter((c) => c.key === 'vpnmanager.profiles.apply').length, appliesBeforeConfirm + 1,
+		'confirmed Apply must call vpnmanager.profiles.apply exactly once');
 	const applyCall = calls.filter((c) => c.key === 'vpnmanager.profiles.apply').pop();
 	assert.ok(applyCall, 'Apply must call vpnmanager.profiles.apply');
 	assert.deepStrictEqual(applyCall.args, ['prf_work', 7]);
