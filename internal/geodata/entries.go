@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/netip"
 	"os"
+	"strings"
 
 	"github.com/vvidomina/vpn-manager-openwrt/internal/profiles"
 	"github.com/vvidomina/vpn-manager-openwrt/internal/vmerrors"
@@ -81,6 +82,33 @@ func (l *Library) geoDatasetForRefLocked(ref profiles.GeoRef, kind Kind) (Datase
 	return ds, path, nil
 }
 
+// lookupCategory resolves a requested category key in one parsed dataset map
+// with the same case-insensitive (uppercase) semantics as pinned Xray v26.11.9
+// ext: code lookup. The requested value is never rewritten; ambiguous
+// case-only duplicates are rejected instead of guessed.
+func lookupCategory[T any](categories map[string]T, requested string) (value T, found bool, ambiguous bool) {
+	var zero T
+	requested = strings.TrimSpace(requested)
+	if v, ok := categories[requested]; ok {
+		return v, true, false
+	}
+	want := strings.ToUpper(requested)
+	matched := ""
+	for key, v := range categories {
+		if strings.ToUpper(key) != want {
+			continue
+		}
+		if matched != "" && matched != key {
+			return zero, false, true
+		}
+		matched, value = key, v
+	}
+	if matched == "" {
+		return zero, false, false
+	}
+	return value, true, false
+}
+
 // GeoSiteEntries resolves one category of a shared GeoSite dataset using the
 // native GeoSite entry types of pinned Xray v26.11.9.
 func (l *Library) GeoSiteEntries(ctx context.Context, ref profiles.GeoRef) ([]profiles.GeoSiteEntry, error) {
@@ -94,7 +122,10 @@ func (l *Library) GeoSiteEntries(ctx context.Context, ref profiles.GeoRef) ([]pr
 		return nil, vmerrors.New(vmerrors.CodeValidation, "geodata.geosite", err.Error())
 	}
 	cached := l.geoCache[path]
-	entries, ok := cached.sites[ref.Category]
+	entries, ok, ambiguous := lookupCategory(cached.sites, ref.Category)
+	if ambiguous {
+		return nil, vmerrors.New(vmerrors.CodeValidation, "geodata.geosite", fmt.Sprintf("category %q is ambiguous in dataset %s", ref.Category, ref.DatasetID))
+	}
 	if !ok {
 		return nil, vmerrors.New(vmerrors.CodeValidation, "geodata.geosite", fmt.Sprintf("category %q is not in dataset %s", ref.Category, ref.DatasetID))
 	}
@@ -114,7 +145,10 @@ func (l *Library) GeoIPPrefixes(ctx context.Context, ref profiles.GeoRef) (profi
 		return profiles.GeoIPSet{}, vmerrors.New(vmerrors.CodeValidation, "geodata.geoip", err.Error())
 	}
 	cached := l.geoCache[path]
-	set, ok := cached.ips[ref.Category]
+	set, ok, ambiguous := lookupCategory(cached.ips, ref.Category)
+	if ambiguous {
+		return profiles.GeoIPSet{}, vmerrors.New(vmerrors.CodeValidation, "geodata.geoip", fmt.Sprintf("category %q is ambiguous in dataset %s", ref.Category, ref.DatasetID))
+	}
 	if !ok {
 		return profiles.GeoIPSet{}, vmerrors.New(vmerrors.CodeValidation, "geodata.geoip", fmt.Sprintf("category %q is not in dataset %s", ref.Category, ref.DatasetID))
 	}

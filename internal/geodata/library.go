@@ -302,6 +302,35 @@ func (l *Library) Get(ctx context.Context, id string) (View, error) {
 	return View{}, vmerrors.New(vmerrors.CodeNotFound, "geodata.get", "dataset not found")
 }
 
+// matchCategoryName resolves one requested GeoIP/GeoSite category against
+// the actual category codes of a dataset. Pinned Xray v26.11.9 uppercases an
+// ext: geosite/geoip code before lookup, so category matching is
+// case-insensitive. The requested profile value is never rewritten. An exact
+// match wins; a case-insensitive match is accepted only when it is unique, so
+// two categories that differ only by case are never confused.
+func matchCategoryName(categories []string, requested string) (matched string, found bool, ambiguous bool) {
+	requested = strings.TrimSpace(requested)
+	for _, c := range categories {
+		if c == requested {
+			return c, true, false
+		}
+	}
+	want := strings.ToUpper(requested)
+	for _, c := range categories {
+		if strings.ToUpper(c) != want {
+			continue
+		}
+		if matched != "" && matched != c {
+			return "", false, true
+		}
+		matched = c
+	}
+	if matched != "" {
+		return matched, true, false
+	}
+	return "", false, false
+}
+
 // ValidateReference checks dataset kind, local file availability and category.
 func (l *Library) ValidateReference(ctx context.Context, kind Kind, ref profiles.GeoRef) error {
 	v, err := l.Get(ctx, ref.DatasetID)
@@ -318,10 +347,10 @@ func (l *Library) ValidateReference(ctx context.Context, kind Kind, ref profiles
 		}
 		return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", msg)
 	}
-	for _, c := range v.Categories {
-		if c == ref.Category {
-			return nil
-		}
+	if _, found, ambiguous := matchCategoryName(v.Categories, ref.Category); found {
+		return nil
+	} else if ambiguous {
+		return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", fmt.Sprintf("category %q is ambiguous in dataset %s", ref.Category, v.ID))
 	}
 	return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", fmt.Sprintf("category %q is not in dataset %s", ref.Category, v.ID))
 }
@@ -362,10 +391,10 @@ func (l *Library) ValidateProfileReferencesForSave(ctx context.Context, p profil
 				}
 				return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", "dataset is not available locally")
 			}
-			for _, c := range v.Categories {
-				if c == ref.Category {
-					return nil
-				}
+			if _, found, ambiguous := matchCategoryName(v.Categories, ref.Category); found {
+				return nil
+			} else if ambiguous {
+				return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", fmt.Sprintf("category %q is ambiguous in dataset %s", ref.Category, v.ID))
 			}
 			return vmerrors.New(vmerrors.CodeValidation, "geodata.reference", fmt.Sprintf("category %q is not in dataset %s", ref.Category, v.ID))
 		}

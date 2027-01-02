@@ -270,11 +270,10 @@ func (s *Service) operationResult(ctx context.Context, args map[string]any) (map
 	}
 	if s.transactions != nil && id != "" {
 		if op, terr := s.transactions.Status(ctx, id); terr == nil {
-			tm := transactionMap(op)
-			for k, v := range tm {
-				out[k] = v
-			}
-			out["transaction"] = tm
+			// The operation slot keeps its own state/phase/error fields. The
+			// transaction's phase states (for example "validating") must stay
+			// nested so a running operation is not mistaken for a finished one.
+			out["transaction"] = transactionMap(op)
 		}
 	}
 	return out, nil
